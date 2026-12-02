@@ -30,6 +30,9 @@ export function composerShortcutCommands(
     "composer.host": openControl(composerRef, "composer.host"),
     "composer.effort": openControl(composerRef, "composer.effort"),
     "composer.mode": openControl(composerRef, "composer.mode"),
+    "composer.togglePlanMode": ({ event }) => {
+      if (!event.repeat) composerRef.current?.toggleInteractionMode();
+    },
     "composer.workspace": openControl(composerRef, "composer.workspace"),
     "composer.branch": ({ event }) => {
       if (!event.repeat) branchToolbarRef.current?.openBranchPicker();

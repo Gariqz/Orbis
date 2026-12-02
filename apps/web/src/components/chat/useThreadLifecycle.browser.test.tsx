@@ -122,6 +122,7 @@ function RestoreBranchHarness(props: {
     activeProjectCwd: "/repo",
     serverConfig: props.shell ? ({} as never) : null,
     runtimeMode: "full-access" as never,
+    interactionMode: "default",
     isWorking: false,
     runIsLive: false,
     pendingBackgroundTasks: [{ taskId: "background-command", kind: "command" }] as never,

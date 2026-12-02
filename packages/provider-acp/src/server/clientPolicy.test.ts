@@ -158,6 +158,31 @@ describe("acpPermissionDisposition", () => {
     }
   });
 
+  it("denies non-read operations in plan mode regardless of runtime mode", () => {
+    for (const runtimeMode of [
+      "approval-required",
+      "auto-accept-edits",
+      "auto",
+      "full-access",
+    ] as const) {
+      const planPolicy: AcpRuntimePolicy = {
+        runtimeMode,
+        interactionMode: "plan",
+        cwd,
+        approvalPolicy: "never",
+      };
+      for (const kind of ["read", "search", "think"] as const) {
+        assert.equal(acpPermissionDisposition(planPolicy, permissionRequest(kind)), "allow");
+      }
+      for (const kind of ["edit", "delete", "move", "execute", "fetch", "other"] as const) {
+        assert.equal(
+          acpPermissionDisposition(planPolicy, permissionRequest(kind, [{ path: "src/a.ts" }])),
+          "deny",
+        );
+      }
+    }
+  });
+
   it.effect("auto-accept-edits asks for edits that leave the folder through a link", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -590,6 +615,15 @@ describe("client terminal disposition", () => {
           approvalPolicy: "never",
           sandboxPolicy,
         }),
+        "deny",
+      );
+    }
+  });
+
+  it("denies terminals in plan mode even under auto and full access", () => {
+    for (const runtimeMode of ["auto", "full-access"] as const) {
+      assert.equal(
+        acpClientExecuteDisposition({ runtimeMode, interactionMode: "plan", cwd }),
         "deny",
       );
     }

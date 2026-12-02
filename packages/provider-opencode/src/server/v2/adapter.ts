@@ -525,7 +525,7 @@ const sessionRules = (
       ]),
   ...grants,
   // Plan edits are re-allowed only for plan paths; free-tier sessions refuse denied shell/read.
-  ...(policy.interactionMode === "plan" ? [rule("edit", "deny")] : []),
+  ...(policy.interactionMode === "plan" ? [rule("edit", "deny"), rule("shell", "deny")] : []),
   ...paths,
   ...mcpRules(mcpServerName, userTools.mcpServers, userTools.staleMcpServers),
   // Skills the user switched off follow every allow, including saved grants.

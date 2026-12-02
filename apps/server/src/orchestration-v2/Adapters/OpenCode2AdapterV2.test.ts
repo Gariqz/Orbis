@@ -646,6 +646,43 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("denies edit and shell in plan mode even under full-access", () =>
+    Effect.gen(function* () {
+      const planPermissions = [
+        { action: "*", resource: "*", effect: "allow" },
+        { action: "edit", resource: "*", effect: "deny" },
+        { action: "shell", resource: "*", effect: "deny" },
+        ...buildPaths,
+        ...mcpRules,
+      ];
+      const runtime = yield* openCode2ReplayRuntime([
+        ...opening,
+        out("agent.list", "<any>"),
+        reply("agent.list", agentList),
+        out("session.create", {
+          location: { directory: WORK },
+          model: { providerID: "opencode", id: "big-pickle" },
+          permissions: planPermissions,
+          title: null,
+        }),
+        replyData("session.create", sessionInfo({ permissions: planPermissions })),
+      ]);
+      const created = yield* runtime
+        .ensureThread({
+          threadId,
+          modelSelection: bigPickle,
+          runtimePolicy: {
+            runtimeMode: "full-access",
+            interactionMode: "plan",
+            cwd: WORK,
+          },
+        })
+        .pipe(Effect.forkScoped);
+      yield* TestClock.adjust("250 millis");
+      assert.equal((yield* Fiber.join(created)).nativeThreadRef?.nativeId, SESSION);
+    }),
+  );
+
   it.effect("does not write a seed title into the session before the first turn", () =>
     Effect.gen(function* () {
       const { runtime, thread } = yield* resumed([

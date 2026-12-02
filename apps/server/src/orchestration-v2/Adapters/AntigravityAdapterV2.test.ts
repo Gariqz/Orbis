@@ -4903,8 +4903,13 @@ describe("AntigravityAdapterV2 subagent reads", () => {
 
 describe("AntigravityAdapterV2 runtime mode ceiling", () => {
   const modesSetFor = (
-    pickedMode: string,
-    modes: Pick<ProviderAdapter.ProviderAdapterV2RuntimePolicy, "runtimeMode" | "maxRuntimeMode">,
+    pickedMode: string | undefined,
+    modes: Pick<
+      ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+      "runtimeMode" | "maxRuntimeMode"
+    > & {
+      readonly interactionMode?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["interactionMode"];
+    },
   ) =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -4949,11 +4954,13 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
         modelSelection: {
           instanceId,
           model: "gemini-test-low",
-          options: [{ id: "_t3/session-mode", value: pickedMode }],
+          ...(pickedMode === undefined
+            ? {}
+            : { options: [{ id: "_t3/session-mode", value: pickedMode }] }),
         },
         runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-          ...modes,
           interactionMode: "default",
+          ...modes,
           cwd: process.cwd(),
         }),
       });
@@ -4977,6 +4984,19 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
         "auto_edit",
         "default",
       ]);
+    }),
+  );
+
+  it.effect("keeps Plan mode in default session mode even under full-access or auto", () =>
+    Effect.gen(function* () {
+      assert.deepEqual(
+        yield* modesSetFor(undefined, { runtimeMode: "full-access", interactionMode: "plan" }),
+        ["default"],
+      );
+      assert.deepEqual(
+        yield* modesSetFor(undefined, { runtimeMode: "auto", interactionMode: "plan" }),
+        ["default"],
+      );
     }),
   );
 

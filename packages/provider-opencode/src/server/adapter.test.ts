@@ -3881,7 +3881,13 @@ describe("OpenCodeAdapterV2", () => {
           },
         },
         {},
-        { options: [{ id: "variant", value: "high" }], interactionMode: "plan" },
+        {
+          options: [
+            { id: "agent", value: "build" },
+            { id: "variant", value: "high" },
+          ],
+          interactionMode: "plan",
+        },
       );
       yield* harness.startTurn();
       const turn = yield* harness.awaitLatestTurn();

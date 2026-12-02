@@ -1176,4 +1176,35 @@ describe("Usage shortcuts", () => {
       }),
     );
   });
+
+  it("matches Shift+Tab for composer.togglePlanMode in chat and composer, but not terminal/preview/other inputs", () => {
+    const shiftTab = event({ key: "Tab", code: "Tab", shiftKey: true });
+    assert.strictEqual(
+      resolveShortcutCommand(shiftTab, DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "MacIntel",
+        context: { editableFocus: true, composerFocus: true },
+      }),
+      "composer.togglePlanMode",
+    );
+    assert.strictEqual(
+      resolveShortcutCommand(shiftTab, DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "MacIntel",
+        context: { editableFocus: false, composerFocus: false },
+      }),
+      "composer.togglePlanMode",
+    );
+    for (const blocked of [
+      { editableFocus: true, composerFocus: false },
+      { terminalFocus: true },
+      { previewFocus: true },
+      { modelPickerOpen: true },
+    ]) {
+      assert.isNull(
+        resolveShortcutCommand(shiftTab, DEFAULT_RESOLVED_KEYBINDINGS, {
+          platform: "MacIntel",
+          context: blocked,
+        }),
+      );
+    }
+  });
 });

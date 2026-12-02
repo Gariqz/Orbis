@@ -16,6 +16,7 @@ import {
   type ModelSelection,
   type ProviderDriverKind,
   type ProviderInstanceId,
+  type ProviderInteractionMode,
   type RuntimeMode,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -31,6 +32,8 @@ import {
 } from "./ComposerModelEffort";
 import type { useComposerProviderModel } from "./useComposerProviderModel";
 import { resolveComposerControlsOwnership } from "./composerControlsOwnership";
+import { InteractionModeTogglePill } from "./interactionModeUi";
+import { shortcutLabelForCommand } from "../../keybindings";
 
 /**
  * The composer footer controls: the model picker (which also holds effort, speed and
@@ -61,6 +64,8 @@ export function ComposerControlsBar(props: {
   defaultRuntimeMode: RuntimeMode | undefined;
   compatibleRuntimeModeOptions: ReadonlyArray<RuntimeModeOption>;
   handleRuntimeModeChange: (mode: RuntimeMode) => void;
+  interactionMode: ProviderInteractionMode;
+  onToggleInteractionMode: () => void;
   composerControlsCollapsed: boolean;
   composerControlsHidden: boolean;
   restingHiddenBlockCount: number;
@@ -105,6 +110,8 @@ export function ComposerControlsBar(props: {
     defaultRuntimeMode,
     compatibleRuntimeModeOptions,
     handleRuntimeModeChange,
+    interactionMode,
+    onToggleInteractionMode,
     composerControlsCollapsed,
     composerControlsHidden,
     restingHiddenBlockCount: measuredHiddenBlockCount,
@@ -248,6 +255,10 @@ export function ComposerControlsBar(props: {
       onOpenProviderSetup={onOpenProviderSetup}
     />
   );
+  const togglePlanModeShortcutLabel = shortcutLabelForCommand(
+    keybindings,
+    "composer.togglePlanMode",
+  );
   return showProviderUnavailable ? (
     <ComposerControl
       type="button"
@@ -265,6 +276,12 @@ export function ComposerControlsBar(props: {
     </ComposerControl>
   ) : (
     <>
+      <InteractionModeTogglePill
+        interactionMode={interactionMode}
+        shortcutLabel={togglePlanModeShortcutLabel}
+        size={controlSize}
+        onToggle={onToggleInteractionMode}
+      />
       {composerModelPicker}
 
       <>

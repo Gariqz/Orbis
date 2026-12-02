@@ -40,6 +40,7 @@ import type {
   ThreadContextRecord,
   EnvironmentContextRecord,
   ResolvedKeybindingsConfig,
+  ProviderInteractionMode,
   RuntimeMode,
   RuntimeRequestId,
   ScopedThreadRef,
@@ -328,6 +329,11 @@ import {
   useSubmitAfterPreparingImages,
 } from "./preparingComposerImages";
 import { HELD_COMPOSER_SEND_BANNER_ID } from "./ComposerHeldSendBanner";
+import {
+  interactionModeFrameClassName,
+  interactionModeSurfaceClassName,
+  useInteractionModeBannerItem,
+} from "./interactionModeUi";
 import { ComposerControlsBar } from "./ComposerControlsBar";
 import { composerCommandKeyHandler } from "./composerCommandKey";
 import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
@@ -371,6 +377,7 @@ export interface ChatComposerHandle {
   openModelPicker: () => void;
   stepReasoningEffort: (direction: 1 | -1) => void;
   toggleModelPicker: () => void;
+  toggleInteractionMode: () => void;
   openControl: (command: KeybindingCommand) => void;
   isModelPickerOpen: () => boolean;
   isCaretAtStart: () => boolean;
@@ -465,6 +472,9 @@ export interface ChatComposerProps {
 
   runtimeMode: RuntimeMode;
   defaultRuntimeMode?: RuntimeMode;
+  interactionMode: ProviderInteractionMode;
+  onInteractionModeChange: (mode: ProviderInteractionMode) => void;
+  onToggleInteractionMode: () => void;
 
   lockedProvider: ProviderDriverKind | null;
   providerStatuses: ServerProvider[];
@@ -605,6 +615,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     activePendingIsResponding: incomingPendingIsResponding,
     respondingRequestIds,
     runtimeMode,
+    interactionMode,
+    onInteractionModeChange,
+    onToggleInteractionMode,
     lockedProvider,
     providerStatuses,
     providerCatalogKnown,
@@ -2842,6 +2855,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         defaultRuntimeMode={props.defaultRuntimeMode}
         compatibleRuntimeModeOptions={compatibleRuntimeModeOptions}
         handleRuntimeModeChange={handleRuntimeModeChange}
+        interactionMode={interactionMode}
+        onToggleInteractionMode={onToggleInteractionMode}
         composerControlsCollapsed={composerControlsCollapsed}
         effortDisplay={settings.effortDisplay}
         permissionsShownInStrip={props.permissionsShownInStrip}
@@ -2929,12 +2944,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         },
       ]
     : [];
+  const togglePlanModeShortcutLabel = shortcutLabelForCommand(
+    keybindings,
+    "composer.togglePlanMode",
+  );
+  const planModeBannerItem = useInteractionModeBannerItem({
+    interactionMode,
+    shortcutLabel: togglePlanModeShortcutLabel,
+    onSwitchToBuild: () => onInteractionModeChange("default"),
+  });
+  const baseBannerItems: readonly ComposerBannerStackItem[] = [
+    ...props.bannerItems,
+    ...(planModeBannerItem && !activePendingProgress ? [planModeBannerItem] : []),
+    ...replyBannerItems,
+  ];
   const bannerItems: readonly ComposerBannerStackItem[] =
     runtimeModeCeilingDenial === undefined || activePendingProgress
-      ? [...props.bannerItems, ...replyBannerItems]
+      ? baseBannerItems
       : [
-          ...props.bannerItems,
-          ...replyBannerItems,
+          ...baseBannerItems,
           {
             id: "managed-runtime-mode",
             variant: "warning",
@@ -3636,6 +3664,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           openModelPickerStable();
         }
       },
+      toggleInteractionMode: () => {
+        onToggleInteractionMode();
+      },
       openControl: (command) => {
         if (composerBlurFrameRef.current !== null) {
           window.cancelAnimationFrame(composerBlurFrameRef.current);
@@ -3996,7 +4027,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         <ComposerSurface.Main
           ref={composerMainSurfaceRef}
           data-inline-resting-controls="true"
-          className={composerProviderState.composerFrameClassName}
+          data-interaction-mode={interactionMode}
+          className={cn(
+            composerProviderState.composerFrameClassName,
+            interactionModeFrameClassName(interactionMode),
+          )}
         >
           <div
             ref={composerSurfaceRef}
@@ -4008,6 +4043,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               isDragOverComposer ? "bg-accent/45 ring-1 ring-inset ring-primary/70" : null,
               projectSelectionRequired ? "opacity-75" : null,
               composerProviderState.composerSurfaceClassName,
+              interactionModeSurfaceClassName(interactionMode),
             )}
           >
             {showCollapsedMobilePromptRow ? (
@@ -4230,7 +4266,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                             ? gt`Choose a project above to start a thread`
                             : showProviderUnavailable
                               ? gt`Enable a provider in Settings to send a message`
-                              : (offeredPromptSuggestion ?? m(DEFAULT_COMPOSER_PLACEHOLDER))
+                              : interactionMode === "plan"
+                                ? gt`Plan a change (read-only)… Press Shift+Tab for Build`
+                                : (offeredPromptSuggestion ?? m(DEFAULT_COMPOSER_PLACEHOLDER))
                     }
                     placeholderSuffix={
                       offeredPromptSuggestion !== null ? (
@@ -4340,6 +4378,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     // Stop state belongs to one thread; the composer stays mounted across threads.
                     key={`${environmentId}:${activeThreadId ?? "new"}`}
                     compact={isComposerPrimaryActionsCompact}
+                    interactionMode={interactionMode}
                     canOperateThread={canOperateThread}
                     pendingAction={pendingPrimaryAction}
                     isRunning={(phase === "running" || phase === "connecting") && !draftRunsLocally}

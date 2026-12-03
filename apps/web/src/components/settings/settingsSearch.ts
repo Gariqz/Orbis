@@ -28,6 +28,7 @@ export type SettingsPath =
   | "/settings/keybindings"
   | "/settings/snap-shot"
   | "/settings/providers"
+  | "/settings/agent-roles"
   | "/settings/threads"
   | "/settings/browser"
   | "/settings/devices"
@@ -106,6 +107,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/keybindings": msg("Keybindings"),
   "/settings/snap-shot": msg("SnapShots"),
   "/settings/providers": msg("Providers"),
+  "/settings/agent-roles": msg("Agent roles"),
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
   "/settings/devices": msg("Devices"),
@@ -154,6 +156,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
     heading: msg("Agents"),
     paths: [
       "/settings/providers",
+      "/settings/agent-roles",
       "/settings/threads",
       "/settings/browser",
       "/settings/devices",
@@ -1163,7 +1166,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "agent-roles",
     title: msg("Agent roles"),
-    to: "/settings/providers",
+    to: "/settings/agent-roles",
     searchTerms: [
       msg(
         "subagents team custom roles architect coder reviewer researcher tester model selection orchestrator",
@@ -1606,6 +1609,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/snap-shot": null,
   "/settings/keybindings": null,
   "/settings/providers": null,
+  "/settings/agent-roles": null,
   "/settings/threads": null,
   "/settings/browser": null,
   "/settings/devices": null,

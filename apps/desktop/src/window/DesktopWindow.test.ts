@@ -1929,7 +1929,7 @@ describe("DesktopWindow", () => {
         assert.equal(createdWindowOptions[0]?.transparent, true);
         assert.equal(createdWindowOptions[0]?.hasShadow, true);
         assert.equal(createdWindowOptions[0]?.vibrancy, "under-window");
-        assert.equal(createdWindowOptions[0]?.visualEffectState, "active");
+        assert.equal(createdWindowOptions[0]?.visualEffectState, "followWindow");
         assert.equal(createdWindowOptions[0]?.backgroundColor, "#00000000");
 
         yield* Ref.set(
@@ -1950,6 +1950,37 @@ describe("DesktopWindow", () => {
         ["#00000000"],
         ["#ffffff"],
       ]);
+    }),
+  );
+
+  it.effect("keeps macOS window opaque when backdrop vibrancy is off", () =>
+    Effect.gen(function* () {
+      const fakeWindow = makeFakeBrowserWindow();
+      const createCount = yield* Ref.make(0);
+      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+      const createdWindowOptions: Electron.BrowserWindowConstructorOptions[] = [];
+      const clientSettingsRef = yield* Ref.make<Option.Option<ClientSettings>>(
+        Option.some({ ...DEFAULT_CLIENT_SETTINGS, macosBackdropStyle: "off" }),
+      );
+      const layer = layerTest({
+        window: fakeWindow.window,
+        createCount,
+        mainWindow,
+        createdWindowOptions,
+        clientSettingsRef,
+        platform: "darwin",
+      });
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.createMain;
+
+        assert.equal(createdWindowOptions[0]?.transparent, undefined);
+        assert.equal(createdWindowOptions[0]?.hasShadow, undefined);
+        assert.equal(createdWindowOptions[0]?.vibrancy, undefined);
+        assert.equal(createdWindowOptions[0]?.visualEffectState, undefined);
+        assert.equal(createdWindowOptions[0]?.backgroundColor, "#ffffff");
+      }).pipe(Effect.provide(layer));
     }),
   );
 });

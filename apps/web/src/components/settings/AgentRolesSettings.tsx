@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import {
   MAX_AGENT_ROLES,
   type AgentRoleAccentColor,
@@ -17,6 +18,9 @@ import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hook
 import { cn } from "../../lib/utils";
 import { getCustomModelOptionsByInstance } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
+import type { EnvironmentPresentation } from "../../state/environments";
+import { providersIgnoringCheckedAtAtom } from "../../state/server";
+import { useEnvironmentSessionState } from "../../state/session";
 import { AgentRoleBadge, agentRoleDotClassName } from "../chat/AgentRoleBadge";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
@@ -48,7 +52,12 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
-import { SettingsRow, SettingsSection } from "./settingsLayout";
+import {
+  classifyProviderEnvironmentAccess,
+  resolveRemoteOperateAccess,
+} from "./ProviderSettingsPanel.logic";
+import { useSettingsScope } from "./SettingsScopeContext";
+import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
 const ROLE_COLORS: ReadonlyArray<{
@@ -97,7 +106,64 @@ function modelSelectionDisplayLabel(
   return { label, provider };
 }
 
-export function AgentRolesSettings({
+export function AgentRolesSettingsPanel() {
+  const searchableSetting = useSearchableSetting();
+  const { scope, environment } = useSettingsScope();
+  const connected = environment?.connection.phase === "connected";
+  const projectScoped = scope.kind === "project" || scope.kind === "checkout";
+
+  return (
+    <SettingsPageContainer>
+      {connected ? (
+        <EnvironmentAgentRoles
+          key={environment.environmentId}
+          environment={environment}
+          projectScoped={projectScoped}
+        />
+      ) : (
+        <SettingsSection {...searchableSetting("agent-roles")}>
+          <p className="px-4 py-3 text-sm text-muted-foreground">
+            {environment ? (
+              <T>
+                Reconnect <Var>{environment.label}</Var> to configure its custom agent roles.
+              </T>
+            ) : (
+              <T>Connect an environment to configure custom agent roles.</T>
+            )}
+          </p>
+        </SettingsSection>
+      )}
+    </SettingsPageContainer>
+  );
+}
+
+function EnvironmentAgentRoles({
+  environment,
+  projectScoped,
+}: {
+  readonly environment: EnvironmentPresentation;
+  readonly projectScoped: boolean;
+}) {
+  const environmentId = environment.environmentId;
+  const sessionState = useEnvironmentSessionState(environmentId);
+  const access = classifyProviderEnvironmentAccess({
+    connectionPhase: environment.connection.phase,
+    hasServerConfig: environment.serverConfig !== null,
+    operateAccess: resolveRemoteOperateAccess({
+      session: sessionState.data,
+      isPending: sessionState.isPending,
+      hasError: sessionState.hasError,
+    }),
+  });
+  const readOnly = access.kind !== "editable" || projectScoped;
+  const providers = useAtomValue(providersIgnoringCheckedAtAtom(environmentId));
+
+  return (
+    <AgentRolesSettings environmentId={environmentId} providers={providers} readOnly={readOnly} />
+  );
+}
+
+function AgentRolesSettings({
   environmentId,
   providers,
   readOnly,

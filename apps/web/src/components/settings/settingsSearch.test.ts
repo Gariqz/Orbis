@@ -159,6 +159,17 @@ describe("searchSettings", () => {
     });
   });
 
+  it("finds Agent roles on its dedicated Agents settings page", () => {
+    expect(searchSettings("agent roles")[0]).toMatchObject({
+      id: "agent-roles",
+      to: "/settings/agent-roles",
+    });
+    const navPaths = settingsNavGroups(false).flatMap((group) => group.paths);
+    const providersIndex = navPaths.indexOf("/settings/providers");
+    expect(providersIndex).toBeGreaterThanOrEqual(0);
+    expect(navPaths[providersIndex + 1]).toBe("/settings/agent-roles");
+  });
+
   it("matches normalized title substrings", () => {
     expect(searchSettings("  WORD   WRAP  ", ITEMS).map((item) => item.id)).toEqual(["word-wrap"]);
     expect(searchSettings("glass").map((item) => item.id)).toEqual(["setting-glass-opacity"]);

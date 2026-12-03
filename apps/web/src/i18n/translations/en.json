@@ -15241,6 +15241,15 @@
   "0af8e2e21d5c06d9": "ui-designer",
   "9edee1e7e9361606": "When tasks need layout polish, styling, or visual review",
   "ac579177c04fad99": "Always verify edge cases and write concise findings with exact file paths.",
+  "5cb3071adc0c3a0d": [
+    "Reconnect ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " to configure its custom agent roles."
+  ],
+  "9c6bac7f994120eb": "Connect an environment to configure custom agent roles.",
   "8578d52ec20a222a": "Load starter team",
   "dcbc3335a0af62ca": "Add role",
   "d1c751f4ebde4dc8": "Worktree",
@@ -20355,6 +20364,7 @@
   "009cca2f3dd7fb4d": "Chat",
   "057b5e3a90013be0": "Diffs & pull requests",
   "6cc80e231e32f6d3": "Keybindings",
+  "ec945e1cbd91d3da": "Agent roles",
   "c1d65ff684515b18": "Scheduled tasks",
   "d539069ef50b4453": "Source control & issues",
   "e3c934558953f8ae": "Sharing & access",
@@ -20509,7 +20519,6 @@
   "5adabd515ad931c3": "usage sources CLIProxyAPI CLI proxy hub quota subscription limits management key add remove",
   "9064800223f7e641": "Text generators",
   "4789486105d5b4aa": "model api api key openai openrouter anthropic ollama lm studio custom endpoint base url thread titles commit messages",
-  "ec945e1cbd91d3da": "Agent roles",
   "baefac779dffd842": "subagents team custom roles architect coder reviewer researcher tester model selection orchestrator",
   "ba742ef27be1950e": "Health check interval",
   "17705d2a5c2f4986": "refresh availability versions auth state models background probes seconds off",

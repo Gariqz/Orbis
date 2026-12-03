@@ -12,7 +12,11 @@ import { SubagentTooltipContent } from "./SubagentTooltipContent";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { environmentThreadDetails } from "../../state/threads";
-import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
+import {
+  EMPTY_SERVER_PROVIDERS,
+  providersIgnoringCheckedAtAtom,
+  serverEnvironment,
+} from "../../state/server";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import * as DateTime from "effect/DateTime";
 import { WorkLogRow } from "./WorkLog";
@@ -480,8 +484,8 @@ function SubagentTimelineLink(props: {
     (settings) => settings?.agentRoles,
   );
   const subagentProvider = useAtomValue(
-    serverEnvironment.providersValueAtom(targetEnvironmentId),
-    (providers) => providers?.find((provider) => provider.instanceId === props.providerInstanceId),
+    providersIgnoringCheckedAtAtom(targetEnvironmentId),
+    (providers) => providers.find((provider) => provider.instanceId === props.providerInstanceId),
   );
   const gt = useGT();
   const m = useMessages();

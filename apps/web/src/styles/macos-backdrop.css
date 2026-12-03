@@ -6,6 +6,12 @@ html[data-macos-backdrop="macos-glass"] body,
 html[data-macos-backdrop="macos-hud"],
 html[data-macos-backdrop="macos-hud"] body {
   background-color: transparent !important;
+  background-image: none;
+}
+
+html[data-macos-backdrop="macos-glass"] :is([data-slot="sidebar-inner"], [data-slot="sidebar"]),
+html[data-macos-backdrop="macos-hud"] :is([data-slot="sidebar-inner"], [data-slot="sidebar"]) {
+  background-image: none;
 }
 
 /* Static ambient mesh gradient used on browsers, non-macOS, or when Ambient Gradient is selected.
@@ -77,18 +83,22 @@ html[data-macos-backdrop]:not([data-macos-backdrop="off"])
   :is(
     [data-slot="sidebar-inset"] > div.bg-background,
     [data-workspace-area="conversation"],
-    div:has(> [data-chat-column])
+    [data-chat-workspace-shell]
   ) {
   background-color: transparent;
 }
 
-/* Translucent frosted top bar above scrolling timeline rows. */
+/* Translucent frosted top bar above scrolling timeline rows. Native NSVisualEffectView already blurs
+   in macos-glass / macos-hud, so CSS backdrop-filter is scoped strictly to browser ambient mode. */
 html[data-macos-backdrop]:not([data-macos-backdrop="off"]) [data-chat-header] {
   background-color: color-mix(
     in srgb,
     var(--toolbar-background, var(--background)) var(--macos-header-alpha),
     transparent
   );
+}
+
+html[data-macos-backdrop="ambient"] [data-chat-header] {
   -webkit-backdrop-filter: blur(14px) saturate(1.14);
   backdrop-filter: blur(14px) saturate(1.14);
 }

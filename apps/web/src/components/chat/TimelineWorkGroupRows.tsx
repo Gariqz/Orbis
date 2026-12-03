@@ -346,10 +346,8 @@ function ExpandedWorkGroupEntries({
 const workEntryKey = (entry: TimelineWorkEntry) => entry.id;
 
 export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "working" }> }) {
-  const { threadRef } = use(TimelineRowCtx);
   const { isCompacting, isPreparingWorktree, backgroundWorktreeSetup } =
     use(TimelineRowActivityCtx);
-  const taskCompanionStyle = useClientSettings((settings) => settings.taskCompanionStyle);
   const compacting = row.compacting === true || isCompacting;
   const shimmer = isPreparingWorktree || compacting;
   const label = isPreparingWorktree ? (
@@ -363,7 +361,7 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
   ) : (
     <T>Working...</T>
   );
-  const fallbackRow = (
+  return (
     <div className="border-b border-border/60 pb-2 pt-1">
       <div className="flex h-6 min-w-0 items-baseline gap-2 px-1 text-sm leading-relaxed text-muted-foreground tabular-nums">
         <span
@@ -379,22 +377,38 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
       </div>
     </div>
   );
-  if (taskCompanionStyle !== "off" && threadRef !== null) {
-    return (
-      <TaskCompanionStrip
-        threadRef={threadRef}
-        compacting={compacting}
-        timerNode={row.createdAt ? <WorkingTimer createdAt={row.createdAt} /> : null}
-        backgroundSetupChip={
-          backgroundWorktreeSetup ? (
-            <BackgroundWorktreeSetupChip snapshot={backgroundWorktreeSetup} />
-          ) : null
-        }
-        fallback={fallbackRow}
-      />
-    );
+}
+
+export function LiveTaskCompanionFooter({
+  isWorking,
+  startedAt,
+}: {
+  readonly isWorking: boolean;
+  readonly startedAt: string | null;
+}) {
+  const { threadRef } = use(TimelineRowCtx);
+  const { isCompacting, backgroundWorktreeSetup } = use(TimelineRowActivityCtx);
+  const taskCompanionStyle = useClientSettings((settings) => settings.taskCompanionStyle);
+  if (!isWorking || threadRef === null || taskCompanionStyle === "off") {
+    return null;
   }
-  return fallbackRow;
+  return (
+    <div className="messages-timeline-row-frame">
+      <div className="chat-content-lane overflow-x-clip py-2" data-timeline-root="true">
+        <TaskCompanionStrip
+          threadRef={threadRef}
+          compacting={isCompacting}
+          timerNode={startedAt ? <WorkingTimer createdAt={startedAt} /> : null}
+          backgroundSetupChip={
+            backgroundWorktreeSetup ? (
+              <BackgroundWorktreeSetupChip snapshot={backgroundWorktreeSetup} />
+            ) : null
+          }
+          fallback={null}
+        />
+      </div>
+    </div>
+  );
 }
 
 function BackgroundWorktreeSetupChip({ snapshot }: { snapshot: WorktreeSetupSnapshot }) {

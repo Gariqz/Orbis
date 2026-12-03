@@ -1926,8 +1926,10 @@ describe("DesktopWindow", () => {
         const desktopWindow = yield* DesktopWindow.DesktopWindow;
         yield* desktopWindow.createMain;
 
+        assert.equal(createdWindowOptions[0]?.transparent, true);
+        assert.equal(createdWindowOptions[0]?.hasShadow, true);
         assert.equal(createdWindowOptions[0]?.vibrancy, "under-window");
-        assert.equal(createdWindowOptions[0]?.visualEffectState, "followWindow");
+        assert.equal(createdWindowOptions[0]?.visualEffectState, "active");
         assert.equal(createdWindowOptions[0]?.backgroundColor, "#00000000");
 
         yield* Ref.set(

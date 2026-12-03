@@ -93,7 +93,7 @@ export function TaskCompanionStrip({
         "rounded-xl border px-3 py-2.5 text-xs transition-colors",
         isPlanMode
           ? "border-warning/30 bg-warning-surface/65"
-          : "border-info/25 bg-info-surface/60",
+          : "border-success/30 bg-success-surface/65",
       )}
     >
       <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -137,7 +137,7 @@ export function TaskCompanionStrip({
               <div
                 className={cn(
                   "h-full rounded-full transition-[width] duration-300 ease-drawer motion-reduce:transition-none",
-                  isPlanMode ? "bg-warning" : "bg-info",
+                  isPlanMode ? "bg-warning" : "bg-success",
                 )}
                 style={{ width: `${progressPercent}%` }}
               />

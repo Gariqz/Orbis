@@ -125,6 +125,7 @@ import { TimelineRowTimestamp, ActivityShimmerOverlay } from "./TimelineRowParts
 import {
   WorkGroupSection,
   WorkingTimelineRow,
+  LiveTaskCompanionFooter,
   ThinkingTimelineRow,
   LiveWorkEntryTimelineRow,
   WorkGroupToggleTimelineRow,
@@ -1380,6 +1381,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
       status={footerStatus}
     >
       {gapControls(null)}
+      <TimelineRowCtx value={sharedState}>
+        <LiveTaskCompanionFooter isWorking={isWorking} startedAt={activeTurnStartedAt} />
+      </TimelineRowCtx>
       {footer}
       {unmatchedPendingApprovals.length > 0 ? (
         <TimelineRowCtx value={sharedState}>

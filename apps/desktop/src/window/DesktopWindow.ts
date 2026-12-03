@@ -533,9 +533,11 @@ export const make = Effect.gen(function* () {
       minHeight: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.height,
       show: false,
       autoHideMenuBar: true,
-      ...(environment.platform === "darwin" ? { disableAutoHideCursor: true } : {}),
+      ...(environment.platform === "darwin"
+        ? { disableAutoHideCursor: true, transparent: true, hasShadow: true }
+        : {}),
       backgroundColor: getWindowBackgroundColor(shouldUseDarkColors, vibrancy),
-      ...(vibrancy !== null ? { vibrancy, visualEffectState: "followWindow" as const } : {}),
+      ...(vibrancy !== null ? { vibrancy, visualEffectState: "active" as const } : {}),
       ...iconOption,
       title: environment.displayName,
       ...getWindowTitleBarOptions(shouldUseDarkColors, environment.platform),

@@ -6,10 +6,10 @@ import {
 } from "./interactionModeUi";
 
 describe("interactionModeUi", () => {
-  it("gives Build ('default') mode semantic info styling distinct from Plan mode", () => {
-    expect(interactionModeFrameClassName("default")).toContain("ring-info/");
-    expect(interactionModeSurfaceClassName("default")).toBe("bg-info-surface");
-    expect(interactionModeSendButtonClassName("default")).toContain("bg-info!");
+  it("gives Build ('default') mode semantic emerald styling distinct from Plan mode", () => {
+    expect(interactionModeFrameClassName("default")).toContain("ring-success/");
+    expect(interactionModeSurfaceClassName("default")).toBe("bg-success-surface");
+    expect(interactionModeSendButtonClassName("default")).toContain("bg-success!");
 
     expect(interactionModeFrameClassName("plan")).toContain("ring-warning/");
     expect(interactionModeSurfaceClassName("plan")).toBe("bg-warning-surface");

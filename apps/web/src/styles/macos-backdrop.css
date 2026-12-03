@@ -15,17 +15,17 @@ html[data-macos-backdrop="ambient"] {
   background-image:
     radial-gradient(
       90% 80% at 12% 8%,
-      color-mix(in oklab, var(--primary) 16%, transparent),
+      color-mix(in oklab, var(--primary) 26%, transparent),
       transparent 65%
     ),
     radial-gradient(
       75% 70% at 88% 18%,
-      color-mix(in oklab, var(--info) 14%, transparent),
+      color-mix(in oklab, var(--info) 22%, transparent),
       transparent 62%
     ),
     radial-gradient(
       85% 75% at 55% 96%,
-      color-mix(in oklab, var(--guest) 10%, transparent),
+      color-mix(in oklab, var(--guest) 18%, transparent),
       transparent 66%
     );
   background-attachment: fixed;
@@ -35,20 +35,34 @@ html[data-macos-backdrop="ambient"] body {
   background-color: transparent !important;
 }
 
-html[data-macos-backdrop]:not([data-macos-backdrop="off"]) {
-  --macos-sidebar-alpha: max(32%, calc(var(--macos-backdrop-opacity, 74%) - 20%));
-  --macos-canvas-alpha: var(--macos-backdrop-opacity, 74%);
-  --macos-header-alpha: max(46%, calc(var(--macos-backdrop-opacity, 74%) - 10%));
+/* Native macOS NSVisualEffectView already provides blur and dark/light material tint,
+   so keep overlay alphas much lower than browser ambient mode. */
+html[data-macos-backdrop="macos-glass"],
+html[data-macos-backdrop="macos-hud"] {
+  --macos-sidebar-alpha: clamp(8%, calc(var(--macos-backdrop-opacity, 52%) * 0.34), 48%);
+  --macos-canvas-alpha: clamp(22%, calc(var(--macos-backdrop-opacity, 52%) * 0.62), 78%);
+  --macos-header-alpha: clamp(18%, calc(var(--macos-backdrop-opacity, 52%) * 0.45), 62%);
+}
+
+html[data-macos-backdrop="ambient"] {
+  --macos-sidebar-alpha: clamp(26%, calc(var(--macos-backdrop-opacity, 52%) * 0.72), 76%);
+  --macos-canvas-alpha: clamp(44%, calc(var(--macos-backdrop-opacity, 52%) * 0.92), 88%);
+  --macos-header-alpha: clamp(34%, calc(var(--macos-backdrop-opacity, 52%) * 0.8), 80%);
+}
+
+/* Avoid double-stacking sidebar fill on the outer wrapper when inner owns the surface. */
+html[data-macos-backdrop]:not([data-macos-backdrop="off"]) [data-app-sidebar] {
+  background-color: transparent;
 }
 
 /* Frosted sidebar hierarchy matching native macOS Finder / Notes windows. */
 html[data-macos-backdrop]:not([data-macos-backdrop="off"])
-  :is([data-slot="sidebar-inner"], [data-app-sidebar], nav[data-workspace-area="settings-nav"]) {
+  :is([data-slot="sidebar-inner"], nav[data-workspace-area="settings-nav"]) {
   background-color: color-mix(in srgb, var(--sidebar) var(--macos-sidebar-alpha), transparent);
 }
 
 html[data-macos-backdrop="ambient"]
-  :is([data-slot="sidebar-inner"], [data-app-sidebar], nav[data-workspace-area="settings-nav"]) {
+  :is([data-slot="sidebar-inner"], nav[data-workspace-area="settings-nav"]) {
   -webkit-backdrop-filter: blur(18px) saturate(1.18);
   backdrop-filter: blur(18px) saturate(1.18);
 }
@@ -58,9 +72,13 @@ html[data-macos-backdrop]:not([data-macos-backdrop="off"]) [data-slot="sidebar-i
   background-color: color-mix(in srgb, var(--background) var(--macos-canvas-alpha), transparent);
 }
 
-/* Avoid double-stacking opaque --background inside nested conversation layout wrappers. */
+/* Avoid double-stacking opaque --background inside nested workspace/conversation wrappers. */
 html[data-macos-backdrop]:not([data-macos-backdrop="off"])
-  :is([data-workspace-area="conversation"], div:has(> [data-chat-column])) {
+  :is(
+    [data-slot="sidebar-inset"] > div.bg-background,
+    [data-workspace-area="conversation"],
+    div:has(> [data-chat-column])
+  ) {
   background-color: transparent;
 }
 
@@ -68,7 +86,7 @@ html[data-macos-backdrop]:not([data-macos-backdrop="off"])
 html[data-macos-backdrop]:not([data-macos-backdrop="off"]) [data-chat-header] {
   background-color: color-mix(
     in srgb,
-    var(--toolbar-background) var(--macos-header-alpha),
+    var(--toolbar-background, var(--background)) var(--macos-header-alpha),
     transparent
   );
   -webkit-backdrop-filter: blur(14px) saturate(1.14);

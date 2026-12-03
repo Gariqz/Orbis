@@ -159,7 +159,7 @@ export const MacosBackdropStyle = Schema.Literals(["off", "macos-glass", "macos-
 export type MacosBackdropStyle = typeof MacosBackdropStyle.Type;
 const DEFAULT_MACOS_BACKDROP_STYLE: MacosBackdropStyle = "macos-glass";
 
-export const MIN_MACOS_BACKDROP_OPACITY = 45;
+export const MIN_MACOS_BACKDROP_OPACITY = 15;
 export const MAX_MACOS_BACKDROP_OPACITY = 95;
 export const MacosBackdropOpacity = Schema.Int.check(
   Schema.isBetween({
@@ -168,7 +168,7 @@ export const MacosBackdropOpacity = Schema.Int.check(
   }),
 );
 export type MacosBackdropOpacity = typeof MacosBackdropOpacity.Type;
-const DEFAULT_MACOS_BACKDROP_OPACITY: MacosBackdropOpacity = 74;
+const DEFAULT_MACOS_BACKDROP_OPACITY: MacosBackdropOpacity = 52;
 
 export const TaskCompanionStyle = Schema.Literals([
   "pixel-cat",

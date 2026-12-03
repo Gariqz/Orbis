@@ -75,6 +75,10 @@
       "types": "./src/agentAwareness.ts",
       "import": "./src/agentAwareness.ts"
     },
+    "./agentRoles": {
+      "types": "./src/agentRoles.ts",
+      "import": "./src/agentRoles.ts"
+    },
     "./git": {
       "types": "./src/git.ts",
       "import": "./src/git.ts"

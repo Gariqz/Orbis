@@ -155,6 +155,31 @@ export const GlassOpacity = Schema.Int.check(
 export type GlassOpacity = typeof GlassOpacity.Type;
 const DEFAULT_GLASS_OPACITY: GlassOpacity = 80;
 
+export const MacosBackdropStyle = Schema.Literals(["off", "macos-glass", "macos-hud", "ambient"]);
+export type MacosBackdropStyle = typeof MacosBackdropStyle.Type;
+const DEFAULT_MACOS_BACKDROP_STYLE: MacosBackdropStyle = "macos-glass";
+
+export const MIN_MACOS_BACKDROP_OPACITY = 45;
+export const MAX_MACOS_BACKDROP_OPACITY = 95;
+export const MacosBackdropOpacity = Schema.Int.check(
+  Schema.isBetween({
+    minimum: MIN_MACOS_BACKDROP_OPACITY,
+    maximum: MAX_MACOS_BACKDROP_OPACITY,
+  }),
+);
+export type MacosBackdropOpacity = typeof MacosBackdropOpacity.Type;
+const DEFAULT_MACOS_BACKDROP_OPACITY: MacosBackdropOpacity = 74;
+
+export const TaskCompanionStyle = Schema.Literals([
+  "pixel-cat",
+  "pixel-bot",
+  "spark-orb",
+  "minimal",
+  "off",
+]);
+export type TaskCompanionStyle = typeof TaskCompanionStyle.Type;
+const DEFAULT_TASK_COMPANION_STYLE: TaskCompanionStyle = "pixel-cat";
+
 export const MIN_APPEARANCE_CONTRAST = 50;
 export const MAX_APPEARANCE_CONTRAST = 200;
 export const AppearanceContrast = Schema.Int.check(
@@ -502,6 +527,15 @@ export const ClientSettingsSchema = Schema.Struct({
   ),
   glassOpacity: GlassOpacity.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_GLASS_OPACITY)),
+  ),
+  macosBackdropStyle: MacosBackdropStyle.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_MACOS_BACKDROP_STYLE)),
+  ),
+  macosBackdropOpacity: MacosBackdropOpacity.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_MACOS_BACKDROP_OPACITY)),
+  ),
+  taskCompanionStyle: TaskCompanionStyle.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_TASK_COMPANION_STYLE)),
   ),
   fontSizeInterface: InterfaceFontSize.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_INTERFACE_FONT_SIZE)),
@@ -1430,6 +1464,53 @@ export const CloudSpeechCredentials = Schema.Struct({
   openrouter: CloudSpeechCredential,
 });
 
+export const AgentRoleId = TrimmedNonEmptyString.check(
+  Schema.isPattern(/^[a-z0-9][a-z0-9_-]{0,39}$/),
+);
+export type AgentRoleId = typeof AgentRoleId.Type;
+
+export const AgentRoleAccentColor = Schema.Literals([
+  "primary",
+  "info",
+  "success",
+  "warning",
+  "guest",
+  "error",
+]);
+export type AgentRoleAccentColor = typeof AgentRoleAccentColor.Type;
+
+export const AgentRoleInteractionMode = Schema.Literals(["inherit", "plan", "default"]);
+export type AgentRoleInteractionMode = typeof AgentRoleInteractionMode.Type;
+
+export const AgentRoleIsolation = Schema.Literals(["shared", "worktree"]);
+export type AgentRoleIsolation = typeof AgentRoleIsolation.Type;
+
+export const AgentRoleConfig = Schema.Struct({
+  id: AgentRoleId,
+  name: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+  description: TrimmedString.check(Schema.isMaxLength(240)).pipe(
+    Schema.withDecodingDefault(Effect.succeed("")),
+  ),
+  modelSelection: Schema.NullOr(ModelSelection).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  interactionMode: AgentRoleInteractionMode.pipe(
+    Schema.withDecodingDefault(Effect.succeed("inherit" as const)),
+  ),
+  isolation: AgentRoleIsolation.pipe(Schema.withDecodingDefault(Effect.succeed("shared" as const))),
+  instructions: TrimmedString.check(Schema.isMaxLength(4_000)).pipe(
+    Schema.withDecodingDefault(Effect.succeed("")),
+  ),
+  color: AgentRoleAccentColor.pipe(Schema.withDecodingDefault(Effect.succeed("info" as const))),
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+});
+export type AgentRoleConfig = typeof AgentRoleConfig.Type;
+
+export const MAX_AGENT_ROLES = 24;
+export const AgentRoleConfigs = Schema.Array(AgentRoleConfig).check(
+  Schema.isMaxLength(MAX_AGENT_ROLES),
+);
+
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -1685,6 +1766,8 @@ export const ServerSettings = Schema.Struct({
   mcpServers: McpServers.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Skill names hidden from every agent on this environment. */
   disabledSkills: DisabledSkills.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  /** User-configured multi-model subagent roles advertised to orchestrators via MCP capabilities. */
+  agentRoles: AgentRoleConfigs.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
 });
 export type ServerSettings = typeof ServerSettings.Type;
 
@@ -2084,6 +2167,7 @@ export const ServerSettingsPatch = Schema.Struct({
    */
   mcpServers: Schema.optionalKey(Schema.Record(McpServerName, Schema.NullOr(McpServerConfig))),
   disabledSkills: Schema.optionalKey(DisabledSkills),
+  agentRoles: Schema.optionalKey(AgentRoleConfigs),
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 
@@ -2198,6 +2282,9 @@ export const ClientSettingsPatch = Schema.Struct({
   diffLayout: Schema.optionalKey(DiffLayout),
   environmentIdentificationMode: Schema.optionalKey(EnvironmentIdentificationMode),
   glassOpacity: Schema.optionalKey(GlassOpacity),
+  macosBackdropStyle: Schema.optionalKey(MacosBackdropStyle),
+  macosBackdropOpacity: Schema.optionalKey(MacosBackdropOpacity),
+  taskCompanionStyle: Schema.optionalKey(TaskCompanionStyle),
   onboardingCompletedAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fontSizeInterface: Schema.optionalKey(InterfaceFontSize),
   fontSizePrompt: Schema.optionalKey(PromptFontSize),

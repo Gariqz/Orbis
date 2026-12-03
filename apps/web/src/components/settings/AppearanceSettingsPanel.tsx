@@ -10,10 +10,14 @@ import {
   type EnvironmentIdentificationMode,
   MAX_APPEARANCE_CONTRAST,
   MAX_GLASS_OPACITY,
+  MAX_MACOS_BACKDROP_OPACITY,
   MAX_PANEL_ANIMATION_DURATION_MS,
   MIN_APPEARANCE_CONTRAST,
   MIN_GLASS_OPACITY,
+  MIN_MACOS_BACKDROP_OPACITY,
   MIN_PANEL_ANIMATION_DURATION_MS,
+  type MacosBackdropStyle,
+  type TaskCompanionStyle,
 } from "@t3tools/contracts/settings";
 import {
   resolveSidebarStageBackdropVariant,
@@ -93,6 +97,21 @@ const EFFORT_DISPLAY_LABELS: Record<EffortDisplay, string | Msg> = {
   bars: msg({ context: "show effort as bars" })`Bars`,
 };
 
+const MACOS_BACKDROP_STYLE_LABELS: Record<MacosBackdropStyle, string | Msg> = {
+  off: msg({ context: "window backdrop style" })`Off`,
+  "macos-glass": msg({ context: "window backdrop style" })`macOS Glass`,
+  "macos-hud": msg({ context: "window backdrop style" })`macOS HUD`,
+  ambient: msg({ context: "window backdrop style" })`Ambient gradient`,
+};
+
+const TASK_COMPANION_STYLE_LABELS: Record<TaskCompanionStyle, string | Msg> = {
+  "pixel-cat": msg({ context: "working task companion avatar" })`Pixel Cat`,
+  "pixel-bot": msg({ context: "working task companion avatar" })`Pixel Bot`,
+  "spark-orb": msg({ context: "working task companion avatar" })`Spark Orb`,
+  minimal: msg({ context: "working task companion avatar" })`Minimal`,
+  off: msg({ context: "working task companion avatar" })`Off`,
+};
+
 export function AppearanceSettingsPanel() {
   const searchableSetting = useSearchableSetting();
   const {
@@ -139,6 +158,13 @@ export function AppearanceSettingsPanel() {
   const glassOpacitySliderStyle = {
     "--settings-slider-progress": `${glassOpacityRatio * 100}%`,
     "--settings-slider-fill-offset": `${0.5 - glassOpacityRatio}rem`,
+  } as CSSProperties;
+  const macosBackdropOpacityRatio =
+    (settings.macosBackdropOpacity - MIN_MACOS_BACKDROP_OPACITY) /
+    (MAX_MACOS_BACKDROP_OPACITY - MIN_MACOS_BACKDROP_OPACITY);
+  const macosBackdropOpacitySliderStyle = {
+    "--settings-slider-progress": `${macosBackdropOpacityRatio * 100}%`,
+    "--settings-slider-fill-offset": `${0.5 - macosBackdropOpacityRatio}rem`,
   } as CSSProperties;
   const appearanceContrastRatio =
     (settings.appearanceContrast - MIN_APPEARANCE_CONTRAST) /
@@ -266,6 +292,168 @@ export function AppearanceSettingsPanel() {
                 type="range"
                 value={settings.glassOpacity}
               />
+            </div>
+          }
+        />
+
+        <SettingsRow
+          {...searchableSetting("setting-macos-backdrop")}
+          description={gt`Blend the desktop wallpaper or a static ambient mesh behind the sidebar and window surfaces.`}
+          resetAction={
+            settings.macosBackdropStyle !== DEFAULT_UNIFIED_SETTINGS.macosBackdropStyle ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset window backdrop to default`}
+                onClick={() =>
+                  updateSettings({
+                    macosBackdropStyle: DEFAULT_UNIFIED_SETTINGS.macosBackdropStyle,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <div className="w-full sm:w-44">
+              <Select
+                value={settings.macosBackdropStyle}
+                onValueChange={(value) => {
+                  if (
+                    value === "off" ||
+                    value === "macos-glass" ||
+                    value === "macos-hud" ||
+                    value === "ambient"
+                  ) {
+                    updateSettings({ macosBackdropStyle: value });
+                  }
+                }}
+              >
+                <SelectTrigger
+                  size="sm"
+                  className="w-full min-w-0"
+                  aria-label={gt`Window backdrop`}
+                >
+                  <SelectValue>
+                    {m(MACOS_BACKDROP_STYLE_LABELS[settings.macosBackdropStyle])}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  <SelectItem value="macos-glass">
+                    {m(MACOS_BACKDROP_STYLE_LABELS["macos-glass"])}
+                  </SelectItem>
+                  <SelectItem value="macos-hud">
+                    {m(MACOS_BACKDROP_STYLE_LABELS["macos-hud"])}
+                  </SelectItem>
+                  <SelectItem value="ambient">{m(MACOS_BACKDROP_STYLE_LABELS.ambient)}</SelectItem>
+                  <SelectItem value="off">{m(MACOS_BACKDROP_STYLE_LABELS.off)}</SelectItem>
+                </SelectPopup>
+              </Select>
+            </div>
+          }
+        />
+
+        {settings.macosBackdropStyle !== "off" ? (
+          <SettingsRow
+            {...searchableSetting("setting-macos-backdrop-opacity")}
+            description={gt`Lower values let more wallpaper or ambient color bleed through the window.`}
+            resetAction={
+              settings.macosBackdropOpacity !== DEFAULT_UNIFIED_SETTINGS.macosBackdropOpacity ? (
+                <SettingResetButton
+                  ariaLabel={gt`Reset backdrop tint to default`}
+                  onClick={() =>
+                    updateSettings({
+                      macosBackdropOpacity: DEFAULT_UNIFIED_SETTINGS.macosBackdropOpacity,
+                    })
+                  }
+                />
+              ) : null
+            }
+            control={
+              <div className="flex w-full items-center gap-3 sm:w-52">
+                <output
+                  className="min-w-12 rounded-md bg-muted px-2 py-1 text-center font-mono text-xs font-medium tabular-nums text-foreground"
+                  htmlFor="macos-backdrop-opacity"
+                >
+                  {settings.macosBackdropOpacity}%
+                </output>
+                <input
+                  aria-label={gt`Backdrop tint`}
+                  className="settings-slider min-w-0 flex-1"
+                  id="macos-backdrop-opacity"
+                  max={MAX_MACOS_BACKDROP_OPACITY}
+                  min={MIN_MACOS_BACKDROP_OPACITY}
+                  onChange={(event) => {
+                    const macosBackdropOpacity = Number(event.currentTarget.value);
+                    if (
+                      Number.isInteger(macosBackdropOpacity) &&
+                      macosBackdropOpacity >= MIN_MACOS_BACKDROP_OPACITY &&
+                      macosBackdropOpacity <= MAX_MACOS_BACKDROP_OPACITY
+                    ) {
+                      updateSettings({ macosBackdropOpacity });
+                    }
+                  }}
+                  step={1}
+                  style={macosBackdropOpacitySliderStyle}
+                  type="range"
+                  value={settings.macosBackdropOpacity}
+                />
+              </div>
+            }
+          />
+        ) : null}
+
+        <SettingsRow
+          {...searchableSetting("setting-task-companion")}
+          description={gt`Show a zero-token animated companion and live task progress breakdown while agents work.`}
+          resetAction={
+            settings.taskCompanionStyle !== DEFAULT_UNIFIED_SETTINGS.taskCompanionStyle ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset working companion to default`}
+                onClick={() =>
+                  updateSettings({
+                    taskCompanionStyle: DEFAULT_UNIFIED_SETTINGS.taskCompanionStyle,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <div className="w-full sm:w-44">
+              <Select
+                value={settings.taskCompanionStyle}
+                onValueChange={(value) => {
+                  if (
+                    value === "pixel-cat" ||
+                    value === "pixel-bot" ||
+                    value === "spark-orb" ||
+                    value === "minimal" ||
+                    value === "off"
+                  ) {
+                    updateSettings({ taskCompanionStyle: value });
+                  }
+                }}
+              >
+                <SelectTrigger
+                  size="sm"
+                  className="w-full min-w-0"
+                  aria-label={gt`Working companion`}
+                >
+                  <SelectValue>
+                    {m(TASK_COMPANION_STYLE_LABELS[settings.taskCompanionStyle])}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  <SelectItem value="pixel-cat">
+                    {m(TASK_COMPANION_STYLE_LABELS["pixel-cat"])}
+                  </SelectItem>
+                  <SelectItem value="pixel-bot">
+                    {m(TASK_COMPANION_STYLE_LABELS["pixel-bot"])}
+                  </SelectItem>
+                  <SelectItem value="spark-orb">
+                    {m(TASK_COMPANION_STYLE_LABELS["spark-orb"])}
+                  </SelectItem>
+                  <SelectItem value="minimal">{m(TASK_COMPANION_STYLE_LABELS.minimal)}</SelectItem>
+                  <SelectItem value="off">{m(TASK_COMPANION_STYLE_LABELS.off)}</SelectItem>
+                </SelectPopup>
+              </Select>
             </div>
           }
         />

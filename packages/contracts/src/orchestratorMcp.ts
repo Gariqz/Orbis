@@ -149,6 +149,14 @@ export const OrchestratorMcpTaskRole = Schema.Literals([
 ]);
 export type OrchestratorMcpTaskRole = typeof OrchestratorMcpTaskRole.Type;
 
+export const OrchestratorMcpDelegateTaskRole = TrimmedNonEmptyString.check(
+  Schema.isPattern(/^[a-z0-9][a-z0-9_-]{0,39}$/),
+).annotate({
+  description:
+    "Role id: built-in ('implementation', 'research', 'review', 'design', 'test', 'general') or any configured id from `orchestrator_capabilities.roles`.",
+});
+export type OrchestratorMcpDelegateTaskRole = typeof OrchestratorMcpDelegateTaskRole.Type;
+
 export const OrchestratorMcpDelegatedTaskStatus = Schema.Literals([
   "queued",
   "starting",
@@ -177,7 +185,7 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
     Schema.Union([OrchestratorMcpTarget, Schema.fromJsonString(OrchestratorMcpTarget)]),
   ),
   title: Schema.optional(OrchestratorMcpTitle),
-  role: Schema.optional(OrchestratorMcpTaskRole),
+  role: Schema.optional(OrchestratorMcpDelegateTaskRole),
   isolation: Schema.optional(
     Schema.Literals(["shared", "worktree"]).annotate({
       description:
@@ -799,6 +807,18 @@ export const OrchestratorMcpEnvironmentLinksResult = Schema.Struct({
 export type OrchestratorMcpEnvironmentLinksResult =
   typeof OrchestratorMcpEnvironmentLinksResult.Type;
 
+export const OrchestratorMcpAgentRole = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  description: Schema.String,
+  providerInstanceId: Schema.NullOr(ProviderInstanceId),
+  model: Schema.NullOr(Schema.String),
+  options: Schema.optional(Schema.Array(ProviderOptionSelection)),
+  interactionMode: Schema.Literals(["inherit", "plan", "default"]),
+  isolation: Schema.Literals(["shared", "worktree"]),
+});
+export type OrchestratorMcpAgentRole = typeof OrchestratorMcpAgentRole.Type;
+
 export const OrchestratorMcpCapabilitiesResult = Schema.Struct({
   parentThreadId: Schema.NullOr(ThreadId),
   inheritedProviderInstanceId: Schema.NullOr(ProviderInstanceId),
@@ -807,6 +827,7 @@ export const OrchestratorMcpCapabilitiesResult = Schema.Struct({
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   providers: Schema.Array(OrchestratorMcpProviderCapability),
+  roles: Schema.optional(Schema.Array(OrchestratorMcpAgentRole)),
   features: Schema.Struct({
     appOwnedSubagents: Schema.Boolean,
     asyncPolling: Schema.Boolean,

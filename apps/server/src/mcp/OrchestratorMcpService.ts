@@ -140,6 +140,7 @@ import {
   runtimeModeRank,
   taskPrompt,
 } from "./delegatedTaskModes.ts";
+import { resolveDelegatedAgentRole, toCapabilityAgentRoles } from "./agentRoleResolution.ts";
 import { assertTargetWithinLimits, isLiveCallerShell, threadNotFound } from "./threadAccess.ts";
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
@@ -2905,6 +2906,7 @@ const make = Effect.gen(function* () {
         Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
       );
       const inherited = parent?.thread.modelSelection;
+      const roles = toCapabilityAgentRoles(settings.agentRoles);
       const searchTerms = input.search?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
       return {
         parentThreadId: parent?.thread.id ?? null,
@@ -2972,6 +2974,7 @@ const make = Effect.gen(function* () {
             constraints: [...constraints],
           };
         }),
+        ...(roles.length === 0 ? {} : { roles }),
         features: {
           appOwnedSubagents: true,
           asyncPolling: true,
@@ -3027,6 +3030,14 @@ const make = Effect.gen(function* () {
         );
       }
       const providers = yield* loadProviders;
+      const settings = yield* serverSettings.getSettings.pipe(
+        Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
+      );
+      const roleResolution = resolveDelegatedAgentRole(
+        { ...input, ...(title === undefined ? {} : { title }) },
+        settings.agentRoles,
+      );
+      const isolation = roleResolution.isolation;
       const key = yield* requestKey(input.clientRequestId);
       const commandId = stableCommandId({
         scope,
@@ -3036,7 +3047,7 @@ const make = Effect.gen(function* () {
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
       const target = yield* resolveTargetRechecking({
         parent,
-        target: input.target,
+        target: roleResolution.target,
         providers,
         cwd: yield* parentWorkspaceCwd(parent),
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
@@ -3049,11 +3060,11 @@ const make = Effect.gen(function* () {
       );
       const interactionMode = yield* resolveInteractionMode(
         parent.thread.interactionMode,
-        input.interactionMode,
+        roleResolution.interactionMode,
       );
       let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
       if (
-        input.isolation === "worktree" &&
+        isolation === "worktree" &&
         !isRetryOfAcceptedDelegation &&
         (yield* threadLaunch.isNonGitProject(parent.thread.projectId))
       ) {
@@ -3077,7 +3088,7 @@ const make = Effect.gen(function* () {
           baseRef: parent.thread.branch ?? "HEAD",
           ...(repositories === undefined ? {} : { repositories }),
         };
-      } else if (input.isolation === "worktree" && !isRetryOfAcceptedDelegation) {
+      } else if (isolation === "worktree" && !isRetryOfAcceptedDelegation) {
         const project = yield* requireProject(parent.thread.projectId);
         const base = yield* gitDriver
           .resolveCommit({
@@ -3138,8 +3149,8 @@ const make = Effect.gen(function* () {
               parentThreadId: scope.thread.threadId,
               parentRunId: parentRun.id,
               parentNodeId,
-              task: taskPrompt(input),
-              ...(title === undefined ? {} : { title }),
+              task: taskPrompt(input, roleResolution.matchedRole),
+              ...(roleResolution.title === undefined ? {} : { title: roleResolution.title }),
               modelSelection: target.modelSelection,
               runtimeMode,
               interactionMode,

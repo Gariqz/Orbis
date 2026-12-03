@@ -62,7 +62,9 @@ import {
   toolGroupSummaryIconName,
   workEntryIconName,
 } from "./TimelineWorkEntryRow.logic";
+import { useClientSettings } from "~/hooks/useSettings";
 import { formatWorkingTimerNow } from "./TimelineWorkGroupRows.logic";
+import { TaskCompanionStrip } from "./TaskCompanionStrip";
 
 export const WorkGroupSection = memo(function WorkGroupSection({
   anchorKey,
@@ -344,8 +346,10 @@ function ExpandedWorkGroupEntries({
 const workEntryKey = (entry: TimelineWorkEntry) => entry.id;
 
 export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "working" }> }) {
+  const { threadRef } = use(TimelineRowCtx);
   const { isCompacting, isPreparingWorktree, backgroundWorktreeSetup } =
     use(TimelineRowActivityCtx);
+  const taskCompanionStyle = useClientSettings((settings) => settings.taskCompanionStyle);
   const compacting = row.compacting === true || isCompacting;
   const shimmer = isPreparingWorktree || compacting;
   const label = isPreparingWorktree ? (
@@ -359,7 +363,7 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
   ) : (
     <T>Working...</T>
   );
-  return (
+  const fallbackRow = (
     <div className="border-b border-border/60 pb-2 pt-1">
       <div className="flex h-6 min-w-0 items-baseline gap-2 px-1 text-sm leading-relaxed text-muted-foreground tabular-nums">
         <span
@@ -375,6 +379,22 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
       </div>
     </div>
   );
+  if (taskCompanionStyle !== "off" && threadRef !== null) {
+    return (
+      <TaskCompanionStrip
+        threadRef={threadRef}
+        compacting={compacting}
+        timerNode={row.createdAt ? <WorkingTimer createdAt={row.createdAt} /> : null}
+        backgroundSetupChip={
+          backgroundWorktreeSetup ? (
+            <BackgroundWorktreeSetupChip snapshot={backgroundWorktreeSetup} />
+          ) : null
+        }
+        fallback={fallbackRow}
+      />
+    );
+  }
+  return fallbackRow;
 }
 
 function BackgroundWorktreeSetupChip({ snapshot }: { snapshot: WorktreeSetupSnapshot }) {

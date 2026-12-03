@@ -1,4 +1,5 @@
 import {
+  type AgentRoleConfig,
   type ModelSelection,
   OrchestratorMcpFailure,
   type OrchestratorMcpDelegateTaskInput,
@@ -149,7 +150,17 @@ export const providerOptionDescriptors = (
   provider?.models.flatMap((model) => model.capabilities?.optionDescriptors ?? []) ?? [];
 
 /** The task as its child receives it, with the role the caller asked for. */
-export function taskPrompt(input: OrchestratorMcpDelegateTaskInput): string {
+export function taskPrompt(
+  input: OrchestratorMcpDelegateTaskInput,
+  matchedRole?: Pick<AgentRoleConfig, "id" | "name" | "instructions">,
+): string {
+  if (matchedRole !== undefined) {
+    const customInstructions = matchedRole.instructions.trim();
+    const header = `Act as the ${matchedRole.name} (${matchedRole.id}) sub-agent for this task.`;
+    return customInstructions.length > 0
+      ? `${header}\n\nRole instructions:\n${customInstructions}\n\n${input.task}`
+      : `${header}\n\n${input.task}`;
+  }
   return input.role === undefined || input.role === "general"
     ? input.task
     : `Act as the ${input.role} sub-agent for this task.\n\n${input.task}`;

@@ -1,5 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import { isOrchestrationV2WorkActive, type ScopedThreadRef } from "@t3tools/contracts";
+import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
+import {
+  isOrchestrationV2WorkActive,
+  type OrchestrationV2Subagent,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
+import type { AgentRoleConfig } from "@t3tools/contracts/settings";
 import { T, useGT, useMessages } from "gt-react";
 import { CheckCircle2Icon, ChevronDownIcon, CircleDashedIcon, CircleDotIcon } from "lucide-react";
 import { use, useState, type ReactNode } from "react";
@@ -8,7 +14,7 @@ import { SideThreadsOpenContext, useSideThreadTrigger } from "~/hooks/useSideThr
 import { useClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
 import { deriveProviderInstanceEntries } from "~/providerInstances";
-import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "~/state/server";
+import { providersIgnoringCheckedAtAtom, serverEnvironment } from "~/state/server";
 import { environmentThreadDetails } from "~/state/threads";
 import { findLatestTaskList } from "~/session-logic";
 import { DEFAULT_INTERACTION_MODE } from "~/types";
@@ -17,8 +23,13 @@ import { AgentRoleBadge } from "./AgentRoleBadge";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { MiniSubagentCompanionDot, TaskCompanionSprite } from "./TaskCompanionSprites";
 import { deriveTaskCompanionModel } from "./taskCompanion.logic";
-import { TimelineRowActivityCtx, TimelineRowCtx } from "./timelineRowContext";
+import { TimelineLiveWorkCtx, TimelineRowActivityCtx, TimelineRowCtx } from "./timelineRowContext";
 import { EnvironmentSubagentAvatar } from "./V2LifecycleRow";
+
+const EMPTY_PLANS: ThreadStructure["plans"] = [];
+const EMPTY_RUNS: ThreadStructure["runs"] = [];
+const EMPTY_SUBAGENTS: ReadonlyArray<OrchestrationV2Subagent> = [];
+const EMPTY_AGENT_ROLES: ReadonlyArray<AgentRoleConfig> = [];
 
 export function TaskCompanionStrip({
   threadRef,
@@ -37,14 +48,29 @@ export function TaskCompanionStrip({
   const messages = useMessages();
   const style = useClientSettings((settings) => settings.taskCompanionStyle);
   const { onOpenThread } = use(TimelineRowCtx);
-  const { isPreparingWorktree, awaitingUser, latestRunId, liveWorkSummary } =
-    use(TimelineRowActivityCtx);
-  const envThread = useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef));
-  const projection = envThread?.projection;
-  const providers =
-    useAtomValue(serverEnvironment.providersValueAtom(threadRef.environmentId)) ??
-    EMPTY_SERVER_PROVIDERS;
-  const serverSettings = useAtomValue(serverEnvironment.settingsValueAtom(threadRef.environmentId));
+  const { isPreparingWorktree, awaitingUser, latestRunId } = use(TimelineRowActivityCtx);
+  const liveWorkSummary = use(TimelineLiveWorkCtx);
+  const threadAtom = environmentThreadDetails.quietThreadAtom(threadRef);
+  const hasProjection = useAtomValue(threadAtom, (thread) => thread?.projection !== undefined);
+  const plans = useAtomValue(threadAtom, (thread) => thread?.projection.plans ?? EMPTY_PLANS);
+  const runs = useAtomValue(threadAtom, (thread) => thread?.projection.runs ?? EMPTY_RUNS);
+  const subagents = useAtomValue(
+    threadAtom,
+    (thread) => thread?.projection.subagents ?? EMPTY_SUBAGENTS,
+  );
+  const threadModelSelection = useAtomValue(
+    threadAtom,
+    (thread) => thread?.projection.thread.modelSelection ?? null,
+  );
+  const interactionMode = useAtomValue(
+    threadAtom,
+    (thread) => thread?.projection.thread.interactionMode ?? DEFAULT_INTERACTION_MODE,
+  );
+  const providers = useAtomValue(providersIgnoringCheckedAtAtom(threadRef.environmentId));
+  const agentRoles = useAtomValue(
+    serverEnvironment.settingsValueAtom(threadRef.environmentId),
+    (settings) => settings?.agentRoles ?? EMPTY_AGENT_ROLES,
+  );
   const trigger = useSideThreadTrigger();
   const canOpen = use(SideThreadsOpenContext);
   const [stepsExpanded, setStepsExpanded] = useState(false);
@@ -52,15 +78,12 @@ export function TaskCompanionStrip({
   if (style === "off") {
     return null;
   }
-  if (!projection) {
+  if (!hasProjection) {
     return <>{fallback}</>;
   }
 
-  const taskList = findLatestTaskList(projection);
-  const latestRun =
-    latestRunId === null
-      ? projection.runs.at(-1)
-      : projection.runs.find((run) => run.id === latestRunId);
+  const taskList = findLatestTaskList({ runs, plans });
+  const latestRun = latestRunId === null ? runs.at(-1) : runs.find((run) => run.id === latestRunId);
   const model = deriveTaskCompanionModel(
     {
       isCompacting: compacting,
@@ -68,13 +91,12 @@ export function TaskCompanionStrip({
       awaitingUser,
       liveWork: liveWorkSummary,
       taskList,
-      subagents: projection.subagents,
+      subagents,
       latestRunId,
-      agentRoles: serverSettings?.agentRoles ?? [],
+      agentRoles,
       providers,
-      orchestratorModelSelection:
-        latestRun?.modelSelection ?? projection.thread.modelSelection ?? null,
-      interactionMode: projection.thread.interactionMode ?? DEFAULT_INTERACTION_MODE,
+      orchestratorModelSelection: latestRun?.modelSelection ?? threadModelSelection,
+      interactionMode,
     },
     messages,
   );

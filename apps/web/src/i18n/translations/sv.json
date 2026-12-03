@@ -15367,6 +15367,15 @@
   "0af8e2e21d5c06d9": "ui-designer",
   "9edee1e7e9361606": "When tasks need layout polish, styling, or visual review",
   "ac579177c04fad99": "Always verify edge cases and write concise findings with exact file paths.",
+  "5cb3071adc0c3a0d": [
+    "Reconnect ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " to configure its custom agent roles."
+  ],
+  "9c6bac7f994120eb": "Connect an environment to configure custom agent roles.",
   "8578d52ec20a222a": "Load starter team",
   "dcbc3335a0af62ca": "Add role",
   "d1c751f4ebde4dc8": "Worktree",
@@ -20519,6 +20528,7 @@
   "009cca2f3dd7fb4d": "Chatt",
   "057b5e3a90013be0": "Diffar och pull requests",
   "6cc80e231e32f6d3": "Kortkommandon",
+  "ec945e1cbd91d3da": "Agent roles",
   "c1d65ff684515b18": "Schemalagda uppgifter",
   "d539069ef50b4453": "Versionshantering och ärenden",
   "e3c934558953f8ae": "Delning och åtkomst",
@@ -20673,7 +20683,6 @@
   "5adabd515ad931c3": "användningskällor CLIProxyAPI CLI-proxy hubb kvot prenumeration gränser hanteringsnyckel lägg till ta bort",
   "9064800223f7e641": "Textgeneratorer",
   "4789486105d5b4aa": "modell api api-nyckel openai openrouter anthropic ollama lm studio anpassad slutpunkt bas-url trådtitlar commit-meddelanden",
-  "ec945e1cbd91d3da": "Agent roles",
   "baefac779dffd842": "subagents team custom roles architect coder reviewer researcher tester model selection orchestrator",
   "ba742ef27be1950e": "Intervall för hälsokontroll",
   "17705d2a5c2f4986": "uppdatera tillgänglighet versioner autentiseringsstatus modeller bakgrundskontroller sekunder av",

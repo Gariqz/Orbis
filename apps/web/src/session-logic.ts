@@ -247,7 +247,9 @@ export function derivePendingUserInputs(
 export type TaskListPlan = Extract<OrchestrationV2PlanArtifact, { readonly kind: "todo_list" }>;
 
 // Snapshots do not load plans in run order, so the run ordinal decides which list is newest.
-export function findLatestTaskList(projection: ThreadStructure | null): TaskListPlan | null {
+export function findLatestTaskList(
+  projection: Pick<ThreadStructure, "runs" | "plans"> | null,
+): TaskListPlan | null {
   if (projection === null) return null;
   const runOrdinals = new Map<RunId | null, number>(
     projection.runs.map((run) => [run.id, run.ordinal]),

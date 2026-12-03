@@ -42,7 +42,11 @@ const NOOP_OPEN_ATTACHMENT = (_attachment: ChatFileAttachment) => {};
 
 import { resolveChatListAnchoredEndSpace } from "@t3tools/shared/chatList";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
-import { deriveLiveWorkSummary, EMPTY_LIVE_WORK_SUMMARY } from "./taskCompanion.logic";
+import {
+  deriveLiveWorkSummary,
+  EMPTY_LIVE_WORK_SUMMARY,
+  type LiveWorkSummary,
+} from "./taskCompanion.logic";
 import {
   memo,
   use,
@@ -116,6 +120,7 @@ import { TimelineMinimap } from "./TimelineMinimap";
 import {
   type TimelineRowSharedState,
   type TimelineRowActivityState,
+  TimelineLiveWorkCtx,
   TimelineRowCtx,
   TimelineRowActivityCtx,
   type WorkGroupViewState,
@@ -1152,9 +1157,20 @@ const ConversationTimeline = memo(function ConversationTimeline({
     latestRunId: latestRun?.runId ?? null,
     liveAnswerPreview:
       isWorking && toolCallVisibility === "zen" ? liveAnswerPreview(timelineEntries) : null,
-    liveWorkSummary: isWorking
-      ? deriveLiveWorkSummary(timelineEntries, latestRun?.runId ?? null)
-      : EMPTY_LIVE_WORK_SUMMARY,
+  };
+  // Decompose into primitive fields so React Compiler keeps the object identity stable across prose chunks.
+  const rawLiveWork = isWorking
+    ? deriveLiveWorkSummary(timelineEntries, latestRun?.runId ?? null)
+    : EMPTY_LIVE_WORK_SUMMARY;
+  const liveWorkCompletedTools = rawLiveWork.completedTools;
+  const liveWorkActiveItemType = rawLiveWork.activeItemType;
+  const liveWorkActiveRequestKind = rawLiveWork.activeRequestKind;
+  const liveWorkActiveActionText = rawLiveWork.activeActionText;
+  const liveWorkSummary: LiveWorkSummary = {
+    completedTools: liveWorkCompletedTools,
+    activeItemType: liveWorkActiveItemType,
+    activeRequestKind: liveWorkActiveRequestKind,
+    activeActionText: liveWorkActiveActionText,
   };
   // Mounted in both the empty and filled timeline so a thread's first turn
   // starts from a baseline instead of a fresh, silent region.
@@ -1382,7 +1398,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
     >
       {gapControls(null)}
       <TimelineRowCtx value={sharedState}>
-        <LiveTaskCompanionFooter isWorking={isWorking} startedAt={activeTurnStartedAt} />
+        <TimelineLiveWorkCtx value={liveWorkSummary}>
+          <LiveTaskCompanionFooter isWorking={isWorking} startedAt={activeTurnStartedAt} />
+        </TimelineLiveWorkCtx>
       </TimelineRowCtx>
       {footer}
       {unmatchedPendingApprovals.length > 0 ? (

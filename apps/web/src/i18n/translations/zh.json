@@ -14325,6 +14325,15 @@
   "0af8e2e21d5c06d9": "ui-designer",
   "9edee1e7e9361606": "When tasks need layout polish, styling, or visual review",
   "ac579177c04fad99": "Always verify edge cases and write concise findings with exact file paths.",
+  "5cb3071adc0c3a0d": [
+    "Reconnect ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " to configure its custom agent roles."
+  ],
+  "9c6bac7f994120eb": "Connect an environment to configure custom agent roles.",
   "8578d52ec20a222a": "Load starter team",
   "dcbc3335a0af62ca": "Add role",
   "d1c751f4ebde4dc8": "Worktree",
@@ -19290,6 +19299,7 @@
   "009cca2f3dd7fb4d": "聊天",
   "057b5e3a90013be0": "差异与 PR",
   "6cc80e231e32f6d3": "快捷键",
+  "ec945e1cbd91d3da": "Agent roles",
   "c1d65ff684515b18": "定时任务",
   "d539069ef50b4453": "版本控制与 issue",
   "e3c934558953f8ae": "共享与访问",
@@ -19444,7 +19454,6 @@
   "5adabd515ad931c3": "用量来源 CLIProxyAPI CLI 代理 hub 配额 订阅 限制 管理 密钥 添加 移除",
   "9064800223f7e641": "文本生成器",
   "4789486105d5b4aa": "模型 api api 密钥 openai openrouter anthropic ollama lm studio 自定义 端点 base url 会话标题 提交信息",
-  "ec945e1cbd91d3da": "Agent roles",
   "baefac779dffd842": "subagents team custom roles architect coder reviewer researcher tester model selection orchestrator",
   "ba742ef27be1950e": "健康检查间隔",
   "17705d2a5c2f4986": "刷新 可用性 版本 认证状态 模型 后台 探测 秒 关闭",

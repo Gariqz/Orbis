@@ -534,10 +534,13 @@ export const make = Effect.gen(function* () {
       show: false,
       autoHideMenuBar: true,
       ...(environment.platform === "darwin"
-        ? { disableAutoHideCursor: true, transparent: true, hasShadow: true }
+        ? {
+            disableAutoHideCursor: true,
+            ...(vibrancy !== null ? { transparent: true, hasShadow: true } : {}),
+          }
         : {}),
       backgroundColor: getWindowBackgroundColor(shouldUseDarkColors, vibrancy),
-      ...(vibrancy !== null ? { vibrancy, visualEffectState: "active" as const } : {}),
+      ...(vibrancy !== null ? { vibrancy, visualEffectState: "followWindow" as const } : {}),
       ...iconOption,
       title: environment.displayName,
       ...getWindowTitleBarOptions(shouldUseDarkColors, environment.platform),

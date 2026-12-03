@@ -9,22 +9,20 @@ import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 
 const INTERACTION_MODE_BANNER_ID = "interaction-mode-plan";
 
-export function interactionModeFrameClassName(mode: ProviderInteractionMode): string | undefined {
+export function interactionModeFrameClassName(mode: ProviderInteractionMode): string {
   return mode === "plan"
     ? "ring-1 ring-warning/40 [--chat-composer-outline:color-mix(in_srgb,var(--warning)_55%,transparent)]"
-    : undefined;
+    : "ring-1 ring-info/35 [--chat-composer-outline:color-mix(in_srgb,var(--info)_50%,transparent)]";
 }
 
-export function interactionModeSurfaceClassName(mode: ProviderInteractionMode): string | undefined {
-  return mode === "plan" ? "bg-warning-surface" : undefined;
+export function interactionModeSurfaceClassName(mode: ProviderInteractionMode): string {
+  return mode === "plan" ? "bg-warning-surface" : "bg-info-surface";
 }
 
-export function interactionModeSendButtonClassName(
-  mode: ProviderInteractionMode,
-): string | undefined {
+export function interactionModeSendButtonClassName(mode: ProviderInteractionMode): string {
   return mode === "plan"
     ? "bg-warning! text-white! hover:bg-warning/90! dark:text-background!"
-    : undefined;
+    : "bg-info! text-white! hover:bg-info/90!";
 }
 
 export function useInteractionModeBannerItem(input: {
@@ -79,7 +77,7 @@ export function InteractionModeTogglePill(props: {
             props.size === "xs" ? "h-6 px-2 text-xs" : "h-7 px-2.5 text-xs",
             isPlan
               ? "border-warning/50 bg-warning-surface text-warning-foreground hover:bg-warning/20"
-              : "border-border/70 bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground",
+              : "border-info/50 bg-info-surface text-info-foreground hover:bg-info/20",
           )}
         />
       }

@@ -42,6 +42,7 @@ const NOOP_OPEN_ATTACHMENT = (_attachment: ChatFileAttachment) => {};
 
 import { resolveChatListAnchoredEndSpace } from "@t3tools/shared/chatList";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
+import { deriveLiveWorkSummary, EMPTY_LIVE_WORK_SUMMARY } from "./taskCompanion.logic";
 import {
   memo,
   use,
@@ -1150,6 +1151,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
     latestRunId: latestRun?.runId ?? null,
     liveAnswerPreview:
       isWorking && toolCallVisibility === "zen" ? liveAnswerPreview(timelineEntries) : null,
+    liveWorkSummary: isWorking
+      ? deriveLiveWorkSummary(timelineEntries, latestRun?.runId ?? null)
+      : EMPTY_LIVE_WORK_SUMMARY,
   };
   // Mounted in both the empty and filled timeline so a thread's first turn
   // starts from a baseline instead of a fresh, silent region.

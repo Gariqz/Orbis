@@ -370,6 +370,24 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("transparent transparency solid menus dialogs composer")],
   },
   {
+    id: "setting-macos-backdrop",
+    title: msg("Window backdrop"),
+    to: "/settings/appearance",
+    searchTerms: [msg("macos vibrancy frosted translucent hud ambient gradient wallpaper")],
+  },
+  {
+    id: "setting-macos-backdrop-opacity",
+    title: msg("Backdrop tint"),
+    to: "/settings/appearance",
+    searchTerms: [msg("macos vibrancy frosted opacity translucent tint")],
+  },
+  {
+    id: "setting-task-companion",
+    title: msg("Working companion"),
+    to: "/settings/appearance",
+    searchTerms: [msg("pet avatar pixel cat bot orb animation progress breakdown subagents")],
+  },
+  {
     id: "diff-color-scheme",
     title: msg("Diff colors"),
     to: "/settings/diffs",
@@ -1141,6 +1159,17 @@ export const SETTINGS_SEARCH_ITEMS = [
     ],
     providerSettingsOnly: true,
     textGeneratorsOnly: true,
+  },
+  {
+    id: "agent-roles",
+    title: msg("Agent roles"),
+    to: "/settings/providers",
+    searchTerms: [
+      msg(
+        "subagents team custom roles architect coder reviewer researcher tester model selection orchestrator",
+      ),
+    ],
+    providerSettingsOnly: true,
   },
   {
     id: "provider-health-check-interval",

@@ -15,6 +15,7 @@ import { msg } from "gt-i18n";
 import {
   type DatabaseMigrationProgress,
   type DesktopSnapShotEvent,
+  type MacosBackdropStyle,
   DEFAULT_CLIENT_SETTINGS,
 } from "@t3tools/contracts";
 
@@ -173,6 +174,31 @@ function getIconOption(
 
 function getInitialWindowBackgroundColor(shouldUseDarkColors: boolean): string {
   return shouldUseDarkColors ? "#000000" : "#ffffff";
+}
+
+type MacosVibrancy = "under-window" | "hud";
+
+function resolveMacosVibrancy(
+  style: MacosBackdropStyle,
+  platform: NodeJS.Platform,
+): MacosVibrancy | null {
+  if (platform !== "darwin") return null;
+  switch (style) {
+    case "macos-glass":
+      return "under-window";
+    case "macos-hud":
+      return "hud";
+    case "off":
+    case "ambient":
+      return null;
+  }
+}
+
+function getWindowBackgroundColor(
+  shouldUseDarkColors: boolean,
+  vibrancy: MacosVibrancy | null,
+): string {
+  return vibrancy !== null ? "#00000000" : getInitialWindowBackgroundColor(shouldUseDarkColors);
 }
 
 type DisplayBounds = Pick<Electron.Rectangle, "x" | "y" | "width" | "height">;
@@ -362,13 +388,17 @@ function syncWindowAppearance(
   hasTitleBarOverlay: boolean,
   shouldUseDarkColors: boolean,
   platform: NodeJS.Platform,
+  vibrancy: MacosVibrancy | null,
 ): Effect.Effect<void> {
   return Effect.sync(() => {
     if (window.isDestroyed()) {
       return;
     }
 
-    window.setBackgroundColor(getInitialWindowBackgroundColor(shouldUseDarkColors));
+    if (platform === "darwin" && typeof window.setVibrancy === "function") {
+      window.setVibrancy(vibrancy);
+    }
+    window.setBackgroundColor(getWindowBackgroundColor(shouldUseDarkColors, vibrancy));
     const { titleBarOverlay } = getWindowTitleBarOptions(shouldUseDarkColors, platform);
     if (hasTitleBarOverlay && typeof titleBarOverlay === "object") {
       window.setTitleBarOverlay(titleBarOverlay);
@@ -466,6 +496,13 @@ export const make = Effect.gen(function* () {
     const iconPaths = yield* assets.iconPaths;
     const iconOption = getIconOption(iconPaths, environment.platform);
     const shouldUseDarkColors = yield* electronTheme.shouldUseDarkColors;
+    const savedClientSettings = yield* clientSettings.get.pipe(
+      Effect.orElseSucceed(() => Option.none()),
+    );
+    const backdropStyle = Option.isSome(savedClientSettings)
+      ? savedClientSettings.value.macosBackdropStyle
+      : DEFAULT_CLIENT_SETTINGS.macosBackdropStyle;
+    const vibrancy = resolveMacosVibrancy(backdropStyle, environment.platform);
     const persistedSettings = yield* desktopSettings.get;
     const persistedBounds = persistedSettings.mainWindowBounds;
     const displayBoundsResult = yield* Effect.sync(() => {
@@ -497,7 +534,8 @@ export const make = Effect.gen(function* () {
       show: false,
       autoHideMenuBar: true,
       ...(environment.platform === "darwin" ? { disableAutoHideCursor: true } : {}),
-      backgroundColor: getInitialWindowBackgroundColor(shouldUseDarkColors),
+      backgroundColor: getWindowBackgroundColor(shouldUseDarkColors, vibrancy),
+      ...(vibrancy !== null ? { vibrancy, visualEffectState: "followWindow" as const } : {}),
       ...iconOption,
       title: environment.displayName,
       ...getWindowTitleBarOptions(shouldUseDarkColors, environment.platform),
@@ -1321,8 +1359,21 @@ export const make = Effect.gen(function* () {
     }),
     syncAppearance: Effect.gen(function* () {
       const shouldUseDarkColors = yield* electronTheme.shouldUseDarkColors;
+      const savedClientSettings = yield* clientSettings.get.pipe(
+        Effect.orElseSucceed(() => Option.none()),
+      );
+      const backdropStyle = Option.isSome(savedClientSettings)
+        ? savedClientSettings.value.macosBackdropStyle
+        : DEFAULT_CLIENT_SETTINGS.macosBackdropStyle;
+      const vibrancy = resolveMacosVibrancy(backdropStyle, environment.platform);
       yield* electronWindow.syncAllAppearance((window, { titleBarOverlay }) =>
-        syncWindowAppearance(window, titleBarOverlay, shouldUseDarkColors, environment.platform),
+        syncWindowAppearance(
+          window,
+          titleBarOverlay,
+          shouldUseDarkColors,
+          environment.platform,
+          vibrancy,
+        ),
       );
     }).pipe(Effect.withSpan("desktop.window.syncAppearance")),
   });

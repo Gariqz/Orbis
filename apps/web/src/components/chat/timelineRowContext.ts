@@ -32,6 +32,7 @@ import { type MessagesTimelineRow, type WorkGroupScrollAnchor } from "./Messages
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import type { TurnItemDetailSource } from "../../state/queries";
 import { type HandoffTimelineRun } from "./V2LifecycleRow";
+import type { LiveWorkSummary } from "./taskCompanion.logic";
 
 /**
  * Where an expanded row reads an item's detail and a command's output. The owner's rows read them
@@ -119,6 +120,7 @@ export interface TimelineRowActivityState {
   latestRunId: RunId | null;
   backgroundWorktreeSetup: WorktreeSetupSnapshot | null;
   liveAnswerPreview: string | null;
+  liveWorkSummary: LiveWorkSummary;
 }
 
 export const TimelineRowCtx = createContext<TimelineRowSharedState>(null!);

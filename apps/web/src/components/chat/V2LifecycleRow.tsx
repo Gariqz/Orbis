@@ -24,8 +24,11 @@ import {
 } from "@t3tools/client-runtime/handoff";
 import {
   formatSubagentDisplayTitle,
+  resolveSubagentMetadata,
   subagentCardDetail,
 } from "@t3tools/client-runtime/state/subagent-display";
+import { parseSubagentRoleBadge } from "@t3tools/shared/agentRoles";
+import { AgentRoleBadge } from "./AgentRoleBadge";
 import {
   ProviderDriverKind,
   type ModelSelection,
@@ -313,6 +316,7 @@ export function EnvironmentSubagentAvatar({
   /** A task in a linked environment runs a provider instance there; its driver here is only a label. */
   remote?: OrchestrationV2RemoteTaskChild | undefined;
   status?: OrchestrationV2TurnItem["status"] | undefined;
+  className?: string;
 }) {
   const providerEnvironmentId = remote?.environmentId ?? environmentId;
   const providersAtom = serverEnvironment.providersValueAtom(providerEnvironmentId);
@@ -470,8 +474,31 @@ function SubagentTimelineLink(props: {
     (thread) => thread?.projection.subagents.find((agent) => agent.id === props.subagentId) ?? null,
   );
   const remote = props.remote ?? agent?.remoteChild;
+  const targetEnvironmentId = remote?.environmentId ?? props.parentRef.environmentId;
+  const agentRoles = useAtomValue(
+    serverEnvironment.settingsValueAtom(targetEnvironmentId),
+    (settings) => settings?.agentRoles,
+  );
+  const subagentProvider = useAtomValue(
+    serverEnvironment.providersValueAtom(targetEnvironmentId),
+    (providers) => providers?.find((provider) => provider.instanceId === props.providerInstanceId),
+  );
   const gt = useGT();
   const m = useMessages();
+  const { badge: roleBadge, displayTitle } = parseSubagentRoleBadge(props.title, agentRoles ?? []);
+  const hasModelInfo = Boolean(
+    agent?.executedModel?.trim() || agent?.modelSelection?.model?.trim() || agent?.model?.trim(),
+  );
+  const modelPillLabel = hasModelInfo
+    ? resolveSubagentMetadata(
+        {
+          model: agent?.executedModel ?? agent?.model ?? null,
+          modelSelection: agent?.modelSelection,
+          provider: subagentProvider,
+        },
+        m,
+      ).modelLabel
+    : null;
   const threadId = props.threadId;
   // A task in a linked environment opens there, or read-only through this one.
   const remoteOpener = useLinkedThreadOpener(props.parentRef, remote, props.title);
@@ -508,10 +535,18 @@ function SubagentTimelineLink(props: {
         status={status ?? undefined}
       />
       <span className="min-w-0 flex-1">
-        <span className="flex items-baseline gap-2">
+        <span className="flex min-w-0 items-center gap-1.5">
+          {roleBadge ? (
+            <AgentRoleBadge roleName={roleBadge.roleName} color={roleBadge.color} />
+          ) : null}
           <span className="min-w-0 truncate text-xs font-medium text-foreground">
-            {props.title}
+            {displayTitle}
           </span>
+          {modelPillLabel ? (
+            <span className="shrink-0 rounded bg-muted/75 px-1.5 py-0.5 text-3xs font-normal leading-none text-muted-foreground">
+              {modelPillLabel}
+            </span>
+          ) : null}
           {remote !== undefined ? (
             <span className="shrink-0 text-xs text-muted-foreground">
               {gt`on ${{ environment: remote.label }}`}

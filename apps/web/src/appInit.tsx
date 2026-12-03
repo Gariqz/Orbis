@@ -65,6 +65,7 @@ import { startWorkspaceFocus } from "./lib/workspaceFocus";
 import { m } from "./i18n/messages";
 import { startI18n } from "./i18n/runtime";
 import { guardDomAgainstPageTranslation } from "./lib/pageTranslationGuard";
+import { isMacPlatform } from "./lib/utils";
 import { installCommandPaletteCommands } from "./shortcuts/commandPaletteCommands";
 import { registerOpenFavoriteEditorCommand } from "./components/chat/OpenInPickerShortcut";
 import { environmentThreadShells, threadEnvironment } from "./state/threads";
@@ -105,6 +106,18 @@ function startClientAppearance(): void {
       } else {
         root.style.removeProperty("--glass-blur");
       }
+    }
+    if (previous?.macosBackdropStyle !== settings.macosBackdropStyle) {
+      const style = settings.macosBackdropStyle;
+      const supportsNativeVibrancy =
+        isElectron && typeof navigator !== "undefined" && isMacPlatform(navigator.platform);
+      root.dataset.macosBackdrop =
+        !supportsNativeVibrancy && (style === "macos-glass" || style === "macos-hud")
+          ? "ambient"
+          : style;
+    }
+    if (previous?.macosBackdropOpacity !== settings.macosBackdropOpacity) {
+      root.style.setProperty("--macos-backdrop-opacity", `${settings.macosBackdropOpacity}%`);
     }
     if (
       previous?.fontFamilySans !== settings.fontFamilySans ||

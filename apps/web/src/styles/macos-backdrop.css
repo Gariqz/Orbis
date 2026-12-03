@@ -1,0 +1,81 @@
+/* macOS-style vibrancy and translucent frosted surfaces.
+   Scoped to html[data-macos-backdrop]:not([data-macos-backdrop="off"]). */
+
+html[data-macos-backdrop="macos-glass"],
+html[data-macos-backdrop="macos-glass"] body,
+html[data-macos-backdrop="macos-hud"],
+html[data-macos-backdrop="macos-hud"] body {
+  background-color: transparent !important;
+}
+
+/* Static ambient mesh gradient used on browsers, non-macOS, or when Ambient Gradient is selected.
+   No animation is used so idle GPU usage remains zero. */
+html[data-macos-backdrop="ambient"] {
+  background-color: var(--background);
+  background-image:
+    radial-gradient(
+      90% 80% at 12% 8%,
+      color-mix(in oklab, var(--primary) 16%, transparent),
+      transparent 65%
+    ),
+    radial-gradient(
+      75% 70% at 88% 18%,
+      color-mix(in oklab, var(--info) 14%, transparent),
+      transparent 62%
+    ),
+    radial-gradient(
+      85% 75% at 55% 96%,
+      color-mix(in oklab, var(--guest) 10%, transparent),
+      transparent 66%
+    );
+  background-attachment: fixed;
+}
+
+html[data-macos-backdrop="ambient"] body {
+  background-color: transparent !important;
+}
+
+html[data-macos-backdrop]:not([data-macos-backdrop="off"]) {
+  --macos-sidebar-alpha: max(32%, calc(var(--macos-backdrop-opacity, 74%) - 20%));
+  --macos-canvas-alpha: var(--macos-backdrop-opacity, 74%);
+  --macos-header-alpha: max(46%, calc(var(--macos-backdrop-opacity, 74%) - 10%));
+}
+
+/* Frosted sidebar hierarchy matching native macOS Finder / Notes windows. */
+html[data-macos-backdrop]:not([data-macos-backdrop="off"])
+  :is([data-slot="sidebar-inner"], [data-app-sidebar], nav[data-workspace-area="settings-nav"]) {
+  background-color: color-mix(in srgb, var(--sidebar) var(--macos-sidebar-alpha), transparent);
+}
+
+html[data-macos-backdrop="ambient"]
+  :is([data-slot="sidebar-inner"], [data-app-sidebar], nav[data-workspace-area="settings-nav"]) {
+  -webkit-backdrop-filter: blur(18px) saturate(1.18);
+  backdrop-filter: blur(18px) saturate(1.18);
+}
+
+/* Main inset surface lets desktop vibrancy / ambient mesh bleed gently behind content. */
+html[data-macos-backdrop]:not([data-macos-backdrop="off"]) [data-slot="sidebar-inset"] {
+  background-color: color-mix(in srgb, var(--background) var(--macos-canvas-alpha), transparent);
+}
+
+/* Avoid double-stacking opaque --background inside nested conversation layout wrappers. */
+html[data-macos-backdrop]:not([data-macos-backdrop="off"])
+  :is([data-workspace-area="conversation"], div:has(> [data-chat-column])) {
+  background-color: transparent;
+}
+
+/* Translucent frosted top bar above scrolling timeline rows. */
+html[data-macos-backdrop]:not([data-macos-backdrop="off"]) [data-chat-header] {
+  background-color: color-mix(
+    in srgb,
+    var(--toolbar-background) var(--macos-header-alpha),
+    transparent
+  );
+  -webkit-backdrop-filter: blur(14px) saturate(1.14);
+  backdrop-filter: blur(14px) saturate(1.14);
+}
+
+/* Subtle top specular rim on dark macOS glass windows. */
+html.dark[data-macos-backdrop]:not([data-macos-backdrop="off"]) [data-slot="sidebar-inset"] {
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 5%);
+}

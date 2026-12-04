@@ -13,6 +13,7 @@ import {
   acpMcpToolApprovalElicitationDisposition,
   acpPermissionDisposition,
   extractAcpPermissionCommandLine,
+  isExplicitlyMutatingPlanCommand,
   isReadOnlyPlanCommand,
   makeAcpClientPolicyGrants,
   mergeAcpChangedPaths,
@@ -200,9 +201,29 @@ describe("acpPermissionDisposition", () => {
       "codegraph explore 'PlanMode'",
       "ls src 2>&1 | head -n 20",
       "FOO=bar grep -rn foo src/",
+      "node -v",
+      "pnpm run typecheck && pnpm lint && pnpm test",
+      "tsc --noEmit",
+      "vp fmt --check",
+      "cargo check",
+      "pytest",
+      "vitest run",
+      "sed -n '1,20p' src/index.ts",
     ]) {
       assert.isTrue(isReadOnlyPlanCommand(safe), `expected safe: ${safe}`);
     }
+
+    for (const mutating of [
+      "rm -rf src",
+      "git commit -m test",
+      "npm install lodash",
+      "echo hi > out.txt",
+      "sed -i 's/a/b/' file.ts",
+      "vp fmt",
+    ]) {
+      assert.isTrue(isExplicitlyMutatingPlanCommand(mutating), `expected mutating: ${mutating}`);
+    }
+    assert.isFalse(isExplicitlyMutatingPlanCommand("node scripts/check-backlog.mjs"));
 
     for (const unsafe of [
       "",

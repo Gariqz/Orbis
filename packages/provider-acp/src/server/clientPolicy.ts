@@ -311,6 +311,146 @@ const GIT_BARE_GLOBAL_FLAGS = new Set(["--no-pager", "-P", "--literal-pathspecs"
 const ENV_ASSIGNMENT_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const SAFE_STDERR_REDIRECTS = new Set(["2>/dev/null", "2>&1"]);
 
+const VERSION_FLAGS = new Set(["-v", "-V", "--version", "version"]);
+const VERSION_INSPECT_COMMANDS = new Set([
+  "node",
+  "npm",
+  "pnpm",
+  "yarn",
+  "bun",
+  "vp",
+  "deno",
+  "python",
+  "python3",
+  "rustc",
+  "cargo",
+  "go",
+  "git",
+  "gh",
+  "docker",
+  "psql",
+  "supabase",
+  "tsc",
+  "eslint",
+  "vitest",
+  "playwright",
+  "agy",
+  "claude",
+  "codex",
+  "opencode",
+]);
+
+const PACKAGE_MANAGERS = new Set(["npm", "pnpm", "yarn", "bun", "vp"]);
+const PM_ALWAYS_READ_ONLY_SUBCOMMANDS = new Set(["test", "ls", "list", "audit", "outdated"]);
+const PM_READ_ONLY_SCRIPT_NAMES = new Set([
+  "typecheck",
+  "type-check",
+  "types",
+  "check-types",
+  "lint",
+  "test",
+  "check",
+  "audit",
+  "verify",
+  "validate",
+  "status",
+  "fmt:check",
+  "format:check",
+  "i18n:check",
+  "knip:check",
+]);
+const PM_READ_ONLY_SCRIPT_PREFIX = /^(?:test|check|lint|verify|audit|uat|typecheck):/;
+const PM_READ_ONLY_SCRIPT_SUFFIX = /:(?:check|test|lint|typecheck|verify|audit)$/;
+
+const MUTATING_PLAN_COMMANDS = new Set([
+  "rm",
+  "rmdir",
+  "mv",
+  "cp",
+  "touch",
+  "mkdir",
+  "chmod",
+  "chown",
+  "chgrp",
+  "ln",
+  "dd",
+  "tee",
+  "truncate",
+  "install",
+  "mktemp",
+  "patch",
+  "sudo",
+  "su",
+  "kill",
+  "pkill",
+  "killall",
+  "launchctl",
+  "osascript",
+  "curl",
+  "wget",
+  "open",
+  "pbcopy",
+]);
+
+const GIT_MUTATING_SUBCOMMANDS = new Set([
+  "add",
+  "commit",
+  "push",
+  "pull",
+  "checkout",
+  "switch",
+  "merge",
+  "rebase",
+  "reset",
+  "revert",
+  "cherry-pick",
+  "stash",
+  "rm",
+  "mv",
+  "clean",
+  "apply",
+  "am",
+  "clone",
+  "init",
+  "submodule",
+  "worktree",
+  "gc",
+  "prune",
+  "config",
+]);
+
+const MUTATING_PM_COMMANDS = new Set([
+  "npm",
+  "pnpm",
+  "yarn",
+  "bun",
+  "vp",
+  "pip",
+  "pip3",
+  "brew",
+  "cargo",
+]);
+
+const MUTATING_PM_SUBCOMMANDS = new Set([
+  "i",
+  "install",
+  "ci",
+  "add",
+  "remove",
+  "rm",
+  "uninstall",
+  "update",
+  "upgrade",
+  "up",
+  "publish",
+  "unpublish",
+  "link",
+  "unlink",
+  "init",
+  "create",
+  "dlx",
+]);
+
 interface ParsedPlanToken {
   readonly value: string;
   readonly quoted: boolean;
@@ -463,7 +603,32 @@ function resolveAllowlistedCommandName(commandToken: string): string | undefined
   return undefined;
 }
 
-function isReadOnlyGitArgs(args: ReadonlyArray<string>): boolean {
+function stripLeadingEnvAndRedirects(
+  tokens: ReadonlyArray<ParsedPlanToken>,
+): ReadonlyArray<ParsedPlanToken> {
+  const filtered: Array<ParsedPlanToken> = [];
+  for (const token of tokens) {
+    if (!token.quoted && SAFE_STDERR_REDIRECTS.has(token.value)) {
+      continue;
+    }
+    filtered.push(token);
+  }
+  let commandIndex = 0;
+  while (
+    commandIndex < filtered.length &&
+    !filtered[commandIndex]!.quoted &&
+    ENV_ASSIGNMENT_PATTERN.test(filtered[commandIndex]!.value)
+  ) {
+    commandIndex++;
+  }
+  return filtered.slice(commandIndex);
+}
+
+function parseGitSubcommand(args: ReadonlyArray<string>): {
+  readonly validGlobalFlags: boolean;
+  readonly subcommand: string | undefined;
+  readonly subArgs: ReadonlyArray<string>;
+} {
   let index = 0;
   while (index < args.length) {
     const token = args[index]!;
@@ -473,7 +638,9 @@ function isReadOnlyGitArgs(args: ReadonlyArray<string>): boolean {
       continue;
     }
     if (GIT_VALUE_GLOBAL_FLAGS.has(token)) {
-      if (index + 1 >= args.length) return false;
+      if (index + 1 >= args.length) {
+        return { validGlobalFlags: false, subcommand: undefined, subArgs: [] };
+      }
       index += 2;
       continue;
     }
@@ -481,11 +648,19 @@ function isReadOnlyGitArgs(args: ReadonlyArray<string>): boolean {
       index++;
       continue;
     }
-    return false;
+    return { validGlobalFlags: false, subcommand: undefined, subArgs: [] };
   }
-  const subcommand = args[index];
-  if (subcommand === undefined) return false;
-  const subArgs = args.slice(index + 1);
+  return {
+    validGlobalFlags: true,
+    subcommand: args[index],
+    subArgs: args.slice(index + 1),
+  };
+}
+
+function isReadOnlyGitArgs(args: ReadonlyArray<string>): boolean {
+  const parsed = parseGitSubcommand(args);
+  if (!parsed.validGlobalFlags || parsed.subcommand === undefined) return false;
+  const { subcommand, subArgs } = parsed;
   if (GIT_READ_ONLY_SUBCOMMANDS.has(subcommand)) {
     return true;
   }
@@ -517,29 +692,102 @@ function isReadOnlyGitArgs(args: ReadonlyArray<string>): boolean {
   return false;
 }
 
-function isReadOnlyPlanSegment(tokens: ReadonlyArray<ParsedPlanToken>): boolean {
-  const filtered: Array<ParsedPlanToken> = [];
-  for (const token of tokens) {
-    if (!token.quoted && SAFE_STDERR_REDIRECTS.has(token.value)) {
+function isReadOnlyScriptName(scriptName: string): boolean {
+  return (
+    PM_READ_ONLY_SCRIPT_NAMES.has(scriptName) ||
+    PM_READ_ONLY_SCRIPT_PREFIX.test(scriptName) ||
+    PM_READ_ONLY_SCRIPT_SUFFIX.test(scriptName)
+  );
+}
+
+function isReadOnlySedArgs(args: ReadonlyArray<string>): boolean {
+  let hasQuiet = false;
+  for (const arg of args) {
+    if (
+      arg === "-i" ||
+      arg.startsWith("-i") ||
+      arg === "--in-place" ||
+      arg.startsWith("--in-place=") ||
+      arg === "-f" ||
+      arg === "--file" ||
+      arg.startsWith("--file=")
+    ) {
+      return false;
+    }
+    if (arg === "-n" || arg === "--quiet" || arg === "--silent") {
+      hasQuiet = true;
+    } else if (/^-[A-Za-z]+$/.test(arg) && !arg.includes("i") && arg.includes("n")) {
+      hasQuiet = true;
+    }
+  }
+  return hasQuiet;
+}
+
+function isReadOnlyPackageManagerArgs(
+  commandName: string,
+  argTokens: ReadonlyArray<ParsedPlanToken>,
+): boolean {
+  const args = argTokens.map((token) => token.value);
+  let index = 0;
+  while (index < args.length && args[index]!.startsWith("-")) {
+    const flag = args[index]!;
+    if (flag === "--filter" || flag === "-C" || flag === "--prefix" || flag === "--cwd") {
+      if (index + 1 >= args.length) return false;
+      index += 2;
       continue;
     }
-    filtered.push(token);
+    if (flag === "-s" || flag === "--silent" || flag.startsWith("--filter=")) {
+      index++;
+      continue;
+    }
+    return false;
   }
+  const subcommand = args[index];
+  if (subcommand === undefined) return false;
+  const subArgs = args.slice(index + 1);
 
-  let commandIndex = 0;
-  while (
-    commandIndex < filtered.length &&
-    !filtered[commandIndex]!.quoted &&
-    ENV_ASSIGNMENT_PATTERN.test(filtered[commandIndex]!.value)
-  ) {
-    commandIndex++;
+  if (subcommand === "audit") {
+    return !subArgs.includes("fix");
   }
+  if (PM_ALWAYS_READ_ONLY_SUBCOMMANDS.has(subcommand)) {
+    return true;
+  }
+  if (commandName === "vp") {
+    if (subcommand === "fmt") return subArgs.includes("--check") && !subArgs.includes("--write");
+    if (subcommand === "lint") {
+      return !subArgs.some((arg) => arg === "--fix" || arg.startsWith("--fix="));
+    }
+    if (subcommand === "check") return true;
+  }
+  if (subcommand === "run") {
+    const scriptName = subArgs[0];
+    return scriptName !== undefined && isReadOnlyScriptName(scriptName);
+  }
+  if (commandName === "pnpm" && subcommand === "exec") {
+    const inner = argTokens.slice(index + 1);
+    return inner.length > 0 && isReadOnlyPlanSegment(inner);
+  }
+  if ((commandName === "pnpm" || commandName === "yarn") && isReadOnlyScriptName(subcommand)) {
+    return true;
+  }
+  return false;
+}
 
-  if (commandIndex >= filtered.length) return false;
-  const commandName = resolveAllowlistedCommandName(filtered[commandIndex]!.value);
+function isReadOnlyPlanSegment(tokens: ReadonlyArray<ParsedPlanToken>): boolean {
+  const segment = stripLeadingEnvAndRedirects(tokens);
+  if (segment.length === 0) return false;
+  const commandName = resolveAllowlistedCommandName(segment[0]!.value);
   if (commandName === undefined || commandName.includes("/")) return false;
-  const args = filtered.slice(commandIndex + 1).map((token) => token.value);
+  const argTokens = segment.slice(1);
+  const args = argTokens.map((token) => token.value);
 
+  if (
+    args.length === 1 &&
+    VERSION_FLAGS.has(args[0]!) &&
+    VERSION_INSPECT_COMMANDS.has(commandName)
+  ) {
+    return true;
+  }
   if (commandName === "find") {
     return !args.some((arg) => UNSAFE_FIND_FLAGS.has(arg));
   }
@@ -559,6 +807,73 @@ function isReadOnlyPlanSegment(tokens: ReadonlyArray<ParsedPlanToken>): boolean 
         arg.startsWith("--pre-glob="),
     );
   }
+  if (commandName === "sed") {
+    return isReadOnlySedArgs(args);
+  }
+  if (commandName === "tsc") {
+    return args.includes("--noEmit");
+  }
+  if (commandName === "eslint" || commandName === "oxlint") {
+    return !args.some(
+      (arg) =>
+        arg === "--fix" ||
+        arg.startsWith("--fix=") ||
+        arg === "--fix-suggestions" ||
+        arg === "--fix-dangerously" ||
+        arg === "--write",
+    );
+  }
+  if (commandName === "biome") {
+    const sub = args[0];
+    return (
+      (sub === "check" || sub === "lint") &&
+      !args.some((arg) => arg === "--write" || arg === "--unsafe")
+    );
+  }
+  if (commandName === "prettier") {
+    return args.includes("--check") && !args.some((arg) => arg === "--write" || arg === "-w");
+  }
+  if (commandName === "vitest") {
+    return (
+      (args.includes("run") || args.includes("--run")) &&
+      !args.some((arg) => arg === "-u" || arg === "--update" || arg.startsWith("--update="))
+    );
+  }
+  if (commandName === "jest") {
+    return !args.some((arg) => arg === "-u" || arg === "--updateSnapshot");
+  }
+  if (commandName === "cargo") {
+    const sub = args[0];
+    return (
+      (sub === "check" ||
+        sub === "test" ||
+        sub === "clippy" ||
+        sub === "metadata" ||
+        sub === "tree") &&
+      !args.includes("--fix")
+    );
+  }
+  if (commandName === "pytest" || commandName === "mypy") {
+    return true;
+  }
+  if (commandName === "ruff") {
+    return args[0] === "check" && !args.includes("--fix");
+  }
+  if (commandName === "go") {
+    const sub = args[0];
+    return sub === "test" || sub === "vet" || sub === "list" || sub === "version";
+  }
+  if (commandName === "npx") {
+    if (args.some((arg) => arg === "-y" || arg === "--yes")) return false;
+    if (args[0] === "--no-install") {
+      const inner = argTokens.slice(1);
+      return inner.length > 0 && isReadOnlyPlanSegment(inner);
+    }
+    return false;
+  }
+  if (PACKAGE_MANAGERS.has(commandName)) {
+    return isReadOnlyPackageManagerArgs(commandName, argTokens);
+  }
   return READ_ONLY_PLAN_COMMANDS.has(commandName);
 }
 
@@ -568,6 +883,78 @@ export function isReadOnlyPlanCommand(commandLine: string): boolean {
   const segments = splitAndTokenizePlanCommand(trimmed);
   if (segments === undefined || segments.length === 0) return false;
   return segments.every(isReadOnlyPlanSegment);
+}
+
+function isExplicitlyMutatingPlanSegment(tokens: ReadonlyArray<ParsedPlanToken>): boolean {
+  const segment = stripLeadingEnvAndRedirects(tokens);
+  if (segment.length === 0) return false;
+  const rawCommand = segment[0]!.value;
+  const commandName = rawCommand.includes("/") ? NodePath.posix.basename(rawCommand) : rawCommand;
+  const args = segment.slice(1).map((token) => token.value);
+
+  if (MUTATING_PLAN_COMMANDS.has(commandName)) {
+    return true;
+  }
+  if (commandName === "find") {
+    return args.some((arg) => UNSAFE_FIND_FLAGS.has(arg));
+  }
+  if (commandName === "sed" || commandName === "perl") {
+    return args.some(
+      (arg) =>
+        arg === "-i" ||
+        arg.startsWith("-i") ||
+        arg === "--in-place" ||
+        arg.startsWith("--in-place="),
+    );
+  }
+  if (commandName === "git") {
+    const parsed = parseGitSubcommand(args);
+    if (!parsed.validGlobalFlags) return true;
+    const sub = parsed.subcommand;
+    if (sub === undefined) return false;
+    if (GIT_MUTATING_SUBCOMMANDS.has(sub)) return true;
+    if (sub === "branch" || sub === "tag" || sub === "remote") {
+      return !isReadOnlyGitArgs(args);
+    }
+    return false;
+  }
+  if (MUTATING_PM_COMMANDS.has(commandName)) {
+    let index = 0;
+    while (index < args.length && args[index]!.startsWith("-")) {
+      const flag = args[index]!;
+      if (flag === "--filter" || flag === "-C" || flag === "--prefix" || flag === "--cwd") {
+        index += 2;
+      } else {
+        index++;
+      }
+    }
+    const sub = args[index];
+    if (sub === undefined) return false;
+    if (MUTATING_PM_SUBCOMMANDS.has(sub)) return true;
+    if (commandName === "vp" && sub === "fmt" && !args.includes("--check")) return true;
+    if (commandName === "cargo" && sub === "fix") return true;
+    if (sub === "audit" && args.includes("fix")) return true;
+    if (args.includes("--fix") || args.includes("--write")) return true;
+  }
+  if (commandName === "eslint" || commandName === "oxlint" || commandName === "ruff") {
+    return args.some((arg) => arg === "--fix" || arg.startsWith("--fix="));
+  }
+  if (commandName === "biome" || commandName === "prettier") {
+    return args.some((arg) => arg === "--write" || arg === "-w");
+  }
+  return false;
+}
+
+/**
+ * True when a Plan-mode shell command fails conservative parsing, uses redirection/subshell syntax,
+ * or invokes a known mutating command/subcommand; unrecognized read-only check scripts return false.
+ */
+export function isExplicitlyMutatingPlanCommand(commandLine: string): boolean {
+  const trimmed = commandLine.trim();
+  if (trimmed.length === 0) return true;
+  const segments = splitAndTokenizePlanCommand(trimmed);
+  if (segments === undefined || segments.length === 0) return true;
+  return segments.some(isExplicitlyMutatingPlanSegment);
 }
 
 /** Reads never ask; an absent sandbox implies read-only in approval-required mode. */

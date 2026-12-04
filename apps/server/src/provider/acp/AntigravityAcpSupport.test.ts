@@ -236,6 +236,44 @@ describe("Antigravity Auto", () => {
       expect(
         antigravityPermissionDisposition(
           policy,
+          call("execute", "Run node -v", { CommandLine: "node -v" }),
+        ),
+      ).toBe("allow");
+      expect(
+        antigravityPermissionDisposition(
+          policy,
+          call("execute", "Run pnpm checks", {
+            CommandLine: "pnpm run typecheck && pnpm lint && pnpm test",
+          }),
+        ),
+      ).toBe("allow");
+      expect(
+        antigravityPermissionDisposition(
+          policy,
+          call("execute", "Run custom backlog checker", {
+            CommandLine: "node scripts/check-backlog.mjs",
+          }),
+        ),
+      ).toBe("ask");
+      expect(
+        antigravityPermissionDisposition(
+          { ...policy, approvalPolicy: "never" },
+          call("execute", "Run custom backlog checker", {
+            CommandLine: "node scripts/check-backlog.mjs",
+          }),
+        ),
+      ).toBe("deny");
+      expect(
+        antigravityPermissionDisposition(
+          { ...policy, sandboxPolicy: { type: "readOnly" } },
+          call("execute", "Run custom backlog checker", {
+            CommandLine: "node scripts/check-backlog.mjs",
+          }),
+        ),
+      ).toBe("deny");
+      expect(
+        antigravityPermissionDisposition(
+          policy,
           call("execute", "Run mcp_t3-code_orchestrator_capabilities?"),
         ),
       ).toBe("allow");
@@ -258,6 +296,18 @@ describe("Antigravity Auto", () => {
         antigravityPermissionDisposition(
           policy,
           call("execute", "Run rm", { CommandLine: "rm -rf src" }),
+        ),
+      ).toBe("deny");
+      expect(
+        antigravityPermissionDisposition(
+          policy,
+          call("execute", "Run git commit", { CommandLine: "git commit -m test" }),
+        ),
+      ).toBe("deny");
+      expect(
+        antigravityPermissionDisposition(
+          policy,
+          call("execute", "Run redirect", { CommandLine: "echo hi > out.txt" }),
         ),
       ).toBe("deny");
       expect(antigravityPermissionDisposition(policy, call("edit", "Edit file"))).toBe("deny");

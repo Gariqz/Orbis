@@ -26,6 +26,8 @@ import {
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
   acpPermissionDisposition,
+  extractAcpPermissionCommandLine,
+  isExplicitlyMutatingPlanCommand,
   unknownRecord,
   type AcpRuntimePolicy,
 } from "@t3tools/provider-acp/server/clientPolicy";
@@ -256,14 +258,26 @@ export function antigravityPermissionDisposition(
 ) {
   const disposition = acpPermissionDisposition(policy, request);
   if (policy.interactionMode === "plan") {
+    const sandboxType = unknownRecord(policy.sandboxPolicy)?.type;
     if (disposition === "allow") return "allow";
     if (
       disposition === "deny" &&
       (policy.approvalPolicy === undefined || policy.approvalPolicy === "never") &&
       isAntigravityReadOnlyT3McpRequest(request) &&
-      isKnownSandboxTypeForPlanRead(unknownRecord(policy.sandboxPolicy)?.type)
+      isKnownSandboxTypeForPlanRead(sandboxType)
     ) {
       return "allow";
+    }
+    if (
+      request.toolCall.kind === "execute" &&
+      policy.approvalPolicy !== "never" &&
+      sandboxType !== "readOnly" &&
+      isKnownSandboxTypeForPlanRead(sandboxType)
+    ) {
+      const commandLine = extractAcpPermissionCommandLine(request);
+      if (commandLine !== undefined && !isExplicitlyMutatingPlanCommand(commandLine)) {
+        return "ask";
+      }
     }
     return "deny";
   }

@@ -105,6 +105,7 @@ export interface AntigravityAuthOptions<
   readonly instanceId: ProviderInstanceId;
   readonly makeRuntime: (input: {
     readonly onAuthorizationUrl?: (url: string) => Effect.Effect<void, AcpErrors.AcpError>;
+    readonly isolateHome?: boolean;
   }) => Effect.Effect<Runtime, AcpErrors.AcpError | ProviderSetupError, Scope.Scope>;
   readonly onAuthenticated: (
     result: AcpSessionRuntime.AcpSessionRuntimeStartResult,
@@ -353,8 +354,11 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
       );
       const runtime = yield* options.makeRuntime(
         signedIn
-          ? {}
-          : { onAuthorizationUrl: (url) => receiveAuthorizationUrl(flow, url, "loopback") },
+          ? { isolateHome: true }
+          : {
+              isolateHome: true,
+              onAuthorizationUrl: (url) => receiveAuthorizationUrl(flow, url, "loopback"),
+            },
       );
       const startupHint = yield* publishStartingHint(flow, STARTUP_HINT_MS, NOT_STARTED_MESSAGE);
       // `start` reuses this memoized handshake.
@@ -616,7 +620,7 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
           const result = yield* restore(
             Effect.gen(function* () {
               yield* stopSessions.pipe(Effect.ensuring(stopRemaining));
-              const runtime = yield* options.makeRuntime({});
+              const runtime = yield* options.makeRuntime({ isolateHome: true });
               const initialized = yield* runtime.initialize();
               if (!initialized.agentCapabilities?.auth?.logout) {
                 return yield* setupError(

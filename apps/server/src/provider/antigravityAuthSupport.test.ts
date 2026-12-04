@@ -158,6 +158,26 @@ describe("Antigravity process environment", () => {
     ).toBe("127.0.0.1 0 127.0.0.1 0");
   });
 
+  it("isolates HOME to the profile directory when isolateHome is enabled on non-Windows", () => {
+    const isolated = buildAntigravityAcpSpawnInput({
+      installation: { executablePath: "/usr/bin/agy" },
+      profile,
+      cwd: "/project",
+      baseEnv: { HOME: "/home/developer", PATH: "/usr/bin" },
+      isolateHome: true,
+    });
+    expect(isolated.env?.HOME).toBe(profile.geminiHome);
+
+    const winIsolated = buildAntigravityAcpSpawnInput({
+      installation: { executablePath: "C:/bin/agy.exe" },
+      profile: { ...profile, platform: "win32" },
+      cwd: "C:/project",
+      baseEnv: { HOME: "/home/developer", PATH: "C:/bin" },
+      isolateHome: true,
+    });
+    expect(winIsolated.env?.HOME).toBe("/home/developer");
+  });
+
   it.effect("keeps accounts separate even when instance IDs differ only by case", () =>
     Effect.gen(function* () {
       const first = yield* resolveAntigravityInstanceDirectories(

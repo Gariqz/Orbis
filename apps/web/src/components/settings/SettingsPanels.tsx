@@ -54,6 +54,7 @@ import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { TraitsPicker } from "../chat/TraitsPicker";
 import { isElectron } from "../../env";
 import { buildHostedChannelSelectionUrl, type HostedAppChannel } from "../../hostedPairing";
+import { writeCustomBackdropImage } from "../../lib/customBackdropImage";
 import {
   readAppearanceModePreference,
   readThemeHalves,
@@ -512,6 +513,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.macosBackdropOpacity !== DEFAULT_UNIFIED_SETTINGS.macosBackdropOpacity
       ? [gt`Backdrop tint`]
       : []),
+    ...(settings.macosBackdropBlur !== DEFAULT_UNIFIED_SETTINGS.macosBackdropBlur
+      ? [gt`Image blur`]
+      : []),
     ...(settings.taskCompanionStyle !== DEFAULT_UNIFIED_SETTINGS.taskCompanionStyle
       ? [gt`Working companion`]
       : []),
@@ -713,6 +717,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       notifyThemeRestoreFailure();
       return;
     }
+    writeCustomBackdropImage(null);
     updateSettings({
       appearanceContrast: DEFAULT_UNIFIED_SETTINGS.appearanceContrast,
       diffColorScheme: DEFAULT_UNIFIED_SETTINGS.diffColorScheme,
@@ -742,6 +747,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       glassOpacity: DEFAULT_UNIFIED_SETTINGS.glassOpacity,
       macosBackdropStyle: DEFAULT_UNIFIED_SETTINGS.macosBackdropStyle,
       macosBackdropOpacity: DEFAULT_UNIFIED_SETTINGS.macosBackdropOpacity,
+      macosBackdropBlur: DEFAULT_UNIFIED_SETTINGS.macosBackdropBlur,
       taskCompanionStyle: DEFAULT_UNIFIED_SETTINGS.taskCompanionStyle,
       panelAnimationDurationMs: DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs,
       sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,

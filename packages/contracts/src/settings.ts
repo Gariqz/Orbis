@@ -155,7 +155,13 @@ export const GlassOpacity = Schema.Int.check(
 export type GlassOpacity = typeof GlassOpacity.Type;
 const DEFAULT_GLASS_OPACITY: GlassOpacity = 80;
 
-export const MacosBackdropStyle = Schema.Literals(["off", "macos-glass", "macos-hud", "ambient"]);
+export const MacosBackdropStyle = Schema.Literals([
+  "off",
+  "macos-glass",
+  "macos-hud",
+  "ambient",
+  "custom-image",
+]);
 export type MacosBackdropStyle = typeof MacosBackdropStyle.Type;
 const DEFAULT_MACOS_BACKDROP_STYLE: MacosBackdropStyle = "macos-glass";
 
@@ -169,6 +175,17 @@ export const MacosBackdropOpacity = Schema.Int.check(
 );
 export type MacosBackdropOpacity = typeof MacosBackdropOpacity.Type;
 const DEFAULT_MACOS_BACKDROP_OPACITY: MacosBackdropOpacity = 52;
+
+export const MIN_MACOS_BACKDROP_BLUR = 0;
+export const MAX_MACOS_BACKDROP_BLUR = 48;
+export const MacosBackdropBlur = Schema.Int.check(
+  Schema.isBetween({
+    minimum: MIN_MACOS_BACKDROP_BLUR,
+    maximum: MAX_MACOS_BACKDROP_BLUR,
+  }),
+);
+export type MacosBackdropBlur = typeof MacosBackdropBlur.Type;
+const DEFAULT_MACOS_BACKDROP_BLUR: MacosBackdropBlur = 20;
 
 export const TaskCompanionStyle = Schema.Literals([
   "pixel-cat",
@@ -533,6 +550,9 @@ export const ClientSettingsSchema = Schema.Struct({
   ),
   macosBackdropOpacity: MacosBackdropOpacity.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_MACOS_BACKDROP_OPACITY)),
+  ),
+  macosBackdropBlur: MacosBackdropBlur.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_MACOS_BACKDROP_BLUR)),
   ),
   taskCompanionStyle: TaskCompanionStyle.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_TASK_COMPANION_STYLE)),
@@ -2410,6 +2430,7 @@ export const ClientSettingsPatch = Schema.Struct({
   glassOpacity: Schema.optionalKey(GlassOpacity),
   macosBackdropStyle: Schema.optionalKey(MacosBackdropStyle),
   macosBackdropOpacity: Schema.optionalKey(MacosBackdropOpacity),
+  macosBackdropBlur: Schema.optionalKey(MacosBackdropBlur),
   taskCompanionStyle: Schema.optionalKey(TaskCompanionStyle),
   onboardingCompletedAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fontSizeInterface: Schema.optionalKey(InterfaceFontSize),

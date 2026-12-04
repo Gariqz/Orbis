@@ -14,9 +14,10 @@ html[data-macos-backdrop="macos-hud"] :is([data-slot="sidebar-inner"], [data-slo
   background-image: none;
 }
 
-/* Static ambient mesh gradient used on browsers, non-macOS, or when Ambient Gradient is selected.
-   No animation is used so idle GPU usage remains zero. */
-html[data-macos-backdrop="ambient"] {
+/* Static ambient mesh gradient used on browsers, non-macOS, or when Ambient Gradient is selected
+   (or while Custom Image has no imported wallpaper yet). No animation is used so idle GPU usage remains zero. */
+html[data-macos-backdrop="ambient"],
+html[data-macos-backdrop="custom-image"]:not([data-custom-backdrop-loaded="true"]) {
   background-color: var(--background);
   background-image:
     radial-gradient(
@@ -37,8 +38,27 @@ html[data-macos-backdrop="ambient"] {
   background-attachment: fixed;
 }
 
-html[data-macos-backdrop="ambient"] body {
+html[data-macos-backdrop="ambient"] body,
+html[data-macos-backdrop="custom-image"] body {
   background-color: transparent !important;
+}
+
+html[data-macos-backdrop="custom-image"][data-custom-backdrop-loaded="true"] {
+  background-color: var(--background);
+}
+
+/* Fixed static blurred wallpaper layer; oversized inset prevents blurred edge halo. */
+html[data-macos-backdrop="custom-image"][data-custom-backdrop-loaded="true"]::before {
+  content: "";
+  position: fixed;
+  inset: calc(var(--macos-backdrop-blur, 20px) * -2);
+  z-index: -1;
+  pointer-events: none;
+  background-image: var(--macos-custom-backdrop-image);
+  background-size: cover;
+  background-position: center;
+  filter: blur(var(--macos-backdrop-blur, 20px)) saturate(1.16);
+  transform: translateZ(0);
 }
 
 /* Native macOS NSVisualEffectView already provides blur and dark/light material tint,
@@ -56,6 +76,12 @@ html[data-macos-backdrop="ambient"] {
   --macos-header-alpha: clamp(34%, calc(var(--macos-backdrop-opacity, 52%) * 0.8), 80%);
 }
 
+html[data-macos-backdrop="custom-image"] {
+  --macos-sidebar-alpha: clamp(24%, calc(var(--macos-backdrop-opacity, 52%) * 0.72), 84%);
+  --macos-canvas-alpha: clamp(42%, calc(var(--macos-backdrop-opacity, 52%) * 0.94), 92%);
+  --macos-header-alpha: clamp(32%, calc(var(--macos-backdrop-opacity, 52%) * 0.82), 86%);
+}
+
 /* Avoid double-stacking sidebar fill on the outer wrapper when inner owns the surface. */
 html[data-macos-backdrop]:not([data-macos-backdrop="off"]) [data-app-sidebar] {
   background-color: transparent;
@@ -68,6 +94,8 @@ html[data-macos-backdrop]:not([data-macos-backdrop="off"])
 }
 
 html[data-macos-backdrop="ambient"]
+  :is([data-slot="sidebar-inner"], nav[data-workspace-area="settings-nav"]),
+html[data-macos-backdrop="custom-image"]
   :is([data-slot="sidebar-inner"], nav[data-workspace-area="settings-nav"]) {
   -webkit-backdrop-filter: blur(18px) saturate(1.18);
   backdrop-filter: blur(18px) saturate(1.18);
@@ -98,7 +126,8 @@ html[data-macos-backdrop]:not([data-macos-backdrop="off"]) [data-chat-header] {
   );
 }
 
-html[data-macos-backdrop="ambient"] [data-chat-header] {
+html[data-macos-backdrop="ambient"] [data-chat-header],
+html[data-macos-backdrop="custom-image"] [data-chat-header] {
   -webkit-backdrop-filter: blur(14px) saturate(1.14);
   backdrop-filter: blur(14px) saturate(1.14);
 }

@@ -201,7 +201,41 @@ const ANTIGRAVITY_PLAN_READ_ONLY_T3_MCP_TOOLS = new Set([
   "t3_environment_links",
   "t3_project_list",
   "t3_project_read",
+  "t3_project_files",
+  "preview_status",
+  "list_resources",
+  "read_resource",
 ]);
+
+const ANTIGRAVITY_INVOKE_SUBAGENT_TITLE = /^(?:run(?:ning)?\s+)?invoke_subagent\??$/i;
+
+function extractAntigravityT3McpCall(
+  request: EffectAcpSchema.RequestPermissionRequest,
+): { readonly tool: string; readonly args: Record<string, unknown> | undefined } | undefined {
+  const title = request.toolCall.title?.trim() ?? "";
+  const rawInput = unknownRecord(request.toolCall.rawInput);
+  const proxiedTool = ANTIGRAVITY_PROXIED_MCP_TITLE.exec(title)?.groups?.tool;
+  let outerTool: string | undefined;
+  let outerArgs: Record<string, unknown> | undefined;
+  if (proxiedTool !== undefined) {
+    if (rawInput?.ServerName !== "t3-code" || rawInput.ToolName !== proxiedTool) {
+      return undefined;
+    }
+    outerTool = proxiedTool;
+    outerArgs = unknownRecord(rawInput.Arguments);
+  } else {
+    if (typeof rawInput?.CommandLine === "string") return undefined;
+    outerTool = ANTIGRAVITY_T3_MCP_TITLE.exec(title)?.groups?.tool;
+    outerArgs = rawInput;
+  }
+  if (outerTool === undefined) return undefined;
+  if (outerTool === TOOL_CALL) {
+    const target = typeof outerArgs?.name === "string" ? outerArgs.name.trim() : "";
+    if (!target || target === TOOL_CALL || target === TOOL_SEARCH) return undefined;
+    return { tool: target, args: unknownRecord(outerArgs?.arguments) };
+  }
+  return { tool: outerTool, args: outerArgs };
+}
 
 const isAntigravityT3McpTool = (
   tool: string,
@@ -245,6 +279,22 @@ function isAntigravityReadOnlyT3McpRequest(
   return matchesAntigravityT3McpRequest(request, ANTIGRAVITY_PLAN_READ_ONLY_T3_MCP_TOOLS);
 }
 
+function isAntigravityPlanReadOnlyDelegateRequest(
+  request: EffectAcpSchema.RequestPermissionRequest,
+): boolean {
+  const call = extractAntigravityT3McpCall(request);
+  return call?.tool === "delegate_task" && call.args?.interactionMode === "plan";
+}
+
+function isAntigravityPlanReadOnlySubagentRequest(
+  request: EffectAcpSchema.RequestPermissionRequest,
+): boolean {
+  const title = request.toolCall.title?.trim() ?? "";
+  if (!ANTIGRAVITY_INVOKE_SUBAGENT_TITLE.test(title)) return false;
+  const rawInput = unknownRecord(request.toolCall.rawInput);
+  return rawInput?.TypeName === "research";
+}
+
 const isKnownSandboxTypeForPlanRead = (sandboxType: unknown): boolean =>
   sandboxType === undefined ||
   sandboxType === "readOnly" ||
@@ -261,22 +311,37 @@ export function antigravityPermissionDisposition(
     const sandboxType = unknownRecord(policy.sandboxPolicy)?.type;
     if (disposition === "allow") return "allow";
     if (
-      disposition === "deny" &&
+      request.toolCall.kind === "fetch" &&
+      (policy.runtimeMode === "full-access" || policy.runtimeMode === "auto") &&
       (policy.approvalPolicy === undefined || policy.approvalPolicy === "never") &&
-      isAntigravityReadOnlyT3McpRequest(request) &&
+      sandboxType !== "readOnly" &&
       isKnownSandboxTypeForPlanRead(sandboxType)
     ) {
       return "allow";
     }
     if (
+      disposition === "deny" &&
+      (policy.approvalPolicy === undefined || policy.approvalPolicy === "never") &&
+      isKnownSandboxTypeForPlanRead(sandboxType) &&
+      (isAntigravityReadOnlyT3McpRequest(request) ||
+        isAntigravityPlanReadOnlyDelegateRequest(request) ||
+        isAntigravityPlanReadOnlySubagentRequest(request))
+    ) {
+      return "allow";
+    }
+    if (
       request.toolCall.kind === "execute" &&
-      policy.approvalPolicy !== "never" &&
       sandboxType !== "readOnly" &&
       isKnownSandboxTypeForPlanRead(sandboxType)
     ) {
       const commandLine = extractAcpPermissionCommandLine(request);
       if (commandLine !== undefined && !isExplicitlyMutatingPlanCommand(commandLine)) {
-        return "ask";
+        if (policy.runtimeMode === "full-access" && policy.approvalPolicy === undefined) {
+          return "allow";
+        }
+        if (policy.approvalPolicy !== "never") {
+          return "ask";
+        }
       }
     }
     return "deny";

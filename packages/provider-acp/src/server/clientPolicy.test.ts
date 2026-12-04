@@ -209,6 +209,12 @@ describe("acpPermissionDisposition", () => {
       "pytest",
       "vitest run",
       "sed -n '1,20p' src/index.ts",
+      "node --test scripts/foo.test.mjs",
+      "node scripts/check-vatou-uat.mjs --plan",
+      "python3 docs/check-vatou-implementation-backlog.py",
+      "awk '{print $1}' package.json",
+      "find src -type f | xargs head -n 5",
+      "sw_vers && whoami && shasum package.json",
     ]) {
       assert.isTrue(isReadOnlyPlanCommand(safe), `expected safe: ${safe}`);
     }
@@ -220,10 +226,13 @@ describe("acpPermissionDisposition", () => {
       "echo hi > out.txt",
       "sed -i 's/a/b/' file.ts",
       "vp fmt",
+      "awk -i inplace '{print}' file.txt",
+      "awk 'BEGIN{system(\"rm -rf /\")}'",
+      "xargs rm -f",
     ]) {
       assert.isTrue(isExplicitlyMutatingPlanCommand(mutating), `expected mutating: ${mutating}`);
     }
-    assert.isFalse(isExplicitlyMutatingPlanCommand("node scripts/check-backlog.mjs"));
+    assert.isFalse(isExplicitlyMutatingPlanCommand("node scripts/custom-inspector.mjs"));
 
     for (const unsafe of [
       "",
@@ -247,6 +256,10 @@ describe("acpPermissionDisposition", () => {
       "rg --pre=sh foo .",
       "./scripts/build.sh",
       "codegraph index",
+      "node -e 'process.exit(1)'",
+      "python3 -c 'print(1)'",
+      "awk 'BEGIN{system(\"id\")}'",
+      "xargs rm -f",
     ]) {
       assert.isFalse(isReadOnlyPlanCommand(unsafe), `expected unsafe: ${unsafe}`);
     }

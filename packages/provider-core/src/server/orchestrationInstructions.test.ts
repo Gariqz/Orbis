@@ -122,6 +122,7 @@ describe("T3 device instructions", () => {
     });
     assert.include(planPrompt, "read-only inspection commands");
     assert.include(planPrompt, "without stopping prematurely between research steps");
+    assert.include(planPrompt, "Do not call `exit_plan_mode`");
 
     for (const section of t3CodeOrchestrationSections(true)) {
       assert.isBelow(Buffer.byteLength(section, "utf8"), 4_000);

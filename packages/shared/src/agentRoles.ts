@@ -1,7 +1,7 @@
-import type {
-  AgentRoleAccentColor,
-  AgentRoleConfig,
-  AgentRoleId,
+import {
+  DEFAULT_AGENT_ROLES,
+  type AgentRoleAccentColor,
+  type AgentRoleConfig,
 } from "@t3tools/contracts/settings";
 
 const BUILTIN_ROLE_COLORS: Readonly<Record<string, AgentRoleAccentColor>> = {
@@ -9,6 +9,11 @@ const BUILTIN_ROLE_COLORS: Readonly<Record<string, AgentRoleAccentColor>> = {
   design: "warning",
   implementation: "info",
   coder: "info",
+  debugger: "error",
+  "ui-ux": "guest",
+  security: "error",
+  "game-dev": "success",
+  "docs-writer": "warning",
   research: "primary",
   researcher: "primary",
   review: "guest",
@@ -18,68 +23,7 @@ const BUILTIN_ROLE_COLORS: Readonly<Record<string, AgentRoleAccentColor>> = {
 };
 
 /** Starter roles users can add in one click and customize with any provider/model. */
-export const STARTER_AGENT_ROLES: ReadonlyArray<AgentRoleConfig> = [
-  {
-    id: "architect" as AgentRoleId,
-    name: "Architect",
-    description: "Read-only system design, codebase mapping, and concrete implementation plans.",
-    modelSelection: null,
-    interactionMode: "plan",
-    isolation: "shared",
-    instructions:
-      "Focus on architecture, interfaces, invariants, and edge cases. Do not modify files; deliver a crisp, file-by-file plan.",
-    color: "warning",
-    enabled: true,
-  },
-  {
-    id: "coder" as AgentRoleId,
-    name: "Coder",
-    description: "Focused implementation of scoped features and bug fixes.",
-    modelSelection: null,
-    interactionMode: "default",
-    isolation: "shared",
-    instructions:
-      "Implement the assigned scope cleanly, reuse existing repo patterns, and run targeted verification tests before returning.",
-    color: "info",
-    enabled: true,
-  },
-  {
-    id: "reviewer" as AgentRoleId,
-    name: "Reviewer",
-    description: "Independent read-only audit for regressions, edge cases, and style rules.",
-    modelSelection: null,
-    interactionMode: "plan",
-    isolation: "shared",
-    instructions:
-      "Audit diffs critically for correctness, missing edge cases, security issues, and test gaps. Report concrete findings with file/line citations.",
-    color: "guest",
-    enabled: true,
-  },
-  {
-    id: "researcher" as AgentRoleId,
-    name: "Researcher",
-    description: "Fast parallel codebase lookup, dependency tracing, and symbol analysis.",
-    modelSelection: null,
-    interactionMode: "plan",
-    isolation: "shared",
-    instructions:
-      "Locate exact symbols, call paths, and constraints quickly and return concise verified file references.",
-    color: "primary",
-    enabled: true,
-  },
-  {
-    id: "tester" as AgentRoleId,
-    name: "Tester",
-    description: "Write and run unit/integration tests and verify edge cases.",
-    modelSelection: null,
-    interactionMode: "default",
-    isolation: "shared",
-    instructions:
-      "Write focused high-signal tests covering edge cases and run them to confirm green status.",
-    color: "success",
-    enabled: true,
-  },
-];
+export const STARTER_AGENT_ROLES: ReadonlyArray<AgentRoleConfig> = DEFAULT_AGENT_ROLES;
 
 export function normalizeAgentRoleId(raw: string): string {
   const slug = raw

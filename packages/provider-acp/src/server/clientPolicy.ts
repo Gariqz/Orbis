@@ -198,6 +198,378 @@ function isAcpReadKind(toolKind: string): boolean {
   return toolKind === "read" || toolKind === "search" || toolKind === "think";
 }
 
+const COMMAND_LINE_INPUT_KEYS = ["CommandLine", "command_line", "commandLine", "command"] as const;
+
+export function extractAcpPermissionCommandLine(
+  request: EffectAcpSchema.RequestPermissionRequest,
+): string | undefined {
+  const rawInput = unknownRecord(request.toolCall.rawInput);
+  if (rawInput === undefined) return undefined;
+  for (const key of COMMAND_LINE_INPUT_KEYS) {
+    const value = rawInput[key];
+    if (typeof value === "string" && value.trim().length > 0) {
+      return value;
+    }
+  }
+  return undefined;
+}
+
+const READ_ONLY_PLAN_COMMANDS = new Set([
+  "ls",
+  "pwd",
+  "tree",
+  "stat",
+  "file",
+  "wc",
+  "du",
+  "df",
+  "realpath",
+  "dirname",
+  "basename",
+  "readlink",
+  "cat",
+  "head",
+  "tail",
+  "nl",
+  "cut",
+  "sort",
+  "uniq",
+  "tr",
+  "grep",
+  "egrep",
+  "fgrep",
+  "rg",
+  "ag",
+  "fd",
+  "diff",
+  "comm",
+  "jq",
+  "echo",
+  "printf",
+  "true",
+  "false",
+  "test",
+  "[",
+  "which",
+  "uname",
+  "date",
+]);
+
+const UNSAFE_FIND_FLAGS = new Set([
+  "-delete",
+  "-exec",
+  "-execdir",
+  "-ok",
+  "-okdir",
+  "-fprint",
+  "-fprint0",
+  "-fprintf",
+  "-fls",
+]);
+
+const CODEGRAPH_READ_ONLY_SUBCOMMANDS = new Set(["explore", "status", "context"]);
+
+const GIT_READ_ONLY_SUBCOMMANDS = new Set([
+  "status",
+  "log",
+  "diff",
+  "show",
+  "grep",
+  "ls-files",
+  "ls-tree",
+  "rev-parse",
+  "rev-list",
+  "describe",
+  "shortlog",
+  "blame",
+  "cat-file",
+  "merge-base",
+  "name-rev",
+  "for-each-ref",
+  "show-ref",
+  "check-ignore",
+]);
+
+const GIT_READ_ONLY_BRANCH_FLAGS = new Set([
+  "-a",
+  "--all",
+  "-r",
+  "--remotes",
+  "-v",
+  "-vv",
+  "--verbose",
+  "--list",
+  "--show-current",
+  "--contains",
+  "--no-contains",
+  "--merged",
+  "--no-merged",
+]);
+
+const GIT_VALUE_GLOBAL_FLAGS = new Set(["-C", "--git-dir", "--work-tree"]);
+const GIT_BARE_GLOBAL_FLAGS = new Set(["--no-pager", "-P", "--literal-pathspecs"]);
+const ENV_ASSIGNMENT_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const SAFE_STDERR_REDIRECTS = new Set(["2>/dev/null", "2>&1"]);
+
+interface ParsedPlanToken {
+  readonly value: string;
+  readonly quoted: boolean;
+}
+
+function splitAndTokenizePlanCommand(
+  commandLine: string,
+): ReadonlyArray<ReadonlyArray<ParsedPlanToken>> | undefined {
+  if (commandLine.includes("\0")) return undefined;
+
+  const segments: Array<Array<ParsedPlanToken>> = [];
+  let currentSegment: Array<ParsedPlanToken> = [];
+  let currentToken = "";
+  let hasTokenContent = false;
+  let tokenQuoted = false;
+  let quote: "'" | '"' | null = null;
+
+  const flushToken = () => {
+    if (!hasTokenContent) return;
+    currentSegment.push({ value: currentToken, quoted: tokenQuoted });
+    currentToken = "";
+    hasTokenContent = false;
+    tokenQuoted = false;
+  };
+
+  const flushSegment = (): boolean => {
+    flushToken();
+    if (currentSegment.length === 0) return false;
+    segments.push(currentSegment);
+    currentSegment = [];
+    return true;
+  };
+
+  for (let i = 0; i < commandLine.length; i++) {
+    const ch = commandLine[i]!;
+    const next = commandLine[i + 1];
+
+    if (quote === "'") {
+      if (ch === "'") {
+        quote = null;
+      } else {
+        currentToken += ch;
+      }
+      continue;
+    }
+
+    if (quote === '"') {
+      if (ch === "`" || (ch === "$" && next === "(")) {
+        return undefined;
+      }
+      if (ch === "\\" && next !== undefined) {
+        currentToken += next;
+        i++;
+        continue;
+      }
+      if (ch === '"') {
+        quote = null;
+      } else {
+        currentToken += ch;
+      }
+      continue;
+    }
+
+    if (ch === "`" || ((ch === "$" || ch === "<" || ch === ">") && next === "(")) {
+      return undefined;
+    }
+
+    if (ch === "\\" && next !== undefined) {
+      currentToken += next;
+      hasTokenContent = true;
+      i++;
+      continue;
+    }
+
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      hasTokenContent = true;
+      tokenQuoted = true;
+      continue;
+    }
+
+    if (ch === " " || ch === "\t" || ch === "\r") {
+      flushToken();
+      continue;
+    }
+
+    if (ch === "\n" || ch === ";") {
+      if (!flushSegment()) return undefined;
+      continue;
+    }
+
+    if (ch === "|") {
+      if (next === "|") i++;
+      if (!flushSegment()) return undefined;
+      continue;
+    }
+
+    if (ch === "&") {
+      if (next === "&") {
+        i++;
+        if (!flushSegment()) return undefined;
+        continue;
+      }
+      return undefined;
+    }
+
+    if (ch === ">") {
+      if (
+        currentToken === "2" &&
+        !tokenQuoted &&
+        (commandLine.slice(i) === ">/dev/null" ||
+          commandLine.slice(i).startsWith(">/dev/null ") ||
+          commandLine.slice(i).startsWith(">/dev/null\t") ||
+          commandLine.slice(i).startsWith(">/dev/null;") ||
+          commandLine.slice(i).startsWith(">/dev/null|") ||
+          commandLine.slice(i).startsWith(">/dev/null&") ||
+          commandLine.slice(i).startsWith(">/dev/null\n") ||
+          commandLine.slice(i) === ">&1" ||
+          commandLine.slice(i).startsWith(">&1 ") ||
+          commandLine.slice(i).startsWith(">&1\t") ||
+          commandLine.slice(i).startsWith(">&1;") ||
+          commandLine.slice(i).startsWith(">&1|") ||
+          commandLine.slice(i).startsWith(">&1&") ||
+          commandLine.slice(i).startsWith(">&1\n"))
+      ) {
+        const suffix = commandLine.slice(i).startsWith(">/dev/null") ? ">/dev/null" : ">&1";
+        currentToken += suffix;
+        hasTokenContent = true;
+        i += suffix.length - 1;
+        continue;
+      }
+      return undefined;
+    }
+
+    currentToken += ch;
+    hasTokenContent = true;
+  }
+
+  if (quote !== null) return undefined;
+  flushToken();
+  if (currentSegment.length === 0) return undefined;
+  segments.push(currentSegment);
+  return segments;
+}
+
+function resolveAllowlistedCommandName(commandToken: string): string | undefined {
+  if (!commandToken.includes("/")) return commandToken;
+  if (commandToken.startsWith("/bin/")) return commandToken.slice("/bin/".length);
+  if (commandToken.startsWith("/usr/bin/")) return commandToken.slice("/usr/bin/".length);
+  return undefined;
+}
+
+function isReadOnlyGitArgs(args: ReadonlyArray<string>): boolean {
+  let index = 0;
+  while (index < args.length) {
+    const token = args[index]!;
+    if (!token.startsWith("-") || token === "--") break;
+    if (GIT_BARE_GLOBAL_FLAGS.has(token)) {
+      index++;
+      continue;
+    }
+    if (GIT_VALUE_GLOBAL_FLAGS.has(token)) {
+      if (index + 1 >= args.length) return false;
+      index += 2;
+      continue;
+    }
+    if (token.startsWith("--git-dir=") || token.startsWith("--work-tree=")) {
+      index++;
+      continue;
+    }
+    return false;
+  }
+  const subcommand = args[index];
+  if (subcommand === undefined) return false;
+  const subArgs = args.slice(index + 1);
+  if (GIT_READ_ONLY_SUBCOMMANDS.has(subcommand)) {
+    return true;
+  }
+  if (subcommand === "branch") {
+    return subArgs.every(
+      (arg) =>
+        arg.startsWith("-") &&
+        (GIT_READ_ONLY_BRANCH_FLAGS.has(arg) ||
+          arg.startsWith("--sort=") ||
+          arg.startsWith("--format=")),
+    );
+  }
+  if (subcommand === "tag") {
+    if (subArgs.length === 0) return true;
+    return subArgs.every(
+      (arg) =>
+        arg === "-l" ||
+        arg === "--list" ||
+        arg === "--contains" ||
+        arg.startsWith("--sort=") ||
+        arg.startsWith("--contains="),
+    );
+  }
+  if (subcommand === "remote") {
+    if (subArgs.length === 0) return true;
+    const first = subArgs[0]!;
+    return first === "-v" || first === "--verbose" || first === "show" || first === "get-url";
+  }
+  return false;
+}
+
+function isReadOnlyPlanSegment(tokens: ReadonlyArray<ParsedPlanToken>): boolean {
+  const filtered: Array<ParsedPlanToken> = [];
+  for (const token of tokens) {
+    if (!token.quoted && SAFE_STDERR_REDIRECTS.has(token.value)) {
+      continue;
+    }
+    filtered.push(token);
+  }
+
+  let commandIndex = 0;
+  while (
+    commandIndex < filtered.length &&
+    !filtered[commandIndex]!.quoted &&
+    ENV_ASSIGNMENT_PATTERN.test(filtered[commandIndex]!.value)
+  ) {
+    commandIndex++;
+  }
+
+  if (commandIndex >= filtered.length) return false;
+  const commandName = resolveAllowlistedCommandName(filtered[commandIndex]!.value);
+  if (commandName === undefined || commandName.includes("/")) return false;
+  const args = filtered.slice(commandIndex + 1).map((token) => token.value);
+
+  if (commandName === "find") {
+    return !args.some((arg) => UNSAFE_FIND_FLAGS.has(arg));
+  }
+  if (commandName === "codegraph") {
+    const subcommand = args[0];
+    return subcommand !== undefined && CODEGRAPH_READ_ONLY_SUBCOMMANDS.has(subcommand);
+  }
+  if (commandName === "git") {
+    return isReadOnlyGitArgs(args);
+  }
+  if (commandName === "rg") {
+    return !args.some(
+      (arg) =>
+        arg === "--pre" ||
+        arg.startsWith("--pre=") ||
+        arg === "--pre-glob" ||
+        arg.startsWith("--pre-glob="),
+    );
+  }
+  return READ_ONLY_PLAN_COMMANDS.has(commandName);
+}
+
+export function isReadOnlyPlanCommand(commandLine: string): boolean {
+  const trimmed = commandLine.trim();
+  if (trimmed.length === 0) return false;
+  const segments = splitAndTokenizePlanCommand(trimmed);
+  if (segments === undefined || segments.length === 0) return false;
+  return segments.every(isReadOnlyPlanSegment);
+}
+
 /** Reads never ask; an absent sandbox implies read-only in approval-required mode. */
 function acpReadDisposition(runtimePolicy: AcpRuntimePolicy): "allow" | "deny" {
   switch (unknownRecord(runtimePolicy.sandboxPolicy)?.type) {
@@ -314,6 +686,12 @@ export function acpPermissionDisposition(
   runtimePolicy: AcpRuntimePolicy,
   request: EffectAcpSchema.RequestPermissionRequest,
 ): AcpPermissionDisposition {
+  if (runtimePolicy.interactionMode === "plan" && request.toolCall.kind === "execute") {
+    const commandLine = extractAcpPermissionCommandLine(request);
+    if (commandLine !== undefined && isReadOnlyPlanCommand(commandLine)) {
+      return acpReadDisposition(runtimePolicy);
+    }
+  }
   return acpOperationDisposition(runtimePolicy, {
     kind: request.toolCall.kind,
     changedPaths: acpChangedPathsOfToolCall(request.toolCall),

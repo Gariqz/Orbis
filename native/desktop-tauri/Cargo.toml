@@ -2,7 +2,7 @@
 name = "t3-code-tauri"
 version = "0.1.13"
 edition = "2024"
-description = "Lightweight Tauri v2 desktop shell for T3 Code"
+description = "Lightweight Tauri v2 desktop shell for Orbis"
 publish = false
 
 [build-dependencies]

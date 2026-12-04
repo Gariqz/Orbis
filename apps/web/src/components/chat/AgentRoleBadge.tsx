@@ -19,12 +19,38 @@ const ROLE_DOT_CLASSES: Readonly<Record<AgentRoleAccentColor, string>> = {
   error: "bg-error",
 };
 
+const ROLE_ACTIVE_BORDER_CLASSES: Readonly<Record<AgentRoleAccentColor, string>> = {
+  primary: "border-primary/45",
+  info: "border-info/50",
+  success: "border-success/50",
+  warning: "border-warning/50",
+  guest: "border-guest/50",
+  error: "border-error/50",
+};
+
+const ROLE_ICON_TEXT_CLASSES: Readonly<Record<AgentRoleAccentColor, string>> = {
+  primary: "text-primary",
+  info: "text-info-foreground",
+  success: "text-success-foreground",
+  warning: "text-warning-foreground",
+  guest: "text-guest-foreground",
+  error: "text-error-foreground",
+};
+
 function agentRoleBadgeClassName(color: AgentRoleAccentColor): string {
   return ROLE_BADGE_CLASSES[color];
 }
 
 export function agentRoleDotClassName(color: AgentRoleAccentColor): string {
   return ROLE_DOT_CLASSES[color];
+}
+
+export function agentRoleActiveBorderClassName(color: AgentRoleAccentColor): string {
+  return ROLE_ACTIVE_BORDER_CLASSES[color];
+}
+
+export function agentRoleTextClassName(color: AgentRoleAccentColor): string {
+  return ROLE_ICON_TEXT_CLASSES[color];
 }
 
 export function AgentRoleBadge({

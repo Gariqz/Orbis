@@ -61,7 +61,9 @@ export interface CompanionSubagentChip {
 
 export interface TaskCompanionViewModel {
   readonly pose: CompanionPose;
+  readonly phaseLabel: string;
   readonly actionText: string;
+  readonly completedTools: number;
   readonly progressRatio: number;
   readonly interactionMode: ProviderInteractionMode;
   readonly orchestrator: {
@@ -75,6 +77,17 @@ export interface TaskCompanionViewModel {
   readonly totalSteps: number;
   readonly squad: ReadonlyArray<CompanionSubagentChip>;
 }
+
+const POSE_PHASE_LABELS: Record<CompanionPose, Msg | string> = {
+  thinking: msg({ context: "agent companion live phase" })`Thinking`,
+  exploring: msg({ context: "agent companion live phase" })`Exploring`,
+  coding: msg({ context: "agent companion live phase" })`Coding`,
+  running: msg({ context: "agent companion live phase" })`Running`,
+  orchestrating: msg({ context: "agent companion live phase" })`Orchestrating`,
+  waiting: msg({ context: "agent companion live phase" })`Waiting`,
+  compacting: msg({ context: "agent companion live phase" })`Compacting`,
+  worktree: msg({ context: "agent companion live phase" })`Worktree`,
+};
 
 const POSE_ACTION_FALLBACKS: Record<CompanionPose, Msg | string> = {
   thinking: msg("Reasoning"),
@@ -267,7 +280,9 @@ export function deriveTaskCompanionModel(
 
   return {
     pose,
+    phaseLabel: resolve(POSE_PHASE_LABELS[pose]),
     actionText,
+    completedTools: input.liveWork.completedTools,
     progressRatio,
     interactionMode: input.interactionMode,
     orchestrator: resolveModelLabel(input.orchestratorModelSelection, input.providers),

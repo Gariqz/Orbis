@@ -138,6 +138,8 @@ describe("taskCompanion.logic", () => {
     });
 
     expect(model.pose).toBe("coding");
+    expect(model.phaseLabel).toBe("Coding");
+    expect(model.completedTools).toBe(1);
     expect(model.orchestrator.modelLabel).toBe("Orchestrator (Neon)");
     expect(model.actionText).toBe("Editing DesktopWindow.ts");
     expect(model.progressRatio).toBeGreaterThan(0.2);
@@ -205,6 +207,7 @@ describe("taskCompanion.logic", () => {
     });
 
     expect(model.pose).toBe("orchestrating");
+    expect(model.phaseLabel).toBe("Orchestrating");
     expect(model.completedSteps).toBe(1);
     expect(model.totalSteps).toBe(4);
     expect(model.progressRatio).toBeCloseTo(0.375, 3);
@@ -237,5 +240,7 @@ describe("taskCompanion.logic", () => {
     });
 
     expect(model.pose).toBe("waiting");
+    expect(model.phaseLabel).toBe("Waiting");
+    expect(model.completedTools).toBe(3);
   });
 });

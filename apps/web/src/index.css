@@ -245,6 +245,15 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --animate-step-ping: step-ping 520ms ease-out;
   --animate-check-draw: check-draw 200ms ease-out;
   --animate-task-companion-bob: task-companion-bob 1.4s steps(2, end) infinite;
+  --animate-task-companion-blink: task-companion-blink 4.2s steps(1, end) infinite;
+  --animate-task-companion-tail: task-companion-tail 1.6s steps(2, end) infinite;
+  --animate-task-companion-paw: task-companion-paw 0.7s steps(2, end) infinite;
+  --animate-task-companion-scan: task-companion-scan 1.8s steps(3, end) infinite;
+  --animate-task-companion-orbit: task-companion-orbit 6s steps(12, end) infinite;
+  --animate-task-companion-beacon: task-companion-beacon 1.4s steps(2, end) infinite;
+  --animate-task-companion-hop: task-companion-hop 420ms steps(4, end) 1;
+  --animate-task-companion-hop-alt: task-companion-hop-alt 420ms steps(4, end) 1;
+  --animate-task-companion-sweep: task-companion-sweep 2.2s steps(16, end) infinite;
   --color-warning-foreground: var(--warning-foreground);
   --color-warning: var(--warning);
   --color-warning-surface: var(--warning-surface);
@@ -407,6 +416,111 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
       transform: translateY(-2px);
     }
   }
+  @keyframes task-companion-blink {
+    0%,
+    88%,
+    100% {
+      transform: scaleY(1);
+    }
+    90%,
+    95% {
+      transform: scaleY(0.15);
+    }
+  }
+  @keyframes task-companion-tail {
+    0%,
+    49% {
+      transform: rotate(-6deg);
+    }
+    50%,
+    100% {
+      transform: rotate(8deg);
+    }
+  }
+  @keyframes task-companion-paw {
+    0%,
+    49% {
+      transform: translateY(0px);
+    }
+    50%,
+    100% {
+      transform: translateY(-1.5px);
+    }
+  }
+  @keyframes task-companion-scan {
+    0%,
+    32% {
+      transform: translateX(-1.5px);
+    }
+    33%,
+    65% {
+      transform: translateX(0px);
+    }
+    66%,
+    100% {
+      transform: translateX(1.5px);
+    }
+  }
+  @keyframes task-companion-orbit {
+    from {
+      transform: rotate(0deg);
+    }
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  @keyframes task-companion-beacon {
+    0%,
+    49% {
+      opacity: 0.45;
+    }
+    50%,
+    100% {
+      opacity: 1;
+    }
+  }
+  @keyframes task-companion-hop {
+    0% {
+      transform: translateY(0px);
+    }
+    35% {
+      transform: translateY(-4px) scale(1.06);
+    }
+    70% {
+      transform: translateY(1px) scale(0.97);
+    }
+    100% {
+      transform: translateY(0px) scale(1);
+    }
+  }
+  @keyframes task-companion-hop-alt {
+    0% {
+      transform: translateY(0px);
+    }
+    35% {
+      transform: translateY(-4px) scale(1.06);
+    }
+    70% {
+      transform: translateY(1px) scale(0.97);
+    }
+    100% {
+      transform: translateY(0px) scale(1);
+    }
+  }
+  @keyframes task-companion-sweep {
+    0% {
+      transform: translateX(-100%);
+      opacity: 0;
+    }
+    20%,
+    80% {
+      opacity: 0.85;
+    }
+    100% {
+      transform: translateX(300%);
+      opacity: 0;
+    }
+  }
 }
 
 @utility surface-glass {
@@ -520,6 +634,100 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   @media (prefers-reduced-motion: reduce) {
     animation: none;
     transform: none;
+  }
+}
+
+@utility task-companion-eye {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: var(--animate-task-companion-blink);
+  animation-play-state: var(--visible-animation-state, paused);
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+    transform: none;
+  }
+}
+
+@utility task-companion-tail {
+  transform-box: fill-box;
+  transform-origin: right center;
+  animation: var(--animate-task-companion-tail);
+  animation-play-state: var(--visible-animation-state, paused);
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+    transform: none;
+  }
+}
+
+@utility task-companion-paw-l {
+  animation: var(--animate-task-companion-paw);
+  animation-play-state: var(--visible-animation-state, paused);
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+    transform: none;
+  }
+}
+
+@utility task-companion-paw-r {
+  animation: var(--animate-task-companion-paw);
+  animation-delay: 0.35s;
+  animation-play-state: var(--visible-animation-state, paused);
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+    transform: none;
+  }
+}
+
+@utility task-companion-scan {
+  animation: var(--animate-task-companion-scan);
+  animation-play-state: var(--visible-animation-state, paused);
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+    transform: none;
+  }
+}
+
+@utility task-companion-orbit {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: var(--animate-task-companion-orbit);
+  animation-play-state: var(--visible-animation-state, paused);
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+    transform: none;
+  }
+}
+
+@utility task-companion-beacon {
+  animation: var(--animate-task-companion-beacon);
+  animation-play-state: var(--visible-animation-state, paused);
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+
+@utility task-companion-hop {
+  animation: var(--animate-task-companion-hop);
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+    transform: none;
+  }
+}
+
+@utility task-companion-hop-alt {
+  animation: var(--animate-task-companion-hop-alt);
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+    transform: none;
+  }
+}
+
+@utility task-companion-progress-sweep {
+  animation: var(--animate-task-companion-sweep);
+  animation-play-state: var(--visible-animation-state, paused);
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+    opacity: 0;
   }
 }
 

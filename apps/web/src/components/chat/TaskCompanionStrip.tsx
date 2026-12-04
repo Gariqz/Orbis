@@ -5,21 +5,30 @@ import {
   type OrchestrationV2Subagent,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import type { AgentRoleConfig } from "@t3tools/contracts/settings";
-import { T, useGT, useMessages } from "gt-react";
-import { CheckCircle2Icon, ChevronDownIcon, CircleDashedIcon, CircleDotIcon } from "lucide-react";
+import type { AgentRoleConfig, TaskCompanionStyle } from "@t3tools/contracts/settings";
+import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
+import {
+  CheckCircle2Icon,
+  CheckIcon,
+  ChevronDownIcon,
+  CircleDashedIcon,
+  CircleDotIcon,
+} from "lucide-react";
 import { use, useState, type ReactNode } from "react";
 
 import { SideThreadsOpenContext, useSideThreadTrigger } from "~/hooks/useSideThreadTrigger";
-import { useClientSettings } from "~/hooks/useSettings";
+import { updateClientSettings, useClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
+import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { deriveProviderInstanceEntries } from "~/providerInstances";
 import { providersIgnoringCheckedAtAtom, serverEnvironment } from "~/state/server";
 import { environmentThreadDetails } from "~/state/threads";
 import { findLatestTaskList } from "~/session-logic";
 import { DEFAULT_INTERACTION_MODE } from "~/types";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { AgentElapsed } from "./AgentElapsed";
-import { AgentRoleBadge } from "./AgentRoleBadge";
+import { AgentRoleBadge, agentRoleActiveBorderClassName } from "./AgentRoleBadge";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { MiniSubagentCompanionDot, TaskCompanionSprite } from "./TaskCompanionSprites";
 import { deriveTaskCompanionModel } from "./taskCompanion.logic";
@@ -30,6 +39,15 @@ const EMPTY_PLANS: ThreadStructure["plans"] = [];
 const EMPTY_RUNS: ThreadStructure["runs"] = [];
 const EMPTY_SUBAGENTS: ReadonlyArray<OrchestrationV2Subagent> = [];
 const EMPTY_AGENT_ROLES: ReadonlyArray<AgentRoleConfig> = [];
+
+type ActiveCompanionStyle = Exclude<TaskCompanionStyle, "off">;
+
+const COMPANION_STYLE_OPTIONS: ReadonlyArray<readonly [ActiveCompanionStyle, Msg | string]> = [
+  ["pixel-cat", msg({ context: "working task companion avatar" })`Pixel Cat`],
+  ["pixel-bot", msg({ context: "working task companion avatar" })`Pixel Bot`],
+  ["spark-orb", msg({ context: "working task companion avatar" })`Spark Orb`],
+  ["minimal", msg({ context: "working task companion avatar" })`Minimal`],
+];
 
 export function TaskCompanionStrip({
   threadRef,
@@ -74,6 +92,7 @@ export function TaskCompanionStrip({
   const trigger = useSideThreadTrigger();
   const canOpen = use(SideThreadsOpenContext);
   const [stepsExpanded, setStepsExpanded] = useState(false);
+  const [celebrateCount, setCelebrateCount] = useState(0);
 
   if (style === "off") {
     return null;
@@ -107,6 +126,10 @@ export function TaskCompanionStrip({
     ? entries.find((entry) => entry.instanceId === model.orchestrator.providerInstanceId)
     : undefined;
   const progressPercent = Math.round(model.progressRatio * 100);
+  const activeSubagentCount = model.squad.filter((member) =>
+    isOrchestrationV2WorkActive(member.status),
+  ).length;
+  const sweepActive = model.pose !== "waiting";
 
   return (
     <div
@@ -119,7 +142,54 @@ export function TaskCompanionStrip({
       )}
     >
       <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <TaskCompanionSprite style={style} pose={model.pose} />
+        <Popover>
+          <PopoverTrigger
+            render={
+              <button
+                type="button"
+                aria-label={gt`Change working companion style`}
+                onClick={() => setCelebrateCount((count) => count + 1)}
+                className="cursor-pointer rounded-lg outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset"
+              >
+                <TaskCompanionSprite
+                  style={style}
+                  pose={model.pose}
+                  activeSubagentCount={activeSubagentCount}
+                  celebrateCount={celebrateCount}
+                />
+              </button>
+            }
+          />
+          <PopoverPopup side="top" align="start" padding="compact" className="w-44">
+            <div className="px-1.5 pb-1 text-3xs font-medium text-muted-foreground">
+              <T>Companion</T>
+            </div>
+            <div className="flex flex-col gap-0.5">
+              {COMPANION_STYLE_OPTIONS.map(([optionStyle, label]) => {
+                const selected = optionStyle === style;
+                return (
+                  <button
+                    key={optionStyle}
+                    type="button"
+                    onClick={() => {
+                      setCelebrateCount((count) => count + 1);
+                      void updateClientSettings({ taskCompanionStyle: optionStyle });
+                    }}
+                    className={cn(
+                      "flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                      selected && "bg-accent/70 font-medium text-foreground",
+                    )}
+                  >
+                    <span className="truncate">{messages(label)}</span>
+                    {selected ? (
+                      <CheckIcon className="size-3 shrink-0 text-primary" aria-hidden />
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+          </PopoverPopup>
+        </Popover>
 
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-1.5">
@@ -142,6 +212,10 @@ export function TaskCompanionStrip({
               </span>
             ) : null}
 
+            <span className="inline-flex shrink-0 items-center rounded-full border border-border/50 bg-background/55 px-1.5 py-0.5 text-3xs font-medium text-muted-foreground">
+              {model.phaseLabel}
+            </span>
+
             <span className="min-w-0 flex-1 truncate font-medium text-foreground">
               {model.actionText}
             </span>
@@ -158,11 +232,19 @@ export function TaskCompanionStrip({
             >
               <div
                 className={cn(
-                  "h-full rounded-full transition-[width] duration-300 ease-drawer motion-reduce:transition-none",
+                  "relative h-full overflow-hidden rounded-full transition-[width] duration-300 ease-drawer motion-reduce:transition-none",
                   isPlanMode ? "bg-warning" : "bg-success",
                 )}
                 style={{ width: `${progressPercent}%` }}
-              />
+              >
+                {sweepActive ? (
+                  <span
+                    ref={observeVisibleAnimation}
+                    aria-hidden
+                    className="task-companion-progress-sweep pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-background/45 to-transparent"
+                  />
+                ) : null}
+              </div>
             </div>
             <span className="shrink-0 font-mono text-3xs tabular-nums text-muted-foreground">
               {progressPercent}%
@@ -171,6 +253,13 @@ export function TaskCompanionStrip({
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
+          {model.completedTools > 0 ? (
+            <span className="rounded-full border border-border/50 bg-background/55 px-1.5 py-0.5 font-mono text-3xs tabular-nums text-muted-foreground">
+              <T>
+                <Var>{model.completedTools}</Var> ops
+              </T>
+            </span>
+          ) : null}
           {model.totalSteps > 0 ? (
             <button
               type="button"
@@ -208,9 +297,16 @@ export function TaskCompanionStrip({
               )}
             >
               {step.status === "completed" ? (
-                <CheckCircle2Icon className="mt-0.5 size-3 shrink-0 text-success" aria-hidden />
+                <CheckCircle2Icon
+                  className="animate-step-in mt-0.5 size-3 shrink-0 text-success"
+                  aria-hidden
+                />
               ) : step.status === "running" ? (
-                <CircleDotIcon className="mt-0.5 size-3 shrink-0 text-info" aria-hidden />
+                <CircleDotIcon
+                  ref={observeVisibleAnimation}
+                  className="task-companion-beacon mt-0.5 size-3 shrink-0 text-info"
+                  aria-hidden
+                />
               ) : (
                 <CircleDashedIcon
                   className="mt-0.5 size-3 shrink-0 text-muted-foreground/60"
@@ -235,6 +331,9 @@ export function TaskCompanionStrip({
                 ? (intent: Parameters<typeof onOpenThread>[2]) =>
                     onOpenThread(member.childThreadId!, undefined, intent)
                 : null;
+            const tooltipLabel = member.roleName
+              ? `${member.roleName} · ${member.modelLabel} (${member.status})`
+              : `${member.title} · ${member.modelLabel} (${member.status})`;
             const pillContent = (
               <>
                 <EnvironmentSubagentAvatar
@@ -267,23 +366,28 @@ export function TaskCompanionStrip({
                 </span>
               </>
             );
-            return open ? (
+            const chip = open ? (
               <button
-                key={member.id}
                 type="button"
                 {...trigger(open, { panel: true })}
-                className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-full border border-border/60 bg-background/70 px-2 py-0.5 text-left transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                className={cn(
+                  "inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-full border bg-background/70 px-2 py-0.5 text-left transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                  active ? agentRoleActiveBorderClassName(member.roleColor) : "border-border/60",
+                )}
               >
                 {pillContent}
               </button>
             ) : (
               <span
-                key={member.id}
-                className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/60 bg-background/60 px-2 py-0.5"
+                className={cn(
+                  "inline-flex max-w-full items-center gap-1.5 rounded-full border bg-background/60 px-2 py-0.5",
+                  active ? agentRoleActiveBorderClassName(member.roleColor) : "border-border/60",
+                )}
               >
                 {pillContent}
               </span>
             );
+            return <SharedTooltipTrigger key={member.id} label={tooltipLabel} render={chip} />;
           })}
         </div>
       ) : null}

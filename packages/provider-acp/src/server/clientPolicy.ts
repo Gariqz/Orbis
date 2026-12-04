@@ -253,6 +253,15 @@ const READ_ONLY_PLAN_COMMANDS = new Set([
   "which",
   "uname",
   "date",
+  "md5",
+  "shasum",
+  "sha256sum",
+  "env",
+  "printenv",
+  "id",
+  "whoami",
+  "hostname",
+  "sw_vers",
 ]);
 
 const UNSAFE_FIND_FLAGS = new Set([
@@ -723,6 +732,114 @@ function isReadOnlySedArgs(args: ReadonlyArray<string>): boolean {
   return hasQuiet;
 }
 
+const PLAN_READ_ONLY_SCRIPT_MUTATING_FLAGS = new Set([
+  "--fix",
+  "--write",
+  "--apply",
+  "--update",
+  "-u",
+]);
+const PLAN_READ_ONLY_NODE_SCRIPT_NAME =
+  /^(?:check|verify|audit|inspect|lint|test|plan)[-_a-z0-9.]*\.(?:m?js|cjs|ts)$/i;
+const PLAN_READ_ONLY_PYTHON_SCRIPT_NAME =
+  /^(?:check|verify|audit|inspect|lint|test|plan)[-_a-z0-9.]*\.py$/i;
+
+function firstNonFlagArg(args: ReadonlyArray<string>): string | undefined {
+  for (const arg of args) {
+    if (!arg.startsWith("-")) return arg;
+  }
+  return undefined;
+}
+
+function isReadOnlyAwkArgs(args: ReadonlyArray<string>): boolean {
+  for (const arg of args) {
+    if (
+      arg === "-i" ||
+      arg.startsWith("-i") ||
+      arg === "--inplace" ||
+      arg.startsWith("--inplace=") ||
+      /\bsystem\s*\(|\bgetline\b|[>|]/.test(arg)
+    ) {
+      return false;
+    }
+  }
+  return args.length > 0;
+}
+
+function isExplicitlyMutatingAwkArgs(args: ReadonlyArray<string>): boolean {
+  return args.some(
+    (arg) =>
+      arg === "-i" ||
+      arg.startsWith("-i") ||
+      arg === "--inplace" ||
+      arg.startsWith("--inplace=") ||
+      /\bsystem\s*\(/.test(arg),
+  );
+}
+
+function isReadOnlyNodeArgs(args: ReadonlyArray<string>): boolean {
+  if (
+    args.some(
+      (arg) =>
+        PLAN_READ_ONLY_SCRIPT_MUTATING_FLAGS.has(arg) ||
+        arg.startsWith("--fix=") ||
+        arg.startsWith("--write=") ||
+        arg === "-e" ||
+        arg === "--eval" ||
+        arg.startsWith("--eval=") ||
+        arg === "-p" ||
+        arg === "--print" ||
+        arg.startsWith("--inspect"),
+    )
+  ) {
+    return false;
+  }
+  if (args.includes("--test")) {
+    return true;
+  }
+  const script = firstNonFlagArg(args);
+  if (script === undefined) return false;
+  return PLAN_READ_ONLY_NODE_SCRIPT_NAME.test(NodePath.posix.basename(script));
+}
+
+function isReadOnlyPythonArgs(args: ReadonlyArray<string>): boolean {
+  if (
+    args.some(
+      (arg) =>
+        PLAN_READ_ONLY_SCRIPT_MUTATING_FLAGS.has(arg) ||
+        arg.startsWith("--fix=") ||
+        arg.startsWith("--write=") ||
+        arg === "-c" ||
+        arg === "-m",
+    )
+  ) {
+    return false;
+  }
+  const script = firstNonFlagArg(args);
+  if (script === undefined) return false;
+  return PLAN_READ_ONLY_PYTHON_SCRIPT_NAME.test(NodePath.posix.basename(script));
+}
+
+function extractXargsInnerTokens(
+  argTokens: ReadonlyArray<ParsedPlanToken>,
+): ReadonlyArray<ParsedPlanToken> {
+  const XARGS_VALUE_FLAGS = new Set(["-I", "-n", "-L", "-P", "-s", "-E", "-d", "-a"]);
+  let index = 0;
+  while (index < argTokens.length) {
+    const token = argTokens[index]!.value;
+    if (!token.startsWith("-") || token === "--") {
+      if (token === "--") index++;
+      break;
+    }
+    if (XARGS_VALUE_FLAGS.has(token)) {
+      index += 2;
+      continue;
+    }
+    index++;
+  }
+  return argTokens.slice(index);
+}
+
 function isReadOnlyPackageManagerArgs(
   commandName: string,
   argTokens: ReadonlyArray<ParsedPlanToken>,
@@ -809,6 +926,22 @@ function isReadOnlyPlanSegment(tokens: ReadonlyArray<ParsedPlanToken>): boolean 
   }
   if (commandName === "sed") {
     return isReadOnlySedArgs(args);
+  }
+  if (commandName === "awk") {
+    return isReadOnlyAwkArgs(args);
+  }
+  if (commandName === "xargs") {
+    const inner = extractXargsInnerTokens(argTokens);
+    return inner.length === 0 ? true : isReadOnlyPlanSegment(inner);
+  }
+  if (commandName === "node") {
+    return isReadOnlyNodeArgs(args);
+  }
+  if (commandName === "python" || commandName === "python3") {
+    return isReadOnlyPythonArgs(args);
+  }
+  if (commandName === "sysctl") {
+    return !args.some((arg) => arg === "-w" || arg.includes("="));
   }
   if (commandName === "tsc") {
     return args.includes("--noEmit");
@@ -906,6 +1039,16 @@ function isExplicitlyMutatingPlanSegment(tokens: ReadonlyArray<ParsedPlanToken>)
         arg === "--in-place" ||
         arg.startsWith("--in-place="),
     );
+  }
+  if (commandName === "awk") {
+    return isExplicitlyMutatingAwkArgs(args);
+  }
+  if (commandName === "xargs") {
+    const inner = extractXargsInnerTokens(segment.slice(1));
+    return inner.length > 0 && isExplicitlyMutatingPlanSegment(inner);
+  }
+  if (commandName === "sysctl") {
+    return args.some((arg) => arg === "-w" || arg.includes("="));
   }
   if (commandName === "git") {
     const parsed = parseGitSubcommand(args);

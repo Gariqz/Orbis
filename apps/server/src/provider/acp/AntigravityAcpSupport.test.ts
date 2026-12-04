@@ -211,7 +211,7 @@ describe("Antigravity Auto", () => {
         cwd: "/workspace",
       };
       const call = (
-        kind: "read" | "execute" | "edit",
+        kind: "read" | "fetch" | "execute" | "edit",
         title: string,
         rawInput?: Record<string, unknown>,
       ): EffectAcpSchema.RequestPermissionRequest => ({
@@ -227,6 +227,15 @@ describe("Antigravity Auto", () => {
       });
 
       expect(antigravityPermissionDisposition(policy, call("read", "Read file"))).toBe("allow");
+      expect(antigravityPermissionDisposition(policy, call("fetch", "Running search_web"))).toBe(
+        "allow",
+      );
+      expect(
+        antigravityPermissionDisposition(
+          { ...policy, sandboxPolicy: { type: "readOnly" } },
+          call("fetch", "Running search_web"),
+        ),
+      ).toBe("deny");
       expect(
         antigravityPermissionDisposition(
           policy,
@@ -250,24 +259,32 @@ describe("Antigravity Auto", () => {
       expect(
         antigravityPermissionDisposition(
           policy,
-          call("execute", "Run custom backlog checker", {
+          call("execute", "Run check backlog", {
             CommandLine: "node scripts/check-backlog.mjs",
           }),
         ),
-      ).toBe("ask");
+      ).toBe("allow");
+      expect(
+        antigravityPermissionDisposition(
+          policy,
+          call("execute", "Run custom inspector", {
+            CommandLine: "node scripts/custom-inspector.mjs",
+          }),
+        ),
+      ).toBe(runtimeMode === "full-access" ? "allow" : "ask");
       expect(
         antigravityPermissionDisposition(
           { ...policy, approvalPolicy: "never" },
-          call("execute", "Run custom backlog checker", {
-            CommandLine: "node scripts/check-backlog.mjs",
+          call("execute", "Run custom inspector", {
+            CommandLine: "node scripts/custom-inspector.mjs",
           }),
         ),
       ).toBe("deny");
       expect(
         antigravityPermissionDisposition(
           { ...policy, sandboxPolicy: { type: "readOnly" } },
-          call("execute", "Run custom backlog checker", {
-            CommandLine: "node scripts/check-backlog.mjs",
+          call("execute", "Run custom inspector", {
+            CommandLine: "node scripts/custom-inspector.mjs",
           }),
         ),
       ).toBe("deny");
@@ -275,6 +292,12 @@ describe("Antigravity Auto", () => {
         antigravityPermissionDisposition(
           policy,
           call("execute", "Run mcp_t3-code_orchestrator_capabilities?"),
+        ),
+      ).toBe("allow");
+      expect(
+        antigravityPermissionDisposition(
+          policy,
+          call("execute", "Run mcp_t3-code_preview_status?"),
         ),
       ).toBe("allow");
       expect(
@@ -289,7 +312,28 @@ describe("Antigravity Auto", () => {
       expect(
         antigravityPermissionDisposition(
           policy,
+          call("execute", "Run mcp_t3-code_delegate_task?", {
+            task: "inspect",
+            interactionMode: "plan",
+          }),
+        ),
+      ).toBe("allow");
+      expect(
+        antigravityPermissionDisposition(
+          policy,
           call("execute", "Run mcp_t3-code_delegate_task?", { task: "edit" }),
+        ),
+      ).toBe("deny");
+      expect(
+        antigravityPermissionDisposition(
+          policy,
+          call("execute", "Run invoke_subagent?", { TypeName: "research", Prompt: "survey" }),
+        ),
+      ).toBe("allow");
+      expect(
+        antigravityPermissionDisposition(
+          policy,
+          call("execute", "Run invoke_subagent?", { TypeName: "self", Prompt: "edit" }),
         ),
       ).toBe("deny");
       expect(

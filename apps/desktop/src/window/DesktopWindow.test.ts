@@ -1983,4 +1983,34 @@ describe("DesktopWindow", () => {
       }).pipe(Effect.provide(layer));
     }),
   );
+
+  it.effect("keeps macOS window transparent without vibrancy for custom-image backdrop", () =>
+    Effect.gen(function* () {
+      const fakeWindow = makeFakeBrowserWindow();
+      const createCount = yield* Ref.make(0);
+      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+      const createdWindowOptions: Electron.BrowserWindowConstructorOptions[] = [];
+      const clientSettingsRef = yield* Ref.make<Option.Option<ClientSettings>>(
+        Option.some({ ...DEFAULT_CLIENT_SETTINGS, macosBackdropStyle: "custom-image" }),
+      );
+      const layer = layerTest({
+        window: fakeWindow.window,
+        createCount,
+        mainWindow,
+        createdWindowOptions,
+        clientSettingsRef,
+        platform: "darwin",
+      });
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.createMain;
+
+        assert.equal(createdWindowOptions[0]?.transparent, true);
+        assert.equal(createdWindowOptions[0]?.hasShadow, true);
+        assert.equal(createdWindowOptions[0]?.vibrancy, undefined);
+        assert.equal(createdWindowOptions[0]?.backgroundColor, "#ffffff");
+      }).pipe(Effect.provide(layer));
+    }),
+  );
 });

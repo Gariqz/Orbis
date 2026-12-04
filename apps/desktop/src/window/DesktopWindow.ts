@@ -195,6 +195,13 @@ function resolveMacosVibrancy(
   }
 }
 
+function needsTransparentMacosWindow(
+  style: MacosBackdropStyle,
+  platform: NodeJS.Platform,
+): boolean {
+  return platform === "darwin" && style !== "off";
+}
+
 function getWindowBackgroundColor(
   shouldUseDarkColors: boolean,
   vibrancy: MacosVibrancy | null,
@@ -537,7 +544,9 @@ export const make = Effect.gen(function* () {
       ...(environment.platform === "darwin"
         ? {
             disableAutoHideCursor: true,
-            ...(vibrancy !== null ? { transparent: true, hasShadow: true } : {}),
+            ...(needsTransparentMacosWindow(backdropStyle, environment.platform)
+              ? { transparent: true, hasShadow: true }
+              : {}),
           }
         : {}),
       backgroundColor: getWindowBackgroundColor(shouldUseDarkColors, vibrancy),

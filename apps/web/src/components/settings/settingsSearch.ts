@@ -385,6 +385,18 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("macos vibrancy frosted opacity translucent tint")],
   },
   {
+    id: "setting-macos-backdrop-image",
+    title: msg("Background image"),
+    to: "/settings/appearance",
+    searchTerms: [msg("custom picture wallpaper photo glass import backdrop")],
+  },
+  {
+    id: "setting-macos-backdrop-blur",
+    title: msg("Image blur"),
+    to: "/settings/appearance",
+    searchTerms: [msg("custom background image frosted glass blur strength")],
+  },
+  {
     id: "setting-task-companion",
     title: msg("Working companion"),
     to: "/settings/appearance",

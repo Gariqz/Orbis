@@ -190,6 +190,7 @@ function resolveMacosVibrancy(
       return "hud";
     case "off":
     case "ambient":
+    case "custom-image":
       return null;
   }
 }

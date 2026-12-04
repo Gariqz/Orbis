@@ -593,3 +593,18 @@ describe("default agent roles", () => {
     expect(decodeServerSettings({ agentRoles: [] }).agentRoles).toEqual([]);
   });
 });
+
+describe("custom image backdrop settings", () => {
+  it("supports custom-image backdrop style and bounded blur strength", () => {
+    expect(decodeClientSettings({}).macosBackdropBlur).toBe(20);
+    expect(
+      decodeClientSettings({ macosBackdropStyle: "custom-image", macosBackdropBlur: 32 }),
+    ).toMatchObject({
+      macosBackdropStyle: "custom-image",
+      macosBackdropBlur: 32,
+    });
+    expect(decodeClientSettingsPatch({ macosBackdropBlur: 0 })).toEqual({ macosBackdropBlur: 0 });
+    expect(() => decodeClientSettingsPatch({ macosBackdropBlur: 49 })).toThrow();
+    expect(() => decodeClientSettingsPatch({ macosBackdropBlur: -1 })).toThrow();
+  });
+});

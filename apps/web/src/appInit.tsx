@@ -66,6 +66,7 @@ import { m } from "./i18n/messages";
 import { startI18n } from "./i18n/runtime";
 import { guardDomAgainstPageTranslation } from "./lib/pageTranslationGuard";
 import { isMacPlatform } from "./lib/utils";
+import { readCustomBackdropImage, subscribeCustomBackdropImage } from "./lib/customBackdropImage";
 import { installCommandPaletteCommands } from "./shortcuts/commandPaletteCommands";
 import { registerOpenFavoriteEditorCommand } from "./components/chat/OpenInPickerShortcut";
 import { environmentThreadShells, threadEnvironment } from "./state/threads";
@@ -76,6 +77,18 @@ function startClientAppearance(): void {
   const root = document.documentElement;
   let applied: ClientSettings | null = null;
   let appliedSeparateFonts: boolean | null = null;
+  const syncCustomBackdropImage = () => {
+    if (applied?.macosBackdropStyle === "custom-image") {
+      const dataUrl = readCustomBackdropImage();
+      if (dataUrl !== null) {
+        root.style.setProperty("--macos-custom-backdrop-image", `url("${dataUrl}")`);
+        root.dataset.customBackdropLoaded = "true";
+        return;
+      }
+    }
+    root.style.removeProperty("--macos-custom-backdrop-image");
+    root.dataset.customBackdropLoaded = "false";
+  };
   const apply = () => {
     const settings = getClientSettings();
     const previous = applied;
@@ -115,9 +128,13 @@ function startClientAppearance(): void {
         !supportsNativeVibrancy && (style === "macos-glass" || style === "macos-hud")
           ? "ambient"
           : style;
+      syncCustomBackdropImage();
     }
     if (previous?.macosBackdropOpacity !== settings.macosBackdropOpacity) {
       root.style.setProperty("--macos-backdrop-opacity", `${settings.macosBackdropOpacity}%`);
+    }
+    if (previous?.macosBackdropBlur !== settings.macosBackdropBlur) {
+      root.style.setProperty("--macos-backdrop-blur", `${settings.macosBackdropBlur}px`);
     }
     if (
       previous?.fontFamilySans !== settings.fontFamilySans ||
@@ -143,6 +160,7 @@ function startClientAppearance(): void {
   };
   subscribeClientSettings(apply);
   subscribeLocalStorageKey(TYPOGRAPHY_ADVANCED_STORAGE_KEY, apply);
+  subscribeCustomBackdropImage(syncCustomBackdropImage);
   apply();
 }
 

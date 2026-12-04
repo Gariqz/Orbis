@@ -202,6 +202,7 @@ function antigravityEnvironment(
   profile: AntigravityProfile,
   baseEnv: NodeJS.ProcessEnv,
   auth: AntigravityAuthConfig,
+  options?: { readonly isolateHome?: boolean },
 ) {
   const environment: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(baseEnv)) {
@@ -228,6 +229,10 @@ function antigravityEnvironment(
     ...(auth.authMethod === "oauth-personal"
       ? { SSH_CONNECTION: baseEnv.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0" }
       : {}),
+    // On macOS, ChainedAuth still falls back to `/usr/bin/security` (which reads $HOME/Library/Keychains)
+    // when file-based storage is empty or during logout; isolating HOME for auth/discovery prevents
+    // instances from sharing or deleting the global Keychain entry.
+    ...(options?.isolateHome && profile.platform !== "win32" ? { HOME: profile.geminiHome } : {}),
     GEMINI_HOME: profile.geminiHome,
     AGY_ACP_FORCE_FILE_STORAGE: "1",
     // agy's troubleshooting docs specify "true"; the interactive CLI keeps self-updating with "1".
@@ -540,6 +545,7 @@ export function buildAntigravityAcpSpawnInput(input: {
   readonly cwd: string;
   readonly baseEnv?: NodeJS.ProcessEnv;
   readonly auth?: AntigravityAuthConfig;
+  readonly isolateHome?: boolean;
 }): AcpSessionRuntime.AcpSpawnInput {
   return {
     command: input.installation.executablePath,
@@ -556,6 +562,7 @@ export function buildAntigravityAcpSpawnInput(input: {
       input.profile,
       input.baseEnv ?? process.env,
       input.auth ?? ANTIGRAVITY_PERSONAL_AUTH,
+      input.isolateHome !== undefined ? { isolateHome: input.isolateHome } : undefined,
     ),
     extendEnv: false,
   };

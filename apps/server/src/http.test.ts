@@ -248,6 +248,17 @@ describe("browser API CORS", () => {
       expect(allowed.headers.get("access-control-allow-origin")).toBe("http://127.0.0.1:5733");
       expect(allowed.headers.get("access-control-allow-credentials")).toBe("true");
 
+      for (const desktopOrigin of ["tauri://localhost", "http://tauri.localhost"]) {
+        const tauriAllowed = await handler(
+          new Request("https://dev.example/api/environment", {
+            method: "GET",
+            headers: { origin: desktopOrigin },
+          }),
+        );
+        expect(tauriAllowed.headers.get("access-control-allow-origin")).toBe(desktopOrigin);
+        expect(tauriAllowed.headers.get("access-control-allow-credentials")).toBe("true");
+      }
+
       const disallowed = await handler(
         new Request("https://dev.example/api/environment", {
           method: "GET",

@@ -41,6 +41,8 @@ artifacts/mobile-behavior/
 scripts/.e2e/
 .github/pr-assets/
 native/**/target/
+native/desktop-tauri/resources/
+native/desktop-tauri/gen/
 node_modules/
 .alchemy/
 *.log

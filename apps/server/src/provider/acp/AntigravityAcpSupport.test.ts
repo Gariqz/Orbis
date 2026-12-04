@@ -201,6 +201,68 @@ describe("Antigravity Auto", () => {
       }
     },
   );
+
+  it.each(["auto", "full-access"] as const)(
+    "allows read-only inspection and read-only T3 MCP calls in plan mode under %s while denying mutations",
+    (runtimeMode) => {
+      const policy: Parameters<typeof antigravityPermissionDisposition>[0] = {
+        runtimeMode,
+        interactionMode: "plan",
+        cwd: "/workspace",
+      };
+      const call = (
+        kind: "read" | "execute" | "edit",
+        title: string,
+        rawInput?: Record<string, unknown>,
+      ): EffectAcpSchema.RequestPermissionRequest => ({
+        sessionId: "session-1",
+        toolCall: {
+          toolCallId: "call-1",
+          title,
+          kind,
+          ...(rawInput === undefined ? {} : { rawInput }),
+          ...(kind === "edit" ? { locations: [{ path: "/workspace/file.ts" }] } : {}),
+        },
+        options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+      });
+
+      expect(antigravityPermissionDisposition(policy, call("read", "Read file"))).toBe("allow");
+      expect(
+        antigravityPermissionDisposition(
+          policy,
+          call("execute", "Run ls && git status", { CommandLine: "ls -la && git status -sb" }),
+        ),
+      ).toBe("allow");
+      expect(
+        antigravityPermissionDisposition(
+          policy,
+          call("execute", "Run mcp_t3-code_orchestrator_capabilities?"),
+        ),
+      ).toBe("allow");
+      expect(
+        antigravityPermissionDisposition(
+          policy,
+          call("execute", "Run mcp_t3-code_tool_call?", {
+            name: "t3_thread_read",
+            arguments: { threadId: "t-1" },
+          }),
+        ),
+      ).toBe("allow");
+      expect(
+        antigravityPermissionDisposition(
+          policy,
+          call("execute", "Run mcp_t3-code_delegate_task?", { task: "edit" }),
+        ),
+      ).toBe("deny");
+      expect(
+        antigravityPermissionDisposition(
+          policy,
+          call("execute", "Run rm", { CommandLine: "rm -rf src" }),
+        ),
+      ).toBe("deny");
+      expect(antigravityPermissionDisposition(policy, call("edit", "Edit file"))).toBe("deny");
+    },
+  );
 });
 
 describe("applyAntigravityAcpModelSelection", () => {

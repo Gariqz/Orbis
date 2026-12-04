@@ -8,10 +8,12 @@ import {
   ProviderInstanceId,
 } from "./providerInstance.ts";
 import {
+  AgentRoleConfigs,
   ClientSettingsSchema,
   ClientSettingsPatch,
   ClientServerSettingsPatch,
   ClaudeSettings,
+  DEFAULT_AGENT_ROLES,
   DEFAULT_SERVER_SETTINGS,
   globalIdleCompaction,
   idleCompactionPatch,
@@ -29,6 +31,7 @@ const decodeClientSettings = Schema.decodeUnknownSync(ClientSettingsSchema);
 const decodeClientSettingsPatch = Schema.decodeUnknownSync(ClientSettingsPatch);
 const encodeClientSettings = Schema.encodeSync(ClientSettingsSchema);
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
+const decodeAgentRoleConfigs = Schema.decodeUnknownSync(AgentRoleConfigs);
 const encodeProviderInstanceEnvironment = Schema.encodeSync(ProviderInstanceEnvironment);
 const decodeProviderInstanceEnvironment = Schema.decodeSync(ProviderInstanceEnvironment);
 // The environment variable shape builds released before secret references decode.
@@ -567,5 +570,26 @@ describe("server model preferences", () => {
     const input = { favorites: [], providerModelPreferences: {} };
     expect(encodeServerSettings(decodeServerSettings(input))).toMatchObject(input);
     expect(decodeServerSettingsPatch(input)).toEqual(input);
+  });
+});
+
+describe("default agent roles", () => {
+  it("provides the 10-role specialist roster by default while respecting explicit clearing", () => {
+    expect(DEFAULT_AGENT_ROLES.map((role) => role.id)).toEqual([
+      "architect",
+      "coder",
+      "debugger",
+      "ui-ux",
+      "security",
+      "game-dev",
+      "researcher",
+      "reviewer",
+      "tester",
+      "docs-writer",
+    ]);
+    expect(decodeAgentRoleConfigs(DEFAULT_AGENT_ROLES)).toHaveLength(10);
+    expect(DEFAULT_SERVER_SETTINGS.agentRoles).toEqual(DEFAULT_AGENT_ROLES);
+    expect(decodeServerSettings({}).agentRoles).toEqual(DEFAULT_AGENT_ROLES);
+    expect(decodeServerSettings({ agentRoles: [] }).agentRoles).toEqual([]);
   });
 });

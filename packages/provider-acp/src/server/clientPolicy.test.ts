@@ -12,6 +12,8 @@ import {
   acpClientExecuteDisposition,
   acpMcpToolApprovalElicitationDisposition,
   acpPermissionDisposition,
+  extractAcpPermissionCommandLine,
+  isReadOnlyPlanCommand,
   makeAcpClientPolicyGrants,
   mergeAcpChangedPaths,
   type AcpRuntimePolicy,
@@ -180,6 +182,72 @@ describe("acpPermissionDisposition", () => {
           "deny",
         );
       }
+    }
+  });
+
+  it("allows strictly read-only inspection commands in plan mode and denies mutating or unsafe commands", () => {
+    const vatouCommand =
+      'ls -la && echo "--- GIT ---" && git status -sb && git log -n 15 --oneline && echo "--- TREE ---" && find src docs supabase scripts .opencode .agents .claude .codegraph -maxdepth 4 2>/dev/null | sort';
+    assert.isTrue(isReadOnlyPlanCommand(vatouCommand));
+
+    for (const safe of [
+      "pwd",
+      "rg -n 'AgentRole' packages/ apps/",
+      "git -C /repo --no-pager diff --stat",
+      "git branch -a --no-merged",
+      "git tag -l --sort=-v:refname",
+      "git remote -v",
+      "codegraph explore 'PlanMode'",
+      "ls src 2>&1 | head -n 20",
+      "FOO=bar grep -rn foo src/",
+    ]) {
+      assert.isTrue(isReadOnlyPlanCommand(safe), `expected safe: ${safe}`);
+    }
+
+    for (const unsafe of [
+      "",
+      "   ",
+      "rm -rf src",
+      "ls && rm -rf /tmp/foo",
+      "echo hi > out.txt",
+      "cat a.txt >> b.txt",
+      "echo $(whoami)",
+      "echo `whoami`",
+      "diff <(ls a) <(ls b)",
+      "sleep 1 &",
+      "find . -exec rm {} +",
+      "find . -delete",
+      "git checkout -b hack",
+      "git branch feature-new",
+      "git branch -D old",
+      "git tag v1.0.0",
+      "git -c core.pager=sh status",
+      "git remote add origin https://example.com/a.git",
+      "rg --pre=sh foo .",
+      "./scripts/build.sh",
+      "codegraph index",
+    ]) {
+      assert.isFalse(isReadOnlyPlanCommand(unsafe), `expected unsafe: ${unsafe}`);
+    }
+
+    for (const runtimeMode of ["approval-required", "auto", "full-access"] as const) {
+      const planPolicy: AcpRuntimePolicy = {
+        runtimeMode,
+        interactionMode: "plan",
+        cwd,
+      };
+      const execRequest = (commandLine: string): EffectAcpSchema.RequestPermissionRequest => ({
+        options: [],
+        sessionId: "permission-session",
+        toolCall: {
+          kind: "execute",
+          rawInput: { CommandLine: commandLine },
+          toolCallId: "exec-call",
+        },
+      });
+      assert.equal(extractAcpPermissionCommandLine(execRequest(vatouCommand)), vatouCommand);
+      assert.equal(acpPermissionDisposition(planPolicy, execRequest(vatouCommand)), "allow");
+      assert.equal(acpPermissionDisposition(planPolicy, execRequest("git commit -m test")), "deny");
     }
   });
 

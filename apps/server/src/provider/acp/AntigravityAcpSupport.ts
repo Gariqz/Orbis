@@ -190,22 +190,34 @@ const ANTIGRAVITY_T3_MCP_TITLE = /^Run mcp_t3-code_(?<tool>[A-Za-z0-9_]+)\??$/;
 // rawInput is the tool's own arguments.
 const ANTIGRAVITY_PROXIED_MCP_TITLE = /^MCP Tool (?<tool>[A-Za-z0-9_]+)\??$/;
 
+const ANTIGRAVITY_PLAN_READ_ONLY_T3_MCP_TOOLS = new Set([
+  "orchestrator_capabilities",
+  "tool_search",
+  "task_status",
+  "t3_thread_read",
+  "t3_thread_list",
+  "t3_environment_links",
+  "t3_project_list",
+  "t3_project_read",
+]);
+
 const isAntigravityT3McpTool = (
   tool: string,
   toolArgs: Record<string, unknown> | undefined,
+  allowedTools: ReadonlySet<string> = T3_MCP_TOOL_NAMES,
 ): boolean => {
-  if (T3_MCP_TOOL_NAMES.has(tool) || tool === TOOL_SEARCH) return true;
+  if (allowedTools.has(tool) || tool === TOOL_SEARCH) return true;
   if (tool !== TOOL_CALL) return false;
   const target = typeof toolArgs?.name === "string" ? toolArgs.name.trim() : "";
   return (
-    target.length > 0 &&
-    target !== TOOL_CALL &&
-    target !== TOOL_SEARCH &&
-    T3_MCP_TOOL_NAMES.has(target)
+    target.length > 0 && target !== TOOL_CALL && target !== TOOL_SEARCH && allowedTools.has(target)
   );
 };
 
-function isAntigravityT3McpRequest(request: EffectAcpSchema.RequestPermissionRequest): boolean {
+function matchesAntigravityT3McpRequest(
+  request: EffectAcpSchema.RequestPermissionRequest,
+  allowedTools: ReadonlySet<string> = T3_MCP_TOOL_NAMES,
+): boolean {
   const title = request.toolCall.title?.trim() ?? "";
   const rawInput = unknownRecord(request.toolCall.rawInput);
   const proxiedTool = ANTIGRAVITY_PROXIED_MCP_TITLE.exec(title)?.groups?.tool;
@@ -213,19 +225,48 @@ function isAntigravityT3McpRequest(request: EffectAcpSchema.RequestPermissionReq
     return (
       rawInput?.ServerName === "t3-code" &&
       rawInput.ToolName === proxiedTool &&
-      isAntigravityT3McpTool(proxiedTool, unknownRecord(rawInput.Arguments))
+      isAntigravityT3McpTool(proxiedTool, unknownRecord(rawInput.Arguments), allowedTools)
     );
   }
   if (typeof rawInput?.CommandLine === "string") return false;
   const tool = ANTIGRAVITY_T3_MCP_TITLE.exec(title)?.groups?.tool;
-  return tool !== undefined && isAntigravityT3McpTool(tool, rawInput);
+  return tool !== undefined && isAntigravityT3McpTool(tool, rawInput, allowedTools);
 }
+
+function isAntigravityT3McpRequest(request: EffectAcpSchema.RequestPermissionRequest): boolean {
+  return matchesAntigravityT3McpRequest(request, T3_MCP_TOOL_NAMES);
+}
+
+function isAntigravityReadOnlyT3McpRequest(
+  request: EffectAcpSchema.RequestPermissionRequest,
+): boolean {
+  return matchesAntigravityT3McpRequest(request, ANTIGRAVITY_PLAN_READ_ONLY_T3_MCP_TOOLS);
+}
+
+const isKnownSandboxTypeForPlanRead = (sandboxType: unknown): boolean =>
+  sandboxType === undefined ||
+  sandboxType === "readOnly" ||
+  sandboxType === "workspaceWrite" ||
+  sandboxType === "dangerFullAccess" ||
+  sandboxType === "externalSandbox";
 
 export function antigravityPermissionDisposition(
   policy: AcpRuntimePolicy,
   request: EffectAcpSchema.RequestPermissionRequest,
 ) {
   const disposition = acpPermissionDisposition(policy, request);
+  if (policy.interactionMode === "plan") {
+    if (disposition === "allow") return "allow";
+    if (
+      disposition === "deny" &&
+      (policy.approvalPolicy === undefined || policy.approvalPolicy === "never") &&
+      isAntigravityReadOnlyT3McpRequest(request) &&
+      isKnownSandboxTypeForPlanRead(unknownRecord(policy.sandboxPolicy)?.type)
+    ) {
+      return "allow";
+    }
+    return "deny";
+  }
   if (disposition === "deny") return "deny";
   // T3 authorizes its own MCP server, so Auto and Auto-accept edits run it unasked, as Claude does.
   if (

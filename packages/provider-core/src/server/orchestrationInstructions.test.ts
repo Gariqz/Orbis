@@ -5,6 +5,7 @@ import {
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
   t3AcpPromptWithInstructions,
+  t3CodeOrchestrationSections,
   t3OrchestrationPrompt,
   t3OrchestrationSystemPrompt,
 } from "./orchestrationInstructions.ts";
@@ -112,5 +113,21 @@ describe("T3 device instructions", () => {
     assert.include(withProxy, "including `delegate_task`");
     assert.include(withProxy, "tool_call({ name, arguments })");
     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
+  });
+
+  it("instructs Plan mode to stay read-only without mutating commands and keeps orchestration sections under Codex 4KB limit", () => {
+    const planPrompt = t3AcpPromptWithInstructions({
+      prompt: "Audit the project.",
+      state: { interactionMode: "plan", hasT3Mcp: false, hasDeviceTools: false },
+    });
+    assert.include(planPrompt, "read-only inspection commands");
+    assert.include(planPrompt, "without stopping prematurely between research steps");
+
+    for (const section of t3CodeOrchestrationSections(true)) {
+      assert.isBelow(Buffer.byteLength(section, "utf8"), 4_000);
+    }
+    assert.include(T3_CODE_ORCHESTRATION_INSTRUCTIONS, "ui-ux");
+    assert.include(T3_CODE_ORCHESTRATION_INSTRUCTIONS, "security");
+    assert.include(T3_CODE_ORCHESTRATION_INSTRUCTIONS, "game-dev");
   });
 });

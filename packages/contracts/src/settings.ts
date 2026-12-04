@@ -1511,6 +1511,130 @@ export const AgentRoleConfigs = Schema.Array(AgentRoleConfig).check(
   Schema.isMaxLength(MAX_AGENT_ROLES),
 );
 
+/** Out-of-the-box generalist and domain-specialist subagent roster; users can customize or clear in Settings. */
+export const DEFAULT_AGENT_ROLES: ReadonlyArray<AgentRoleConfig> = [
+  {
+    id: "architect" as AgentRoleId,
+    name: "Architect",
+    description: "Read-only system design, codebase mapping, and concrete implementation plans.",
+    modelSelection: null,
+    interactionMode: "plan",
+    isolation: "shared",
+    instructions:
+      "Focus on architecture, interfaces, invariants, and edge cases. Do not modify files; deliver a crisp, file-by-file plan.",
+    color: "warning",
+    enabled: true,
+  },
+  {
+    id: "coder" as AgentRoleId,
+    name: "Coder",
+    description: "Focused implementation of scoped features, refactors, and bug fixes.",
+    modelSelection: null,
+    interactionMode: "default",
+    isolation: "shared",
+    instructions:
+      "Implement the assigned scope cleanly, reuse existing repo patterns, and run targeted verification tests before returning.",
+    color: "info",
+    enabled: true,
+  },
+  {
+    id: "debugger" as AgentRoleId,
+    name: "Debugger",
+    description: "Root-cause reproduction, log and trace diagnosis, and minimal targeted fixes.",
+    modelSelection: null,
+    interactionMode: "default",
+    isolation: "shared",
+    instructions:
+      "Reproduce the failure first, inspect logs/state/stack traces to isolate the true root cause, apply the smallest clean fix, and prove it with a regression test.",
+    color: "error",
+    enabled: true,
+  },
+  {
+    id: "ui-ux" as AgentRoleId,
+    name: "UI/UX Designer",
+    description: "UI/UX craft, layout hierarchy, design systems, responsiveness, and polish.",
+    modelSelection: null,
+    interactionMode: "default",
+    isolation: "shared",
+    instructions:
+      "Prioritize visual hierarchy, spacing, typography, accessibility, keyboard flows, and responsive states. Reuse existing design tokens/primitives and avoid jarring GPU-heavy animations.",
+    color: "guest",
+    enabled: true,
+  },
+  {
+    id: "security" as AgentRoleId,
+    name: "Security Auditor",
+    description: "Read-only threat modeling, auth/authz boundaries, injection, and secret audits.",
+    modelSelection: null,
+    interactionMode: "plan",
+    isolation: "shared",
+    instructions:
+      "Audit trust boundaries, auth/session enforcement, input validation, path/command safety, XSS/CSRF/SSRF, and secret handling. Report verified vulnerabilities with concrete file/line citations and mitigations.",
+    color: "error",
+    enabled: true,
+  },
+  {
+    id: "game-dev" as AgentRoleId,
+    name: "Game Developer",
+    description: "Game loops, rendering/shaders, physics, state machines, and frame-time tuning.",
+    modelSelection: null,
+    interactionMode: "default",
+    isolation: "shared",
+    instructions:
+      "Design deterministic update loops, clean entity/component or state-machine boundaries, responsive controls/camera/physics feel, and allocation-light hot paths with steady frame pacing.",
+    color: "success",
+    enabled: true,
+  },
+  {
+    id: "researcher" as AgentRoleId,
+    name: "Researcher",
+    description: "Fast parallel codebase lookup, dependency tracing, and symbol analysis.",
+    modelSelection: null,
+    interactionMode: "plan",
+    isolation: "shared",
+    instructions:
+      "Locate exact symbols, call paths, and constraints quickly and return concise verified file references.",
+    color: "primary",
+    enabled: true,
+  },
+  {
+    id: "reviewer" as AgentRoleId,
+    name: "Reviewer",
+    description: "Independent read-only audit for regressions, edge cases, and style rules.",
+    modelSelection: null,
+    interactionMode: "plan",
+    isolation: "shared",
+    instructions:
+      "Audit diffs critically for correctness, missing edge cases, security issues, and test gaps. Report concrete findings with file/line citations.",
+    color: "guest",
+    enabled: true,
+  },
+  {
+    id: "tester" as AgentRoleId,
+    name: "Tester",
+    description: "Write and run unit/integration tests and verify edge cases.",
+    modelSelection: null,
+    interactionMode: "default",
+    isolation: "shared",
+    instructions:
+      "Write focused high-signal tests covering edge cases and run them to confirm green status.",
+    color: "success",
+    enabled: true,
+  },
+  {
+    id: "docs-writer" as AgentRoleId,
+    name: "Docs & Memory",
+    description: "Technical specs, README/runbooks, API docs, and Obsidian Vault sync.",
+    modelSelection: null,
+    interactionMode: "default",
+    isolation: "shared",
+    instructions:
+      "Keep docs concise, accurate, and grounded in verified code/commands. Update project runbooks or memory notes without duplicating implementation minutiae or recording secrets.",
+    color: "warning",
+    enabled: true,
+  },
+];
+
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -1767,7 +1891,9 @@ export const ServerSettings = Schema.Struct({
   /** Skill names hidden from every agent on this environment. */
   disabledSkills: DisabledSkills.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   /** User-configured multi-model subagent roles advertised to orchestrators via MCP capabilities. */
-  agentRoles: AgentRoleConfigs.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  agentRoles: AgentRoleConfigs.pipe(
+    Schema.withDecodingDefault(Effect.succeed([...DEFAULT_AGENT_ROLES])),
+  ),
 });
 export type ServerSettings = typeof ServerSettings.Type;
 

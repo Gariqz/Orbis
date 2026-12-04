@@ -47,18 +47,23 @@ html[data-macos-backdrop="custom-image"][data-custom-backdrop-loaded="true"] {
   background-color: var(--background);
 }
 
-/* Fixed static blurred wallpaper layer; oversized inset prevents blurred edge halo. */
-html[data-macos-backdrop="custom-image"][data-custom-backdrop-loaded="true"]::before {
+html[data-macos-backdrop="custom-image"][data-custom-backdrop-loaded="true"] #root {
+  position: relative;
+  z-index: 1;
+}
+
+/* Fixed static blurred wallpaper layer; oversized inset + slight overscale prevents blurred edge halos. */
+html[data-macos-backdrop="custom-image"][data-custom-backdrop-loaded="true"] body::before {
   content: "";
   position: fixed;
   inset: calc(var(--macos-backdrop-blur, 20px) * -2);
-  z-index: -1;
+  z-index: 0;
   pointer-events: none;
   background-image: var(--macos-custom-backdrop-image);
   background-size: cover;
   background-position: center;
   filter: blur(var(--macos-backdrop-blur, 20px)) saturate(1.16);
-  transform: translateZ(0);
+  transform: translateZ(0) scale(1.08);
 }
 
 /* Native macOS NSVisualEffectView already provides blur and dark/light material tint,
@@ -77,9 +82,9 @@ html[data-macos-backdrop="ambient"] {
 }
 
 html[data-macos-backdrop="custom-image"] {
-  --macos-sidebar-alpha: clamp(24%, calc(var(--macos-backdrop-opacity, 52%) * 0.72), 84%);
-  --macos-canvas-alpha: clamp(42%, calc(var(--macos-backdrop-opacity, 52%) * 0.94), 92%);
-  --macos-header-alpha: clamp(32%, calc(var(--macos-backdrop-opacity, 52%) * 0.82), 86%);
+  --macos-sidebar-alpha: clamp(22%, calc(var(--macos-backdrop-opacity, 52%) * 0.62), 78%);
+  --macos-canvas-alpha: clamp(34%, calc(var(--macos-backdrop-opacity, 52%) * 0.78), 86%);
+  --macos-header-alpha: clamp(28%, calc(var(--macos-backdrop-opacity, 52%) * 0.7), 82%);
 }
 
 /* Avoid double-stacking sidebar fill on the outer wrapper when inner owns the surface. */
@@ -130,6 +135,14 @@ html[data-macos-backdrop="ambient"] [data-chat-header],
 html[data-macos-backdrop="custom-image"] [data-chat-header] {
   -webkit-backdrop-filter: blur(14px) saturate(1.14);
   backdrop-filter: blur(14px) saturate(1.14);
+}
+
+/* Keep the Settings / Usage modal frosted over custom wallpapers so slider tweaks preview live. */
+html[data-macos-backdrop="custom-image"][data-custom-backdrop-loaded="true"]
+  [data-slot="dialog-popup"][data-app-modal] {
+  background-color: color-mix(in srgb, var(--background) 82%, transparent);
+  -webkit-backdrop-filter: blur(22px) saturate(1.18);
+  backdrop-filter: blur(22px) saturate(1.18);
 }
 
 /* Subtle top specular rim on dark macOS glass windows. */

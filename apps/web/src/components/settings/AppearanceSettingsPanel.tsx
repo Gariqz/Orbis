@@ -199,6 +199,9 @@ export function AppearanceSettingsPanel() {
     try {
       const dataUrl = await processCustomBackdropImageFile(file);
       writeCustomBackdropImage(dataUrl);
+      if (settings.macosBackdropStyle !== "custom-image") {
+        updateSettings({ macosBackdropStyle: "custom-image" });
+      }
     } catch (error) {
       setBackdropImportError(
         error instanceof Error ? error.message : gt`Could not import background image.`,
@@ -337,7 +340,7 @@ export function AppearanceSettingsPanel() {
 
         <SettingsRow
           {...searchableSetting("setting-macos-backdrop")}
-          description={gt`Blend the desktop wallpaper or a static ambient mesh behind the sidebar and window surfaces.`}
+          description={gt`Blend the desktop wallpaper, an ambient gradient, or a custom frosted-glass image behind window surfaces.`}
           resetAction={
             settings.macosBackdropStyle !== DEFAULT_UNIFIED_SETTINGS.macosBackdropStyle ? (
               <SettingResetButton
@@ -443,125 +446,143 @@ export function AppearanceSettingsPanel() {
           />
         ) : null}
 
-        {settings.macosBackdropStyle === "custom-image" ? (
-          <>
-            <SettingsRow
-              {...searchableSetting("setting-macos-backdrop-image")}
-              description={
-                backdropImportError ? (
-                  <span className="text-destructive">{backdropImportError}</span>
-                ) : (
-                  gt`Import any local picture to sit softly blurred behind the frosted glass window.`
-                )
-              }
-              control={
-                <div className="flex items-center gap-2">
-                  <input
-                    ref={backdropFileInputRef}
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp,image/avif,image/gif"
-                    className="hidden"
-                    onChange={(event) => {
-                      void handleBackdropImageChange(event);
-                    }}
-                  />
-                  {customBackdropImage ? (
-                    <>
-                      <div
-                        className="h-8 w-12 shrink-0 overflow-hidden rounded-md border border-border bg-muted"
-                        aria-hidden="true"
-                      >
-                        <div
-                          className="h-full w-full scale-110 bg-cover bg-center"
-                          style={{
-                            backgroundImage: `url("${customBackdropImage}")`,
-                            filter: `blur(${Math.min(12, Math.round(settings.macosBackdropBlur / 2))}px)`,
-                          }}
-                        />
-                      </div>
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        onClick={() => backdropFileInputRef.current?.click()}
-                      >
-                        <ImagePlusIcon className="size-3.5" aria-hidden="true" />
-                        {gt`Change`}
-                      </Button>
-                      <Button
-                        size="xs"
-                        variant="ghost"
-                        aria-label={gt`Remove background image`}
-                        onClick={() => {
-                          setBackdropImportError(null);
-                          writeCustomBackdropImage(null);
-                        }}
-                      >
-                        <Trash2Icon className="size-3.5" aria-hidden="true" />
-                        {gt`Remove`}
-                      </Button>
-                    </>
-                  ) : (
+        <SettingsRow
+          {...searchableSetting("setting-macos-backdrop-image")}
+          description={
+            backdropImportError ? (
+              <span className="text-destructive">{backdropImportError}</span>
+            ) : (
+              gt`Import any local picture to sit softly blurred behind the frosted glass window.`
+            )
+          }
+          control={
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                ref={backdropFileInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/avif,image/gif"
+                className="hidden"
+                onChange={(event) => {
+                  void handleBackdropImageChange(event);
+                }}
+              />
+              {customBackdropImage ? (
+                <>
+                  <div
+                    className="relative h-8 w-12 shrink-0 overflow-hidden rounded-md border border-border bg-muted"
+                    aria-hidden="true"
+                  >
+                    <div
+                      className="h-full w-full scale-110 bg-cover bg-center"
+                      style={{
+                        backgroundImage: `url("${customBackdropImage}")`,
+                        filter: `blur(${Math.min(12, Math.round(settings.macosBackdropBlur / 2))}px)`,
+                      }}
+                    />
+                    <div
+                      className="pointer-events-none absolute inset-1 rounded-xs border border-border/70"
+                      style={{
+                        backgroundColor: `color-mix(in srgb, var(--background) ${Math.round(settings.macosBackdropOpacity * 0.55)}%, transparent)`,
+                      }}
+                    />
+                  </div>
+                  {settings.macosBackdropStyle !== "custom-image" ? (
                     <Button
                       size="xs"
-                      variant="outline"
-                      onClick={() => backdropFileInputRef.current?.click()}
+                      variant="default"
+                      onClick={() => updateSettings({ macosBackdropStyle: "custom-image" })}
                     >
-                      <ImagePlusIcon className="size-3.5" aria-hidden="true" />
-                      {gt`Import image`}
+                      {gt`Apply`}
                     </Button>
-                  )}
-                </div>
-              }
-            />
-
-            <SettingsRow
-              {...searchableSetting("setting-macos-backdrop-blur")}
-              description={gt`Higher blur creates a softer frosted glass look over your background image.`}
-              resetAction={
-                settings.macosBackdropBlur !== DEFAULT_UNIFIED_SETTINGS.macosBackdropBlur ? (
-                  <SettingResetButton
-                    ariaLabel={gt`Reset image blur to default`}
-                    onClick={() =>
-                      updateSettings({
-                        macosBackdropBlur: DEFAULT_UNIFIED_SETTINGS.macosBackdropBlur,
-                      })
-                    }
-                  />
-                ) : null
-              }
-              control={
-                <div className="flex w-full items-center gap-3 sm:w-52">
-                  <output
-                    className="min-w-12 rounded-md bg-muted px-2 py-1 text-center font-mono text-xs font-medium tabular-nums text-foreground"
-                    htmlFor="macos-backdrop-blur"
+                  ) : null}
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    onClick={() => backdropFileInputRef.current?.click()}
                   >
-                    {settings.macosBackdropBlur}px
-                  </output>
-                  <input
-                    aria-label={gt`Image blur`}
-                    className="settings-slider min-w-0 flex-1"
-                    id="macos-backdrop-blur"
-                    max={MAX_MACOS_BACKDROP_BLUR}
-                    min={MIN_MACOS_BACKDROP_BLUR}
-                    onChange={(event) => {
-                      const macosBackdropBlur = Number(event.currentTarget.value);
-                      if (
-                        Number.isInteger(macosBackdropBlur) &&
-                        macosBackdropBlur >= MIN_MACOS_BACKDROP_BLUR &&
-                        macosBackdropBlur <= MAX_MACOS_BACKDROP_BLUR
-                      ) {
-                        updateSettings({ macosBackdropBlur });
+                    <ImagePlusIcon className="size-3.5" aria-hidden="true" />
+                    {gt`Change`}
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    aria-label={gt`Remove background image`}
+                    onClick={() => {
+                      setBackdropImportError(null);
+                      writeCustomBackdropImage(null);
+                      if (settings.macosBackdropStyle === "custom-image") {
+                        updateSettings({
+                          macosBackdropStyle: DEFAULT_UNIFIED_SETTINGS.macosBackdropStyle,
+                        });
                       }
                     }}
-                    step={2}
-                    style={macosBackdropBlurSliderStyle}
-                    type="range"
-                    value={settings.macosBackdropBlur}
-                  />
-                </div>
-              }
-            />
-          </>
+                  >
+                    <Trash2Icon className="size-3.5" aria-hidden="true" />
+                    {gt`Remove`}
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() => backdropFileInputRef.current?.click()}
+                >
+                  <ImagePlusIcon className="size-3.5" aria-hidden="true" />
+                  {gt`Import image`}
+                </Button>
+              )}
+            </div>
+          }
+        />
+
+        {settings.macosBackdropStyle === "custom-image" || customBackdropImage !== null ? (
+          <SettingsRow
+            {...searchableSetting("setting-macos-backdrop-blur")}
+            description={gt`Higher blur creates a softer frosted glass look over your background image.`}
+            resetAction={
+              settings.macosBackdropBlur !== DEFAULT_UNIFIED_SETTINGS.macosBackdropBlur ? (
+                <SettingResetButton
+                  ariaLabel={gt`Reset image blur to default`}
+                  onClick={() =>
+                    updateSettings({
+                      macosBackdropBlur: DEFAULT_UNIFIED_SETTINGS.macosBackdropBlur,
+                    })
+                  }
+                />
+              ) : null
+            }
+            control={
+              <div className="flex w-full items-center gap-3 sm:w-52">
+                <output
+                  className="min-w-12 rounded-md bg-muted px-2 py-1 text-center font-mono text-xs font-medium tabular-nums text-foreground"
+                  htmlFor="macos-backdrop-blur"
+                >
+                  {settings.macosBackdropBlur}px
+                </output>
+                <input
+                  aria-label={gt`Image blur`}
+                  className="settings-slider min-w-0 flex-1"
+                  id="macos-backdrop-blur"
+                  max={MAX_MACOS_BACKDROP_BLUR}
+                  min={MIN_MACOS_BACKDROP_BLUR}
+                  onChange={(event) => {
+                    const macosBackdropBlur = Number(event.currentTarget.value);
+                    if (
+                      Number.isInteger(macosBackdropBlur) &&
+                      macosBackdropBlur >= MIN_MACOS_BACKDROP_BLUR &&
+                      macosBackdropBlur <= MAX_MACOS_BACKDROP_BLUR
+                    ) {
+                      updateSettings({ macosBackdropBlur });
+                    }
+                  }}
+                  step={2}
+                  style={macosBackdropBlurSliderStyle}
+                  type="range"
+                  value={settings.macosBackdropBlur}
+                />
+              </div>
+            }
+          />
         ) : null}
 
         <SettingsRow

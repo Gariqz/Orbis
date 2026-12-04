@@ -1,0 +1,195 @@
+mod backend;
+mod commands;
+mod menu;
+mod paths;
+mod settings;
+mod vibrancy;
+
+use std::sync::Mutex;
+
+use serde_json::json;
+use tauri::{Emitter, Manager, RunEvent, TitleBarStyle, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+
+use crate::backend::BackendManager;
+use crate::commands::AppState;
+use crate::paths::T3Paths;
+use crate::settings::{
+    extract_macos_backdrop_style, read_client_settings, read_local_environment_enabled,
+};
+use crate::vibrancy::apply_macos_backdrop;
+
+const TAURI_BRIDGE_SCRIPT: &str = include_str!("../bridge/tauriBridge.js");
+
+fn detect_client_platform() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "darwin"
+    } else if cfg!(target_os = "windows") {
+        "win32"
+    } else {
+        "linux"
+    }
+}
+
+fn detect_arch() -> &'static str {
+    if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else if cfg!(target_arch = "x86_64") {
+        "x64"
+    } else {
+        "other"
+    }
+}
+
+fn build_initialization_script(
+    app_version: &str,
+    local_environment_enabled: bool,
+    bootstraps: &[backend::LocalBootstrapEntry],
+) -> String {
+    let stage_label = if cfg!(debug_assertions) { "Dev" } else { "Beta" };
+    let init_payload = json!({
+        "appVersion": app_version,
+        "clientPlatform": detect_client_platform(),
+        "arch": detect_arch(),
+        "systemLocale": "en-US",
+        "preferredSystemLanguages": ["en-US"],
+        "localEnvironmentEnabled": local_environment_enabled,
+        "windowFullscreen": false,
+        "bootstraps": bootstraps,
+        "appBranding": {
+            "baseName": "T3 Code Rust",
+            "stageLabel": stage_label,
+            "displayName": format!("T3 Code Rust ({stage_label})"),
+        },
+    });
+    format!("window.__T3_TAURI_INIT__ = {init_payload};\n{TAURI_BRIDGE_SCRIPT}")
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            let paths = T3Paths::resolve().map_err(std::io::Error::other)?;
+            let resource_dir = app.path().resource_dir().ok();
+            let local_enabled = read_local_environment_enabled(&paths);
+
+            let client_settings = read_client_settings(&paths.client_settings_path).ok().flatten();
+            let initial_backdrop = extract_macos_backdrop_style(client_settings.as_ref());
+
+            let backend = if local_enabled {
+                tauri::async_runtime::block_on(BackendManager::spawn(&paths, resource_dir))
+                    .map_err(std::io::Error::other)?
+            } else {
+                BackendManager::disabled()
+            };
+
+            let app_version = app.package_info().version.to_string();
+            let bootstraps = backend.bootstraps();
+            let init_script =
+                build_initialization_script(&app_version, local_enabled, &bootstraps);
+
+            let http_client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(30))
+                .no_proxy()
+                .build()
+                .map_err(std::io::Error::other)?;
+
+            app.manage(AppState {
+                paths,
+                backend: backend.clone(),
+                current_backdrop_style: Mutex::new(initial_backdrop.clone()),
+                http_client,
+            });
+
+            #[cfg(unix)]
+            for kind in [
+                tokio::signal::unix::SignalKind::terminate(),
+                tokio::signal::unix::SignalKind::interrupt(),
+            ] {
+                let handle_for_signal = app.handle().clone();
+                let backend_for_signal = backend.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Ok(mut sig) = tokio::signal::unix::signal(kind)
+                        && sig.recv().await.is_some()
+                    {
+                        backend_for_signal.shutdown().await;
+                        handle_for_signal.exit(0);
+                    }
+                });
+            }
+
+            menu::install_app_menu(app.handle())?;
+
+            let mut window_builder =
+                WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                    .title("T3 Code Rust")
+                    .inner_size(1100.0, 780.0)
+                    .min_inner_size(400.0, 360.0)
+                    .initialization_script(&init_script);
+
+            #[cfg(target_os = "macos")]
+            {
+                window_builder = window_builder
+                    .title_bar_style(TitleBarStyle::Overlay)
+                    .hidden_title(true)
+                    .transparent(true);
+            }
+
+            let window = window_builder.build()?;
+            apply_macos_backdrop(&window, &initial_backdrop);
+
+            let handle_for_ready = app.handle().clone();
+            let backend_for_ready = backend.clone();
+            tauri::async_runtime::spawn(async move {
+                if backend_for_ready.wait_until_ready().await.is_ok() {
+                    let updated = backend_for_ready.bootstraps();
+                    let _ = handle_for_ready.emit("t3:bootstraps-changed", updated);
+                }
+            });
+
+            let window_for_events = window.clone();
+            window.on_window_event(move |event| {
+                if let WindowEvent::Resized(_) = event {
+                    let is_fullscreen = window_for_events.is_fullscreen().unwrap_or(false);
+                    let _ = window_for_events.emit("t3:fullscreen-changed", is_fullscreen);
+                }
+            });
+
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::get_local_environment_bearer_token,
+            commands::get_local_environment_bootstraps,
+            commands::get_host_environment_id,
+            commands::get_database_migration_progress,
+            commands::get_local_environment_enabled,
+            commands::set_local_environment_enabled,
+            commands::get_client_settings,
+            commands::set_client_settings,
+            commands::get_connection_catalog,
+            commands::set_connection_catalog,
+            commands::set_theme,
+            commands::pick_folder,
+            commands::pick_project_favicon,
+            commands::pick_theme_files,
+            commands::open_external,
+            commands::open_system_settings,
+            commands::read_media,
+            commands::reveal_window,
+            commands::sync_html_fullscreen,
+            commands::get_window_fullscreen_state,
+            commands::start_window_drag,
+            commands::toggle_window_maximize,
+            commands::set_notification_badge,
+        ])
+        .build(tauri::generate_context!())
+        .expect("Failed to build T3 Code Rust Tauri application");
+
+    app.run(|app_handle, event| {
+        if matches!(event, RunEvent::ExitRequested { .. } | RunEvent::Exit) {
+            let state = app_handle.state::<AppState>();
+            tauri::async_runtime::block_on(state.backend.shutdown());
+        }
+    });
+}

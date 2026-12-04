@@ -1,0 +1,324 @@
+(() => {
+  if (typeof window === "undefined" || window.desktopBridge) return;
+
+  const init = window.__T3_TAURI_INIT__ || {};
+  const tauri = window.__TAURI__;
+  const tauriInternals = window.__TAURI_INTERNALS__;
+
+  function invoke(cmd, args) {
+    if (tauri && tauri.core && typeof tauri.core.invoke === "function") {
+      return tauri.core.invoke(cmd, args);
+    }
+    if (tauriInternals && typeof tauriInternals.invoke === "function") {
+      return tauriInternals.invoke(cmd, args);
+    }
+    return Promise.reject(new Error("Tauri invoke API unavailable"));
+  }
+
+  function listenEvent(eventName, handler) {
+    if (tauri && tauri.event && typeof tauri.event.listen === "function") {
+      let unlisten = null;
+      let active = true;
+      tauri.event
+        .listen(eventName, (event) => {
+          if (active) handler(event.payload);
+        })
+        .then((fn) => {
+          if (!active) {
+            fn();
+          } else {
+            unlisten = fn;
+          }
+        })
+        .catch(() => {});
+      return () => {
+        active = false;
+        if (unlisten) unlisten();
+      };
+    }
+
+    const listeners = (window.__T3_TAURI_EVENTS__ = window.__T3_TAURI_EVENTS__ || {});
+    const set = (listeners[eventName] = listeners[eventName] || new Set());
+    set.add(handler);
+    return () => set.delete(handler);
+  }
+
+  const noopUnsubscribe = () => () => {};
+
+  let localEnvironmentEnabled =
+    typeof init.localEnvironmentEnabled === "boolean" ? init.localEnvironmentEnabled : true;
+  let windowFullscreen = Boolean(init.windowFullscreen);
+  let bootstraps = Array.isArray(init.bootstraps) ? init.bootstraps : [];
+
+  listenEvent("t3:fullscreen-changed", (nextFullscreen) => {
+    windowFullscreen = Boolean(nextFullscreen);
+  });
+
+  listenEvent("t3:bootstraps-changed", (nextBootstraps) => {
+    if (Array.isArray(nextBootstraps)) {
+      bootstraps = nextBootstraps;
+    }
+  });
+
+  // Match Electron's macOS traffic-light top-left clearance inset before first paint.
+  if (init.clientPlatform === "darwin") {
+    document.documentElement.style.setProperty("--desktop-window-controls-inset", "90px");
+  }
+
+  function base64ToUint8Array(base64) {
+    if (!base64) return new Uint8Array(0);
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes;
+  }
+
+  const disabledUpdateState = {
+    enabled: false,
+    status: "disabled",
+    channel: "latest",
+    currentVersion: init.appVersion || "0.1.13",
+    hostArch: init.arch || "arm64",
+    appArch: init.arch || "arm64",
+    runningUnderArm64Translation: false,
+    availableVersion: null,
+    downloadedVersion: null,
+    releaseNotes: [],
+    omittedReleaseCount: 0,
+    downloadPercent: null,
+    checkedAt: null,
+    message: null,
+    errorContext: null,
+    canRetry: false,
+  };
+
+  window.desktopBridge = {
+    getAppBranding: () => init.appBranding || null,
+    getDatabaseMigrationProgress: () => invoke("get_database_migration_progress"),
+    getRelayTelemetryEnabled: () => false,
+    getPathForFile: (file) => (file && typeof file.path === "string" ? file.path : ""),
+    getClientPlatform: () => init.clientPlatform || "darwin",
+    restartAudioService: async () => false,
+    setNotificationBadge: (badge) =>
+      invoke("set_notification_badge", { count: Number(badge?.count || 0) }),
+    onNotificationBadgeClear: noopUnsubscribe,
+    onTrackpadScrollBegin: noopUnsubscribe,
+    onTrackpadScrollEnd: noopUnsubscribe,
+    revealWindow: () => invoke("reveal_window"),
+    getSystemLocale: () => init.systemLocale || "en-US",
+    getPreferredSystemLanguages: () =>
+      Array.isArray(init.preferredSystemLanguages) ? init.preferredSystemLanguages : ["en-US"],
+    getPrimaryPasteEnabled: () => false,
+    getLocalEnvironmentBootstraps: () => bootstraps,
+    getLocalEnvironmentEnabled: () => localEnvironmentEnabled,
+    setLocalEnvironmentEnabled: async (enabled) => {
+      localEnvironmentEnabled = Boolean(enabled);
+      await invoke("set_local_environment_enabled", { enabled: localEnvironmentEnabled });
+    },
+    getHostEnvironmentId: () => invoke("get_host_environment_id"),
+    getLocalEnvironmentBearerToken: () => invoke("get_local_environment_bearer_token"),
+    getClientSettings: () => invoke("get_client_settings"),
+    setClientSettings: (settings) => invoke("set_client_settings", { settings }),
+    getConnectionCatalog: () => invoke("get_connection_catalog"),
+    setConnectionCatalog: (catalog, sshTunnelClaim) =>
+      invoke("set_connection_catalog", {
+        input: sshTunnelClaim ? { catalog, sshTunnelClaim } : catalog,
+      }),
+    discoverSshHosts: async () => [],
+    resolveSshHost: async () => {
+      throw new Error("SSH host resolution is not implemented in Tauri MVP.");
+    },
+    requestSnapShotPermissions: async () => {},
+    getSnapShotState: async () => ({
+      mode: "unavailable",
+      shortcut: "Alt+Shift+S",
+      shortcutRegistered: false,
+      shortcutMessage: null,
+      message: null,
+    }),
+    setupSnapShot: async () => {},
+    previewSnapShotConfig: async () => null,
+    applySnapShotConfig: async () => ({ backupPath: null, warning: null }),
+    checkSnapShotShortcut: async () => ({ available: false, message: null }),
+    setSnapShotShortcutSuppressed: async () => {},
+    listPendingSnapShots: async () => [],
+    readSnapShot: async () => {
+      throw new Error("SnapShot is unavailable in Tauri MVP.");
+    },
+    setSnapShotAnimationDestination: async () => {},
+    dismissSnapShotAnimation: async () => {},
+    acknowledgeSnapShot: async () => {},
+    ensureSshEnvironment: async () => {
+      throw new Error("SSH environment forwarding is unavailable in Tauri MVP.");
+    },
+    releaseSshTunnelClaim: async () => {},
+    disconnectSshEnvironment: async () => {},
+    fetchSshEnvironmentDescriptor: async () => {
+      throw new Error("SSH environment fetch is unavailable in Tauri MVP.");
+    },
+    bootstrapSshBearerSession: async () => {
+      throw new Error("SSH bearer session is unavailable in Tauri MVP.");
+    },
+    fetchSshSessionState: async () => {
+      throw new Error("SSH session state is unavailable in Tauri MVP.");
+    },
+    onSshPasswordPrompt: noopUnsubscribe,
+    onSshPasswordPromptSettled: noopUnsubscribe,
+    resolveSshPasswordPrompt: async () => {},
+    getServerExposureState: async () => ({
+      mode: "local-only",
+      endpointUrl: null,
+      advertisedHost: null,
+      tailscaleServeEnabled: false,
+      tailscaleServePort: 443,
+    }),
+    setServerExposureMode: async () => ({
+      mode: "local-only",
+      endpointUrl: null,
+      advertisedHost: null,
+      tailscaleServeEnabled: false,
+      tailscaleServePort: 443,
+    }),
+    setTailscaleServeEnabled: async () => ({
+      mode: "local-only",
+      endpointUrl: null,
+      advertisedHost: null,
+      tailscaleServeEnabled: false,
+      tailscaleServePort: 443,
+    }),
+    getAdvertisedEndpoints: async () => [],
+    getWslState: async () => ({
+      enabled: false,
+      distro: null,
+      available: false,
+      wslOnly: false,
+      distros: [],
+      preflightError: null,
+    }),
+    setWslBackendEnabled: async () => ({
+      enabled: false,
+      distro: null,
+      available: false,
+      wslOnly: false,
+      distros: [],
+      preflightError: null,
+    }),
+    setWslDistro: async () => ({
+      enabled: false,
+      distro: null,
+      available: false,
+      wslOnly: false,
+      distros: [],
+      preflightError: null,
+    }),
+    setWslOnly: async () => ({
+      enabled: false,
+      distro: null,
+      available: false,
+      wslOnly: false,
+      distros: [],
+      preflightError: null,
+    }),
+    pickFolder: (options) => invoke("pick_folder", { options: options || null }),
+    toLocalBackendPath: async () => null,
+    pickProjectFavicon: (initialPath) =>
+      invoke("pick_project_favicon", { initialPath: initialPath || null }),
+    pickThemeFiles: () => invoke("pick_theme_files"),
+    setTheme: (theme) => invoke("set_theme", { theme }),
+    showContextMenu: async () => null,
+    receiveProviderAuthCallback: async () => {
+      throw new Error("Provider OAuth callback server is unavailable in Tauri MVP.");
+    },
+    cancelProviderAuthCallback: async () => {},
+    startFileDrag: async () => false,
+    openExternal: (url) => invoke("open_external", { url }),
+    readMedia: async (url) => {
+      const result = await invoke("read_media", { url });
+      if (!result) return null;
+      return {
+        status: result.status,
+        mimeType: result.mimeType,
+        data: base64ToUint8Array(result.dataBase64),
+      };
+    },
+    openSystemSettings: (pane) => invoke("open_system_settings", { pane }),
+    checkSystemPermission: async () => false,
+    probeRemoteEditors: async () => [],
+    pasteAsText: async () => {},
+    onMenuAction: (listener) => listenEvent("t3:menu-action", listener),
+    onSnapShotEvent: noopUnsubscribe,
+    onQuitShortcut: noopUnsubscribe,
+    getWindowFullscreenState: () => windowFullscreen,
+    onWindowFullscreenStateChange: (listener) => listenEvent("t3:fullscreen-changed", listener),
+    getWindowZoomFactor: () => 1,
+    getUpdateState: async () => disabledUpdateState,
+    setUpdateChannel: async () => disabledUpdateState,
+    checkForUpdate: async () => ({ checked: false, state: disabledUpdateState }),
+    downloadUpdate: async () => ({ accepted: false, completed: false, state: disabledUpdateState }),
+    installUpdate: async () => ({ accepted: false, completed: false, state: disabledUpdateState }),
+    onUpdateState: noopUnsubscribe,
+    cliCommand: {
+      getState: async () => ({
+        supported: false,
+        installedPath: null,
+        onPath: false,
+        launcherPath: null,
+      }),
+      install: async () => ({
+        supported: false,
+        installedPath: null,
+        onPath: false,
+        launcherPath: null,
+      }),
+      uninstall: async () => ({
+        supported: false,
+        installedPath: null,
+        onPath: false,
+        launcherPath: null,
+      }),
+      addToPath: async () => ({
+        supported: false,
+        installedPath: null,
+        onPath: false,
+        launcherPath: null,
+      }),
+    },
+    webLinks: {
+      setReady: async () => {},
+      onOpen: noopUnsubscribe,
+    },
+    appActivation: {
+      setReady: async () => {},
+      complete: async () => {},
+      onRequest: noopUnsubscribe,
+    },
+    // `preview` is intentionally omitted so `isPreviewSupportedInRuntime()` stays false.
+  };
+
+  function shouldIgnoreDragTarget(target) {
+    if (!(target instanceof Element)) return true;
+    return Boolean(
+      target.closest(
+        'button, a, input, textarea, select, [role="button"], [role="menuitem"], [role="tab"], [contenteditable="true"], [data-drag-region-clipped-no-drag], .no-drag',
+      ),
+    );
+  }
+
+  window.addEventListener("mousedown", (event) => {
+    if (event.button !== 0) return;
+    if (!(event.target instanceof Element)) return;
+    if (!event.target.closest(".drag-region")) return;
+    if (shouldIgnoreDragTarget(event.target)) return;
+    invoke("start_window_drag").catch(() => {});
+  });
+
+  window.addEventListener("dblclick", (event) => {
+    if (event.button !== 0) return;
+    if (!(event.target instanceof Element)) return;
+    if (!event.target.closest(".drag-region")) return;
+    if (shouldIgnoreDragTarget(event.target)) return;
+    invoke("toggle_window_maximize").catch(() => {});
+  });
+})();

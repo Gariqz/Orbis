@@ -1,3 +1,9 @@
+import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
+import {
+  buildObsidianSessionSyncPrompt,
+  buildProjectMemoryInjectionPrefix,
+} from "@t3tools/shared/projectMemory";
+import { buildBuildAutoVerifySuffix } from "@t3tools/shared/verificationGates";
 import { copySnapshot } from "./copySnapshot";
 import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
@@ -335,6 +341,14 @@ import {
   useInteractionModeBannerItem,
 } from "./interactionModeUi";
 import { ComposerControlsBar } from "./ComposerControlsBar";
+import { applySelectedRoleToSubmission } from "./composerRoleMentions";
+import { PlanHandoffBar } from "./PlanHandoffBar";
+import {
+  buildPlanExecutionPrompt,
+  resolvePlanBuildTargetModel,
+  shouldShowPlanHandoffBar,
+} from "./planHandoff.logic";
+import { VerificationGateBar } from "./VerificationGateBar";
 import { composerCommandKeyHandler } from "./composerCommandKey";
 import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
 import { useFreshSessionArmed } from "./freshSessionArms";
@@ -571,6 +585,19 @@ export interface ChatComposerProps {
   setThreadError: (threadId: ThreadId | null, error: string | null) => void;
   onExpandImage: (preview: ExpandedImagePreview) => void;
   onFileOpen: (attachment: ChatFileAttachment) => void;
+  contextWindow?: ContextWindowSnapshot | null | undefined;
+  hasCompletedAssistantTurn?: boolean | undefined;
+  isFirstThreadTurn?: boolean | undefined;
+  threadTitle?: string | null | undefined;
+  onDispatchHarnessPrompt?:
+    | ((
+        text: string,
+        overrides?: {
+          interactionMode?: ProviderInteractionMode;
+          modelSelection?: ModelSelection | null;
+        },
+      ) => void)
+    | undefined;
 }
 
 const NO_PROVIDER_SKILLS: ServerProvider["skills"] = [];
@@ -830,6 +857,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const nonPersistedComposerImageIds = attachmentDraft.nonPersistedImageIds;
   const uploadsByImageId = useAttachmentUploadStore((state) => state.uploadsByImageId);
   const openPrLink = useOpenPrLink(routeThreadRef);
+  const [selectedRoleId, setSelectedRoleId] = useState<string | null>(null);
+  const [selectedPipelineId, setSelectedPipelineId] = useState<string | null>(null);
   const [previewFileId, setPreviewFileId] = useState<string | null>(null);
   const previewFile = composerFiles.find((file) => file.id === previewFileId);
   const composerContextActions = {
@@ -2519,11 +2548,60 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       onResume();
       return true;
     }
+    const rawPrompt = promptRef.current;
+    const roleResult = applySelectedRoleToSubmission({
+      prompt: rawPrompt,
+      selectedRoleId,
+      selectedPipelineId,
+      roles: settings.agentRoles,
+    });
+    const effectiveInteractionMode = roleResult.targetInteractionMode ?? interactionMode;
+    let nextPrompt = roleResult.finalPrompt;
+    if (
+      nextPrompt.trim().length > 0 &&
+      props.isFirstThreadTurn &&
+      settings.projectMemory.enabled &&
+      settings.projectMemory.autoInjectOnNewThread
+    ) {
+      const memoryPrefix = buildProjectMemoryInjectionPrefix({
+        config: settings.projectMemory,
+        projectName: projectName ?? "Workspace",
+      });
+      if (memoryPrefix) {
+        nextPrompt = `${memoryPrefix}\n\n${nextPrompt}`;
+      }
+    }
+    if (
+      nextPrompt.trim().length > 0 &&
+      effectiveInteractionMode === "default" &&
+      settings.verificationGates.enabled &&
+      settings.verificationGates.autoRunAfterBuild
+    ) {
+      const verifySuffix = buildBuildAutoVerifySuffix(settings.verificationGates);
+      if (verifySuffix) {
+        nextPrompt = `${nextPrompt}\n\n${verifySuffix}`;
+      }
+    }
+    if (nextPrompt !== rawPrompt) {
+      promptRef.current = nextPrompt;
+    }
     const submission = submitComposerDraft({
-      prompt: promptRef.current,
+      prompt: nextPrompt,
       submissionTarget,
       event,
       onSend: (sendEvent) => {
+        if (roleResult.targetModelSelection) {
+          onProviderModelSelect(
+            roleResult.targetModelSelection.instanceId,
+            roleResult.targetModelSelection.model,
+          );
+        }
+        if (
+          roleResult.targetInteractionMode &&
+          roleResult.targetInteractionMode !== interactionMode
+        ) {
+          onInteractionModeChange(roleResult.targetInteractionMode);
+        }
         providerInputRejectedRef.current = false;
         onSend(
           sendEvent,
@@ -2540,7 +2618,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       },
     });
     setComposerSubmissionError(submission.validationMessage);
-    if (!submission.didDispatch) return false;
+    if (!submission.didDispatch) {
+      promptRef.current = rawPrompt;
+      return false;
+    }
     onTypingGuardSend();
     if (shouldBlurMobileComposerOnSubmit()) {
       blurMobileComposerAfterSend();
@@ -2885,6 +2966,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onModelPickerOpenChange={setIsComposerModelPickerOpen}
         modelPickerIconClassName={composerProviderState.modelPickerIconClassName}
         getModelDisabledReason={getModelDisabledReason}
+        agentRoles={settings.agentRoles}
+        selectedRoleId={selectedRoleId}
+        selectedPipelineId={selectedPipelineId}
+        onSelectRole={setSelectedRoleId}
+        onSelectPipeline={setSelectedPipelineId}
+        contextWindow={props.contextWindow}
+        onCompactContext={onCompactContext}
+        compactDisabled={compactDisabled || compactThreadUnavailable}
       />
     </RuntimeModeLimitsTargetContext>
   );
@@ -3984,6 +4073,75 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     >
       <ComposerBanner.Dock>
         <ComposerBanner.Column>
+          {shouldShowPlanHandoffBar({
+            interactionMode,
+            isWorking: phase === "running" || phase === "connecting",
+            hasCompletedAssistantPlan: Boolean(props.hasCompletedAssistantTurn),
+            hasPendingApproval: activePendingApproval !== null,
+          }) && props.onDispatchHarnessPrompt ? (
+            <PlanHandoffBar
+              pairConfig={settings.planBuildModelPair}
+              providers={providerStatuses}
+              shortcutLabel={togglePlanModeShortcutLabel}
+              disabled={isSendBusy || environmentUnavailable !== null}
+              onApproveAndBuild={() => {
+                const targetModel = resolvePlanBuildTargetModel({
+                  nextMode: "default",
+                  pairConfig: settings.planBuildModelPair,
+                  currentSelection: selectedModelSelection,
+                });
+                props.onDispatchHarnessPrompt?.(buildPlanExecutionPrompt({ mode: "build" }), {
+                  interactionMode: "default",
+                  ...(targetModel ? { modelSelection: targetModel } : {}),
+                });
+              }}
+              onBuildInWorktree={() => {
+                const targetModel = resolvePlanBuildTargetModel({
+                  nextMode: "default",
+                  pairConfig: settings.planBuildModelPair,
+                  currentSelection: selectedModelSelection,
+                });
+                props.onDispatchHarnessPrompt?.(buildPlanExecutionPrompt({ mode: "worktree" }), {
+                  interactionMode: "default",
+                  ...(targetModel ? { modelSelection: targetModel } : {}),
+                });
+              }}
+              onRevise={() => {
+                insertComposerText(gt`Revise the plan: `, "end", { ensureLeadingBoundary: true });
+                focusComposer();
+              }}
+            />
+          ) : null}
+          {interactionMode === "default" &&
+          phase !== "running" &&
+          phase !== "connecting" &&
+          Boolean(props.hasCompletedAssistantTurn) &&
+          activePendingApproval === null &&
+          props.onDispatchHarnessPrompt ? (
+            <VerificationGateBar
+              environmentId={environmentId}
+              verificationGates={settings.verificationGates}
+              disabled={isSendBusy || environmentUnavailable !== null}
+              onRunVerification={(verificationPrompt) =>
+                props.onDispatchHarnessPrompt?.(verificationPrompt, {
+                  interactionMode: "default",
+                })
+              }
+              onSyncToVault={
+                settings.projectMemory.enabled &&
+                settings.projectMemory.obsidianVaultPath.trim().length > 0
+                  ? () =>
+                      props.onDispatchHarnessPrompt?.(
+                        buildObsidianSessionSyncPrompt({
+                          config: settings.projectMemory,
+                          projectName: projectName ?? "Workspace",
+                          threadTitle: props.threadTitle ?? null,
+                        }),
+                      )
+                  : undefined
+              }
+            />
+          ) : null}
           <ComposerBannerStack items={shelfItems} />
           {showComposerTopDrawer ? (
             <ComposerBanner.Attachment>

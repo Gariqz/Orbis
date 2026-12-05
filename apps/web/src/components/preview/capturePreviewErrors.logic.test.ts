@@ -1,0 +1,87 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import { countPreviewDiagnostics, formatPreviewErrorFixPrompt } from "./capturePreviewErrors.logic";
+
+describe("countPreviewDiagnostics", () => {
+  it("counts unique non-empty console errors and failed requests", () => {
+    expect(countPreviewDiagnostics([], [])).toBe(0);
+    expect(countPreviewDiagnostics(["  ", "\n"], [""])).toBe(0);
+    expect(
+      countPreviewDiagnostics(
+        ["TypeError: boom", "TypeError: boom", "ReferenceError: x"],
+        ["GET /api/data -> 500", "GET /api/data -> 500"],
+      ),
+    ).toBe(3);
+  });
+});
+
+describe("formatPreviewErrorFixPrompt", () => {
+  it("returns an actionable fallback prompt when no diagnostics were captured", () => {
+    const prompt = formatPreviewErrorFixPrompt({
+      url: null,
+      title: "  ",
+      consoleErrors: ["   "],
+      failedRequests: [],
+    });
+
+    expect(prompt).toContain("URL: (unknown URL)");
+    expect(prompt).not.toContain("Page title:");
+    expect(prompt).toContain("No console errors or failed network requests were captured.");
+  });
+
+  it("includes URL, title, and deduplicated console errors and failed requests", () => {
+    const prompt = formatPreviewErrorFixPrompt({
+      url: "http://localhost:5733/dashboard",
+      title: "Dashboard",
+      consoleErrors: [
+        "TypeError: Cannot read properties of undefined",
+        "  TypeError: Cannot read properties of undefined  ",
+        "Uncaught Error: Network failure",
+      ],
+      failedRequests: [
+        "GET http://localhost:5733/api/user -> 500",
+        "GET http://localhost:5733/api/user -> 500",
+      ],
+    });
+
+    expect(prompt).toContain("URL: http://localhost:5733/dashboard");
+    expect(prompt).toContain("Page title: Dashboard");
+    expect(prompt).toContain("Console errors (2):");
+    expect(prompt).toContain("- TypeError: Cannot read properties of undefined");
+    expect(prompt).toContain("- Uncaught Error: Network failure");
+    expect(prompt).toContain("Failed requests (1):");
+    expect(prompt).toContain("- GET http://localhost:5733/api/user -> 500");
+  });
+
+  it("bounds lines, item chars, item count, and total prompt length", () => {
+    const multilineError = [
+      "Error: stack overflow",
+      "at a (app.tsx:1:1)",
+      "at b (app.tsx:2:2)",
+      "at c (app.tsx:3:3)",
+      "at d (app.tsx:4:4)",
+      "at e (app.tsx:5:5)",
+    ].join("\n");
+    const manyErrors = Array.from(
+      { length: 15 },
+      (_, index) => `Error #${index + 1}: ${"x".repeat(400)}`,
+    );
+
+    const prompt = formatPreviewErrorFixPrompt({
+      url: "http://localhost:3000",
+      consoleErrors: [multilineError, ...manyErrors],
+      failedRequests: Array.from(
+        { length: 12 },
+        (_, index) => `POST /api/item/${index} -> 502 ${"y".repeat(350)}`,
+      ),
+    });
+
+    expect(prompt).not.toContain("at e (app.tsx:5:5)");
+    expect(prompt).not.toContain("x".repeat(250));
+    expect(prompt).toContain("Console errors (16):");
+    expect(prompt).toContain("- … and 8 more");
+    expect(prompt).toContain("Failed requests (12):");
+    expect(prompt).toContain("- … and 4 more");
+    expect(prompt.length).toBeLessThanOrEqual(4_000);
+  });
+});

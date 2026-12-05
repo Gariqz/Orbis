@@ -80,6 +80,7 @@ export function RightPanelSurfaceContent(props: {
     annotation: PreviewAnnotationPayload,
     image: ComposerImageAttachment | null,
   ) => void;
+  readonly onSendPrompt?: ((prompt: string) => void) | undefined;
   readonly onCloseSurface: (surface: RightPanelSurface) => void;
   readonly terminal: RightPanelTerminalProps;
   readonly pullRequest: RightPanelPullRequestProps;
@@ -101,6 +102,7 @@ export function RightPanelSurfaceContent(props: {
             configuredUrls={props.configuredPreviewUrls}
             visible={visible}
             onSendAnnotation={props.onSendAnnotation}
+            onSendPrompt={props.onSendPrompt}
           />
         </Suspense>
       );
@@ -122,6 +124,7 @@ export function RightPanelSurfaceContent(props: {
             composerDraftTarget={props.composerDraftTarget}
             workspaceMutationId={props.workspaceRevision}
             visible={visible}
+            onSendPrompt={props.onSendPrompt}
           />
         </Suspense>
       );

@@ -59,6 +59,8 @@ import {
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+import { ProjectMemorySettings } from "./ProjectMemorySettings";
+import { VerificationGatesSettings } from "./VerificationGatesSettings";
 
 const ROLE_COLORS: ReadonlyArray<{
   readonly value: AgentRoleAccentColor;
@@ -320,6 +322,10 @@ function AgentRolesSettings({
           );
         })}
       </SettingsSection>
+
+      <VerificationGatesSettings environmentId={environmentId} />
+
+      <ProjectMemorySettings environmentId={environmentId} />
 
       {editing !== null ? (
         <AgentRoleDialog

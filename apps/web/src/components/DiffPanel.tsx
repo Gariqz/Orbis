@@ -88,6 +88,7 @@ import { DiffFilePathCopyButton } from "./DiffFilePathCopyButton";
 import { DiffPanelLoadingState, DiffPanelShell, type DiffPanelMode } from "./DiffPanelShell";
 import { DiffStatLabel } from "./chat/DiffStatLabel";
 import { AnnotatableCodeView, type AnnotatableCodeViewHandle } from "./diffs/AnnotatableCodeView";
+import { AiDiffAuditButton } from "./diffs/AiDiffAuditButton";
 import { DiffFileTree } from "./diffs/DiffFileTree";
 import { FileExplorerPane } from "./files/FileExplorerPane";
 import { diffFileTreeEntries } from "./diffs/diffFileTree.logic";
@@ -237,6 +238,7 @@ interface DiffPanelProps {
   composerDraftTarget: ScopedThreadRef | DraftId;
   workspaceMutationId: string | null;
   visible: boolean;
+  onSendPrompt?: ((prompt: string) => void) | undefined;
 }
 
 export default function DiffPanel({
@@ -244,6 +246,7 @@ export default function DiffPanel({
   composerDraftTarget,
   workspaceMutationId,
   visible,
+  onSendPrompt,
 }: DiffPanelProps) {
   const gt = useGT();
   const messages = useMessages();
@@ -813,6 +816,14 @@ export default function DiffPanel({
   };
   const shownFileEntries = renderableFileEntries.filter(({ fileDiff }) => isFileShown(fileDiff));
   const shownFileKeys = shownFileEntries.map((file) => file.fileKey);
+  const auditFilePaths = Array.from(
+    new Set(
+      (renderableFileEntries.length > 0
+        ? renderableFileEntries.map(({ fileDiff }) => resolveFileDiffPath(fileDiff))
+        : (selectedGitSource?.files?.map((file) => file.path) ?? [])
+      ).filter((filePath) => filePath.trim().length > 0),
+    ),
+  );
   const defaultCollapsedDiffFileKeys =
     !toolCallSelection && settings.diffFilesCollapsed
       ? new Set(diffFileKeys)
@@ -1527,6 +1538,15 @@ export default function DiffPanel({
             />
           </span>
         ) : null}
+        {onSendPrompt && auditFilePaths.length > 0 && (
+          <AiDiffAuditButton
+            files={auditFilePaths}
+            additions={diffLineStat.additions}
+            deletions={diffLineStat.deletions}
+            commitSha={headerCommitSha}
+            onTriggerAudit={onSendPrompt}
+          />
+        )}
         {canRefreshGitDiff && (
           <SharedTooltipTrigger
             render={

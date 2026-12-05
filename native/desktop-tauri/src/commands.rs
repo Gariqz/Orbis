@@ -95,12 +95,19 @@ pub fn set_client_settings(
 ) -> Result<(), String> {
     write_client_settings(&state.paths.client_settings_path, &settings)?;
     let next_style = extract_macos_backdrop_style(Some(&settings));
-    let mut current = state
-        .current_backdrop_style
-        .lock()
-        .map_err(|_| "Backdrop style mutex poisoned".to_string())?;
-    if *current != next_style {
-        *current = next_style.clone();
+    let should_apply = {
+        let mut current = state
+            .current_backdrop_style
+            .lock()
+            .map_err(|_| "Backdrop style mutex poisoned".to_string())?;
+        if *current != next_style {
+            *current = next_style.clone();
+            true
+        } else {
+            false
+        }
+    };
+    if should_apply {
         apply_macos_backdrop(&window, &next_style);
     }
     Ok(())

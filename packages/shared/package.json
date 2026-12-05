@@ -79,6 +79,22 @@
       "types": "./src/agentRoles.ts",
       "import": "./src/agentRoles.ts"
     },
+    "./agentRolePipelines": {
+      "types": "./src/agentRolePipelines.ts",
+      "import": "./src/agentRolePipelines.ts"
+    },
+    "./verificationGates": {
+      "types": "./src/verificationGates.ts",
+      "import": "./src/verificationGates.ts"
+    },
+    "./quotaFailover": {
+      "types": "./src/quotaFailover.ts",
+      "import": "./src/quotaFailover.ts"
+    },
+    "./projectMemory": {
+      "types": "./src/projectMemory.ts",
+      "import": "./src/projectMemory.ts"
+    },
     "./git": {
       "types": "./src/git.ts",
       "import": "./src/git.ts"

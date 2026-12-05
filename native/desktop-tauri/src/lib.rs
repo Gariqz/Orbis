@@ -40,12 +40,21 @@ fn detect_arch() -> &'static str {
     }
 }
 
+fn app_display_name(is_debug: bool) -> &'static str {
+    if is_debug {
+        "Orbis (Dev)"
+    } else {
+        "Orbis"
+    }
+}
+
 fn build_initialization_script(
     app_version: &str,
     local_environment_enabled: bool,
     bootstraps: &[backend::LocalBootstrapEntry],
 ) -> String {
     let stage_label = if cfg!(debug_assertions) { "Dev" } else { "Beta" };
+    let display_name = app_display_name(cfg!(debug_assertions));
     let init_payload = json!({
         "appVersion": app_version,
         "clientPlatform": detect_client_platform(),
@@ -56,9 +65,9 @@ fn build_initialization_script(
         "windowFullscreen": false,
         "bootstraps": bootstraps,
         "appBranding": {
-            "baseName": "T3 Code Rust",
+            "baseName": "Orbis",
             "stageLabel": stage_label,
-            "displayName": format!("T3 Code Rust ({stage_label})"),
+            "displayName": display_name,
         },
     });
     format!("window.__T3_TAURI_INIT__ = {init_payload};\n{TAURI_BRIDGE_SCRIPT}")
@@ -123,7 +132,7 @@ pub fn run() {
 
             let mut window_builder =
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                    .title("T3 Code Rust")
+                    .title(app_display_name(cfg!(debug_assertions)))
                     .inner_size(1100.0, 780.0)
                     .min_inner_size(400.0, 360.0)
                     .initialization_script(&init_script);
@@ -184,7 +193,7 @@ pub fn run() {
             commands::set_notification_badge,
         ])
         .build(tauri::generate_context!())
-        .expect("Failed to build T3 Code Rust Tauri application");
+        .expect("Failed to build Orbis Tauri application");
 
     app.run(|app_handle, event| {
         if matches!(event, RunEvent::ExitRequested { .. } | RunEvent::Exit) {
@@ -192,4 +201,22 @@ pub fn run() {
             tauri::async_runtime::block_on(state.backend.shutdown());
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn app_display_name_matches_orbis_branding_by_build_mode() {
+        assert_eq!(app_display_name(false), "Orbis");
+        assert_eq!(app_display_name(true), "Orbis (Dev)");
+    }
+
+    #[test]
+    fn initialization_script_injects_orbis_branding() {
+        let script = build_initialization_script("0.1.13", true, &[]);
+        assert!(script.contains(r#""baseName":"Orbis""#));
+        assert!(!script.contains("T3 Code Rust"));
+    }
 }

@@ -20,7 +20,10 @@ import {
   type RuntimeMode,
   type ServerProvider,
 } from "@t3tools/contracts";
-import type { EffortDisplay } from "@t3tools/contracts/settings";
+import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
+import type { AgentRoleConfig, EffortDisplay } from "@t3tools/contracts/settings";
+import { ComposerContextMeter } from "./ComposerContextMeter";
+import { ComposerRolePicker } from "./ComposerRolePicker";
 import { cn } from "~/lib/utils";
 import { resolveComposerTraitsInput } from "./composerProviderState";
 import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
@@ -92,6 +95,14 @@ export function ComposerControlsBar(props: {
   onModelPickerOpenChange: (open: boolean) => void;
   modelPickerIconClassName: string | undefined;
   getModelDisabledReason: ChatComposerProps["getModelDisabledReason"];
+  agentRoles?: ReadonlyArray<AgentRoleConfig> | undefined;
+  selectedRoleId?: string | null | undefined;
+  selectedPipelineId?: string | null | undefined;
+  onSelectRole?: ((roleId: string | null) => void) | undefined;
+  onSelectPipeline?: ((pipelineId: string | null) => void) | undefined;
+  contextWindow?: ContextWindowSnapshot | null | undefined;
+  onCompactContext?: (() => void) | undefined;
+  compactDisabled?: boolean | undefined;
 }) {
   const {
     environmentId,
@@ -138,6 +149,14 @@ export function ComposerControlsBar(props: {
     onModelPickerOpenChange,
     modelPickerIconClassName,
     getModelDisabledReason,
+    agentRoles,
+    selectedRoleId = null,
+    selectedPipelineId = null,
+    onSelectRole,
+    onSelectPipeline,
+    contextWindow,
+    onCompactContext,
+    compactDisabled,
   } = props;
   const accessMatchesDefault = compatibleRuntimeMode === defaultRuntimeMode;
   const {
@@ -282,7 +301,26 @@ export function ComposerControlsBar(props: {
         size={controlSize}
         onToggle={onToggleInteractionMode}
       />
+      {agentRoles && onSelectRole && onSelectPipeline ? (
+        <ComposerRolePicker
+          roles={agentRoles}
+          selectedRoleId={selectedRoleId}
+          selectedPipelineId={selectedPipelineId}
+          onSelectRole={onSelectRole}
+          onSelectPipeline={onSelectPipeline}
+          size={controlSize}
+          disabled={isSendBusy}
+          hidden={composerControlsHidden}
+        />
+      ) : null}
       {composerModelPicker}
+      {contextWindow ? (
+        <ComposerContextMeter
+          contextWindow={contextWindow}
+          onCompact={onCompactContext}
+          compactDisabled={compactDisabled}
+        />
+      ) : null}
 
       <>
         {restingBlockDefs.map((def, index) => {

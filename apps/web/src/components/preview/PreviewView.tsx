@@ -80,6 +80,8 @@ import { showPreviewPopup } from "./showPreviewPopup";
 import { PreviewChromeRow } from "./PreviewChromeRow";
 import { PreviewEmptyState } from "./PreviewEmptyState";
 import { PreviewMoreMenu, type PreviewMoreMenuActions } from "./PreviewMoreMenu";
+import { CapturePreviewErrorsButton } from "./CapturePreviewErrorsButton";
+import { countPreviewDiagnostics, formatPreviewErrorFixPrompt } from "./capturePreviewErrors.logic";
 import { commitBrowserViewportChange } from "~/browser/browserViewportActions";
 import { browserResponsiveViewportForToggle, useBrowserDefaults } from "~/browser/browserDefaults";
 import { BrowserDeviceToolbar } from "~/browser/BrowserDeviceToolbar";
@@ -131,6 +133,7 @@ interface Props {
     annotation: PreviewAnnotationPayload,
     image: ComposerImageAttachment | null,
   ) => void;
+  onSendPrompt?: ((prompt: string) => void) | undefined;
 }
 
 function previewProfileName(
@@ -193,6 +196,7 @@ export function PreviewView({
   configuredUrls,
   visible,
   onSendAnnotation,
+  onSendPrompt,
 }: Props) {
   const gt = useGT();
   const messages = useMessages();
@@ -1013,33 +1017,64 @@ export function PreviewView({
           ) : null
         }
         trailingActions={
-          moreMenuActions ? (
-            <PreviewMoreMenu
-              enabled={
-                runtimeTabId !== null &&
-                (serverOwnsRendering || (desktopOverlay?.hasWebContents ?? false))
-              }
-              actions={moreMenuActions}
-              {...(moveTarget
-                ? { move: { label: moveLabel, onMove: () => void handleMoveTab() } }
-                : {})}
-              profileName={activeProfileName}
-              findShortcutLabel={shortcutLabelForCommand(keybindings, "preview.find", {
-                context: { previewFocus: true },
-              })}
-              zoomFactor={
-                serverOwnsRendering ? serverZoomFactor : (desktopOverlay?.zoomFactor ?? 1)
-              }
-              colorScheme={
-                serverOwnsRendering
-                  ? (snapshot?.colorScheme ?? "system")
-                  : (desktopOverlay?.colorScheme ?? "system")
-              }
-              deviceToolbarVisible={viewport._tag !== "fill"}
-              onToggleDeviceToolbar={handleToggleDeviceToolbar}
-              nativePictureInPicture={desktopOverlay?.pictureInPicture ?? false}
-            />
-          ) : null
+          <div className="flex items-center gap-0.5">
+            {onSendPrompt && !showEmptyState ? (
+              <CapturePreviewErrorsButton
+                errorCount={countPreviewDiagnostics(
+                  navStatus._tag === "LoadFailed"
+                    ? [
+                        `${navStatus.url} failed (${navStatus.code ?? "load_failed"}): ${navStatus.description ?? ""}`.trim(),
+                      ]
+                    : [],
+                  [],
+                )}
+                disabled={!tabId}
+                onCaptureErrors={() => {
+                  const consoleErrors =
+                    navStatus._tag === "LoadFailed"
+                      ? [
+                          `${navStatus.url} failed (${navStatus.code ?? "load_failed"}): ${navStatus.description ?? ""}`.trim(),
+                        ]
+                      : [];
+                  onSendPrompt(
+                    formatPreviewErrorFixPrompt({
+                      url: url || null,
+                      title: navStatus.title || null,
+                      consoleErrors,
+                      failedRequests: [],
+                    }),
+                  );
+                }}
+              />
+            ) : null}
+            {moreMenuActions ? (
+              <PreviewMoreMenu
+                enabled={
+                  runtimeTabId !== null &&
+                  (serverOwnsRendering || (desktopOverlay?.hasWebContents ?? false))
+                }
+                actions={moreMenuActions}
+                {...(moveTarget
+                  ? { move: { label: moveLabel, onMove: () => void handleMoveTab() } }
+                  : {})}
+                profileName={activeProfileName}
+                findShortcutLabel={shortcutLabelForCommand(keybindings, "preview.find", {
+                  context: { previewFocus: true },
+                })}
+                zoomFactor={
+                  serverOwnsRendering ? serverZoomFactor : (desktopOverlay?.zoomFactor ?? 1)
+                }
+                colorScheme={
+                  serverOwnsRendering
+                    ? (snapshot?.colorScheme ?? "system")
+                    : (desktopOverlay?.colorScheme ?? "system")
+                }
+                deviceToolbarVisible={viewport._tag !== "fill"}
+                onToggleDeviceToolbar={handleToggleDeviceToolbar}
+                nativePictureInPicture={desktopOverlay?.pictureInPicture ?? false}
+              />
+            ) : null}
+          </div>
         }
       />
 

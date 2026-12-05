@@ -651,6 +651,14 @@ export function applyServerSettingsPatch(
       : {}),
     ...(patch.disabledSkills !== undefined ? { disabledSkills: patch.disabledSkills } : {}),
     ...(patch.agentRoles !== undefined ? { agentRoles: patch.agentRoles } : {}),
+    ...(patch.planBuildModelPair !== undefined
+      ? { planBuildModelPair: patch.planBuildModelPair }
+      : {}),
+    ...(patch.verificationGates !== undefined
+      ? { verificationGates: patch.verificationGates }
+      : {}),
+    ...(patch.quotaFailover !== undefined ? { quotaFailover: patch.quotaFailover } : {}),
+    ...(patch.projectMemory !== undefined ? { projectMemory: patch.projectMemory } : {}),
     ...(patch.sourceControlWriterModelSelection !== undefined
       ? { sourceControlWriterModelSelection: patch.sourceControlWriterModelSelection }
       : {}),

@@ -1,4 +1,4 @@
-import { T, msg, useGT } from "gt-react";
+import { T, Var, msg, useGT } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m, type MessageResolver } from "~/i18n/messages";
 import {
@@ -13,6 +13,7 @@ import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@t3tools/shared/usageLimits";
+import type { QuotaFallbackCandidate } from "@t3tools/shared/quotaFailover";
 import { GaugeIcon } from "lucide-react";
 import { useState } from "react";
 import { useDeadlinePassed } from "../../hooks/useDeadline";
@@ -36,6 +37,8 @@ type RecoveryProps = {
   timestampFormat: TimestampFormat;
   resetPassed?: boolean;
   displayPassed?: boolean;
+  fallbackCandidate?: QuotaFallbackCandidate | null | undefined;
+  onSwitchToFallback?: ((candidate: QuotaFallbackCandidate) => void) | undefined;
   onChange: (recovery: OrchestrationV2LimitRecoveryUpdate) => Promise<void>;
 };
 
@@ -87,7 +90,8 @@ export function usageLimitRecoveryBannerItem(
   props: RecoveryProps,
   resolve: MessageResolver = m,
 ): ComposerBannerStackItem {
-  const { runId, errorCode, resetAt, timestampFormat } = props;
+  const { runId, errorCode, resetAt, timestampFormat, fallbackCandidate, onSwitchToFallback } =
+    props;
   const { canSchedule, resumes, displayAt } = limitRecoveryScheduleState(props);
   const resetAtMs = parseEpochMs(resetAt);
   const displayAtMs = parseEpochMs(displayAt);
@@ -95,9 +99,26 @@ export function usageLimitRecoveryBannerItem(
   const displayPassed = props.displayPassed ?? (displayAtMs !== null && displayAtMs <= Date.now());
   const workspaceLimit = errorCode === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
   const chatGptLimit = workspaceLimit || errorCode === CHATGPT_USAGE_LIMIT_CODE;
-  const recoveryActions = canSchedule ? (
-    <RecoveryActions key={`${runId}:${resetAt}`} {...props} />
-  ) : null;
+  const fallbackAction =
+    fallbackCandidate && onSwitchToFallback ? (
+      <Button
+        key={`fallback:${fallbackCandidate.instanceId}:${fallbackCandidate.model}`}
+        size="xs"
+        variant="outline"
+        onClick={() => onSwitchToFallback(fallbackCandidate)}
+      >
+        <T>
+          Switch to <Var>{fallbackCandidate.providerLabel}</Var>
+        </T>
+      </Button>
+    ) : null;
+  const recoveryActions =
+    canSchedule || fallbackAction ? (
+      <>
+        {fallbackAction}
+        {canSchedule ? <RecoveryActions key={`${runId}:${resetAt}`} {...props} /> : null}
+      </>
+    ) : null;
   const resumesUpcoming = resumes && !displayPassed;
   const shownAt = resumesUpcoming ? displayAt : resetAt;
   const formattedTime = shownAt

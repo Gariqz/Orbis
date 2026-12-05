@@ -1655,6 +1655,78 @@ export const DEFAULT_AGENT_ROLES: ReadonlyArray<AgentRoleConfig> = [
   },
 ];
 
+export const PlanBuildModelPairConfig = Schema.Struct({
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  planModel: Schema.NullOr(ModelSelection).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
+  buildModel: Schema.NullOr(ModelSelection).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
+});
+export type PlanBuildModelPairConfig = typeof PlanBuildModelPairConfig.Type;
+export const DEFAULT_PLAN_BUILD_MODEL_PAIR: PlanBuildModelPairConfig = Schema.decodeSync(
+  PlanBuildModelPairConfig,
+)({});
+
+export const VerificationGateCommand = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  label: TrimmedNonEmptyString,
+  command: TrimmedNonEmptyString,
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+});
+export type VerificationGateCommand = typeof VerificationGateCommand.Type;
+
+export const MAX_VERIFICATION_GATE_COMMANDS = 10;
+export const MAX_VERIFICATION_AUTO_FIX_RETRIES = 5;
+export const VerificationGatesConfig = Schema.Struct({
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  autoRunAfterBuild: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  maxAutoFixRetries: Schema.Int.check(
+    Schema.isBetween({ minimum: 0, maximum: MAX_VERIFICATION_AUTO_FIX_RETRIES }),
+  ).pipe(Schema.withDecodingDefault(Effect.succeed(2))),
+  commands: Schema.Array(VerificationGateCommand)
+    .check(Schema.isMaxLength(MAX_VERIFICATION_GATE_COMMANDS))
+    .pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+});
+export type VerificationGatesConfig = typeof VerificationGatesConfig.Type;
+export const DEFAULT_VERIFICATION_GATES: VerificationGatesConfig = Schema.decodeSync(
+  VerificationGatesConfig,
+)({});
+
+export const QuotaFailoverEntry = Schema.Struct({
+  instanceId: ProviderInstanceId,
+  model: TrimmedNonEmptyString,
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+});
+export type QuotaFailoverEntry = typeof QuotaFailoverEntry.Type;
+
+export const MAX_QUOTA_FAILOVER_CHAIN = 8;
+export const QuotaFailoverConfig = Schema.Struct({
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  autoResumeOnFailover: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  chain: Schema.Array(QuotaFailoverEntry)
+    .check(Schema.isMaxLength(MAX_QUOTA_FAILOVER_CHAIN))
+    .pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+});
+export type QuotaFailoverConfig = typeof QuotaFailoverConfig.Type;
+export const DEFAULT_QUOTA_FAILOVER: QuotaFailoverConfig = Schema.decodeSync(QuotaFailoverConfig)(
+  {},
+);
+
+export const MAX_PROJECT_MEMORY_VAULT_PATH_LENGTH = 500;
+export const MAX_PROJECT_MEMORY_INSTRUCTION_FILES = 8;
+export const ProjectMemoryConfig = Schema.Struct({
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  autoInjectOnNewThread: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  obsidianVaultPath: Schema.String.check(
+    Schema.isMaxLength(MAX_PROJECT_MEMORY_VAULT_PATH_LENGTH),
+  ).pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  instructionFiles: Schema.Array(TrimmedNonEmptyString)
+    .check(Schema.isMaxLength(MAX_PROJECT_MEMORY_INSTRUCTION_FILES))
+    .pipe(Schema.withDecodingDefault(Effect.succeed(["AGENTS.md", "CLAUDE.md"]))),
+});
+export type ProjectMemoryConfig = typeof ProjectMemoryConfig.Type;
+export const DEFAULT_PROJECT_MEMORY: ProjectMemoryConfig = Schema.decodeSync(ProjectMemoryConfig)(
+  {},
+);
+
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -1913,6 +1985,18 @@ export const ServerSettings = Schema.Struct({
   /** User-configured multi-model subagent roles advertised to orchestrators via MCP capabilities. */
   agentRoles: AgentRoleConfigs.pipe(
     Schema.withDecodingDefault(Effect.succeed([...DEFAULT_AGENT_ROLES])),
+  ),
+  planBuildModelPair: PlanBuildModelPairConfig.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_PLAN_BUILD_MODEL_PAIR)),
+  ),
+  verificationGates: VerificationGatesConfig.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_VERIFICATION_GATES)),
+  ),
+  quotaFailover: QuotaFailoverConfig.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_QUOTA_FAILOVER)),
+  ),
+  projectMemory: ProjectMemoryConfig.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_PROJECT_MEMORY)),
   ),
 });
 export type ServerSettings = typeof ServerSettings.Type;
@@ -2314,6 +2398,10 @@ export const ServerSettingsPatch = Schema.Struct({
   mcpServers: Schema.optionalKey(Schema.Record(McpServerName, Schema.NullOr(McpServerConfig))),
   disabledSkills: Schema.optionalKey(DisabledSkills),
   agentRoles: Schema.optionalKey(AgentRoleConfigs),
+  planBuildModelPair: Schema.optionalKey(PlanBuildModelPairConfig),
+  verificationGates: Schema.optionalKey(VerificationGatesConfig),
+  quotaFailover: Schema.optionalKey(QuotaFailoverConfig),
+  projectMemory: Schema.optionalKey(ProjectMemoryConfig),
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 

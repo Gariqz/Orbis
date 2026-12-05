@@ -608,3 +608,31 @@ describe("custom image backdrop settings", () => {
     expect(() => decodeClientSettingsPatch({ macosBackdropBlur: -1 })).toThrow();
   });
 });
+
+describe("harness upgrade settings defaults", () => {
+  it("decodes defaults for planBuildModelPair, verificationGates, quotaFailover, and projectMemory", () => {
+    const decoded = decodeServerSettings({});
+    expect(decoded.planBuildModelPair).toEqual({
+      enabled: false,
+      planModel: null,
+      buildModel: null,
+    });
+    expect(decoded.verificationGates).toEqual({
+      enabled: false,
+      autoRunAfterBuild: false,
+      maxAutoFixRetries: 2,
+      commands: [],
+    });
+    expect(decoded.quotaFailover).toEqual({
+      enabled: false,
+      autoResumeOnFailover: false,
+      chain: [],
+    });
+    expect(decoded.projectMemory).toEqual({
+      enabled: false,
+      autoInjectOnNewThread: false,
+      obsidianVaultPath: "",
+      instructionFiles: ["AGENTS.md", "CLAUDE.md"],
+    });
+  });
+});

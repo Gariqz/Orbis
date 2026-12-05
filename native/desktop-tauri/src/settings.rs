@@ -219,4 +219,23 @@ mod tests {
 
         let _ = fs::remove_dir_all(&temp_dir);
     }
+
+    #[test]
+    fn extract_macos_backdrop_style_handles_custom_image_and_ambient() {
+        let custom_image = json!({
+            "macosBackdropStyle": "custom-image",
+            "macosBackdropBlur": 24
+        });
+        assert_eq!(
+            extract_macos_backdrop_style(Some(&custom_image)),
+            "custom-image"
+        );
+
+        let ambient = json!({
+            "macosBackdropStyle": "ambient"
+        });
+        assert_eq!(extract_macos_backdrop_style(Some(&ambient)), "ambient");
+
+        assert_eq!(extract_macos_backdrop_style(None), "macos-glass");
+    }
 }

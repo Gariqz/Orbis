@@ -22,6 +22,7 @@ interface Props {
     annotation: PreviewAnnotationPayload,
     image: ComposerImageAttachment | null,
   ) => void;
+  onSendPrompt?: ((prompt: string) => void) | undefined;
 }
 
 export function PreviewPanel({
@@ -31,6 +32,7 @@ export function PreviewPanel({
   configuredUrls,
   visible,
   onSendAnnotation,
+  onSendPrompt,
 }: Props) {
   const available = usePreviewAvailable(threadRef.environmentId);
   const gt = useGT();
@@ -57,6 +59,7 @@ export function PreviewPanel({
         configuredUrls={configuredUrls}
         visible={visible}
         {...(onSendAnnotation ? { onSendAnnotation } : {})}
+        {...(onSendPrompt ? { onSendPrompt } : {})}
       />
     </PreviewPanelShell>
   );

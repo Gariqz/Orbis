@@ -23,10 +23,8 @@ export function StandalonePageHeader({
   return (
     <>
       <div className="flex items-baseline justify-between gap-3 text-muted-foreground">
-        {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
         <span className="flex items-center gap-2" role="img" aria-label="Orbis">
           <T3Wordmark className="h-4 w-auto shrink-0 text-foreground" aria-hidden />
-          {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
           <span className="text-lg font-medium tracking-tight text-foreground">Orbis</span>
         </span>
         {context ? <span className="text-sm">{context}</span> : null}

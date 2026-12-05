@@ -5761,7 +5761,7 @@
   "5d4dcc8a1fbee6bf": "Förhandsversion",
   "11d80d67a8861a8c": "Beta",
   "72204cfcf2944f48": "Mobil kontrollyta för dina aktiva kodmiljöer",
-  "4dff75c6cde64b6e": "T3 Code, trådar",
+  "0717b361b142926d": "Orbis, Threads",
   "fef8fba3d31d6e90": ["Försök ladda upp ", ["name"], " igen"],
   "c487d01b5d9e8bf4": ["Laddar upp ", ["name"], ", ", ["percent"], " %"],
   "6958c12e7c5bf16f": "Försök igen",
@@ -6755,12 +6755,12 @@
     ["reason"],
     " Du kan fortfarande använda den strömmade webbläsaren för den här fliken."
   ],
-  "dfeb121b3d5b58c6": ["Uppdatera T3 Code på ", ["environment"]],
+  "e2b73d477a2bbb60": ["Update Orbis on ", ["environment"]],
   "75468727bc97f171": ["Inte ansluten till ", ["environment"]],
   "ef0966762e0bc8a2": ["Kan inte nå ", ["host"]],
-  "af5b12bdf2165f3d": [
+  "303e7812e2e4f25d": [
     ["environment"],
-    " kör en version av T3 Code som inte kan öppna sina localhost-sidor på den här enheten. Uppdatera den där och försök sedan igen."
+    " runs a version of Orbis that can't open its localhost pages on this device. Update it there, then try again."
   ],
   "e0024a2eaf9b5531": [
     "Sidor på localhost i ",
@@ -6841,7 +6841,7 @@
   "d3525873a1d4f72a": "Ny flik",
   "a7ddc2e3231f2462": "Uppdatera miljöer",
   "b7a9f45c51f95881": ["Logga in på ditt T3-konto för att konfigurera ", ["product"], "."],
-  "bb42e5259b4a0da4": "Hjälper T3 Code-teamet att åtgärda anslutningsproblem. Spårningar innehåller tider, feltyper, ett ID för den här appsessionen och appversionen, aldrig dina trådar, prompter eller din kod. Du kan ändra det under Inställningar > Om T3 Code > Diagnostik.",
+  "2d0bf90a3e7b0dd9": "Helps the Orbis team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About Orbis > Diagnostics.",
   "ec88a8212d95fe67": "Visa inte det här igen",
   "e6c774f715d65012": "Länkdatumet är inte tillgängligt",
   "94faa9bf76c95da8": ["Länkad ", ["date"]],
@@ -6927,24 +6927,24 @@
   "a35685d9ad9de747": "Läser in länkade molnmiljöer.",
   "91ca3ba7b2f9d6b6": "Inga ytterligare länkade molnmiljöer.",
   "25ac3bfd75b701a9": ["Ny enhet inloggad på ", ["environment"]],
-  "dc169b011b0738a6": [
+  "f33fb5881c21f427": [
     ["device"],
-    " anslöt via ",
+    " connected through ",
     ["product"],
-    ". Om det inte var du, ta bort den under Inställningar → Åtkomst i T3 Code på den datorn."
+    ". If this was not you, remove it in Settings → Access in Orbis on that computer."
   ],
-  "c8b9648b261cadc6": [
+  "eabafbc709720cb5": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " enhet"],
-        "other": [["count"], " enheter"]
+        "one": [["count"], " device"],
+        "other": [["count"], " devices"]
       }
     ],
-    " anslöt via ",
+    " connected through ",
     ["product"],
-    ". Om det inte var du, ta bort dem under Inställningar → Åtkomst i T3 Code på den datorn."
+    ". If this was not you, remove them in Settings → Access in Orbis on that computer."
   ],
   "f4482215b2e1d77f": "Begäran väntar inte längre",
   "e6ba1e177afbaf94": "Den har gått ut eller besvarats någon annanstans.",
@@ -7183,14 +7183,14 @@
   "b769ecfb64585798": "Kraschrapporter",
   "dc7bb245682702c3": "Skicka kraschrapporter",
   "ca49803f0ea85df9": "Anslutningsdiagnostik",
-  "e98d7b1583b5057c": [
-    "När appen ansluter till en dator via ",
+  "8fcede12d91c3cde": [
+    "When the app connects to a computer through ",
     ["product"],
-    " skickar den hur lång tid varje steg tog, feltypen, ett ID för den här appsessionen och appversionen till T3 Code-teamet. Spårningar innehåller aldrig dina trådar, prompter eller din kod."
+    ", it sends the Orbis team how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code."
   ],
   "93eb8ae0bf209025": "Läser kraschloggen…",
   "4429ccae147b2b2f": "Klistra in rapporten i ett GitHub-ärende. Den innehåller appversionen, JavaScript-felmeddelandet och komponentstacken. Felmeddelanden kan citera värden från appen, så läs igenom den innan du delar den.",
-  "58df920ec2681250": "När appen kraschar eller stöter på ett fel skickas felmeddelandet, stackspårningen, appversionen samt enhetsmodell och OS-version till T3 Code-teamet. Varje start skickar också starttider. Rapporterna har ett slumpmässigt id för den här installationen.",
+  "b70df9f0d7817b20": "When the app crashes or hits an error, it sends the error message, the stack trace, the app version, and the device model and OS version to the Orbis team. Each launch also sends startup timings. Reports carry a random ID for this install.",
   "1dd993097b000338": "Kunde inte visa diffen",
   "9f5803fbf9c4c9f2": "Försök läsa in diff-vyn igen.",
   "6303d25312581389": "Försök med diffen igen",
@@ -7403,9 +7403,9 @@
   "20de429f218cecde": [["name"], " är överbelastad"],
   "cc68f10e6c5a1150": "Agenterna väntar hela tiden medan systemet frigör minne och kan sluta svara. Att stoppa den största agenten hjälper resten.",
   "86bfd4007360f1b2": "Agenterna misslyckas när disken är full. Ta bort worktrees du inte längre behöver.",
-  "54088d2b7b56b87b": [
+  "925b3dd027124d81": [
     ["free"],
-    " kvar där T3 Code sparar sina data och worktrees. Agenterna misslyckas när det är fullt. Ta bort worktrees du inte längre behöver."
+    " left where Orbis keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
   ],
   "79c1175191d93fb9": "Arbetet väntar på en ledig processor större delen av tiden, så agenter och byggen går långsamt.",
   "a6932d527b6e3772": "Arbetet väntar på läsningar och skrivningar till disken större delen av tiden, så agenterna går långsamt.",
@@ -7661,7 +7661,7 @@
   "a20baba0c6f9c47f": "Anslut en miljö",
   "ae0851d12d2bdf5d": "Ärenden från dina miljöers projekt visas här.",
   "d499607681259951": "Anslut igen för att läsa in ärenden.",
-  "129754340233135d": "Uppdatera miljöns T3 Code-server för att bläddra bland ärenden.",
+  "9bccaa8d50680ffe": "Update the environment's Orbis server to browse issues.",
   "6302509a41c43566": "Lägg till en miljö i Inställningar för att bläddra bland dess ärenden.",
   "fc6d5dcb13f10325": "Den här enheten får inte ändra versionshantering i den här miljön.",
   "e3637d4c1e914b96": "Anslut igen för att göra ändringar.",
@@ -7678,6 +7678,7 @@
   "e5303c69b96c06dc": "Granska ändringar",
   "d06b4f34bb41ab30": "Kopiera PR-länk eller tråd",
   "ee6c5844f9bfa854": "Dela med en gäst",
+  "37217296b2d03faf": "Flytta till projekt…",
   "338147cdb95ab166": "Fortsätt på en annan dator",
   "4e5476e3ca5fb3ab": ["Ny tråd · ", ["environment"]],
   "f101ed3586e8039c": "Stäng kommandopaletten",
@@ -7720,6 +7721,7 @@
   "b7dc7d87177ab427": "Projektet skapades men har inte nått den här enheten än. Det visas i projektlistan när anslutningen har kommit ikapp.",
   "f547f83be0bbe900": "Skapat utan en första commit",
   "9311d191093f2b50": ["Kunde inte skapa ", ["provider"], "-repot"],
+  "3b89afbe41e33667": "Sökväg till mappen",
   "ea5758af01cd62b9": "Starta eller återanslut en miljö innan du lägger till ett projekt.",
   "e0d8f72e5eb2c0a9": [["provider"], "-repo"],
   "50202720d8a9c7b6": "Klona från en fjärr-URL",
@@ -7743,6 +7745,9 @@
   "47d6ff1f1ce9259b": "Skapa projekt",
   "773b27e0db18f18e": "Lägg till befintligt projekt",
   "ba013365eeb16a3c": "Öppna en mapp eller klona ett repo",
+  "a2b6a9bf7a33afb7": "Byt projektmapp",
+  "e7bd97e7e42f893c": "Välj en arbetsmapp",
+  "39db243430e8a76e": "Använd mapp",
   "a0f6a0dbc5d114e1": "Ett meddelande väntar fortfarande på att skickas från den här enheten. Skicka eller kasta det först.",
   "36ece9a6a959f73c": "Det gick inte att starta kloningen.",
   "314c0ce228e82d6e": "Mål för kloning",
@@ -10007,7 +10012,7 @@
   "67b629d0f2dcabdb": "När jag ber om det",
   "0c642bfe7530bfda": "När du ber om det visas en kort rapport som du kan godkänna och skicka.",
   "7649181bd2173f19": "Automatisk",
-  "1c3550ca6f3e631a": "Agenter rapporterar även problem med T3 Code som de själva stöter på.",
+  "1c7dfaeeedeb8c7b": "Agents also report Orbis problems they hit on their own.",
   "c8c52fccfab3ed12": "Inaktiva dagar",
   "bd1801b4c1402c9f": "Standardvärdena för automatisk markering som klar skiljer sig åt",
   "a39859173ceced06": "Fäll in arbetande och övervakande trådar i avsnittet Arbetar. De återvänder överst i listan när de behöver dig. När detta är på sorteras aktiva trådar efter tid och kan inte flyttas.",
@@ -10994,12 +10999,13 @@
   "2d70e3b344c65591": "Konversationen kunde inte visas",
   "84f4cf2931251360": "Skicka feedback för att avböja den här begäran",
   "071b8c1c6ac06f60": "Skicka ett meddelande för att avböja och styra om agenten",
+  "4cf9f622f256004d": "Arbetsmappen saknas",
   "3931dd33281646aa": "Startar uppgiften…",
   "1e4799a24780496c": "Kopiera promptlänk",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " token"],
   "a2195e7a986c1341": "Väntar",
   "c2cd1abeed1da46d": "Kontextkomprimering",
-  "202218c66cf95127": "Skickat av T3 Code",
+  "71f6d318566fe4cc": "Sent by Orbis",
   "c37f986818531665": "Redigera väntande meddelande",
   "de5331276861cb54": "Kopiera meddelande",
   "afe99176d9110617": "Forka från det här svaret",
@@ -11354,6 +11360,16 @@
   ],
   "ad759f5617a56aad": "Dess tråd är inte tillgänglig än",
   "2a61b633ec5035a5": "Inga agenter än",
+  "16b4c53c12aac779": "Välj mapp",
+  "73ec94623d406aa9": "Fortsätt utan projekt",
+  "82bae19370780d87": "Kontrollera igen",
+  "498701a5b08b60f0": "Flytta tråden till ett projekt",
+  "fcd156036dc2d6e9": "Det gick inte att byta arbetsyta.",
+  "6984eaf8ef935d1e": "Flytta tråd",
+  "0ee67c40e79362f8": "Arbetsmappen saknas",
+  "2df76011417604dd": "Tråden fortsätter i en tom mapp. Konversationen finns kvar här.",
+  "9ed416604a3e6a5f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
+  "6837963e9a802a65": "Nuvarande mapp",
   "d78f456d2f703d4b": ["Återupptas ", ["date"], "."],
   "d9bd02973d2041d5": ["Återställdes ", ["date"], "."],
   "08dda9f2f412fd4b": ["Återställs ", ["date"], "."],
@@ -11773,7 +11789,7 @@
   ],
   "1f8486f9b5a75976": "Kunde inte spara användningsåtkomst",
   "411d9136c9e0dae3": "Visa agenternas användning?",
-  "b8621dc367f22530": "T3 Code läser det här från varje agent, i hela systemet. Välj vilka agenter du tillåter.",
+  "b3fb271ba828f03c": "Orbis reads these from each agent, system-wide. Pick which agents to allow.",
   "16d1331d666983ae": "Du kan ändra detta för varje agent under Inställningar → Leverantörer på webben eller i skrivbordsappen.",
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Tillåt",
@@ -12023,7 +12039,7 @@
   "3c3a60f7ed588826": "Inspelningen kunde inte läsas. Försök spela in igen.",
   "136e886dfbe5951a": "Röstinspelaren är inte redo. Försök igen.",
   "a10ccb794f8ad2a5": "Installera en transkriberingsmodell för den här miljön under Inställningar → Röst och försök sedan igen.",
-  "8aa3e3ac3bbc5255": "Uppdatera T3 Code för att transkribera i en miljö.",
+  "8302e34702aabb1b": "Update Orbis to transcribe on an environment.",
   "392ddd7038b5cc2b": "Förbereder",
   "357e12a1c75e47a0": ["Spelar in ", ["time"]],
   "ab3942bf93ba68fc": "Transkriberar",
@@ -12666,21 +12682,5 @@
   "729aee320c60dae6": "Dölj alla",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Verktygsanrop i chatten",
-  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid.",
-  "37217296b2d03faf": "Flytta till projekt…",
-  "3b89afbe41e33667": "Sökväg till mappen",
-  "a2b6a9bf7a33afb7": "Byt projektmapp",
-  "e7bd97e7e42f893c": "Välj en arbetsmapp",
-  "39db243430e8a76e": "Använd mapp",
-  "4cf9f622f256004d": "Arbetsmappen saknas",
-  "16b4c53c12aac779": "Välj mapp",
-  "73ec94623d406aa9": "Fortsätt utan projekt",
-  "82bae19370780d87": "Kontrollera igen",
-  "498701a5b08b60f0": "Flytta tråden till ett projekt",
-  "fcd156036dc2d6e9": "Det gick inte att byta arbetsyta.",
-  "6984eaf8ef935d1e": "Flytta tråd",
-  "0ee67c40e79362f8": "Arbetsmappen saknas",
-  "2df76011417604dd": "Tråden fortsätter i en tom mapp. Konversationen finns kvar här.",
-  "9ed416604a3e6a5f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
-  "6837963e9a802a65": "Nuvarande mapp"
+  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid."
 }

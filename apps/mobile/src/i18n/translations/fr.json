@@ -5827,7 +5827,7 @@
   "5d4dcc8a1fbee6bf": "Preview",
   "11d80d67a8861a8c": "Bêta",
   "72204cfcf2944f48": "Surface de contrôle mobile pour vos environnements de développement actifs",
-  "4dff75c6cde64b6e": "T3 Code, Conversations",
+  "0717b361b142926d": "Orbis, Threads",
   "fef8fba3d31d6e90": ["Relancer l’envoi de ", ["name"]],
   "c487d01b5d9e8bf4": ["Envoi de ", ["name"], ", ", ["percent"], " %"],
   "6958c12e7c5bf16f": "Réessayer",
@@ -6837,12 +6837,12 @@
     ["reason"],
     " Tu peux toujours utiliser le navigateur diffusé pour cet onglet."
   ],
-  "dfeb121b3d5b58c6": ["Mettez à jour T3 Code sur ", ["environment"]],
+  "e2b73d477a2bbb60": ["Update Orbis on ", ["environment"]],
   "75468727bc97f171": ["Non connecté à ", ["environment"]],
   "ef0966762e0bc8a2": ["Impossible d’atteindre ", ["host"]],
-  "af5b12bdf2165f3d": [
+  "303e7812e2e4f25d": [
     ["environment"],
-    " exécute une version de T3 Code qui ne peut pas ouvrir ses pages localhost sur cet appareil. Mettez-la à jour là-bas, puis réessayez."
+    " runs a version of Orbis that can't open its localhost pages on this device. Update it there, then try again."
   ],
   "e0024a2eaf9b5531": [
     "Les pages du localhost de ",
@@ -6923,7 +6923,7 @@
   "d3525873a1d4f72a": "Nouvel onglet",
   "a7ddc2e3231f2462": "Actualiser les environnements",
   "b7a9f45c51f95881": ["Connectez-vous à votre compte T3 pour configurer ", ["product"], "."],
-  "bb42e5259b4a0da4": "Aide l’équipe T3 Code à résoudre les problèmes de connexion. Les traces contiennent des durées, des types d’erreur, un identifiant de cette session de l’app et la version de l’app, jamais vos fils, prompts ni votre code. Modifiable dans Réglages > À propos de T3 Code > Diagnostic.",
+  "2d0bf90a3e7b0dd9": "Helps the Orbis team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About Orbis > Diagnostics.",
   "ec88a8212d95fe67": "Ne plus afficher",
   "e6c774f715d65012": "Date d’association indisponible",
   "94faa9bf76c95da8": ["Associé le ", ["date"]],
@@ -7022,24 +7022,24 @@
   "a35685d9ad9de747": "Chargement des environnements cloud associés.",
   "91ca3ba7b2f9d6b6": "Aucun autre environnement cloud associé.",
   "25ac3bfd75b701a9": ["Nouvel appareil connecté à ", ["environment"]],
-  "dc169b011b0738a6": [
+  "f33fb5881c21f427": [
     ["device"],
-    " s’est connecté via ",
+    " connected through ",
     ["product"],
-    ". Si ce n’était pas vous, supprimez-le dans Paramètres → Accès de T3 Code sur cet ordinateur."
+    ". If this was not you, remove it in Settings → Access in Orbis on that computer."
   ],
-  "c8b9648b261cadc6": [
+  "eabafbc709720cb5": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " appareil s’est connecté"],
-        "other": [["count"], " appareils se sont connectés"]
+        "one": [["count"], " device"],
+        "other": [["count"], " devices"]
       }
     ],
-    " via ",
+    " connected through ",
     ["product"],
-    ". Si ce n’était pas vous, supprimez-les dans Paramètres → Accès de T3 Code sur cet ordinateur."
+    ". If this was not you, remove them in Settings → Access in Orbis on that computer."
   ],
   "f4482215b2e1d77f": "La demande n’est plus en attente",
   "e6ba1e177afbaf94": "Elle a expiré ou a reçu une réponse ailleurs.",
@@ -7281,14 +7281,14 @@
   "b769ecfb64585798": "Rapports de plantage",
   "dc7bb245682702c3": "Envoyer les rapports de plantage",
   "ca49803f0ea85df9": "Diagnostic de connexion",
-  "e98d7b1583b5057c": [
-    "Quand l’app se connecte à un ordinateur via ",
+  "8fcede12d91c3cde": [
+    "When the app connects to a computer through ",
     ["product"],
-    ", elle envoie à l’équipe T3 Code la durée de chaque étape, le type d’erreur, un identifiant de cette session de l’app et la version de l’app. Les traces n’incluent jamais vos fils, prompts ni votre code."
+    ", it sends the Orbis team how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code."
   ],
   "93eb8ae0bf209025": "Lecture du journal des plantages…",
   "4429ccae147b2b2f": "Collez le rapport dans une issue GitHub. Il contient la version de l’app, le message d’erreur JavaScript et la pile des composants. Les messages d’erreur peuvent citer des valeurs de l’app, relisez-le donc avant de le partager.",
-  "58df920ec2681250": "Quand l’app plante ou rencontre une erreur, elle envoie à l’équipe T3 Code le message d’erreur, la trace de pile, la version de l’app, ainsi que le modèle et la version du système de l’appareil. Chaque lancement envoie aussi les temps de démarrage. Les rapports portent un ID aléatoire propre à cette installation.",
+  "b70df9f0d7817b20": "When the app crashes or hits an error, it sends the error message, the stack trace, the app version, and the device model and OS version to the Orbis team. Each launch also sends startup timings. Reports carry a random ID for this install.",
   "1dd993097b000338": "Impossible d’afficher le diff",
   "9f5803fbf9c4c9f2": "Essayez de recharger la vue du diff.",
   "6303d25312581389": "Recharger le diff",
@@ -7501,10 +7501,9 @@
   "20de429f218cecde": [["name"], " est surchargé"],
   "cc68f10e6c5a1150": "Les agents attendent sans cesse que le système libère de la mémoire, ils peuvent donc cesser de répondre. Arrêter le plus gros agent aide les autres.",
   "86bfd4007360f1b2": "Les agents échouent une fois le disque plein. Supprimez les worktrees dont vous n’avez plus besoin.",
-  "54088d2b7b56b87b": [
-    "Il reste ",
+  "925b3dd027124d81": [
     ["free"],
-    " là où T3 Code conserve ses données et ses worktrees. Les agents échouent une fois l’espace plein. Supprimez les worktrees dont vous n’avez plus besoin."
+    " left where Orbis keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
   ],
   "79c1175191d93fb9": "Le travail attend un processeur libre la plupart du temps, les agents et les builds sont donc lents.",
   "a6932d527b6e3772": "Le travail attend la plupart du temps des lectures et écritures disque, les agents sont donc lents.",
@@ -7764,7 +7763,7 @@
   "a20baba0c6f9c47f": "Connecter un environnement",
   "ae0851d12d2bdf5d": "Les tickets des projets de vos environnements apparaissent ici.",
   "d499607681259951": "Reconnectez-vous pour charger les tickets.",
-  "129754340233135d": "Mettez à jour le serveur T3 Code de l’environnement pour parcourir les tickets.",
+  "9bccaa8d50680ffe": "Update the environment's Orbis server to browse issues.",
   "6302509a41c43566": "Ajoutez un environnement dans Paramètres pour parcourir ses tickets.",
   "fc6d5dcb13f10325": "Cet appareil n’est pas autorisé à modifier la gestion de versions dans cet environnement.",
   "e3637d4c1e914b96": "Reconnectez-vous pour apporter des modifications.",
@@ -7781,6 +7780,7 @@
   "e5303c69b96c06dc": "Vérifier les modifications",
   "d06b4f34bb41ab30": "Copier le lien de la PR ou le fil",
   "ee6c5844f9bfa854": "Partager avec un invité",
+  "37217296b2d03faf": "Déplacer vers un projet…",
   "338147cdb95ab166": "Continuer sur une autre machine",
   "4e5476e3ca5fb3ab": ["Nouveau fil · ", ["environment"]],
   "f101ed3586e8039c": "Fermer la palette de commandes",
@@ -7823,6 +7823,7 @@
   "b7dc7d87177ab427": "Le projet a été créé mais n’est pas encore arrivé sur cet appareil. Il apparaîtra dans la liste des projets dès que la connexion aura rattrapé son retard.",
   "f547f83be0bbe900": "Créé sans premier commit",
   "9311d191093f2b50": ["Impossible de créer le dépôt ", ["provider"]],
+  "3b89afbe41e33667": "Chemin du dossier",
   "ea5758af01cd62b9": "Démarrez ou reconnectez un environnement avant d’ajouter un projet.",
   "e0d8f72e5eb2c0a9": ["Dépôt ", ["provider"]],
   "50202720d8a9c7b6": "Cloner depuis une URL distante",
@@ -7846,6 +7847,9 @@
   "47d6ff1f1ce9259b": "Créer le projet",
   "773b27e0db18f18e": "Ajouter un projet existant",
   "ba013365eeb16a3c": "Ouvrir un dossier ou cloner un dépôt",
+  "a2b6a9bf7a33afb7": "Changer le dossier du projet",
+  "e7bd97e7e42f893c": "Choisir un dossier de travail",
+  "39db243430e8a76e": "Utiliser ce dossier",
   "a0f6a0dbc5d114e1": "Un message attend encore d’être envoyé depuis cet appareil. Envoyez-le ou supprimez-le d’abord.",
   "36ece9a6a959f73c": "Impossible de lancer le clonage.",
   "314c0ce228e82d6e": "Destination du clone",
@@ -10138,7 +10142,7 @@
   "67b629d0f2dcabdb": "À ma demande",
   "0c642bfe7530bfda": "À votre demande, un court rapport vous est présenté et vous l'envoyez si vous l'approuvez.",
   "7649181bd2173f19": "Automatique",
-  "1c3550ca6f3e631a": "Les agents signalent aussi spontanément les problèmes qu'ils rencontrent dans T3 Code.",
+  "1c7dfaeeedeb8c7b": "Agents also report Orbis problems they hit on their own.",
   "c8c52fccfab3ed12": "Jours d’inactivité",
   "bd1801b4c1402c9f": "Les valeurs par défaut de clôture automatique diffèrent",
   "a39859173ceced06": "Regroupe les fils en cours et en surveillance dans une section En cours. Ils reviennent en haut de la liste quand ils ont besoin de vous. Tant que l’option est activée, les fils actifs sont triés par date et ne peuvent pas être déplacés.",
@@ -11133,12 +11137,13 @@
   "2d70e3b344c65591": "La conversation n’a pas pu être affichée",
   "84f4cf2931251360": "Envoyez un commentaire pour refuser cette demande",
   "071b8c1c6ac06f60": "Envoyez un message pour refuser et réorienter l’agent",
+  "4cf9f622f256004d": "Dossier de travail introuvable",
   "3931dd33281646aa": "Démarrage de la tâche…",
   "1e4799a24780496c": "Copier le lien du prompt",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " jetons"],
   "a2195e7a986c1341": "En attente",
   "c2cd1abeed1da46d": "Compactage du contexte",
-  "202218c66cf95127": "Envoyé par T3 Code",
+  "71f6d318566fe4cc": "Sent by Orbis",
   "c37f986818531665": "Modifier le message en attente",
   "de5331276861cb54": "Copier le message",
   "afe99176d9110617": "Créer un fork depuis cette réponse",
@@ -11493,6 +11498,16 @@
   ],
   "ad759f5617a56aad": "Son fil n’est pas encore disponible",
   "2a61b633ec5035a5": "Pas encore d’agent",
+  "16b4c53c12aac779": "Choisir un dossier",
+  "73ec94623d406aa9": "Continuer sans projet",
+  "82bae19370780d87": "Vérifier à nouveau",
+  "498701a5b08b60f0": "Déplacer la conversation vers un projet",
+  "fcd156036dc2d6e9": "Impossible de changer l’espace de travail.",
+  "6984eaf8ef935d1e": "Déplacer la conversation",
+  "0ee67c40e79362f8": "Dossier de travail introuvable",
+  "2df76011417604dd": "Cette conversation continuera dans un dossier vide. Son historique reste ici.",
+  "9ed416604a3e6a5f": "L’historique de la conversation est conservé. Les fichiers restent dans leur dossier actuel.",
+  "6837963e9a802a65": "Dossier actuel",
   "d78f456d2f703d4b": ["Reprise le ", ["date"], "."],
   "d9bd02973d2041d5": ["Réinitialisé le ", ["date"], "."],
   "08dda9f2f412fd4b": ["Réinitialisation le ", ["date"], "."],
@@ -11920,7 +11935,7 @@
   ],
   "1f8486f9b5a75976": "Impossible d'enregistrer l'accès à l'utilisation",
   "411d9136c9e0dae3": "Afficher l’utilisation des agents ?",
-  "b8621dc367f22530": "T3 Code lit ces données pour chaque agent, sur tout le système. Choisissez les agents à autoriser.",
+  "b3fb271ba828f03c": "Orbis reads these from each agent, system-wide. Pick which agents to allow.",
   "16d1331d666983ae": "Vous pouvez modifier ce choix pour chaque agent dans Réglages → Fournisseurs, sur le web ou l'ordinateur.",
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Autoriser",
@@ -12195,7 +12210,7 @@
   "3c3a60f7ed588826": "Cet enregistrement n’a pas pu être lu. Essayez de réenregistrer.",
   "136e886dfbe5951a": "L’enregistreur vocal n’est pas prêt. Réessayez.",
   "a10ccb794f8ad2a5": "Installez un modèle de transcription pour cet environnement dans Paramètres → Voix, puis réessayez.",
-  "8aa3e3ac3bbc5255": "Mettez à jour T3 Code pour transcrire dans un environnement.",
+  "8302e34702aabb1b": "Update Orbis to transcribe on an environment.",
   "392ddd7038b5cc2b": "Préparation",
   "357e12a1c75e47a0": ["Enregistrement ", ["time"]],
   "ab3942bf93ba68fc": "Transcription",
@@ -12846,21 +12861,5 @@
   "729aee320c60dae6": "Tout masquer",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Appels d’outils dans la discussion",
-  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours.",
-  "37217296b2d03faf": "Déplacer vers un projet…",
-  "3b89afbe41e33667": "Chemin du dossier",
-  "a2b6a9bf7a33afb7": "Changer le dossier du projet",
-  "e7bd97e7e42f893c": "Choisir un dossier de travail",
-  "39db243430e8a76e": "Utiliser ce dossier",
-  "4cf9f622f256004d": "Dossier de travail introuvable",
-  "16b4c53c12aac779": "Choisir un dossier",
-  "73ec94623d406aa9": "Continuer sans projet",
-  "82bae19370780d87": "Vérifier à nouveau",
-  "498701a5b08b60f0": "Déplacer la conversation vers un projet",
-  "fcd156036dc2d6e9": "Impossible de changer l’espace de travail.",
-  "6984eaf8ef935d1e": "Déplacer la conversation",
-  "0ee67c40e79362f8": "Dossier de travail introuvable",
-  "2df76011417604dd": "Cette conversation continuera dans un dossier vide. Son historique reste ici.",
-  "9ed416604a3e6a5f": "L’historique de la conversation est conservé. Les fichiers restent dans leur dossier actuel.",
-  "6837963e9a802a65": "Dossier actuel"
+  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours."
 }

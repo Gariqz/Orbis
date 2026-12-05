@@ -5660,7 +5660,7 @@
   "6d29eb163aa86dc7": [["duration"], " 後に期限切れ"],
   "33097b99f6ffff3b": "このファイルはこのコンピューターでは利用できません。",
   "5e082ee6394012c0": "ファイルをドラッグできません",
-  "e053282fe38fdc95": "バージョンが一致しません。クライアントとサーバーを同じ T3 Code バージョンに揃えてください。",
+  "4c24b1be925f65c2": "Version mismatch. Try syncing the client and server to the same Orbis version.",
   "5a9071da109c45cb": "そのテーマファイルは有効な JSON ではありません。",
   "891e0ec4c7b45484": "VS Code テーマ",
   "a7bcc4ed3e4e3383": "その VS Code テーマには \"editor.background\" の色がないため、パレットを作成できません。",
@@ -5735,12 +5735,12 @@
   "71ef516a6e88d519": "DPoP 証明キーを読み込めませんでした。",
   "3f9563182b529c14": "DPoP 証明に署名できませんでした。",
   "ff1dd4ea3170126c": "リレークライアントが利用可能か確認できませんでした。",
-  "a70625f38285bc8f": [
-    "T3 Code は ",
+  "8e2dd4dea35c039a": [
+    "Orbis cannot install the relay client automatically on ",
     ["platform"],
     "-",
     ["arch"],
-    " にリレークライアントを自動インストールできません。"
+    "."
   ],
   "d65253205c9f4a93": "リレークライアントのインストールを確認できませんでした。",
   "4a5bb477d80642f2": "リレークライアントのインストールがキャンセルされました。",
@@ -6026,16 +6026,16 @@
   "730483f0d07d3c11": "入力欄がビジー状態です。準備ができてからもう一度お試しください。",
   "271a3606de81e9f3": "アプリからのメッセージには開始済みのスレッドが必要です。",
   "94dd8557c6472b2a": "アプリのメッセージを送信できませんでした。",
-  "62ca2b6557d0eeda": "Could not dispatch prompt",
-  "cc9db188a830df81": "Failed to start the thread turn.",
-  "5a00fca240edae07": ["Switched to ", ["provider"]],
   "a3bf0c85c10be78d": "サイドチャットからサイドチャットは開始できません。",
   "809d0e3585ae77f9": "サブエージェントのスレッドではサイドチャットを開始できません。",
   "2bf8fbd744403f7e": "サイドチャットの準備がまだできていません。しばらくしてからもう一度お試しください。",
-  "d8eefaa63f4e7c6d": "サイドチャットを使うには、この環境の T3 Code サーバーを更新してください。",
+  "83595209ef5f9c0a": "Update this environment's Orbis server to use side chats.",
   "04c97ae61f290b83": "サイドチャットは最初のメッセージの後に開始できます。",
   "48b6684ebd5e0190": "スレッドのワークツリーの準備ができると利用できます。",
   "f8abce94738017ae": "コンテキストを圧縮できませんでした。",
+  "62ca2b6557d0eeda": "Could not dispatch prompt",
+  "cc9db188a830df81": "Failed to start the thread turn.",
+  "5a00fca240edae07": ["Switched to ", ["provider"]],
   "a4207f6bc2774754": [
     [
       "count",
@@ -6097,7 +6097,7 @@
   "7ad1ff3a368cfe88": "新しいスレッドの作成先...",
   "571ffaa4bc0b1432": "プロジェクトなしで新しいスレッド",
   "9a9813c9ac981d18": "問題をトリアージ",
-  "e11e974339bb75ad": "エージェントが T3 Code の問題を調査し、Issue の作成を手伝います",
+  "f9379aa1b925d905": "An agent investigates an Orbis problem and helps file an issue",
   "f6386ab1adfc0f0a": "現在のスレッド内を検索",
   "0a11016604287688": "ブラウザーでページ内を検索",
   "1e4799a24780496c": "プロンプトのリンクをコピー",
@@ -6115,7 +6115,7 @@
   "5e80a98bcdfca4b7": "WSL のフォルダーを開く",
   "62b66356b58cb841": "プルリクエストを開く",
   "6e63446be265174c": "Issue を開く",
-  "c239ef746faef305": "他のアプリで T3 Code を使用 (MCP)",
+  "2305d17bb66091a3": "Use Orbis in another app (MCP)",
   "c4a57796810f295b": "ワークフローを開く",
   "cb786d50180baabf": "使用量を開く",
   "43bf8f748f083289": "次のワークスペース領域にフォーカス",
@@ -6419,7 +6419,7 @@
   "2c7dd1701c1e4878": "プロバイダーは差分なしでファイルの内容を記録しました。",
   "7af7238975f15a8f": "コードを読み込んでいます...",
   "0b9f7b7a24d4faf3": ["マシン、", ["label"]],
-  "6d1ddb14a32cd331": "T3 Code 環境",
+  "b01f231e74811140": "Orbis environment",
   "6f06b922ea9c03e7": "このアプリにないマシン",
   "ad68fc61081a248e": "クラウド VM",
   "4d1054ac404cc03d": "Linux/WSL",
@@ -6746,9 +6746,9 @@
   "809d74fd98dd8b0f": "機能ブランチをチェックアウトして続行",
   "cfb1a85746fe42a4": "スターを付けています…",
   "567b7f461cf778d0": "スターをありがとうございます!",
-  "db949852ac5b4c41": "T3 Code の成長の大きな助けになります。",
+  "acfd74483bac7ab5": "It really helps Orbis grow.",
   "3c5be802ccc64b05": "GitHub を開く",
-  "dd3a8796f47ecdb8": "T3 Code を気に入っていただけましたか？",
+  "b0390d25b1e3c419": "Enjoying Orbis?",
   "99020a2649fd8ba8": "GitHub でスターを付けてお知らせください!",
   "0bd1b8f50cb4b363": "GitHub でスターを付ける",
   "a9c009ddc444e832": "閉じる",
@@ -6756,7 +6756,7 @@
   "ae659281075cedc6": "コンピューターが接続されていません",
   "3ad17519c118edf8": "電源を入れ直すか、別のコンピューターを接続してください。",
   "1fa714c0c7855545": "エージェントはあなたのコンピューターで実行されます。",
-  "5ba39b13f1bfe4f5": "エージェントはあなたのコンピューターで実行されます。まずそのコンピューターで T3 Code を起動してください。",
+  "2e8bbd269e7fa9f4": "Your agents run on your computer. Start Orbis there first.",
   "0e2f68b7c6915c72": "環境を開く",
   "6b4bbecf3df324fa": "サインインを再試行",
   "83be7aade7ff6360": "サインイン済み",
@@ -7086,7 +7086,7 @@
   "d71dae2d1974f886": ["終了するにはもう一度 ", ["shortcut"], " を押します"],
   "95edd468c7119d8f": "ビューを再度開けませんでした",
   "158a785cabe10dda": "ワークスペースパネル",
-  "bd64f274f3a7c225": "ブラウザーのプレビューは T3 Code デスクトップアプリでのみ利用できます。",
+  "25f52e159424b0fa": "Browser previews are only available in the Orbis desktop app.",
   "0391227db64b87f9": "ターミナルはプロジェクトのスレッドからのみ利用できます。",
   "102c7f0fb471514a": "ファイルはプロジェクトが開いているときのみ利用できます。",
   "f50dec606ae09c8d": "差分は Git リポジトリ内のサーバースレッドでのみ利用できます。",
@@ -7201,9 +7201,10 @@
   "a44c52a5872e5f6a": "更新コマンドをクリップボードにコピーできませんでした。",
   "d301890d58e8e79d": "再起動コマンドをコピーする際にクリップボード API を利用できませんでした。",
   "2bf4d5fc40e2f0fa": "再起動コマンドをクリップボードにコピーできませんでした。",
-  "5212684812814585": [
+  "fc3cb637edf338d8": [
+    "Update the Orbis desktop apps on ",
     ["servers"],
-    " の T3 Code デスクトップアプリを更新しますか？それらのマシンでアプリが終了し、再起動します。"
+    "? They will close and relaunch on those machines."
   ],
   "4b615738deb70c94": "すべて更新",
   "fcd997c4fbc229c5": "更新コマンドをコピーしました",
@@ -7221,9 +7222,10 @@
     "` を使って再起動してください。インストール済みの t3 コマンドは更新されません。"
   ],
   "bb3c0629dd10fa7b": "更新コマンドをコピーできませんでした",
-  "1b9a7ec8537ef018": [
+  "a64efe82546b5ced": [
+    "Update the Orbis desktop app that runs the ",
     ["serverLabel"],
-    " を実行している T3 Code デスクトップアプリを更新しますか？そのマシンでアプリが終了し、再起動します。"
+    "? It will close and relaunch on that machine."
   ],
   "791034d8f578b489": "更新コマンドをコピー",
   "e57d9acafee56822": "再起動コマンドをコピー",
@@ -7769,9 +7771,9 @@
   "d8b012879dd4aea8": ["画像の添付ファイル、", ["name"], "、", ["size"]],
   "c8cd74c7315ff2e9": ["利用できないコンテキスト、", ["label"]],
   "37f1cbba3275d771": "このインストールは正しいアーキテクチャを使用しています。",
-  "0a9ab095e055f9f1": "この Mac は Apple Silicon ですが、T3 Code はまだ Rosetta で Intel ビルドを実行しています。ネイティブの Apple Silicon ビルドに切り替えるには、利用可能な更新をダウンロードしてください。",
-  "f7fa423b8e364a86": "この Mac は Apple Silicon ですが、T3 Code はまだ Rosetta で Intel ビルドを実行しています。ダウンロードした Apple Silicon ビルドをインストールするには再起動してください。",
-  "8f474b265b1c1c18": "この Mac は Apple Silicon ですが、T3 Code はまだ Rosetta で Intel ビルドを実行しています。次回のアプリ更新でネイティブの Apple Silicon ビルドに置き換えられます。",
+  "7dd02172a7c21b2b": "This Mac has Apple Silicon, but Orbis is still running the Intel build under Rosetta. Download the available update to switch to the native Apple Silicon build.",
+  "6591b5939613ecb2": "This Mac has Apple Silicon, but Orbis is still running the Intel build under Rosetta. Restart to install the downloaded Apple Silicon build.",
+  "ad4d05da9253abdf": "This Mac has Apple Silicon, but Orbis is still running the Intel build under Rosetta. The next app update will replace it with the native Apple Silicon build.",
   "58403ab5a809153d": [
     "更新 ",
     ["version"],
@@ -7804,12 +7806,12 @@
     " のリリースを無視します。切り替えを完了するには、設定で更新トラックを確認してください。"
   ],
   "da7dbb06eb0521bc": "最新の状態です",
-  "3ac5c5f3a546423a": [
-    "更新 ",
+  "4c4713960f0438b2": [
+    "Install update ",
     ["version"],
-    " をインストールして T3 Code を再起動しますか？\n\n実行中のタスクはすべて中断されます。準備ができていることを確認してから続行してください。"
+    " and restart Orbis?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing."
   ],
-  "3675d866837f3ca0": "更新をインストールして T3 Code を再起動しますか？\n\n実行中のタスクはすべて中断されます。準備ができていることを確認してから続行してください。",
+  "fac45b2a065b18b5": "Install update and restart Orbis?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing.",
   "592fa6b64e637926": "このビルドでは自動更新を利用できません。",
   "21f3082feec7a4a3": "更新を利用できません",
   "785d723afe13e35d": "更新を確認",
@@ -7934,17 +7936,17 @@
     ["label"],
     " に接続されます。代わりに独立した環境として追加してください。"
   ],
-  "5931f5f876e1383d": [
+  "f3d9da62e616d8dd": [
     ["label"],
-    " では T3 Code ",
+    " runs Orbis ",
     ["serverVersion"],
-    " が実行されていますが、このデスクトップは ",
+    ", but this desktop is ",
     ["appVersion"],
-    " のため、サーバーがペアリングを受け付けられませんでした。",
+    ", and that server could not accept its pairing. Restart the T3 server on ",
     ["label"],
-    " の T3 サーバーを再起動して ",
+    " so it runs ",
     ["appVersion"],
-    " を実行してから、再試行してください。"
+    ", then retry."
   ],
   "c491de1edb2de01a": "この環境を接続するには T3 Connect にサインインしてください。",
   "1ffd2114f5398807": "T3 Connect のセッションを利用できません。",
@@ -8110,7 +8112,7 @@
   "d13cfe60eca8e859": ["最初のコミットなしで ", ["name"], " を作成しました"],
   "9415847bb6dca558": [["error"], " プロジェクトは ", ["path"], " にあります。"],
   "6d9a543832f6486a": [["error"], " このクライアントが同期されると、サイドバーに表示されます。"],
-  "d2c9a067a5175e4c": "T3 Code はプロジェクトを追加できませんでした。",
+  "4d26effe60d43668": "Orbis could not add the project.",
   "fb68ae7ea4686b5e": "選択した環境に接続して、もう一度お試しください。",
   "12c17fc60b42a941": [["environment"], " を接続して、もう一度お試しください。"],
   "03a98c96b3759e56": ["現在の環境の ", ["title"]],
@@ -8145,7 +8147,7 @@
     ["command"],
     " を実行してください。"
   ],
-  "540d71acaee1e158": "T3 Code は新しいスレッドを開けませんでした。",
+  "40d239f570be352e": "Orbis could not open a new thread.",
   "6e01e12de3f3f856": "このマシンはプロジェクトなしでスレッドを開始できません。",
   "2154e532c4f5d9e7": "トリアージを開始しています…",
   "73a5d7d37a9886ae": "スレッドの操作を利用できません",
@@ -8368,7 +8370,7 @@
     " に再接続してください。"
   ],
   "886648d451e3a22e": "プレビューはデスクトップ専用です",
-  "5941315e5a7107f4": "アプリ内プレビューを使うには、デスクトップアプリで T3 Code を開いてください。",
+  "1f2f5e46195988be": "Open Orbis in the desktop app to use the in-app preview.",
   "ea57f4b5a0a6b25f": [
     [
       "mode",
@@ -8538,15 +8540,15 @@
   ],
   "c54cc9c75db9dc58": "自分で開始したばかりのサインインだけを承認してください。",
   "e9f4b93c4ec30453": "サインインコード",
-  "33194f3e1b80f838": [
-    "[他のアプリで T3 Code を使用 (MCP)]、[設定] → [共有とアクセス]、またはこのマシンで",
+  "3ffdaec7a39ae062": [
+    "Get one from Use Orbis in another app (MCP), Settings → Sharing & access, or",
     " ",
     {
       "t": "code",
       "i": 1,
       "c": "t3 auth pairing create"
     },
-    " を実行して取得します。"
+    " on this machine."
   ],
   "49e3cf16b3ac3e5f": "アクセス",
   "9699d255b374e215": "許可する操作",
@@ -9618,13 +9620,13 @@
   "0a390286be34ef82": "保存中",
   "aa48b4d278b7fae5": "入力欄で編集中",
   "49414ffb9aed57ab": "キューから削除",
-  "de5c52c3f47ff209": "T3 Code から送信",
+  "95f90801c19d3405": "Sent by Orbis",
   "ded43a280aed9f20": "スレッドを開く",
   "7635dd64bbbe10ec": "自動化を開く",
   "6f0e108a57a89d78": "プルリクエストを利用できません",
-  "41a63028636d3638": "プルリクエストを参照するには、この環境の T3 Code サーバーを更新してください。",
+  "a5a9619cf67f4582": "Update this environment's Orbis server to browse pull requests.",
   "9d4dd7d1d3c2c1bf": "Issue を利用できません",
-  "c9036646186708d6": "Issue を参照するには、この環境の T3 Code サーバーを更新してください。",
+  "880f073fdd2b3502": "Update this environment's Orbis server to browse issues.",
   "d11234c744676a1e": [["label"], "を表示"],
   "993dcd04611f9571": "安全に保存",
   "c4e024a0269050de": ["サイドチャット「", ["title"], "」を削除しますか？"],
@@ -9806,7 +9808,7 @@
   "2a38ecc77815d9a8": "システムがメモリを解放する間、エージェントが待たされ続けています。",
   "b4d3e3d43fd03323": "ディスク",
   "76e2fbdd0af19a6b": ["空き ", ["free"]],
-  "b1f5101e4ce5006d": "T3 Code がデータとワークツリーを保存している場所",
+  "573f1e89eea34f6e": "Where Orbis keeps its data and worktrees",
   "8ab1235557b08956": "表示する項目を選択",
   "f3e7ef7251a8e6f4": "入力欄に追加しました",
   "14f9582ca9470f21": "タスクは入力欄にあります。内容を確認してから送信してください。",
@@ -10381,7 +10383,7 @@
   "75cdbffdefbbae3a": "超高速モード オン",
   "79c3a186139f8c86": "高速モード オン",
   "a772b49a38a3db40": "何が問題でしたか？",
-  "0cb5a221e9e13a4e": "エージェントはここで T3 Code のログとソースを読み取り、修正の適用や投稿の前に確認します。",
+  "497af21bb0925bee": "The agent reads Orbis's logs and source here, and asks before it applies a fix or posts anything.",
   "b29e1856c4aab31f": "このマシン",
   "275a97b4af3c6482": "ターミナル用のコマンドをコピー",
   "e7588632064e0364": "コピーしました",
@@ -10948,7 +10950,7 @@
   "491887c4084c9d9a": "サーバーを切断できませんでした",
   "edf6969e56e3b571": "切断に失敗しました。",
   "bc57fdef2cf44507": [["environment"], " サーバー"],
-  "b83f5703f97a76a1": "サーバー",
+  "7873ee5fe494715a": "server",
   "d64269d2c1506700": "このサーバーのスレッドを非表示にします。[環境] で再びオンにできます。",
   "b06850d51cab5711": [["environment"], " はこのデバイスの承認を待っています"],
   "a6528cf818473317": [["environment"], " に再接続しています"],
@@ -11001,7 +11003,7 @@
   "5f22769ea6e0ca23": "モバイルクライアント",
   "e3fdf96d0915cc82": "環境から通知を受け取るモバイルデバイスです。",
   "fe4e834cd36123fe": "モバイルクライアントはありません",
-  "3260726e13a6882b": "プッシュ通知とライブアクティビティを受け取るには、スマートフォンに T3 Code をインストールして T3 Connect にサインインしてください。",
+  "f714a20cb2ea8139": "Install Orbis on your phone and sign in to T3 Connect to get push notifications and Live Activities.",
   "de111af2fe5653a6": "モバイルクライアントを読み込めませんでした",
   "789f6d23627d33da": "T3 Connect の設定",
   "095fd3460c161958": "T3 Connect アカウントにはもう登録されていません。",
@@ -11181,20 +11183,20 @@
   "cc1b93a186ef9ecd": "実行ファイルを検証しています",
   "3d8d39f959fa89d0": "インストールを有効化しています",
   "3b60fb128c3c1e17": "リレークライアントをインストールしますか？",
-  "cf6558acffa20924": "T3 Code は、T3 Connect 経由で安全にアクセスできるよう、この環境を準備しています。",
-  "c9916e8ceda11dc2": "この環境を T3 Connect 経由で利用できるようにするには、リレークライアントが必要です。",
+  "1150303b44bb3924": "Orbis is preparing this environment for secure access through T3 Connect.",
+  "24ae2c6d62814af7": "Orbis needs the relay client to make this environment available through T3 Connect.",
   "6ea64dac7a097177": [["step"], " / ", ["total"]],
   "8ad71d41ce8a808e": "リレークライアントのインストールの進行状況",
-  "2eadb8e0944eeee6": "リレークライアントのインストール中は T3 Code を開いたままにしてください。",
+  "757a0185fe57eef9": "Keep Orbis open while the relay client is installed.",
   "0932e0330e2f409d": "マネージドリレークライアント",
-  "09e245b0d699fee4": [
-    "T3 Code はバージョン",
+  "35f7e94170b06168": [
+    "Orbis will download and install version",
     " ",
     {
       "i": 1,
       "v": "v"
     },
-    " をローカルにダウンロードしてインストールします。"
+    " locally."
   ],
   "f042fc0f38af7e57": "ダウンロードしてインストール",
   "07aba5247a9f1d38": [
@@ -11244,7 +11246,9 @@
   "be40f211fbbc30c2": "SSH の確認プロンプトが失敗しました。",
   "525b4957642458df": "この SSH の確認プロンプトは期限切れです。もう一度接続してください。",
   "f76ea65218a25f9f": "SSH の確認が必要です",
-  "cfbb06329c48922a": [
+  "d20481da4e88b17c": [
+    "Enter the password or verification code required by",
+    " ",
     {
       "t": "code",
       "i": 1,
@@ -11253,7 +11257,7 @@
         "v": "v"
       }
     },
-    " が要求するパスワードまたは確認コードを入力してください。T3 Code は応答をローカルの SSH プロセスに渡し、このホストで再利用するためにメモリに保持します。ディスクには書き込みません。"
+    ". Orbis passes your response to the local SSH process and keeps it in memory to reuse for this host. Orbis does not write it to disk."
   ],
   "1c26f62937f27d39": "SSH キーでパスワードを代用できる場合もありますが、サーバーによっては確認コードが必要です。",
   "542ef10ed251b050": "折りたたみコマンドがタイムアウトしました。",
@@ -12168,7 +12172,7 @@
     " にそのアドレスを提供します。各アプリには引き続きあなたの承認が必要です。"
   ],
   "0433d09e488ada99": ["まず ", ["environment"], " に接続してください。"],
-  "dfeb121b3d5b58c6": [["environment"], " の T3 Code を更新"],
+  "e2b73d477a2bbb60": ["Update Orbis on ", ["environment"]],
   "77270e69fabec88c": ["このデバイスには ", ["environment"], " のリレー表示の権限が必要です。"],
   "a9698336bd4db2c3": ["対処法: ", ["fix"]],
   "36416b5a3acb3ea3": [["environment"], " で T3 Connect をオンにする"],
@@ -12205,12 +12209,13 @@
   "9ec433045537acfc": "再確認",
   "88f60e3d23ebcdd8": "T3 Connect を確認しています…",
   "5492129175e04f8d": "T3 Connect アカウントのトンネルを使い切りました。",
-  "303d2bfe3f92dfd1": [
+  "55e2ecd014381e84": [
+    "Restart Orbis on ",
     {
       "i": 1,
       "v": "v"
     },
-    " で T3 Code を再起動してください。"
+    "."
   ],
   "82b53d699f86a160": "どのアプリですか？",
   "9df5ffc1581d2291": "その他…",
@@ -12299,7 +12304,7 @@
   "4c55f95d7bf70897": "設定を読み取れませんでした",
   "a88b5d1676f9a308": "接続中です",
   "a57764994115b134": "保存された設定を読み込めませんでした。",
-  "ea18b97c64846a15": "T3 Code はこのワークスペースを確認できませんでした。",
+  "3f665a7be9ec203d": "Orbis could not confirm this workspace.",
   "cc423ba542c74378": "再読み込み",
   "d3552539c76d387a": "スキャンの上限に達しました。一部のプロジェクトや会話が表示されていない可能性があります。",
   "27e2c59b9e59f246": "この接続ではプロジェクトやスレッドの履歴をインポートできません。",
@@ -12377,7 +12382,7 @@
   ],
   "7f07dbeb56cf7789": ["プロジェクトを再確認できませんでした。", ["error"]],
   "37594e7aadec2c39": "スマートフォン",
-  "a561dea696a57dbd": "iPhone と Android 向けの T3 Code アプリ",
+  "4d89fcf9564be3e2": "Orbis app for iPhone and Android",
   "d555ef79e7e50037": "T3 Connect を確認",
   "13cf23e550bff7c3": "T3 Connect はオンですが、アプリからこのコンピューターに接続できません。",
   "2a87380f9cfca8b4": "サインインしました。アプリから接続できるよう、このコンピューターを共有してください。",
@@ -12427,7 +12432,7 @@
     ]
   ],
   "e91952ce5869d80c": "たった今",
-  "edf393ff951b533a": "T3 Code へようこそ",
+  "c234640587c1b45c": "Welcome to Orbis",
   "85e54785ad23f0a9": [
     {
       "t": "span",
@@ -12441,15 +12446,15 @@
   ],
   "216ab7514aea1d61": "エージェントなしで開始",
   "501ce2d99da8bfd1": "開始するにはエージェントを 1 つセットアップしてください。",
-  "b089e0792d542bed": [
-    "T3 Code はアプリの改善のために仮名化された製品の使用状況データを収集します。オプトアウトの方法は",
+  "cfbe27a14bbfbd0b": [
+    "Orbis collects pseudonymous product usage data to improve the app. To opt out, see the",
     " ",
     {
       "t": "a",
       "i": 1,
-      "c": "プライバシーポリシー"
+      "c": "privacy policy"
     },
-    " をご覧ください。"
+    "."
   ],
   "b33f35083757b42c": [
     {
@@ -12471,13 +12476,13 @@
   "41c978af6006ea19": "ACP Registry のその他のエージェント",
   "2e2db5059c528f47": "参照",
   "53d6f3510e1d2505": "プロジェクトを取り込む",
-  "01c6bbc1f4d6794d": [
-    "T3 Code は、",
+  "e63dd5f974e41e49": [
+    "Orbis can read your ",
     {
       "i": 1,
       "v": "v"
     },
-    " のセッション履歴を読み取り、作業したフォルダとその git リモートを見つけることができます。"
+    " session history to find the folders you worked in, and their git remotes."
   ],
   "f38cfff76578bff1": "プロジェクトを探す",
   "1c90379ba4454864": "これらのエージェントの使用状況も表示する（上限の確認のためにサインイン情報を読み取る場合があります）",
@@ -12495,7 +12500,7 @@
     },
     " の履歴から"
   ],
-  "0070a15f6b693068": "スマートフォンで T3 Code を使う",
+  "20319469b391814c": "Use Orbis on your phone",
   "37c66042ce1906da": "スマートフォンでスキャンしてアプリを入手してください。",
   "1b4364ef89b07f35": "T3 Connect を確認できませんでした。",
   "7b10d40dd15938e5": "スマートフォンからこのコンピューターに接続できます。同じアカウントでアプリにサインインしてください。",
@@ -12611,7 +12616,7 @@
   ],
   "ea8745cfdf25286d": "Cookie を消去",
   "2f7b5572591cd41e": "キャッシュを消去",
-  "08f60905277199d4": "プレビューは T3 Code デスクトップアプリでのみ利用できます。",
+  "c93926da106d4177": "Preview is only available in the Orbis desktop app.",
   "4c3c081c81a78125": "ブラウザーのプレビューを操作するには、プレビューへのアクセス権を付けてこのクライアントをもう一度ペアリングしてください。",
   "62b5ae473fdf126c": [["url"], " を履歴から削除"],
   "88520f583bd9918c": "詳細を非表示",
@@ -12679,7 +12684,7 @@
   "b0a1af4e89b4e8f3": "選択した要素をキャプチャできませんでした",
   "41ac21fdaa637d6d": "注釈はスクリーンショットなしで保持されました。",
   "9549a160004549ab": "ページが読み込まれませんでした。ページが表示されるまで要素の選択は利用できません",
-  "770d6036de8dbcb7": "このタブは T3 Code デスクトップアプリで開いています。",
+  "12d7ac088ac1299f": "This tab is open in the Orbis desktop app.",
   "f106196e1bc1a00a": "プレビューをポップアウトできません",
   "0e3e43dd1a4b9723": "フローティングのブラウザープレビュー",
   "8e68e7854bab1b9f": "ポップアウトしたプレビューを閉じる",
@@ -12710,20 +12715,25 @@
   "38227f5b6b4c543f": "このプロンプトを開く",
   "167cf684e9d85641": "下書きとして開きます。[送信] を押すまで何も実行されません。",
   "7c0f0bd5e505a698": "このスレッドを開く",
-  "f66c1ed8d17e4dd5": "実行中のマシンに接続していれば、T3 Code で開きます。",
+  "16617be0dc399d6e": "It opens in Orbis if you're connected to the machine it runs on.",
   "cbc73ea0c2e9b6cb": "あなたのスレッドの 1 つを開きます。",
   "368639f5fb5b6e49": ["プルリクエスト ", ["pullRequest"]],
   "b70691c3397cbb6f": ["リポジトリ ", ["repository"]],
   "cd186c9e57ca07aa": ["モデル ", ["model"]],
-  "69ece49dd9a80d0f": [
+  "1b940341cc7c8f38": [
     [
       "count",
       "plural",
       {
-        "other": [
-          "T3 Code は ",
+        "one": [
+          "Orbis removed ",
           ["count"],
-          " 個の隠し文字を削除しました。送信する前にプロンプトを読んでください。"
+          " hidden character. Read the prompt before you send it."
+        ],
+        "other": [
+          "Orbis removed ",
+          ["count"],
+          " hidden characters. Read the prompt before you send it."
         ]
       }
     ]
@@ -12732,7 +12742,7 @@
   "60abb7032bfcfda5": "デスクトップアプリで開く",
   "74da45ffb53c3ab1": "このプロンプトには隠し文字が含まれていました。悪意がある可能性があります",
   "2053d7c11214c657": "ここで続行",
-  "5765f408ae142259": "T3 Code を入手",
+  "dcb2670185d0d0a8": "Get Orbis",
   "d2e48075c05360e5": "選択を記憶する",
   "f3498c9e655a4498": [
     "リンクで指定された ",
@@ -12747,7 +12757,7 @@
     " で提供されていないため、そのプロバイダーのデフォルトのモデルを使用します。"
   ],
   "4b20f4873b1cf837": "現在、プロジェクトなしでスレッドを開始できるマシンがありません。",
-  "fb8af8e37b486a3b": "このマシンはリンクからクローンできません。T3 Code を更新するか、コマンドパレットからリポジトリをクローンしてください。",
+  "52bd68f9b63ccfeb": "This machine cannot clone from a link. Update Orbis on it, or clone the repository from the command palette.",
   "d15324f768b3e25e": "クローンは開始されましたが、プロジェクトが表示されませんでした。",
   "59be9c259fa76f57": [["repository"], " をクローンしています"],
   "1fe57bd1a1dcff23": "クローンが完了したら、もう一度このリンクを開いてください。",
@@ -14229,7 +14239,7 @@
   "a29603c0eaad2794": "プルリクエストを検索、または label:bug",
   "15ee8bc75c1646fe": "先にプルリクエストを選択してください",
   "73b5306b70c02abc": "プルリクエストを読み込んでいます…",
-  "7b70b87449bbc2ac": "プルリクエストを参照するには T3 Code サーバーを更新してください。",
+  "f6f0a120496aa6e2": "Update your Orbis servers to browse pull requests.",
   "afacf4f25b6a2a2a": [["error"], " 最後に読み込んだプルリクエストを表示しています。"],
   "0dbb6316a2cd3f42": "プルリクエストを更新しています",
   "46980a32845968e2": "さらに読み込んでいます",
@@ -15045,8 +15055,8 @@
   "cd5e05a529847cb4": "システム設定を開けませんでした。もう一度 [許可] を試してください。",
   "47fc369e9a4a7dd4": "フルディスクアクセス",
   "a7d90441942c4c42": ["このインポートのために ", ["browser"], " の Cookie を読み取ります。"],
-  "77251d338cdf52b3": "まだアクセス権が必要です。許可したばかりの場合は、T3 Code を終了して開き直してから、インポートを再試行してください。",
-  "21e392c4f60f319d": "許可した後もアクセスが反映されない場合は、T3 Code を終了して開き直してから、インポートを再試行してください。",
+  "1f37f0c7a50b8edd": "Access is still required. Quit and reopen Orbis if you just allowed it, then retry the import.",
+  "748be7567cd833f2": "If access doesn't update after you allow it, quit and reopen Orbis, then retry the import.",
   "e4955b221bd7c8ed": "プロファイルの上限に達しました。インポート先の既存のプロファイルを選択してください。",
   "85ad4f28189b521f": "インポート元",
   "d61bde17529b8cf1": "インポート先",
@@ -15111,20 +15121,21 @@
     " が開いているため、まだ Cookie を読み取れません。終了してから続行してください。"
   ],
   "33e46d95a6e43975": "終了しました",
-  "9623c035979e93f8": [
-    "T3 Code に ",
+  "1cf5baf62ae842c3": [
+    "Let Orbis read ",
     {
       "i": 1,
       "v": "v"
     },
-    " の Cookie の読み取りを許可"
+    "’s cookies"
   ],
-  "a3129436abe86cbd": [
+  "9386ea865fd55c82": [
+    "To import cookies from ",
     {
       "i": 1,
       "v": "v"
     },
-    " から Cookie をインポートするには、T3 Code にフルディスクアクセスが必要です。システム設定でオンにしてから戻り、インポートを完了してください。インポートが終わったら再び取り消せます。"
+    ", Orbis needs Full Disk Access. Turn it on in System Settings, then come back to finish the import. You can revoke it again once the import is done."
   ],
   "defcbc970d66a405": [
     {
@@ -15178,7 +15189,7 @@
   "23c1cb8450787fa4": "変更を準備しています…",
   "e5303c69b96c06dc": "変更を確認",
   "c2ab637b0bf64772": "デスクトップに接続しています…",
-  "a0b6b4d806b5ec1a": "ショートカットの接続を完了するには T3 Code を再起動してください。",
+  "5c20d17b7515c087": "Restart Orbis to finish connecting your shortcut.",
   "85474a0da7454f91": "デスクトップのショートカット設定ファイルを使用します。カスタムの --config や NIRI_CONFIG で場所が変わる場合があります。",
   "b62fb1454a000d47": "デスクトップのショートカット設定ファイルを使用します。Omarchy では、デフォルトのファイルではなく独自のバインディングファイルを使用してください。",
   "1fea9b88e86bfcea": ["バックアップ: ", ["path"]],
@@ -15192,10 +15203,10 @@
   "256a718904049152": "ショートカット",
   "8e69f303e7e62311": "ショートカットを押してください。Esc でキャンセルします。",
   "8ab8ef3dc5c9ccbe": "保存されるのはこれらの変更だけです。バックアップを残します。",
-  "95e47bf4ef6fd9ca": "T3 Code にデスクトップの設定の読み取りを許可してください。変更は保存前にここで確認できます。",
+  "c28605db14df4d58": "Allow Orbis to read your desktop settings. You'll review any changes here before saving.",
   "0f3ce8b38a3b806f": "トラブルシューティング",
   "b472a7b2482b54bf": "設定ファイル",
-  "09015c1f17899798": "T3 Code は、このファイルがインクルードしているファイルも読み取ります。",
+  "10bdfb9f842e49f5": "Orbis also reads any files included by this file.",
   "527020f2ae8b43af": [
     {
       "i": 1,
@@ -15207,14 +15218,13 @@
   "e1fcc4b74faaae02": "ショートカットを削除…",
   "efa55bbb1d3aa45e": "変更を確認",
   "3e02b74615e20d82": "手動セットアップ",
-  "5d5c589966c37d41": [
-    "停止するには T3 Code でキャプチャをオフにしてください。キーを解放するには ",
+  "54b9b0680cbab876": [
+    "Turn capture off in Orbis to stop it. Remove the shortcut from ",
     {
       "i": 1,
       "v": "v"
     },
-    " ",
-    "からショートカットを削除してください。"
+    " to free up the keys."
   ],
   "4bf700ad94c0c486": "ショートカットを追加しました",
   "cfbbe439fd61d6dd": "接続する ChatGPT アカウント",
@@ -15224,7 +15234,7 @@
   "647aa17e2ff223b1": "接続を削除",
   "182883a609f139c2": "ChatGPT で続行",
   "6b9b6ebc5d641bc1": "ChatGPT プランが接続されています",
-  "8eadb8b01f860f30": "T3 Code での対象となる使用には ChatGPT プランが使われます。共有の使用量とクレジットの設定は ChatGPT で管理してください。",
+  "88b9098915ef262e": "Eligible usage in Orbis uses your ChatGPT plan. Manage your shared usage and any credit settings in ChatGPT.",
   "9fab133b45263f32": [
     {
       "i": 1,
@@ -15240,12 +15250,12 @@
   "e2965944edd98775": "t3 をインストールできませんでした",
   "53d25c6a8148e181": "t3 を削除できませんでした",
   "c5e4d388ae5d901d": "t3 を PATH に追加できませんでした",
-  "c194e14b8355cfd1": [
-    "新しいターミナルでは ",
+  "39ff9d3f11aaf6a4": [
+    "Another t3 at ",
     ["path"],
-    " にある別の t3 が先に実行されます。T3 Code の t3 を使うには、それを削除してください。"
+    " runs first in a new terminal. Remove it to use Orbis's."
   ],
-  "003d296d65c98d09": "T3 Code の CLI を、どのターミナルからでも `t3` として実行できるようにします。",
+  "9b765ca12f1c133b": "Run Orbis's CLI as `t3` from any terminal.",
   "497204e7b2dfae2d": [
     ["path"],
     " にインストールしました。使うには新しいターミナルを開いてください。"
@@ -15362,10 +15372,10 @@
   "73e395d4cb08ad28": "Codex をインストールしています。",
   "2d911c334e9f2a0d": "Codex を確認しています。",
   "cbbe7293960a5d6f": ["インストール済みの Codex を使用中 · v", ["version"], "。"],
-  "8ab39dcbb580141d": ["T3 Code が管理 · v", ["version"], "。"],
+  "341b4cd92c6eb683": ["Managed by Orbis · v", ["version"], "."],
   "ce84e0c74d921247": "インストール済みの Codex を使用中。",
-  "971ac9e4c3a1fbad": "T3 Code が管理しています。",
-  "76b43259ce12e1d7": "T3 Code が Codex をダウンロードして管理します。",
+  "5c476486d2a0c29b": "Managed by Orbis.",
+  "e425cb7033548e83": "Orbis downloads and manages Codex for you.",
   "66f98835467ce801": "サインインを完了しています...",
   "222f13f4adfb81ed": ["OpenAI で ", ["email"], " として続行してください。"],
   "ba40572040ee5f0f": "ブラウザーでサインインを完了してください。",
@@ -15385,7 +15395,7 @@
   "9556324c52e143d4": "Codex のセットアップ",
   "564d9e9e3de4ea8d": "Codex のセットアップの状態を読み取れませんでした。再接続して、もう一度お試しください。",
   "9a12ec418f919ea5": "バイナリのパス",
-  "1e1898a41b16669f": "T3 Code が選択しました。",
+  "943b7dc6b2149df2": "Selected by Orbis.",
   "5154ad8f04662671": "Codex のバイナリのパス",
   "3dade534f028d632": "ランタイムのパスを読み取れませんでした",
   "9fe8ab688d5a67b8": "CODEX_HOME のパス",
@@ -15409,7 +15419,7 @@
   "71adc93e24141120": "確認しています...",
   "adb02e7b08c65a4a": "ChatGPT で続行",
   "ad6392ce4488c5dc": "既存の CLI を使用",
-  "631ca7968ee42f73": "サインイン後に T3 Code に戻らない場合は、最後の localhost ページの URL を貼り付けてください。",
+  "c729b4a867387839": "If sign-in doesn't return to Orbis, paste the URL from the final localhost page.",
   "90f46dbf8782cfde": "接続",
   "2c2103f711ffceb5": "ブラウザーでサインインを試す",
   "f2400365e53495c3": "その他の接続方法",
@@ -15549,7 +15559,7 @@
   "4b3ae2362abf9fda": "WSL バックエンド",
   "40054beb65cb31c5": "(デフォルト)",
   "d239ed7c6e542da6": "WSL のみ",
-  "b9afdfa7a2a0bdc8": "WSL バックエンドのみを実行します。変更すると T3 Code が再起動します。",
+  "bb1e5de02a8159aa": "Run only the WSL backend. Orbis restarts when this changes.",
   "ba3bf51fa2a6ae22": "WSL のみを実行",
   "6a8d63ab52d247dd": "Tailscale Serve を使用して、このバックエンドを MagicDNS の HTTPS URL で公開します。",
   "98d6a6eacdf5ff2b": "Tailscale HTTPS を有効にする",
@@ -15576,8 +15586,8 @@
   "a353886ba6693ab7": "承認済みクライアント",
   "320abbac2c297ca3": "ネットワークアクセスを有効にしますか？",
   "e3f8e8aa11137a18": "ネットワークアクセスを無効にしますか？",
-  "3b8f7de77090e308": "他のデバイスからネットワーク経由で T3 Code に接続できるようにします。アクセスを許可するにはデバイスをペアリングしてください。T3 Code が再起動します。",
-  "c54e82dfb776c756": "ローカルネットワーク経由で接続しているデバイスは切断されます。T3 Connect や Tailscale HTTPS などの既存のトンネルは引き続き動作します。T3 Code が再起動します。",
+  "48bb4c0fda867190": "Let your other devices connect to Orbis over the network. Pair devices to give them access. Orbis will restart.",
+  "183a871bb261f8bb": "Devices connected over your local network will disconnect. Existing tunnels, such as T3 Connect or Tailscale HTTPS, keep working. Orbis will restart.",
   "cbe80eca0e698d0a": "再起動して有効にする",
   "2628614d596fcd69": "再起動して無効にする",
   "a2d5eb6f5a1d67ea": "WSL をオフにして Windows に戻しますか？",
@@ -15586,12 +15596,12 @@
   "25514bc3306419ab": "WSL バックエンドを起動",
   "05274816cd0b8669": "WSL バックエンドのみを実行しますか？",
   "c3e67c8230a47a12": "Windows バックエンドを再度有効にしますか？",
-  "3cc29418bc44d000": "T3 Code は Windows バックエンドで再起動します。WSL で開いたスレッドとプロジェクトはディストリビューション内に安全に残り、WSL を再度有効にすると再び利用できるようになります。",
-  "fe18ba9e7509e759": "WSL バックエンドが停止します。WSL で開いたスレッドとプロジェクトはディストリビューション内に安全に残りますが、WSL を再度有効にするまで T3 Code では利用できません。",
-  "fbf7274fe7a1fbfe": "T3 Code は新しいディストリビューションで WSL バックエンドを再起動します。現在のディストリビューションで実行中のセッションは中断されます。",
+  "a1d8f3ad1635b861": "Orbis will restart on the Windows backend. Threads and projects opened against WSL stay safe inside the distro and become available again when you re-enable WSL.",
+  "7263e73295b9db77": "The WSL backend will stop. Threads and projects opened against WSL stay safe inside the distro, but they'll be unavailable in Orbis until you re-enable WSL.",
+  "e3e5a7e9a7c30912": "Orbis will restart the WSL backend on the new distro. Sessions still running on the current distro will be interrupted.",
   "bf5ef5a44a36a059": "WSL バックエンドを Windows バックエンドと並行して実行しますか？それとも Windows バックエンドを停止して WSL のみを使用しますか？後で設定から変更できます。",
-  "0255a98cce960cf6": "T3 Code が再起動し、WSL バックエンドのみを起動します。この設定をオフに戻すまで、Windows 側のプロジェクトにはアクセスできません。",
-  "1014abcc6eb046f1": "T3 Code が再起動し、WSL と並行して Windows バックエンドを再び起動します。",
+  "fe1f6cebe74a6ba1": "Orbis will restart and start only the WSL backend. Your Windows-side projects won't be accessible until you turn this off again.",
+  "1e9e5b86f74e861f": "Orbis will restart and bring the Windows backend back up alongside WSL.",
   "033c5775e5fb5b00": "WSL のみを使用",
   "c920939b5c6dd8af": "両方のバックエンドを実行",
   "81c78109f4ae0e38": "Windows に切り替え",
@@ -15620,10 +15630,10 @@
   "5efa21c55ba2ac54": "この接続ではアクセスリンクを作成できますが、承認済みクライアントは表示できません。",
   "40335d08877bc746": "適用しています…",
   "84fc63fcbcce915e": "Tailscale HTTPS を無効にしますか？",
-  "ffc4349140138783": "T3 Code は Tailscale Serve なしでローカルバックエンドを再起動します。",
+  "a96a6a480b5c53a1": "Orbis will restart the local backend without Tailscale Serve.",
   "336b538d6e55ed78": "再起動しています…",
   "cd7ad8d91a063d09": "Tailscale HTTPS をセットアップしますか？",
-  "fba4061567111460": "T3 Code は Tailscale Serve を有効にしてローカルバックエンドを再起動し、HTTPS トラフィックをこのバックエンドにプロキシするよう Tailscale に依頼します。",
+  "162d30067ffd36f4": "Orbis will restart the local backend with Tailscale Serve enabled and ask Tailscale to proxy HTTPS traffic to this backend.",
   "2a0148ea9068a814": "HTTPS ポート",
   "7f4f2ba57d3d1c76": "1〜65535 のポートを入力してください。",
   "82af9c66caf2f40c": "HTTPS エンドポイント",
@@ -15655,13 +15665,9 @@
   "60edca873aeab5aa": "これらのデータベースには、履歴のクリーンアップで解放された領域がまだ残っています。各マシンでコマンドを実行して回収してください。バックグラウンドサービスが再起動します。デスクトップアプリが環境をホストしている場合は、先にアプリを終了してください。",
   "63e94f9165c2d8be": [["environment"], " の ", ["amount"]],
   "5e566004b35a229c": [["environment"], " の ", ["amount"], " を回収中"],
-  "b1212aaa86cd9e37": ["そちらの T3 Code は再起動し、約 ", ["minutes"], " 分で復帰します。"],
+  "30aadda2eadc2c11": ["Orbis there restarts and is back in about ", ["minutes"], " min."],
   "891e6a0042a5823d": [["environment"], " の領域を回収できませんでした"],
-  "ef19ce3a31623053": [
-    "そちらの T3 Code を再起動します。約 ",
-    ["minutes"],
-    " 分間オフラインになります。"
-  ],
+  "8a3bf215e4768138": ["Restarts Orbis there. It will be offline for about ", ["minutes"], " min."],
   "127d03b4d22e1c7e": ["前回の試行は失敗しました: ", ["reason"]],
   "2b083cdcf213ce2f": "回収",
   "32441d85d8403ba4": "コマンドをコピー",
@@ -15677,17 +15683,18 @@
     },
     " を回収しますか？"
   ],
-  "40864ced7f2450e1": [
+  "b8d5e457db9d6838": [
+    "Orbis on ",
     {
       "i": 1,
       "v": "v"
     },
-    " の T3 Code は停止してデータベースを再構築し、再び起動します。約 ",
+    " stops, rebuilds its database, and starts again. It will be offline for about ",
     {
       "i": 2,
       "v": "v"
     },
-    " 分間オフラインになります。再起動すると実行中のエージェントは停止します。"
+    " min. Running agents stop when it restarts."
   ],
   "c56b618d212bf018": "再起動して回収",
   "2f712bd044f73b7d": "環境を確認しています…",
@@ -16261,9 +16268,9 @@
   "82af8a0e0d14fc69": "カスタム検索 URL",
   "31d7676b713825e4": "検索語句が入る位置に %s を使用します。",
   "a34a786b38317a5a": "%s を含む http または https の URL を入力してください。それまでは DuckDuckGo で検索します。",
-  "990d57f287b68a18": "プルリクエストのリンクをクリックすると T3 Code で開きます。オフにすると、他のリンクと同様に Git ホストで開きます。",
-  "7db68e9926f245ec": "「プルリクエストを T3 Code で開く」をデフォルトにリセット",
-  "90aa1603550454ad": "プルリクエストを T3 Code で開く",
+  "bec1177bf3c4ef24": "Clicking a pull request link opens it in Orbis. Turn off to open pull request links like any other link, on your git host.",
+  "f9901aee2efc49bd": "Reset open pull requests in Orbis to default",
+  "2da349f5bc838f65": "Open pull requests in Orbis",
   "62017ef7b25bf4cd": "一部の環境でデバイス設定を保存できませんでした",
   "1fa14cc049b3d8bc": [["environments"], " を更新できませんでした。"],
   "b54d5742ca89d371": "更新",
@@ -16489,7 +16496,7 @@
   "0d1271defa812dae": "keybindings.json を開く",
   "ba861fd9cbf4595e": "キーボードショートカットを変更するには環境に接続してください。",
   "d2579ef5c9a5da83": "この接続ではキーボードショートカットを表示できますが、変更はできません。",
-  "64b7e0256ef5677d": "T3 Code はこの条件をまだ認識していません。保存はできますが、ランタイムが提供しない限り一致しない可能性があります。",
+  "221323f90a6e5962": "Orbis does not recognize this condition yet. It can still be saved, but it may not match unless the runtime provides it.",
   "be1f3ea0fa490562": "両方の条件が当てはまる場合は、最後に一致した割り当てが優先されます。",
   "bc73d7a0c9ccc021": "ビジュアル編集を続けるには、上の式を修正してください。",
   "7189314b73d9fe61": "未割り当て",
@@ -16501,8 +16508,8 @@
   "67b629d0f2dcabdb": "依頼したとき",
   "7649181bd2173f19": "自動",
   "a0027242afc82925": "エージェントは T3 チームにフィードバックを送信しません。",
-  "a5660eb857f3a3e2": "依頼すると、エージェントが T3 Code についての短いレポートを表示し、承認した場合に T3 チームへ送信します。",
-  "f3bab99c3035d8e4": "エージェントが自ら遭遇した T3 Code の問題も報告します。たとえば、T3 ツールの失敗などです。",
+  "efea783118011efb": "When you ask, agents show you a short report about Orbis and send it to the T3 team if you approve.",
+  "3e54accdf23a85d1": "Agents also report Orbis problems they hit on their own, such as a T3 tool that failed.",
   "9d32746c0e493ffb": "ベータ",
   "305873990baf4738": "サイドバーのスレッドをプロジェクトフォルダーにまとめます。ピン留めしたスレッドは上部に残り、スヌーズ中と対応済みはフォルダーの下に表示されます。",
   "ccc1e5c173b087a2": "シンプルなサイドバー(プロジェクトでグループ化)",
@@ -16544,15 +16551,8 @@
     },
     " でリンクしてください。オフの間はリンク経由で新しい処理は開始されませんが、実行中のタスクは完了します。"
   ],
-  "ce6a3933a976ac7e": [
-    "デバイスパネルが、",
-    " ",
-    {
-      "t": "Link",
-      "i": 2,
-      "c": "デバイス"
-    },
-    " で追加した自分の",
+  "78888a20c655e042": [
+    "Let the Device panel lease simulators and emulators from your own",
     " ",
     {
       "t": "a",
@@ -16560,7 +16560,14 @@
       "c": "Simlock"
     },
     " ",
-    "プールからシミュレーターとエミュレーターを借りられるようにします。アルファ版のため、変更されたり動作しなくなったりする可能性があります。T3 Code が Simlock をインストールすることはありません。"
+    "pool, added in",
+    " ",
+    {
+      "t": "Link",
+      "i": 2,
+      "c": "Devices"
+    },
+    ". An alpha that may change or break. Orbis never installs Simlock."
   ],
   "3836976622328d61": "ここのエージェントがリンク先でできること",
   "b20c269e7ad96f42": "エージェントがリンク先で得られるアクセス権は、ここでのモードを超えることはありません。フルアクセス未満の場合、このリンクが開始したスレッドだけを変更でき、そのマシン自体のスレッド、プロジェクト、設定は変更できません。",
@@ -16642,7 +16649,7 @@
   "03860d65c4052ab5": "リンク済みのマシンを確認しています…",
   "6ae265d3fb660da8": "リンクされた環境を読み込めませんでした",
   "0b6c86f601844b68": "リンクされた環境はありません",
-  "d50466100b38d76a": "VPS など T3 Code を実行している別のマシンをリンクすると、ここのエージェントがそこでスレッドを起動して操作できます。",
+  "bd7dcddeea4ed66e": "Link another machine running Orbis, such as a VPS, so agents here can launch and drive threads there.",
   "193ef0f7d070bed2": [["via"], " は ", ["target"], " からペアリングコードを取得できませんでした"],
   "bd3cdefd7c725f7f": "代わりに、そのアドレスとそこで発行したペアリングコードを入力してください。",
   "0e731b3862330fb5": "環境をリンクできませんでした",
@@ -16671,10 +16678,10 @@
     " が応答すればそこでのセッションも終了します。"
   ],
   "0c2beb684fd0c722": [["label"], " が応答しませんでした"],
-  "17acf807aa38a29a": [
-    "そこでのセッションも終了するには、",
+  "e8fde55fafe54518": [
+    "Revoke \"Orbis · …\" in ",
     ["label"],
-    " の「共有とアクセス」で \"T3 Code · …\" を取り消してください。"
+    "'s Sharing & access to end the session there too."
   ],
   "135dc50eb50cd920": "リンクを削除できませんでした",
   "130e51beb6cf5aad": "環境をリンク",
@@ -16692,13 +16699,13 @@
   "0437f14dc850d81d": [["environment"], " の負荷の優先度"],
   "a49a651079f9664d": "共有プロジェクトの新しいスレッドは、各マシンの優先度で重み付けしたうえで、CPU とメモリの空きが最も多いマシンで開始されます。",
   "eee9cceb562f819c": "この設定を変更できませんでした。",
-  "d05c902c7595fac6": "このコンピューターでエージェントを実行します。オフにすると、T3 Code はリモート環境でのみ使用します。",
+  "70e05b3b8523f7e2": "Run agents on this computer. Turn off to use Orbis only with remote environments.",
   "6dae9abc78e31699": "オフになっています。エージェントはリモート環境でのみ実行されます。",
   "c876a52d35e9bda6": "ローカル環境",
   "98f22d2462790e6b": "ローカル環境をオフにしますか？",
   "b0923967c1b81c03": "ローカル環境をオンにしますか？",
-  "7df5338e0ff40aa1": "T3 Code はこのコンピューターでサーバーを実行せずに再起動します。ここで実行中のエージェントとターミナルは停止し、他のデバイスはこのコンピューターに接続できなくなります。プロジェクト、履歴、リモート環境には影響しません。",
-  "e23483a27292247a": "T3 Code が再起動し、このコンピューターで再びサーバーを実行します。",
+  "5921a2d5992e94fe": "Orbis will restart without running a server on this computer. Any agents and terminals running here will stop, and other devices will no longer be able to connect to this computer. Your projects, history, and remote environments are unaffected.",
+  "f8a22b8dbec9caf6": "Orbis will restart and start running a server on this computer again.",
   "ad4c0dc7cb149010": "再起動してオフにする",
   "6cf55bab5d92fa90": "再起動してオンにする",
   "cf6dd5eb5d624b4b": "マイク (優先順)",
@@ -16729,21 +16736,21 @@
   "9c44d877725e13a7": "スマートフォンやタブレットからサーバーに接続します。",
   "a70037f5ab490816": [["store"], " のリンク"],
   "cdcdc54a444a3636": "スマートフォンのカメラでスキャンしてください。",
-  "3f2d35c74165d3fb": [
-    "T3 Code で複数の ",
+  "4b22bb666ccd1b99": [
+    "We do not recommend managing multiple ",
     {
       "i": 1,
       "v": "v"
     },
-    " アカウントを管理することはお勧めしません。",
+    " accounts in Orbis.",
     " ",
     {
       "t": "a",
       "i": 2,
-      "c": "詳細"
+      "c": "More info"
     }
   ],
-  "b98758fde5f1896b": "スレッドが完了、失敗したとき、または入力や承認が必要なときにシステム通知を表示します。T3 Code を開いている間、このデバイスに適用されます。",
+  "9523ddbed9a282f4": "System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while Orbis is open.",
   "8f3543ce0f2efc8f": "通知には、HTTPS で接続した対応ブラウザーかデスクトップアプリが必要です。「サウンドのみ」は引き続き使用できます。",
   "ef17f1556922239b": "このブラウザーでは通知を利用できません。「サウンドのみ」は引き続き使用できます。",
   "9ee6f063bf6f5ed6": "ブラウザーまたはシステムの設定で通知を許可してから、このオプションをもう一度選択してください。「サウンドのみ」は引き続き使用できます。",
@@ -17226,7 +17233,7 @@
   "49c842ce00271970": "Kiro CLI バイナリのパスです。",
   "8c50f508a32ef536": "この環境上の Muse Code バイナリのパスです。そのホストで muse login を実行してサインインしてください。",
   "55c5e772a15a272b": "OpenCode バイナリのパスです。",
-  "a52641d13d0ce376": "空欄にすると、必要に応じて T3 Code がサーバーを起動します。",
+  "45f3d79da429eef5": "Leave blank to let Orbis spawn the server when needed.",
   "85ed7d87f9d82e97": "ホストに別途保存されます。",
   "05100e67460b0231": "Pi コーディングエージェントのバイナリのパスです。",
   "0cd1d572e8d4d0de": "セッション開始時に pi --mode rpc に渡す追加の CLI 引数です。",
@@ -17597,7 +17604,7 @@
   "62af7bbbac72b205": "T3 Connect はオンです。到達可能性はまだ確認されていません。",
   "fecead165d17a845": "T3 Connect が同期していません。この環境はエージェントのアクティビティを公開するためだけにリンクされているため、他のデバイスは接続できません。修復するには T3 Connect をオンにしてください。",
   "96c9afd98d0a44c0": "この環境は T3 Connect から削除されました。再度リンクするには、ホストで `t3 connect link` を実行してください。",
-  "a34cfac991ecd766": "ホストで `t3 connect link` を実行してから、そこで T3 Code を再起動してください。",
+  "f32188382f3f4c00": "Run `t3 connect link` on the host, then restart Orbis there.",
   "6e2e0ba1e1976ebf": "モバイルの通知とライブアクティビティにアクティビティを送信するには、サインインしてください。",
   "ca17332d83eb1bd3": "T3 Connect を使わずに、モバイルの通知とライブアクティビティにアクティビティを送信します。",
   "d7034d415686736e": "エージェントのアクティビティをモバイルクライアントに公開",
@@ -17706,7 +17713,7 @@
   "4f24fa4f183c947d": "無効な間隔",
   "20ff7cde5d7004c3": "1 分以上の間隔を入力してください。",
   "5e234c337a1af33b": "ここでは「1 回」を利用できません",
-  "5c0fceefa6b12b2c": "この環境では古い T3 Code が動作しています。1 回限りのタスクをスケジュールするには更新するか、別のスケジュールを選んでください。",
+  "fe521e7d7b1dcd95": "This environment runs an older Orbis. Update it to schedule a one-time task, or pick another schedule.",
   "99799e968e7056d2": "チェックアウトのパスが必要です",
   "cab08d42617e77cc": "実行するチェックアウトのパスを入力してください。",
   "e9cb2528597b7ea5": "スケジュールタスクを保存できませんでした",
@@ -17848,13 +17855,13 @@
   "64f4418aeb64d5dc": "1Password アカウントを追加してから、プロバイダー変数のソースとして選択してください。",
   "89f807b5e63060fe": "アカウントの表示を切り替え",
   "c65abbd37077ac5b": ["未対応のプロバイダー (", ["kind"], ")"],
-  "4894cdf29cd39a41": [
-    "シークレットプロバイダーを管理するには、",
+  "199b5cc817942623": [
+    "Update Orbis on ",
     {
       "i": 1,
       "v": "v"
     },
-    " の T3 Code を更新してください。"
+    " to manage its secret providers."
   ],
   "13d4f258e93f1dc1": "プロバイダー変数の読み取り元となるシークレットプロバイダーを管理するには、環境に接続してください。",
   "88466f5a03be2419": "環境全体の設定です。変更するには環境を選択してください。",
@@ -18167,9 +18174,9 @@
   ],
   "f21837892a7c1322": "エージェントの確認、プロジェクトのインポート、スマートフォンのセットアップができます。",
   "4caaafb5bd6e5556": "法的情報",
-  "3f03f3e80b3c8c28": "T3 Code が収集する仮名化された製品の使用状況データを含め、データの取り扱いについて。",
+  "8579bb6dcc7d8f8c": "How we handle your data, including the pseudonymous product usage data Orbis collects.",
   "839480a750be0623": ["データの取り扱いについて。", ["telemetryOff"]],
-  "54519fa37a8ba2b2": "T3 Code が使用する依存関係、アセット、オプションのツールに関する通知。",
+  "114cafbb4c9c61a3": "Notices for dependencies, assets, and optional tools used by Orbis.",
   "e39a57514be028e9": "レビュー",
   "7c0512387c3a42ea": "安定版",
   "3476687eaa175b32": "Nightly",
@@ -18521,7 +18528,7 @@
   "7c4ba57761477cff": "アプリのテキストのキャプチャを許可できませんでした",
   "f39eb68f8fe1edc6": "このショートカットを確認できませんでした。",
   "33de3826e1268c6a": "ショートカットを押してください。Esc でキャンセルします。",
-  "fe5dae7423558ddf": ["T3 Code はすでにこれを「", ["command"], "」に使用しています。"],
+  "2120b403985ac2e7": ["Orbis already uses this for \"", ["command"], "\"."],
   "eb34ce091b425e55": "ショートカットを確認しています…",
   "8babdbdd84de9c84": "保存できます。",
   "3f6cbae9912730a2": "Ctrl+Shift+2 などのショートカットを試してください。",
@@ -18560,7 +18567,7 @@
   "2d192f49e02b8859": "アクセス",
   "17c269657b2c23a1": "ショートカット",
   "1815b62081d354ef": "拡張機能をインストール",
-  "61012ca3fada17ac": "T3 Code の GNOME 拡張機能を使うと、他のウィンドウをキャプチャして下書きに取り込めます。インストール後に一度サインアウトしてください。",
+  "f5a8e43db0336c99": "The Orbis GNOME extension lets you capture other windows and bring them into your draft. Sign out once after installing.",
   "08a52827eb121ee5": "拡張機能をインストールしました",
   "82803d4b15897dd5": "作業内容を保存してから、サインアウトしてもう一度サインインしてください。セットアップはこの画面から続けられます。",
   "7fa9827113b721e0": "拡張機能を更新",
@@ -18568,13 +18575,13 @@
   "c0b46f14d6e28750": "GNOME 拡張機能を許可",
   "18d968335ebca0e2": "GNOME 拡張機能を開いて拡張機能をオンにしてから、もう一度確認してください。",
   "9f3f07294dea7d56": "拡張機能を有効にする",
-  "d68983a388835743": "ウィンドウのキャプチャを開始するには、T3 Code SnapShots を有効にしてください。",
+  "85bbc03c850d5c31": "Enable Orbis SnapShots to start capturing windows.",
   "a89203266254bb69": "キャプチャの準備ができました",
   "f9e09253d998c3a3": "次に、ショートカットを選択してください。",
   "76a265aaea458a65": "自動キャプチャは利用できません",
   "a34017c7bb90d72b": "コマンドパレットの「スナップショットを撮る」でウィンドウを選択してください。",
   "9368ba432b822921": "拡張機能をセットアップできませんでした",
-  "b699ae86604091ff": "GNOME 拡張機能で T3 Code SnapShots を確認してから、もう一度お試しください。",
+  "76962ec6891f94c6": "Check Orbis SnapShots in GNOME Extensions, then try again.",
   "b330a212b79494e3": "もう一度試しましょう",
   "b2ade4e31e35e148": "スナップショットを確認できませんでした。続行するにはもう一度お試しください。",
   "40ad1b4baf743921": "キャプチャのアクセス権を確認",
@@ -18583,7 +18590,7 @@
   "0cc7fef8947a1735": "キャプチャヘルパーを再インストールしてから、もう一度確認してください。",
   "09b4a36d585552d2": "キャプチャヘルパーを更新",
   "b360e6afc4560223": "スナップショットを許可",
-  "be40edef8eae1849": "T3 Code のキャプチャヘルパーを使うと、他のアプリをキャプチャして下書きに戻れます。T3 Code に含まれています。",
+  "6180157cf80f5c2e": "Orbis's capture helper lets you capture other apps and return to your draft. It's included with Orbis.",
   "1c17416799e52ded": "毎回ウィンドウを選択",
   "83c414f0c86928ae": "お使いのデスクトップは自動キャプチャに対応していません。代わりにキャプチャするウィンドウを選択します。",
   "f23678ed61f02362": "初めてキャプチャするときに、デスクトップから権限を求められる場合があります。",
@@ -18614,7 +18621,7 @@
   "065d4e8c98bf7fd1": "ヘルパーを再インストール",
   "96f626130ea0ccc5": "キャプチャに対応が必要です。戻ってアクセス権を確認してください。",
   "435b1ca4e061c17d": "このステップを完了できませんでした。もう一度試すか、「詳細」でヘルプを確認してください。",
-  "cb2d986e3d65b30a": "T3 Code に含まれています。ダウンロードは不要です。",
+  "f7a3e2a9572d7f4c": "Included with Orbis. No download needed.",
   "e67452f247cc5272": "拡張機能を無効にする",
   "199401965e68b97b": "キャプチャヘルパーを削除",
   "1da20f6040c60f86": [
@@ -19397,7 +19404,7 @@
   "2d5c2ae988aab0e2": "そのテーマファイルは無効です。",
   "e0dba26c06830eb7": "ファイルを選択",
   "7a0519cb192a9918": "読み込んでいます…",
-  "d9faaa2e9a656592": "T3 Code または VS Code の .json ファイルをドロップ",
+  "18ffa15cedd77a0a": "Drop Orbis or VS Code .json files",
   "d9b33fc9ec6e71e5": "テーマを追加",
   "bd980445dcea2bc1": "またはファイルをインポート",
   "00980f2deaad3a4c": "テーマの JSON",
@@ -19599,7 +19606,7 @@
   ],
   "203b0c7de6b8a59b": [["label"], " に切り替えますか？"],
   "b12bea69716ccd10": "ここではこのアプリの更新がオフになっているため、切り替えるには自分で再インストールしてください。",
-  "b5e89aa812a44aa8": "再起動後に T3 Code が再び開かない場合は、もう一度開いてください。",
+  "32c86c8bbac66276": "If Orbis does not reopen after it restarts, open it again.",
   "af1ffbe630449b72": [["label"], " に切り替え"],
   "72c93eccca3a0af2": "使用量ソースが設定されていません。",
   "2a942f0bc16dcc63": "HTTP クォータソース",
@@ -19863,7 +19870,7 @@
   "d0e96f3fe761fab8": "カスタム API エンドポイント",
   "8666717172688da8": "プロバイダーのステータスを確認しています",
   "e855a298a345f695": "サーバーからインストールと認証の詳細が報告されるのを待っています。",
-  "c0e943a50a58a9bf": "このプロバイダーはインストールされていますが、T3 Code の新しいセッションでは無効になっています。",
+  "401c6b5a7c93a3f7": "This provider is installed but disabled for new sessions in Orbis.",
   "0e32cc7d63961210": "見つかりません",
   "f07b905ec4f8c3cb": "PATH に CLI が見つかりません。",
   "08edaeb8f59af541": ["未認証 · ", ["method"]],
@@ -19916,7 +19923,7 @@
   "12036a935185b94f": "この設定を保存するには環境に接続してください。",
   "a13bf104e9658b64": "この上書きをリセットするには、選択したチェックアウトに接続するか、その環境を更新してください。",
   "ccbf9b85953438d9": "これらの上書きをリセットするには環境に接続してください。",
-  "1e152e52e1854268": "この環境はこの設定に対応していません。環境の T3 Code を更新してください。",
+  "23a7b5825a6b449c": "This environment does not support this setting. Update Orbis on it.",
   "bb07d11abf370eed": "バックグラウンドポリシーの詳細",
   "0a8e9faa011e7f80": [["title"], " をデフォルトにリセット"],
   "c0b6755ebd063022": "上書きをデフォルトにリセット",
@@ -20257,7 +20264,7 @@
   "559c03ba240f117f": "このコンピューターのサーバーはまだ接続されていません",
   "4f9941ad8ed5c541": "接続されたらもう一度お試しください。",
   "9a31dcf7a4717ebd": ["「", ["name"], "」を追加できませんでした"],
-  "b77bc7ec08065beb": "T3 Code はフォルダーのパスを読み取れませんでした。",
+  "4f30ecea321d937c": "Orbis could not read the folder's path.",
   "975137f883225ea8": "プロジェクトとして追加できるのはフォルダーのみです",
   "b1334089f58d4000": "スレッドにファイルをドロップすると添付できます。",
   "ba96aa0a018ba351": "フォルダーをドロップしてプロジェクトを追加",
@@ -20275,10 +20282,9 @@
   "20de429f218cecde": [["name"], " が過負荷です"],
   "cc68f10e6c5a1150": "システムがメモリを解放する間、エージェントが待たされ続けるため、応答しなくなる可能性があります。最も大きいエージェントを停止すると、他のエージェントが楽になります。",
   "86bfd4007360f1b2": "ディスクがいっぱいになるとエージェントは失敗します。不要になったワークツリーを削除してください。",
-  "54088d2b7b56b87b": [
-    "T3 Code がデータとワークツリーを保存している場所の残りは ",
+  "925b3dd027124d81": [
     ["free"],
-    " です。いっぱいになるとエージェントは失敗します。不要になったワークツリーを削除してください。"
+    " left where Orbis keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
   ],
   "79c1175191d93fb9": "ほとんどの時間、処理が空き CPU を待っているため、エージェントとビルドの動作が遅くなっています。",
   "a6932d527b6e3772": "ほとんどの時間、処理がディスクの読み書きを待っているため、エージェントの動作が遅くなっています。",
@@ -20531,7 +20537,7 @@
   "3d9a2f6b9c114039": "プロバイダー",
   "f4baf8deafbb227d": "スキップ",
   "f938bb483eb3d189": "最後に再起動",
-  "c7a96a282279387e": "そのマシンで T3 Code を更新してください",
+  "f6bb687a977da7a4": "update Orbis on that machine",
   "4a537961b4c9ed6d": "未接続",
   "b65827a0bb2842d9": "手動での更新が必要",
   "034c3b83bc55849a": [["channel"], " チャネル"],
@@ -20771,12 +20777,12 @@
   "ef55990f7990c126": [["machine"], ": ", ["failure"]],
   "a7be9c004ebea0fa": [["minutes"], " 分経っても復帰しません"],
   "2d7f09fb99b5c4a9": "更新は適用されませんでした",
-  "03deefc7f37055c1": [
-    "T3 Code はまだ ",
+  "19b73b59dff69ad6": [
+    "Orbis is still on ",
     ["current"],
-    " です。更新ボタンからもう一度 ",
+    ". Install ",
     ["version"],
-    " をインストールしてください。"
+    " again from the update button."
   ],
   "9e415f0ae5ad30e1": "プロバイダーの更新が中断されました",
   "aed147971ae54e39": "コピーできませんでした",
@@ -20804,13 +20810,13 @@
   "e7bc1ae8c3cc7ad1": [["step"], "、ステップ ", ["number"], "、", ["summary"]],
   "714f828e9d55616b": [["step"], "、ステップ ", ["number"]],
   "8d802467f2a7f93b": "エージェントの使用状況を表示しますか？",
-  "7722abfa18e471c0": "T3 Code はシステム全体から各エージェントのこれらの情報を読み取ります。許可するエージェントを選んでください。",
+  "e09f29d2697e403e": "Orbis reads these from each agent, system-wide. Pick which agents to allow.",
   "d0eb90f0a42166b7": "許可しない",
   "c23c1f8ee3808edb": "許可",
   "bdce0ad68690fdc1": "セッション履歴と、上限をアカウントに紐づけて Anthropic にリセットクレジットを問い合わせるためのサインイン情報を読み取ります。",
   "693a46777fff9c2c": "使用状況データベースと、OpenCode に Go の上限を問い合わせるための Go キーを読み取ります。",
   "53e3445f40979e50": "会話履歴を読み取ります。",
-  "c28218a21b0c1bc4": "T3 Code に設定した API キーを使って、Grok Build にアカウントの使用状況を問い合わせます。",
+  "ee7f033702cca7db": "Asks Grok Build for your account's usage, using the API key you gave Orbis.",
   "dd05e52097323d6a": "セッション履歴を読み取ります。",
   "7c9ec5cf59c9dbda": "ペース超過: 期間の経過より速く消費しています",
   "5c8b7faca2aff2b3": "期間に対して適正なペース",
@@ -21371,7 +21377,7 @@
   "16f1a3f1b6ae2035": "このスレッドはもう存在しません。",
   "4963c6955bddfb92": "スレッドを読み込んでいます…",
   "11dd359b78813cb2": "ワークフローのパンくずリスト",
-  "6dee991a67aeabcf": "環境",
+  "a3672e763a061cd4": "Environment",
   "aef880ea5764d8c4": "先に実行を選択してください",
   "97c2f81dfd3f97c7": "ワークフローはオフです",
   "1f4cbbe2dbf718ea": "環境を接続すると、そのワークフローの実行が表示されます。",

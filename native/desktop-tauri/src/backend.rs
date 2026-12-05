@@ -346,7 +346,7 @@ impl BackendManager {
                         "requested_token_type",
                         "urn:ietf:params:oauth:token-type:access_token",
                     ),
-                    ("client_label", "T3 Code Rust"),
+                    ("client_label", "Orbis Desktop"),
                     ("client_device_type", "desktop"),
                 ])
                 .send()

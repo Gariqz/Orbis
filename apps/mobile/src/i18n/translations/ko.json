@@ -5374,7 +5374,7 @@
   "5d4dcc8a1fbee6bf": "Preview",
   "11d80d67a8861a8c": "Beta",
   "72204cfcf2944f48": "실행 중인 코딩 환경을 위한 모바일 제어 화면",
-  "4dff75c6cde64b6e": "T3 Code, 스레드",
+  "0717b361b142926d": "Orbis, Threads",
   "fef8fba3d31d6e90": [["name"], " 다시 업로드"],
   "c487d01b5d9e8bf4": [["name"], " 업로드 중, ", ["percent"], "%"],
   "6958c12e7c5bf16f": "다시 시도",
@@ -6262,12 +6262,12 @@
   "82bcca755b3375da": "그곳에서 미리보기 터널이 꺼져 있어 로컬 서버는 스트리밍 브라우저에서만 열립니다.",
   "02149a5e94cf92b9": "이 기기에서는 localhost 페이지를 열 수 없습니다",
   "01e9eeba94f16e47": [["reason"], " 이 탭에서는 스트리밍 브라우저를 계속 사용할 수 있습니다."],
-  "dfeb121b3d5b58c6": [["environment"], "의 T3 Code를 업데이트하세요"],
+  "e2b73d477a2bbb60": ["Update Orbis on ", ["environment"]],
   "75468727bc97f171": [["environment"], "에 연결되지 않음"],
   "ef0966762e0bc8a2": [["host"], "에 연결할 수 없음"],
-  "af5b12bdf2165f3d": [
+  "303e7812e2e4f25d": [
     ["environment"],
-    "에서 실행 중인 T3 Code 버전은 이 기기에서 localhost 페이지를 열 수 없습니다. 그곳에서 업데이트한 후 다시 시도하세요."
+    " runs a version of Orbis that can't open its localhost pages on this device. Update it there, then try again."
   ],
   "e0024a2eaf9b5531": [
     ["environment"],
@@ -6346,7 +6346,7 @@
   "d3525873a1d4f72a": "새 탭",
   "a7ddc2e3231f2462": "환경 새로 고침",
   "b7a9f45c51f95881": [["product"], "을(를) 설정하려면 T3 계정에 로그인하세요."],
-  "bb42e5259b4a0da4": "T3 Code 팀이 연결 문제를 해결하는 데 도움이 됩니다. 트레이스에는 소요 시간, 오류 유형, 이 앱 세션의 ID, 앱 버전이 포함되며 스레드, 프롬프트, 코드는 포함되지 않습니다. 설정 > T3 Code 정보 > 진단에서 변경할 수 있습니다.",
+  "2d0bf90a3e7b0dd9": "Helps the Orbis team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About Orbis > Diagnostics.",
   "ec88a8212d95fe67": "다시 표시하지 않음",
   "e6c774f715d65012": "연결 날짜를 알 수 없음",
   "94faa9bf76c95da8": [["date"], "에 연결됨"],
@@ -6427,23 +6427,24 @@
   "a35685d9ad9de747": "연결된 클라우드 환경 불러오는 중입니다.",
   "91ca3ba7b2f9d6b6": "추가로 연결된 클라우드 환경이 없습니다.",
   "25ac3bfd75b701a9": [["environment"], "에 새 기기가 로그인했습니다"],
-  "dc169b011b0738a6": [
+  "f33fb5881c21f427": [
     ["device"],
-    "이(가) ",
+    " connected through ",
     ["product"],
-    "를 통해 연결되었습니다. 본인이 아니라면 해당 컴퓨터의 T3 Code에서 설정 → 액세스에서 제거하세요."
+    ". If this was not you, remove it in Settings → Access in Orbis on that computer."
   ],
-  "c8b9648b261cadc6": [
+  "eabafbc709720cb5": [
     [
       "count",
       "plural",
       {
-        "other": ["기기 ", ["count"], "대"]
+        "one": [["count"], " device"],
+        "other": [["count"], " devices"]
       }
     ],
-    "가 ",
+    " connected through ",
     ["product"],
-    "를 통해 연결되었습니다. 본인이 아니라면 해당 컴퓨터의 T3 Code에서 설정 → 액세스에서 제거하세요."
+    ". If this was not you, remove them in Settings → Access in Orbis on that computer."
   ],
   "f4482215b2e1d77f": "더 이상 대기 중인 요청이 아닙니다",
   "e6ba1e177afbaf94": "만료되었거나 다른 곳에서 응답했습니다.",
@@ -6672,14 +6673,14 @@
   "b769ecfb64585798": "충돌 보고서",
   "dc7bb245682702c3": "충돌 보고서 보내기",
   "ca49803f0ea85df9": "연결 진단",
-  "e98d7b1583b5057c": [
-    "앱이 ",
+  "8fcede12d91c3cde": [
+    "When the app connects to a computer through ",
     ["product"],
-    "를 통해 컴퓨터에 연결하면 각 단계에 걸린 시간, 오류 유형, 이 앱 세션의 ID, 앱 버전을 T3 Code 팀에 보냅니다. 트레이스에는 스레드, 프롬프트, 코드가 포함되지 않습니다."
+    ", it sends the Orbis team how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code."
   ],
   "93eb8ae0bf209025": "충돌 로그 읽는 중…",
   "4429ccae147b2b2f": "보고서를 GitHub 이슈에 붙여 넣으세요. 앱 버전, JavaScript 오류 메시지, 구성 요소 스택이 포함됩니다. 오류 메시지에 앱의 값이 인용될 수 있으므로 공유하기 전에 읽어 보세요.",
-  "58df920ec2681250": "앱이 충돌하거나 오류가 발생하면 오류 메시지, 스택 추적, 앱 버전, 기기 모델 및 OS 버전을 T3 Code 팀에 보냅니다. 실행할 때마다 시작 소요 시간도 보냅니다. 보고서에는 이 설치에 대한 임의 ID가 포함됩니다.",
+  "b70df9f0d7817b20": "When the app crashes or hits an error, it sends the error message, the stack trace, the app version, and the device model and OS version to the Orbis team. Each launch also sends startup timings. Reports carry a random ID for this install.",
   "1dd993097b000338": "변경 사항을 표시할 수 없습니다",
   "9f5803fbf9c4c9f2": "변경 사항 보기를 다시 불러와 보세요.",
   "6303d25312581389": "변경 사항 다시 시도",
@@ -6884,10 +6885,9 @@
   "20de429f218cecde": [["name"], " 과부하"],
   "cc68f10e6c5a1150": "시스템이 메모리를 확보하는 동안 에이전트가 계속 기다리므로 응답하지 않을 수 있습니다. 가장 큰 에이전트를 중지하면 나머지에 도움이 됩니다.",
   "86bfd4007360f1b2": "디스크가 가득 차면 에이전트가 실패합니다. 더 이상 필요 없는 워크트리를 삭제하세요.",
-  "54088d2b7b56b87b": [
-    "T3 Code가 데이터와 워크트리를 보관하는 곳에 ",
+  "925b3dd027124d81": [
     ["free"],
-    " 남았습니다. 가득 차면 에이전트가 실패합니다. 더 이상 필요 없는 워크트리를 삭제하세요."
+    " left where Orbis keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
   ],
   "79c1175191d93fb9": "작업이 대부분의 시간 동안 여유 CPU를 기다리고 있어 에이전트와 빌드가 느리게 실행됩니다.",
   "a6932d527b6e3772": "작업이 대부분의 시간 동안 디스크 읽기와 쓰기를 기다리고 있어 에이전트가 느리게 실행됩니다.",
@@ -7131,7 +7131,7 @@
   "a20baba0c6f9c47f": "환경 연결",
   "ae0851d12d2bdf5d": "환경에 있는 프로젝트의 이슈가 여기에 표시됩니다.",
   "d499607681259951": "이슈를 불러오려면 다시 연결하세요.",
-  "129754340233135d": "이슈를 탐색하려면 환경의 T3 Code 서버를 업데이트하세요.",
+  "9bccaa8d50680ffe": "Update the environment's Orbis server to browse issues.",
   "6302509a41c43566": "이슈를 탐색하려면 설정에서 환경을 추가하세요.",
   "fc6d5dcb13f10325": "이 기기는 이 환경에서 소스 제어를 변경할 수 없습니다.",
   "e3637d4c1e914b96": "변경하려면 다시 연결하세요.",
@@ -7148,6 +7148,7 @@
   "e5303c69b96c06dc": "변경 사항 검토",
   "d06b4f34bb41ab30": "PR 링크 또는 스레드 복사",
   "ee6c5844f9bfa854": "게스트와 공유",
+  "37217296b2d03faf": "프로젝트로 이동…",
   "338147cdb95ab166": "다른 머신에서 계속",
   "4e5476e3ca5fb3ab": ["새 스레드 · ", ["environment"]],
   "f101ed3586e8039c": "명령 팔레트 닫기",
@@ -7190,6 +7191,7 @@
   "b7dc7d87177ab427": "프로젝트가 만들어졌지만 아직 이 기기에 반영되지 않았습니다. 연결이 따라잡으면 프로젝트 목록에 표시됩니다.",
   "f547f83be0bbe900": "첫 커밋 없이 만들어짐",
   "9311d191093f2b50": [["provider"], " 저장소를 만들 수 없습니다"],
+  "3b89afbe41e33667": "폴더 경로",
   "ea5758af01cd62b9": "프로젝트를 추가하기 전에 환경을 시작하거나 다시 연결하세요.",
   "e0d8f72e5eb2c0a9": [["provider"], " 저장소"],
   "50202720d8a9c7b6": "원격 URL에서 복제",
@@ -7213,6 +7215,9 @@
   "47d6ff1f1ce9259b": "프로젝트 만들기",
   "773b27e0db18f18e": "기존 프로젝트 추가",
   "ba013365eeb16a3c": "폴더를 열거나 저장소를 복제하세요",
+  "a2b6a9bf7a33afb7": "프로젝트 폴더 변경",
+  "e7bd97e7e42f893c": "작업 폴더 선택",
+  "39db243430e8a76e": "폴더 사용",
   "a0f6a0dbc5d114e1": "이 기기에 아직 전송 대기 중인 메시지가 있습니다. 먼저 보내거나 삭제하세요.",
   "36ece9a6a959f73c": "복제를 시작할 수 없습니다.",
   "314c0ce228e82d6e": "복제 대상",
@@ -9401,7 +9406,7 @@
   "67b629d0f2dcabdb": "내가 요청할 때",
   "0c642bfe7530bfda": "요청하면 짧은 보고서가 표시되며, 승인하면 보냅니다.",
   "7649181bd2173f19": "자동",
-  "1c3550ca6f3e631a": "에이전트가 직접 겪은 T3 Code 문제도 보고합니다.",
+  "1c7dfaeeedeb8c7b": "Agents also report Orbis problems they hit on their own.",
   "c8c52fccfab3ed12": "비활성 일수",
   "bd1801b4c1402c9f": "자동 정리 기본값이 서로 다릅니다",
   "a39859173ceced06": "작업 중이거나 모니터링 중인 스레드를 작업 중 섹션으로 접어 둡니다. 응답이 필요해지면 목록 맨 위로 다시 올라옵니다. 켜져 있는 동안 활성 스레드는 시간순으로 정렬되며 이동할 수 없습니다.",
@@ -10359,12 +10364,13 @@
   "2d70e3b344c65591": "대화를 표시할 수 없습니다",
   "84f4cf2931251360": "이 요청을 거부하려면 피드백을 보내세요",
   "071b8c1c6ac06f60": "거부하고 에이전트의 방향을 바꾸려면 메시지를 보내세요",
+  "4cf9f622f256004d": "작업 폴더를 찾을 수 없음",
   "3931dd33281646aa": "작업 시작 중…",
   "1e4799a24780496c": "프롬프트 링크 복사",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " 토큰"],
   "a2195e7a986c1341": "전송 대기 중",
   "c2cd1abeed1da46d": "컨텍스트 압축",
-  "202218c66cf95127": "T3 Code에서 보냄",
+  "71f6d318566fe4cc": "Sent by Orbis",
   "c37f986818531665": "전송 대기 중인 메시지 편집",
   "de5331276861cb54": "메시지 복사",
   "afe99176d9110617": "이 응답에서 포크",
@@ -10716,6 +10722,16 @@
   ],
   "ad759f5617a56aad": "아직 스레드를 사용할 수 없습니다",
   "2a61b633ec5035a5": "아직 에이전트 없음",
+  "16b4c53c12aac779": "폴더 선택",
+  "73ec94623d406aa9": "프로젝트 없이 계속",
+  "82bae19370780d87": "다시 확인",
+  "498701a5b08b60f0": "대화를 프로젝트로 이동",
+  "fcd156036dc2d6e9": "작업 공간을 변경할 수 없습니다.",
+  "6984eaf8ef935d1e": "대화 이동",
+  "0ee67c40e79362f8": "작업 폴더를 찾을 수 없음",
+  "2df76011417604dd": "이 대화는 빈 폴더에서 계속됩니다. 대화 기록은 여기에 남습니다.",
+  "9ed416604a3e6a5f": "대화 기록은 유지됩니다. 파일은 현재 폴더에 남습니다.",
+  "6837963e9a802a65": "현재 폴더",
   "d78f456d2f703d4b": [["date"], "에 재개됩니다."],
   "d9bd02973d2041d5": [["date"], "에 초기화되었습니다."],
   "08dda9f2f412fd4b": [["date"], "에 초기화됩니다."],
@@ -11122,7 +11138,7 @@
   ],
   "1f8486f9b5a75976": "사용량 접근 설정을 저장할 수 없습니다",
   "411d9136c9e0dae3": "에이전트 사용량을 표시할까요?",
-  "b8621dc367f22530": "T3 Code는 시스템 전체에서 각 에이전트의 이 정보를 읽습니다. 허용할 에이전트를 선택하세요.",
+  "b3fb271ba828f03c": "Orbis reads these from each agent, system-wide. Pick which agents to allow.",
   "16d1331d666983ae": "웹 또는 데스크톱의 설정 → 제공자에서 에이전트별로 변경할 수 있습니다.",
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "허용",
@@ -11360,7 +11376,7 @@
   "3c3a60f7ed588826": "이 녹음을 읽을 수 없습니다. 다시 녹음해 보세요.",
   "136e886dfbe5951a": "음성 녹음기가 준비되지 않았습니다. 다시 시도하세요.",
   "a10ccb794f8ad2a5": "설정 → 음성에서 이 환경용 받아쓰기 모델을 설치한 뒤 다시 시도하세요.",
-  "8aa3e3ac3bbc5255": "환경에서 받아쓰려면 T3 Code를 업데이트하세요.",
+  "8302e34702aabb1b": "Update Orbis to transcribe on an environment.",
   "392ddd7038b5cc2b": "준비 중",
   "357e12a1c75e47a0": ["녹음 중 ", ["time"]],
   "ab3942bf93ba68fc": "받아쓰는 중",
@@ -11993,21 +12009,5 @@
   "729aee320c60dae6": "모두 숨기기",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "채팅의 도구 호출",
-  "8d545d54c0a9e950": "에이전트가 실행하는 명령, 편집, 검색을 숨깁니다. 성공한 항목 숨기기는 실패를 남겨 둡니다. Zen은 최종 답변만 표시합니다. 승인, 질문, 오류는 항상 표시됩니다.",
-  "37217296b2d03faf": "프로젝트로 이동…",
-  "3b89afbe41e33667": "폴더 경로",
-  "a2b6a9bf7a33afb7": "프로젝트 폴더 변경",
-  "e7bd97e7e42f893c": "작업 폴더 선택",
-  "39db243430e8a76e": "폴더 사용",
-  "4cf9f622f256004d": "작업 폴더를 찾을 수 없음",
-  "16b4c53c12aac779": "폴더 선택",
-  "73ec94623d406aa9": "프로젝트 없이 계속",
-  "82bae19370780d87": "다시 확인",
-  "498701a5b08b60f0": "대화를 프로젝트로 이동",
-  "fcd156036dc2d6e9": "작업 공간을 변경할 수 없습니다.",
-  "6984eaf8ef935d1e": "대화 이동",
-  "0ee67c40e79362f8": "작업 폴더를 찾을 수 없음",
-  "2df76011417604dd": "이 대화는 빈 폴더에서 계속됩니다. 대화 기록은 여기에 남습니다.",
-  "9ed416604a3e6a5f": "대화 기록은 유지됩니다. 파일은 현재 폴더에 남습니다.",
-  "6837963e9a802a65": "현재 폴더"
+  "8d545d54c0a9e950": "에이전트가 실행하는 명령, 편집, 검색을 숨깁니다. 성공한 항목 숨기기는 실패를 남겨 둡니다. Zen은 최종 답변만 표시합니다. 승인, 질문, 오류는 항상 표시됩니다."
 }

@@ -5232,7 +5232,7 @@
   "5d4dcc8a1fbee6bf": "预览版",
   "11d80d67a8861a8c": "测试版",
   "72204cfcf2944f48": "实时编码环境的移动控制界面",
-  "4dff75c6cde64b6e": "T3 Code，会话",
+  "0717b361b142926d": "Orbis, Threads",
   "fef8fba3d31d6e90": ["重试上传 ", ["name"]],
   "c487d01b5d9e8bf4": ["正在上传 ", ["name"], "，", ["percent"], "%"],
   "6958c12e7c5bf16f": "重试",
@@ -6089,12 +6089,12 @@
   "82bcca755b3375da": "那里的预览隧道已关闭，因此其本地服务器只能在串流浏览器中打开。",
   "02149a5e94cf92b9": "此设备无法打开 localhost 页面",
   "01e9eeba94f16e47": [["reason"], " 你仍可以为此标签页使用流式浏览器。"],
-  "dfeb121b3d5b58c6": ["请更新 ", ["environment"], " 上的 T3 Code"],
+  "e2b73d477a2bbb60": ["Update Orbis on ", ["environment"]],
   "75468727bc97f171": ["未连接到 ", ["environment"]],
   "ef0966762e0bc8a2": ["无法访问 ", ["host"]],
-  "af5b12bdf2165f3d": [
+  "303e7812e2e4f25d": [
     ["environment"],
-    " 运行的 T3 Code 版本无法在此设备上打开其 localhost 页面。请在那里更新后重试。"
+    " runs a version of Orbis that can't open its localhost pages on this device. Update it there, then try again."
   ],
   "e0024a2eaf9b5531": [
     ["environment"],
@@ -6173,7 +6173,7 @@
   "d3525873a1d4f72a": "新标签页",
   "a7ddc2e3231f2462": "刷新环境",
   "b7a9f45c51f95881": ["登录你的 T3 账户以设置 ", ["product"], "。"],
-  "bb42e5259b4a0da4": "帮助 T3 Code 团队修复连接问题。追踪数据包含耗时、错误类型、此应用会话的 ID 和应用版本，绝不包含你的线程、提示词或代码。可在 设置 > 关于 T3 Code > 诊断 中更改。",
+  "2d0bf90a3e7b0dd9": "Helps the Orbis team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About Orbis > Diagnostics.",
   "ec88a8212d95fe67": "不再显示",
   "e6c774f715d65012": "关联日期不可用",
   "94faa9bf76c95da8": ["关联于 ", ["date"]],
@@ -6247,23 +6247,24 @@
   "a35685d9ad9de747": "正在加载关联的云环境。",
   "91ca3ba7b2f9d6b6": "没有其他关联的云环境。",
   "25ac3bfd75b701a9": ["有新设备登录了 ", ["environment"]],
-  "dc169b011b0738a6": [
+  "f33fb5881c21f427": [
     ["device"],
-    " 已通过 ",
+    " connected through ",
     ["product"],
-    " 连接。如果不是你本人，请在那台电脑的 T3 Code 中前往 设置 → 访问权限 将其移除。"
+    ". If this was not you, remove it in Settings → Access in Orbis on that computer."
   ],
-  "c8b9648b261cadc6": [
+  "eabafbc709720cb5": [
     [
       "count",
       "plural",
       {
-        "other": [["count"], " 台设备"]
+        "one": [["count"], " device"],
+        "other": [["count"], " devices"]
       }
     ],
-    "已通过 ",
+    " connected through ",
     ["product"],
-    " 连接。如果不是你本人，请在那台电脑的 T3 Code 中前往 设置 → 访问权限 将其移除。"
+    ". If this was not you, remove them in Settings → Access in Orbis on that computer."
   ],
   "f4482215b2e1d77f": "请求已不再等待",
   "e6ba1e177afbaf94": "它已过期或已在别处回复。",
@@ -6492,14 +6493,14 @@
   "b769ecfb64585798": "崩溃报告",
   "dc7bb245682702c3": "发送崩溃报告",
   "ca49803f0ea85df9": "连接诊断",
-  "e98d7b1583b5057c": [
-    "当应用通过 ",
+  "8fcede12d91c3cde": [
+    "When the app connects to a computer through ",
     ["product"],
-    " 连接到电脑时，会向 T3 Code 团队发送每一步的耗时、错误类型、此应用会话的 ID 和应用版本。追踪数据绝不包含你的线程、提示词或代码。"
+    ", it sends the Orbis team how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code."
   ],
   "93eb8ae0bf209025": "正在读取崩溃日志…",
   "4429ccae147b2b2f": "将报告粘贴到 GitHub issue 中。报告包含应用版本、JavaScript 错误消息和组件堆栈。错误消息可能会引用应用中的值，分享前请先通读。",
-  "58df920ec2681250": "当应用崩溃或出错时，会将错误消息、堆栈追踪、应用版本以及设备型号和系统版本发送给 T3 Code 团队。每次启动也会发送启动耗时。报告带有此安装的随机 ID。",
+  "b70df9f0d7817b20": "When the app crashes or hits an error, it sends the error message, the stack trace, the app version, and the device model and OS version to the Orbis team. Each launch also sends startup timings. Reports carry a random ID for this install.",
   "1dd993097b000338": "无法显示差异",
   "9f5803fbf9c4c9f2": "请尝试重新加载差异视图。",
   "6303d25312581389": "重试差异",
@@ -6692,10 +6693,9 @@
   "20de429f218cecde": [["name"], " 负载过高"],
   "cc68f10e6c5a1150": "系统释放内存时智能体会反复等待，因此可能停止响应。停止占用最多的智能体可以帮助其余智能体。",
   "86bfd4007360f1b2": "磁盘满后智能体会失败。请删除不再需要的工作树。",
-  "54088d2b7b56b87b": [
-    "T3 Code 存放数据和工作树的位置还剩 ",
+  "925b3dd027124d81": [
     ["free"],
-    "。空间用尽后智能体会失败。请删除不再需要的工作树。"
+    " left where Orbis keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
   ],
   "79c1175191d93fb9": "大部分时间工作都在等待空闲的 CPU，因此智能体和构建运行缓慢。",
   "a6932d527b6e3772": "大部分时间工作都在等待磁盘读写，因此智能体运行缓慢。",
@@ -6933,7 +6933,7 @@
   "a20baba0c6f9c47f": "连接环境",
   "ae0851d12d2bdf5d": "你各环境中项目的 issue 会显示在这里。",
   "d499607681259951": "重新连接以加载 issue。",
-  "129754340233135d": "请更新该环境的 T3 Code 服务器以浏览 issue。",
+  "9bccaa8d50680ffe": "Update the environment's Orbis server to browse issues.",
   "6302509a41c43566": "请在设置中添加环境以浏览其 issue。",
   "fc6d5dcb13f10325": "此设备无权更改此环境上的版本控制。",
   "e3637d4c1e914b96": "重新连接以进行更改。",
@@ -6950,6 +6950,7 @@
   "e5303c69b96c06dc": "查看更改",
   "d06b4f34bb41ab30": "复制 PR 链接或会话",
   "ee6c5844f9bfa854": "与访客分享",
+  "37217296b2d03faf": "移至项目…",
   "338147cdb95ab166": "在另一台机器上继续",
   "4e5476e3ca5fb3ab": ["新建会话 · ", ["environment"]],
   "f101ed3586e8039c": "关闭命令面板",
@@ -6988,6 +6989,7 @@
   "b7dc7d87177ab427": "项目已创建，但尚未同步到此设备。连接同步后，它会出现在项目列表中。",
   "f547f83be0bbe900": "已创建，但没有首个提交",
   "9311d191093f2b50": ["无法创建 ", ["provider"], " 仓库"],
+  "3b89afbe41e33667": "文件夹路径",
   "ea5758af01cd62b9": "添加项目前，请先启动或重新连接一个环境。",
   "e0d8f72e5eb2c0a9": [["provider"], " 仓库"],
   "50202720d8a9c7b6": "从远程 URL 克隆",
@@ -7011,6 +7013,9 @@
   "47d6ff1f1ce9259b": "创建项目",
   "773b27e0db18f18e": "添加现有项目",
   "ba013365eeb16a3c": "打开文件夹或克隆仓库",
+  "a2b6a9bf7a33afb7": "更改项目文件夹",
+  "e7bd97e7e42f893c": "选择工作区文件夹",
+  "39db243430e8a76e": "使用此文件夹",
   "a0f6a0dbc5d114e1": "此设备上仍有一条消息等待发送。请先发送或丢弃它。",
   "36ece9a6a959f73c": "无法开始克隆。",
   "314c0ce228e82d6e": "克隆目标位置",
@@ -9146,7 +9151,7 @@
   "67b629d0f2dcabdb": "当我要求时",
   "0c642bfe7530bfda": "当你要求时，会先看到一份简短报告，经你批准后再发送。",
   "7649181bd2173f19": "自动",
-  "1c3550ca6f3e631a": "智能体还会主动报告自己遇到的 T3 Code 问题。",
+  "1c7dfaeeedeb8c7b": "Agents also report Orbis problems they hit on their own.",
   "c8c52fccfab3ed12": "不活跃天数",
   "bd1801b4c1402c9f": "自动收尾默认值不一致",
   "a39859173ceced06": "将正在执行和监控的会话收起到“运行中”分组。需要你处理时，它们会回到列表顶部。开启后，活跃会话按时间排序，且无法移动。",
@@ -10091,12 +10096,13 @@
   "2d70e3b344c65591": "无法显示对话",
   "84f4cf2931251360": "发送反馈以拒绝这个请求",
   "071b8c1c6ac06f60": "发送消息以拒绝，并给智能体新的指示",
+  "4cf9f622f256004d": "找不到工作区文件夹",
   "3931dd33281646aa": "正在启动任务…",
   "1e4799a24780496c": "复制提示词链接",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " token"],
   "a2195e7a986c1341": "待发送",
   "c2cd1abeed1da46d": "上下文压缩",
-  "202218c66cf95127": "由 T3 Code 发送",
+  "71f6d318566fe4cc": "Sent by Orbis",
   "c37f986818531665": "编辑待发送消息",
   "de5331276861cb54": "复制消息",
   "afe99176d9110617": "从这条回复分叉",
@@ -10441,6 +10447,16 @@
   ],
   "ad759f5617a56aad": "其会话尚不可用",
   "2a61b633ec5035a5": "还没有智能体",
+  "16b4c53c12aac779": "选择文件夹",
+  "73ec94623d406aa9": "不使用项目继续",
+  "82bae19370780d87": "再次检查",
+  "498701a5b08b60f0": "将对话移至项目",
+  "fcd156036dc2d6e9": "无法更改工作区。",
+  "6984eaf8ef935d1e": "移动对话",
+  "0ee67c40e79362f8": "找不到工作区文件夹",
+  "2df76011417604dd": "此对话将在空文件夹中继续，对话记录会保留在这里。",
+  "9ed416604a3e6a5f": "对话记录会随对话保留，文件仍留在原文件夹中。",
+  "6837963e9a802a65": "当前文件夹",
   "d78f456d2f703d4b": [["date"], " 继续。"],
   "d9bd02973d2041d5": ["已于 ", ["date"], " 重置。"],
   "08dda9f2f412fd4b": [["date"], " 重置。"],
@@ -10839,7 +10855,7 @@
   ],
   "1f8486f9b5a75976": "无法保存用量访问设置",
   "411d9136c9e0dae3": "显示智能体用量吗？",
-  "b8621dc367f22530": "T3 Code 会在整个系统范围内读取每个智能体的这些内容。请选择允许哪些智能体。",
+  "b3fb271ba828f03c": "Orbis reads these from each agent, system-wide. Pick which agents to allow.",
   "16d1331d666983ae": "你可以在网页版或桌面版的“设置”→“提供方”中为每个代理更改此项。",
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "允许",
@@ -11078,7 +11094,7 @@
   "3c3a60f7ed588826": "无法读取此录音。请重新录制。",
   "136e886dfbe5951a": "录音器尚未就绪。请重试。",
   "a10ccb794f8ad2a5": "请在“设置 → 语音”中为此环境安装转写模型，然后重试。",
-  "8aa3e3ac3bbc5255": "更新 T3 Code 以在环境上转写。",
+  "8302e34702aabb1b": "Update Orbis to transcribe on an environment.",
   "392ddd7038b5cc2b": "正在准备",
   "357e12a1c75e47a0": ["正在录制 ", ["time"]],
   "ab3942bf93ba68fc": "正在转写",
@@ -11705,21 +11721,5 @@
   "729aee320c60dae6": "全部隐藏",
   "85e05be6a9ae3c23": "专注模式",
   "9ef3a733ac26bb62": "聊天中的工具调用",
-  "8d545d54c0a9e950": "隐藏智能体执行的命令、编辑和搜索。“隐藏成功的调用”仍保留失败项；“专注模式”仅显示最终回答。审批、提问和错误始终显示。",
-  "37217296b2d03faf": "移至项目…",
-  "3b89afbe41e33667": "文件夹路径",
-  "a2b6a9bf7a33afb7": "更改项目文件夹",
-  "e7bd97e7e42f893c": "选择工作区文件夹",
-  "39db243430e8a76e": "使用此文件夹",
-  "4cf9f622f256004d": "找不到工作区文件夹",
-  "16b4c53c12aac779": "选择文件夹",
-  "73ec94623d406aa9": "不使用项目继续",
-  "82bae19370780d87": "再次检查",
-  "498701a5b08b60f0": "将对话移至项目",
-  "fcd156036dc2d6e9": "无法更改工作区。",
-  "6984eaf8ef935d1e": "移动对话",
-  "0ee67c40e79362f8": "找不到工作区文件夹",
-  "2df76011417604dd": "此对话将在空文件夹中继续，对话记录会保留在这里。",
-  "9ed416604a3e6a5f": "对话记录会随对话保留，文件仍留在原文件夹中。",
-  "6837963e9a802a65": "当前文件夹"
+  "8d545d54c0a9e950": "隐藏智能体执行的命令、编辑和搜索。“隐藏成功的调用”仍保留失败项；“专注模式”仅显示最终回答。审批、提问和错误始终显示。"
 }

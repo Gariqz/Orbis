@@ -9,6 +9,9 @@ export interface VerificationRunHistoryEntry {
   readonly totalDurationMs: number;
   readonly passedCount: number;
   readonly failedCount: number;
+  readonly roleOrPipeline?: string | undefined;
+  readonly passedGates?: number | undefined;
+  readonly totalGates?: number | undefined;
 }
 
 function getStorage(): Storage | null {
@@ -35,7 +38,12 @@ function isVerificationRunHistoryEntry(value: unknown): value is VerificationRun
     typeof candidate.passedCount === "number" &&
     Number.isFinite(candidate.passedCount) &&
     typeof candidate.failedCount === "number" &&
-    Number.isFinite(candidate.failedCount)
+    Number.isFinite(candidate.failedCount) &&
+    (candidate.roleOrPipeline === undefined || typeof candidate.roleOrPipeline === "string") &&
+    (candidate.passedGates === undefined ||
+      (typeof candidate.passedGates === "number" && Number.isFinite(candidate.passedGates))) &&
+    (candidate.totalGates === undefined ||
+      (typeof candidate.totalGates === "number" && Number.isFinite(candidate.totalGates)))
   );
 }
 
@@ -61,7 +69,10 @@ export function readVerificationRunHistory(): ReadonlyArray<VerificationRunHisto
   }
 }
 
-export function recordVerificationRun(result: VerificationGateRunResult): void {
+export function recordVerificationRun(
+  result: VerificationGateRunResult,
+  options?: { readonly roleOrPipeline?: string | undefined } | string,
+): void {
   const storage = getStorage();
   if (!storage) {
     return;
@@ -77,12 +88,22 @@ export function recordVerificationRun(result: VerificationGateRunResult): void {
     }
   }
 
+  const rawRoleOrPipeline = typeof options === "string" ? options : options?.roleOrPipeline;
+  const trimmedRoleOrPipeline = rawRoleOrPipeline?.trim();
+  const passedGates = result.results.filter((r) => r.status === "passed").length;
+  const totalGates = result.results.filter((r) => r.status !== "skipped").length;
+
   const nextEntry: VerificationRunHistoryEntry = {
     timestamp: new Date().toISOString(),
     passed: result.passed,
     totalDurationMs: result.totalDurationMs,
     passedCount,
     failedCount,
+    ...(trimmedRoleOrPipeline && trimmedRoleOrPipeline.length > 0
+      ? { roleOrPipeline: trimmedRoleOrPipeline }
+      : {}),
+    passedGates,
+    totalGates,
   };
 
   const nextHistory = [...readVerificationRunHistory(), nextEntry].slice(

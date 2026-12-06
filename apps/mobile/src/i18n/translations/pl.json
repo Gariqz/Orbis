@@ -13536,6 +13536,9 @@
   ],
   "02696cd6db3aca1f": "Wszystkie połączone środowiska",
   "a5e29a3587e3625c": [["project"], " · Zarchiwizowane"],
+  "ba30007427030d21": "None",
+  "93e66937ebb489b2": ["Soft ", ["soft"], " · Hard ", ["hard"]],
+  "b2f479cb7353ca73": "Configure on desktop or web",
   "6cd44355ee199754": "Plan and Build",
   "e89dc88b122e73d6": "Plan / Build auto-switch",
   "083097b118364f62": "Automatically switch between configured plan and build models.",
@@ -13563,6 +13566,10 @@
   "d6a49f178212479a": "Include a project memory hint on the first prompt of new threads.",
   "dafeeedb44ded75d": "Instruction files",
   "77160d499a814870": [["count"], " files"],
+  "1ecd90fbdf879bdd": "Cost budget",
+  "095ec50969d70ee1": "Monthly cost budget",
+  "1257e31d4b9b80cc": "Warn or pause new agent runs when monthly spend crosses configured limits.",
+  "b7bc1dd250516a3d": "USD limits",
   "9bd47d23a1812ea7": [
     "Harness summary: ",
     {

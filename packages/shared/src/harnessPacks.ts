@@ -1,5 +1,6 @@
 import {
   AgentRoleConfigs,
+  CostBudgetConfig,
   MAX_AGENT_ROLES,
   MAX_PROJECT_MEMORY_INSTRUCTION_FILES,
   MAX_VERIFICATION_GATE_COMMANDS,
@@ -41,13 +42,14 @@ export const HarnessPack = Schema.Struct({
   projectMemoryInstructionFiles: Schema.Array(
     TrimmedNonEmptyString.check(Schema.isMaxLength(MAX_HARNESS_PACK_INSTRUCTION_FILE_LENGTH)),
   ).check(Schema.isMaxLength(MAX_PROJECT_MEMORY_INSTRUCTION_FILES)),
+  costBudget: Schema.optional(CostBudgetConfig),
 });
 export type HarnessPack = typeof HarnessPack.Type;
 
 export type HarnessPackSettingsSlice = Pick<
   ServerSettings,
   "agentRoles" | "verificationGates" | "planBuildModelPair" | "projectMemory"
->;
+> & { readonly costBudget?: CostBudgetConfig | undefined };
 
 const decodeHarnessPackJson = Schema.decodeUnknownExit(Schema.fromJsonString(HarnessPack));
 
@@ -82,6 +84,18 @@ function cloneVerificationGate(gate: VerificationGateCommand): VerificationGateC
     label: gate.label,
     command: gate.command,
     enabled: gate.enabled,
+    ...(gate.kind !== undefined ? { kind: gate.kind } : {}),
+    ...(gate.expectedStatus !== undefined ? { expectedStatus: gate.expectedStatus } : {}),
+    ...(gate.forbidText !== undefined ? { forbidText: gate.forbidText } : {}),
+  };
+}
+
+function cloneCostBudget(config: CostBudgetConfig): CostBudgetConfig {
+  return {
+    enabled: config.enabled,
+    monthlySoftLimitUsd: config.monthlySoftLimitUsd,
+    monthlyHardLimitUsd: config.monthlyHardLimitUsd,
+    warningThresholdPercent: config.warningThresholdPercent,
   };
 }
 
@@ -156,6 +170,9 @@ export function exportHarnessPack(input: {
     projectMemoryInstructionFiles: normalizeInstructionFiles(
       input.settings.projectMemory.instructionFiles,
     ),
+    ...(input.settings.costBudget !== undefined
+      ? { costBudget: cloneCostBudget(input.settings.costBudget) }
+      : {}),
   };
 }
 
@@ -272,6 +289,32 @@ function mergePlanBuildModelPair(
   return clonePlanBuildModelPair(current);
 }
 
+function mergeCostBudget(
+  current: CostBudgetConfig | undefined,
+  incoming: CostBudgetConfig,
+): CostBudgetConfig {
+  if (current === undefined) {
+    return cloneCostBudget(incoming);
+  }
+  if (incoming.enabled) {
+    return {
+      enabled: true,
+      monthlySoftLimitUsd: incoming.monthlySoftLimitUsd ?? current.monthlySoftLimitUsd,
+      monthlyHardLimitUsd: incoming.monthlyHardLimitUsd ?? current.monthlyHardLimitUsd,
+      warningThresholdPercent: incoming.warningThresholdPercent,
+    };
+  }
+  if (!current.enabled) {
+    return {
+      enabled: false,
+      monthlySoftLimitUsd: incoming.monthlySoftLimitUsd ?? current.monthlySoftLimitUsd,
+      monthlyHardLimitUsd: incoming.monthlyHardLimitUsd ?? current.monthlyHardLimitUsd,
+      warningThresholdPercent: incoming.warningThresholdPercent,
+    };
+  }
+  return cloneCostBudget(current);
+}
+
 export function mergeHarnessPackIntoSettings(input: {
   readonly currentSettings: HarnessPackSettingsSlice;
   readonly pack: HarnessPack;
@@ -290,6 +333,7 @@ export function mergeHarnessPackIntoSettings(input: {
         obsidianVaultPath: currentSettings.projectMemory.obsidianVaultPath,
         instructionFiles: normalizeInstructionFiles(pack.projectMemoryInstructionFiles),
       },
+      ...(pack.costBudget !== undefined ? { costBudget: cloneCostBudget(pack.costBudget) } : {}),
     };
   }
 
@@ -312,5 +356,8 @@ export function mergeHarnessPackIntoSettings(input: {
         ...pack.projectMemoryInstructionFiles,
       ]),
     },
+    ...(pack.costBudget !== undefined
+      ? { costBudget: mergeCostBudget(currentSettings.costBudget, pack.costBudget) }
+      : {}),
   };
 }

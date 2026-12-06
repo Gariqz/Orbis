@@ -7,6 +7,11 @@ import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 import { SettingsSwitchRow } from "./SettingsSwitchRow";
 
+function formatUsdLimit(limit: number | null, fallback: string): string {
+  if (limit === null) return fallback;
+  return `$${Number.isInteger(limit) ? String(limit) : limit.toFixed(2)}`;
+}
+
 export function SettingsHarnessSection({
   settings,
   canWrite,
@@ -14,7 +19,7 @@ export function SettingsHarnessSection({
 }: {
   readonly settings: Pick<
     ServerSettings,
-    "planBuildModelPair" | "verificationGates" | "quotaFailover" | "projectMemory"
+    "planBuildModelPair" | "verificationGates" | "quotaFailover" | "projectMemory" | "costBudget"
   >;
   readonly canWrite: boolean;
   readonly onPatch: (patch: ServerSettingsPatch) => void;
@@ -29,6 +34,14 @@ export function SettingsHarnessSection({
   const hasModelPairConfigured =
     settings.planBuildModelPair.planModel !== null ||
     settings.planBuildModelPair.buildModel !== null;
+  const hasBudgetLimits =
+    settings.costBudget.monthlySoftLimitUsd !== null ||
+    settings.costBudget.monthlyHardLimitUsd !== null;
+  const softLimitText = formatUsdLimit(settings.costBudget.monthlySoftLimitUsd, gt`None`);
+  const hardLimitText = formatUsdLimit(settings.costBudget.monthlyHardLimitUsd, gt`None`);
+  const costBudgetLimitsSummary = hasBudgetLimits
+    ? gt`Soft ${{ soft: softLimitText }} · Hard ${{ hard: hardLimitText }}`
+    : gt`Configure on desktop or web`;
 
   return (
     <View className="gap-6">
@@ -166,6 +179,29 @@ export function SettingsHarnessSection({
           icon="doc.on.doc"
           label={gt`Instruction files`}
           value={gt`${{ count: instructionFilesCount }} files`}
+        />
+      </SettingsSection>
+
+      <SettingsSection title={gt`Cost budget`}>
+        <SettingsSwitchRow
+          icon={{ ios: "dollarsign.circle", android: "bolt" }}
+          label={gt`Monthly cost budget`}
+          subtitle={gt`Warn or pause new agent runs when monthly spend crosses configured limits.`}
+          value={settings.costBudget.enabled}
+          disabled={!canWrite}
+          onValueChange={(enabled) =>
+            onPatch({
+              costBudget: {
+                ...settings.costBudget,
+                enabled,
+              },
+            })
+          }
+        />
+        <SettingsRow
+          icon="chart.bar.xaxis"
+          label={gt`USD limits`}
+          value={costBudgetLimitsSummary}
         />
       </SettingsSection>
 

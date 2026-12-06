@@ -1665,11 +1665,19 @@ export const DEFAULT_PLAN_BUILD_MODEL_PAIR: PlanBuildModelPairConfig = Schema.de
   PlanBuildModelPairConfig,
 )({});
 
+export const VerificationGateKind = Schema.Literals(["shell", "http"]);
+export type VerificationGateKind = typeof VerificationGateKind.Type;
+
 export const VerificationGateCommand = Schema.Struct({
   id: TrimmedNonEmptyString,
   label: TrimmedNonEmptyString,
   command: TrimmedNonEmptyString,
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  kind: Schema.optional(VerificationGateKind),
+  expectedStatus: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: 100, maximum: 599 })),
+  ),
+  forbidText: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
 });
 export type VerificationGateCommand = typeof VerificationGateCommand.Type;
 
@@ -1726,6 +1734,21 @@ export type ProjectMemoryConfig = typeof ProjectMemoryConfig.Type;
 export const DEFAULT_PROJECT_MEMORY: ProjectMemoryConfig = Schema.decodeSync(ProjectMemoryConfig)(
   {},
 );
+
+export const CostBudgetConfig = Schema.Struct({
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  monthlySoftLimitUsd: Schema.NullOr(
+    Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0)),
+  ).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
+  monthlyHardLimitUsd: Schema.NullOr(
+    Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0)),
+  ).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
+  warningThresholdPercent: Schema.Int.check(Schema.isBetween({ minimum: 10, maximum: 100 })).pipe(
+    Schema.withDecodingDefault(Effect.succeed(80)),
+  ),
+});
+export type CostBudgetConfig = typeof CostBudgetConfig.Type;
+export const DEFAULT_COST_BUDGET: CostBudgetConfig = Schema.decodeSync(CostBudgetConfig)({});
 
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
@@ -1997,6 +2020,9 @@ export const ServerSettings = Schema.Struct({
   ),
   projectMemory: ProjectMemoryConfig.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_PROJECT_MEMORY)),
+  ),
+  costBudget: CostBudgetConfig.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_COST_BUDGET)),
   ),
 });
 export type ServerSettings = typeof ServerSettings.Type;
@@ -2402,6 +2428,7 @@ export const ServerSettingsPatch = Schema.Struct({
   verificationGates: Schema.optionalKey(VerificationGatesConfig),
   quotaFailover: Schema.optionalKey(QuotaFailoverConfig),
   projectMemory: Schema.optionalKey(ProjectMemoryConfig),
+  costBudget: Schema.optionalKey(CostBudgetConfig),
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 

@@ -13527,6 +13527,46 @@
       }
     }
   ],
+  "490cb86f422df68e": "Autopilot",
+  "a31fcd30ec8bdd88": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " failing check"],
+        "other": [["count"], " failing checks"]
+      }
+    ]
+  ],
+  "bcc9d5522b4692de": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " unresolved comment"],
+        "other": [["count"], " unresolved comments"]
+      }
+    ]
+  ],
+  "d628b7f8f816789b": [
+    "Full pre-merge audit (",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pending check"],
+        "other": [["count"], " pending checks"]
+      }
+    ],
+    ")"
+  ],
+  "40afb47e0dbc94b2": "Autopilot",
+  "52e958c254182abf": "Run PR autopilot",
+  "142dd6b6382fac2c": "Diagnose & Fix CI",
+  "25f457f910ba96b7": "Recommended",
+  "00dece4258877ce6": "Triage Review Comments",
+  "a729655bb0dc6ae0": "Merge Readiness Audit",
+  "79ddc37aa1ef29d7": "Full pre-merge audit across checks, reviews, and conflicts.",
   "92bb23bf0e906311": ["Esta rama está desactualizada respecto a ", ["baseBranch"], "."],
   "03183bdbc98d63e5": [
     [
@@ -20534,11 +20574,38 @@
   "2119232c8520a118": ["Enable ", ["label"]],
   "b00070205aa8aba9": "Add verification gate",
   "0e6c31838d136572": ["Maximum of ", ["max"], " verification gates reached."],
+  "0d119032b1755817": "Define a short label and HTTP URL to verify during verification.",
   "ebef0d9a0f4812ee": "Define a short label and shell command to run during verification.",
+  "cef92f72558550bf": "Gate kind",
+  "0172c42121a70610": "App health",
   "befcba8fb165a02c": "Typecheck",
+  "4b1fcc7cdcdea33e": "http://localhost:5733",
   "acbaf419a38545cb": "vp run typecheck",
+  "c7c13e8071b80c49": "200",
+  "f2a840b2eebaf80d": "Application error",
+  "f686049f1e2a3e33": "Add HTTP check",
   "6d767f1f4ebf1ed5": "Load starter presets",
+  "784e10b1a4d748b9": "HTTP",
+  "ad79e5b24552a222": [
+    "Status ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "22a6d8e3ab492acd": [
+    "Forbid ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "247541587760d9aa": "Shell command",
+  "946afe45ca395dd5": "HTTP assertion",
+  "dc634d8a4725cea7": "URL",
   "447bb488f28d9e10": "Add gate",
+  "d6bcf9ec04682334": "Expected status (optional)",
+  "ae4b9182696d702e": "Forbidden text (optional)",
   "d4d5c3f7ad6081dc": "Automático",
   "48127190ce8060ad": "Toca para alternar, mantén para hablar",
   "cd68c58680f1bf16": "Mantener",
@@ -21756,6 +21823,88 @@
   "4e3651869ea68676": "Progreso de la configuración",
   "e7bc1ae8c3cc7ad1": [["step"], ", paso ", ["number"], ", ", ["summary"]],
   "714f828e9d55616b": [["step"], ", paso ", ["number"]],
+  "0d7cecfb8873b6c3": "On track",
+  "786e639aaeb1dcb3": "Approaching limit",
+  "51bc0ea34c300f96": "Budget exceeded",
+  "3fe3fbf35ab528d2": "Enable monthly cost budget",
+  "f310dd2c6c335770": "Cost budget",
+  "0ce20b6ef69f993b": "Connect an environment to configure monthly cost budgets.",
+  "e4324cdb2bc7ec0c": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " spent of",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " hard cap (",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " soft)"
+  ],
+  "3be92d7693973977": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " spent of",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " hard cap"
+  ],
+  "3a3ad91d2bad21fa": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " spent of",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " soft limit"
+  ],
+  "adf56594a4787a66": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " spent (no limit set)"
+  ],
+  "8548ff4f8f292984": "Soft limit ($)",
+  "ea9a14bd48724373": "Hard cap ($)",
+  "e34a751dba270e0c": "Warn at (%)",
+  "fd670591a33ddc42": "Save budget",
+  "8911a62203356744": "Harness eval benchmarks",
+  "76a669c2d36600bf": "Harness eval benchmarks",
+  "d9ff48e9864219db": "Record baseline",
+  "019192aee679d0cf": "Total eval runs",
+  "2348cb216680d644": "Pass rate",
+  "90389ba094a36d20": "Gate pass rate",
+  "e8fdbd34f658cafe": "Overall score",
+  "2ff44c6e10232799": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "/100"
+  ],
+  "d6dd6823ad3d4966": "Role / Pipeline",
+  "55c16b90d148827c": "Runs",
+  "7f0025b0ee2e2261": "Pass Rate",
+  "9334781d8865f225": "Gate Ratio",
+  "206fe7950e8bc8c5": "Avg Duration",
+  "ffb37ba7ae41476e": "Score",
+  "ff3b2a06155c7cc1": "No eval benchmarks recorded yet.",
   "90ccec40604a0e75": "Passed",
   "c1fe374c641d6b6d": "No runs yet",
   "a2e1cf82ed899ceb": "Provider efficiency",

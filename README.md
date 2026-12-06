@@ -60,36 +60,35 @@ Most AI coding tools optimize for a single model, a single thread, or a noisy ch
   - `audit` — Reviewer → Security
   - `research` — Researcher → Architect
 
-### 3. Server-Side Verification Runner & Live Gate Bar (`Verify-before-Done`)
+### 3. Server-Side Verification & HTTP Assertion Gates ("Verify-before-Done")
 
-- Configure check commands in **Settings → Agent roles → Verification gates** or auto-detect / load starter presets (`typecheck`, `lint`, `test`, `build`).
-- Enable **Auto-verify after build** and **Max auto-fix retries** (`0..5`), or run **Run checks** server-side directly in `VerificationGateBar` (`VerificationRunner`) with live per-gate pass/fail/timeout badges, bounded stderr logs, and 1-click **Fix failures** prompts.
+- Configure shell check commands (`typecheck`, `lint`, `test`, `build`) AND **HTTP assertion gates** (`expectedStatus`, optional `forbidText` error detection) in **Settings → Agent roles → Verification gates**.
+- Enable **Auto-verify after build** and **Max auto-fix retries** (`0..5`), or click **Run checks** directly in `VerificationGateBar` (`VerificationRunner`) with live per-gate pass/fail/timeout badges, bounded logs, and 1-click **Fix failures** prompts.
 
-### 4. Quota Auto-Failover Chain, Context Meter & Telemetry Dashboard
+### 4. Quota Auto-Failover Chain, Cost Budgets & Eval Telemetry Dashboard
 
 - Build an ordered fallback chain in **Settings → Providers → Quota auto-failover** with optional **Auto-resume on failover** and immediate **Switch to &lt;provider&gt;** recovery in `UsageLimitRecoveryBanner`.
-- Monitor context fullness via the live circular SVG meter in the composer toolbar with 1-click compaction.
-- Inspect cache hit rates, reasoning share, average cost per session, verification pass rates, and per-provider **Effective $/1M Tokens** on `/usage` (`Harness telemetry`).
+- Track monthly **Cost budgets** (`Soft limit`, `Hard cap`, utilization bar, warning threshold %) and inspect **Harness telemetry** (cache hit rate, reasoning share, avg cost/session, verification pass rate, per-provider **Effective $/1M Tokens**, and **Harness eval benchmarks** per role/pipeline) on `/usage`.
 
-### 5. Native Project Memory, Shareable Harness Packs & AI Diff Audit
+### 5. Native Project Memory, Shareable Harness Packs & PR Autopilot
 
 - Connect a workspace Obsidian Vault folder (`Projects/<project>`) and instruction files (`AGENTS.md`, `CLAUDE.md`) under **Settings → Agent roles → Project memory** with 1-click **Sync Vault** updates and strict zero-secret guardrails.
-- Inspect changes right in the **Diff Panel** and trigger 1-click **AI Audit** passes (`@reviewer` + `@security` combined audit, code review, or security scan).
-- Export, copy, or import **Harness packs** (`orbis-harness-pack.json`, `merge` or `replace`) in **Settings → Agent roles** to share roles, verification gates, model pairs, and instruction files safely without leaking vault paths or credentials.
+- Inspect changes right in the **Diff Panel** with 1-click **AI Audit** passes, and launch **PR Autopilot** (**Diagnose & Fix CI**, **Triage Review Comments**, **Merge Readiness Audit**) directly from open pull requests.
+- Export, copy, or import **Harness packs** (`orbis-harness-pack.json`, `merge` or `replace`) in **Settings → Agent roles** to share roles, shell &amp; HTTP gates, model pairs, cost budgets, and instruction files safely without leaking local vault paths or credentials.
 
 ### 6. Live CDP Browser Telemetry & Rust Tauri v2 Daily-Driver Parity
 
 - Continuously stream console errors, uncaught exceptions, failed requests, and `4xx/5xx` responses from the desktop preview over Chrome DevTools Protocol into `CapturePreviewErrorsButton` with live error badge counts and 1-click fix prompts.
-- Lightweight native shell under `native/desktop-tauri` mirrors desktop window vibrancy (`custom-image` &amp; `ambient` macOS transparency), deep-link queueing (`orbis://`), safe native OS notifications, Finder reveal, window zoom factor controls, and live RSS process memory reporting.
+- Lightweight native shell under `native/desktop-tauri` supports macOS vibrancy (`custom-image` &amp; `ambient`), deep-link queueing (`orbis://`), safe native OS notifications, Finder reveal, window zoom factor controls, live RSS memory reporting, multi-window native preview webviews, GitHub release update checks, and standalone `Orbis-Rust` `.dmg` packaging.
 
 ### 7. Unattended `/goal` Worktree Autopilot & Scheduled Presets
 
 - Prefix composer tasks with `/goal` (`--worktree`, `--no-verify`, `--max-retries=<n>`) to decompose objectives into milestone execution rules, worktree isolation boundaries, and verification gate retries automatically.
-- Pick 1-click **Autopilot presets** (`Overnight Feature Ship`, `Test Coverage Sweep`, `Refactor & Verify`, `Security Hardening Audit`) directly inside **Settings → Scheduled tasks → New task**.
+- Pick 1-click **Autopilot presets** (`Overnight Feature Ship`, `Test Coverage Sweep`, `Refactor & Verify`, `Security Hardening Audit`, `PR CI & Review Triage`) directly inside **Settings → Scheduled tasks → New task**.
 
 ### 8. Mobile Harness Parity (`apps/mobile`)
 
-- Toggle **Plan / Build auto-switch**, **Verification gates**, **Quota auto-failover**, and **Project memory** directly on iOS &amp; Android under **Settings → Threads**.
+- Toggle **Plan / Build auto-switch**, **Verification gates**, **Quota auto-failover**, **Project memory**, and **Monthly cost budget** directly on iOS &amp; Android under **Settings → Threads**.
 - Expand leading `/goal`, `/role`, `@role`, and `/pipeline` directives natively on send with configured role model and interaction mode resolution.
 
 ---
@@ -101,22 +100,32 @@ Most AI coding tools optimize for a single model, a single thread, or a noisy ch
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="./.github/readme/roles-pipelines.webp" width="100%" alt="Composer Roles picker displaying specialist roles and multi-stage Team Pipelines" />
-      <p align="center"><strong>Direct Roles &amp; Team Pipelines Picker</strong><br />Scope prompts to specialist roles (<code>@architect</code>, <code>@coder</code>, <code>@reviewer</code>) or launch <code>/pipeline</code> workflows from the composer.</p>
+      <img src="./.github/readme/usage-telemetry.webp" width="100%" alt="Usage modal displaying Harness telemetry cards, Cost budget controls, and Harness eval benchmarks" />
+      <p align="center"><strong>Cost Budgets &amp; Harness Eval Telemetry</strong><br />Monitor cache savings, effective $/1M tokens, monthly soft/hard USD caps, and per-role eval benchmarks.</p>
     </td>
     <td width="50%" valign="top">
-      <img src="./.github/readme/verification-gates.webp" width="100%" alt="Settings Verification gates panel with auto-verify, retry budget, and custom command presets" />
-      <p align="center"><strong>Verification Gates Harness</strong><br />Enforce typecheck, lint, test, and build gates with configurable auto-verify and bounded auto-fix retry budgets.</p>
+      <img src="./.github/readme/verification-gates.webp" width="100%" alt="Settings Verification gates panel showing Shell command and HTTP assertion gate builder" />
+      <p align="center"><strong>Shell &amp; HTTP Assertion Gates</strong><br />Combine local shell checks with HTTP status and forbidden-text health assertions before marking work complete.</p>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <img src="./.github/readme/quota-failover.webp" width="100%" alt="Settings Providers panel showing Quota auto-failover toggles and ordered fallback chain" />
-      <p align="center"><strong>Quota Auto-Failover Chain</strong><br />Configure ordered cross-provider fallback models with 1-click limit recovery and automatic turn resumption.</p>
+      <img src="./.github/readme/harness-packs.webp" width="100%" alt="Settings Agent roles panel displaying Shareable Harness Packs export and import controls" />
+      <p align="center"><strong>Shareable Harness Packs</strong><br />Export, copy, or merge versioned JSON harness configs safely with local vault paths and secrets stripped.</p>
     </td>
     <td width="50%" valign="top">
-      <img src="./.github/readme/project-memory.webp" width="100%" alt="Settings Project memory panel with Obsidian vault path and instruction files" />
-      <p align="center"><strong>Project Memory &amp; Obsidian Sync</strong><br />Bind workspace rule files and per-project Obsidian Vault notes (<code>Projects/&lt;project&gt;</code>) directly into agent sessions.</p>
+      <img src="./.github/readme/autopilot-presets.webp" width="100%" alt="Scheduled tasks New task dialog featuring 5 one-click Autopilot presets" />
+      <p align="center"><strong>Autopilot Scheduled Presets</strong><br />Launch worktree feature, test coverage, security audit, and PR CI triage loops in a single click.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="./.github/readme/roles-pipelines.webp" width="100%" alt="Composer Roles picker displaying specialist roles and multi-stage Team Pipelines" />
+      <p align="center"><strong>Direct Roles &amp; Team Pipelines Picker</strong><br />Scope prompts to specialist roles (<code>@architect</code>, <code>@coder</code>, <code>@reviewer</code>) or launch <code>/pipeline</code> workflows from the composer.</p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="./.github/readme/quota-failover.webp" width="100%" alt="Settings Providers panel showing Quota auto-failover toggles and ordered fallback chain" />
+      <p align="center"><strong>Quota Auto-Failover Chain</strong><br />Configure ordered cross-provider fallback models with 1-click limit recovery and automatic turn resumption.</p>
     </td>
   </tr>
   <tr>
@@ -137,14 +146,14 @@ Most AI coding tools optimize for a single model, a single thread, or a noisy ch
 
 ## Architecture
 
-| Surface / Package      | Purpose                                                                                             |
-| ---------------------- | --------------------------------------------------------------------------------------------------- |
-| `apps/server`          | Node + Effect WebSocket orchestrator, ACP/provider adapters, and event-sourced Git checkpoints      |
-| `apps/web`             | React + Vite UI with frosted glass layering, role pipelines, diff audits, and preview error capture |
-| `apps/desktop`         | Electron macOS/desktop shell with transparent vibrancy and signed/local `.dmg` packaging            |
-| `native/desktop-tauri` | Lightweight Rust Tauri v2 desktop shell (deep links, notifications, vibrancy, zoom &amp; RSS stats) |
-| `apps/mobile`          | React Native iOS &amp; Android companion client with harness settings &amp; directive parity        |
-| `packages/*`           | Shared Effect/Schema wire contracts, client sync runtime, provider cores, and harness logic         |
+| Surface / Package      | Purpose                                                                                              |
+| ---------------------- | ---------------------------------------------------------------------------------------------------- |
+| `apps/server`          | Node + Effect WebSocket orchestrator, ACP/provider adapters, and event-sourced Git checkpoints       |
+| `apps/web`             | React + Vite UI with frosted glass layering, role pipelines, diff audits, and preview error capture  |
+| `apps/desktop`         | Electron macOS/desktop shell with transparent vibrancy and signed/local `.dmg` packaging             |
+| `native/desktop-tauri` | Lightweight Rust Tauri v2 desktop shell (preview windows, GitHub updater, deep links, notifications) |
+| `apps/mobile`          | React Native iOS &amp; Android companion client with harness settings &amp; directive parity         |
+| `packages/*`           | Shared Effect/Schema wire contracts, client sync runtime, provider cores, and harness logic          |
 
 ---
 
@@ -154,11 +163,10 @@ Most AI coding tools optimize for a single model, a single thread, or a noisy ch
 
 Planned next-horizon milestones for Orbis:
 
-1. **Native Tauri Embedded Preview Webviews & Auto-Updater:** Bring native multi-webview browser inspection and signed Rust auto-updates into `native/desktop-tauri` for sub-100MB idle daily-driver builds.
-2. **Multi-Machine Distributed Worktree Dispatch:** Fan `/goal --worktree` sub-milestones across multiple paired remote environments over remote relays with unified milestone progress aggregation.
-3. **PR Review & Merge Autopilot with Mobile Push Approvals:** Continuously watch CI status and review bot comments, dispatching risky production approvals straight to mobile push notifications.
-4. **Harness Eval Benchmarks & Per-Workspace Cost Budgets:** Automated regression benchmarks comparing team role pipelines alongside soft/hard spend caps per project.
-5. **Visual Diff & Live Browser Assertion Gates:** Run layout diff assertions and interactive browser smoke checks natively inside `VerificationRunner`.
+1. **Multi-Machine Distributed Worktree Dispatch:** Fan `/goal --worktree` sub-milestones across multiple paired remote environments over encrypted relays with unified progress aggregation.
+2. **Mobile Push Approval Gateways:** Deliver high-risk shell, deploy, and PR merge approval prompts to iOS &amp; Android via APNs/FCM notifications with 1-tap biometrics.
+3. **Notarized Cross-Platform Auto-Install Releases:** Automate signed macOS, Linux, and Windows release artifacts so both Electron and Tauri shells install binary upgrades cleanly in-app.
+4. **Visual Pixel-Diff Regression Gates:** Capture component/route screenshot baselines and assert layout diffs natively inside `VerificationRunner`.
 
 ---
 
@@ -188,10 +196,14 @@ vp test run <files>
 ## Packaging (macOS arm64)
 
 ```bash
+# Electron macOS arm64 installer
 vp run dist:desktop:dmg:arm64
+
+# Lightweight Rust Tauri v2 macOS arm64 installer
+vp run dist:tauri:dmg:arm64
 ```
 
-Packaged installers are written to `release/Orbis-<version>-arm64.dmg` (pass an optional local speech helper binary path via environment variable when bundling Apple Speech).
+Packaged installers are written to `release/Orbis-<version>-arm64.dmg` and `release/Orbis-Rust-<version>-arm64.dmg`.
 
 ## License
 

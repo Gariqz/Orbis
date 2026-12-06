@@ -43,6 +43,7 @@ import {
   type ScopedMobileSettingsTarget,
 } from "./settings-scoped-server";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
+import { SettingsHarnessSection } from "./components/SettingsHarnessSection";
 import { AutoSettleSettingsRows } from "./ThreadSettingsSections";
 import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
 
@@ -408,6 +409,13 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   />
                 </SettingsSection>
                 <AutoSettleSettingsRows write={write} pending={pendingWrites > 0} />
+                {!projectSelected && reference !== null ? (
+                  <SettingsHarnessSection
+                    settings={reference.settings}
+                    canWrite={!disabled}
+                    onPatch={write}
+                  />
+                ) : null}
               </>
             ) : null}
 

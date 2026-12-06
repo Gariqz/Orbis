@@ -81,7 +81,11 @@ import { PreviewChromeRow } from "./PreviewChromeRow";
 import { PreviewEmptyState } from "./PreviewEmptyState";
 import { PreviewMoreMenu, type PreviewMoreMenuActions } from "./PreviewMoreMenu";
 import { CapturePreviewErrorsButton } from "./CapturePreviewErrorsButton";
-import { countPreviewDiagnostics, formatPreviewErrorFixPrompt } from "./capturePreviewErrors.logic";
+import {
+  countPreviewDiagnostics,
+  formatPreviewErrorFixPrompt,
+  mergePreviewDiagnostics,
+} from "./capturePreviewErrors.logic";
 import { commitBrowserViewportChange } from "~/browser/browserViewportActions";
 import { browserResponsiveViewportForToggle, useBrowserDefaults } from "~/browser/browserDefaults";
 import { BrowserDeviceToolbar } from "~/browser/BrowserDeviceToolbar";
@@ -275,6 +279,13 @@ export function PreviewView({
   const refreshDisabled = navStatus._tag === "Idle";
   const isUnreachable = navStatus._tag === "LoadFailed";
   const showEmptyState = navStatus._tag === "Idle";
+  const previewDiagnostics = mergePreviewDiagnostics({
+    loadFailure:
+      navStatus._tag === "LoadFailed"
+        ? `${navStatus.url} failed (${navStatus.code ?? "load_failed"}): ${navStatus.description ?? ""}`.trim()
+        : null,
+    liveDiagnostics: desktopOverlay?.diagnostics,
+  });
   const serverStreamPending =
     isServerTab && !showEmptyState && !isUnreachable && serverStreamSettledTabId !== runtimeTabId;
   const controller = desktopOverlay?.controller ?? "none";
@@ -1021,27 +1032,17 @@ export function PreviewView({
             {onSendPrompt && !showEmptyState ? (
               <CapturePreviewErrorsButton
                 errorCount={countPreviewDiagnostics(
-                  navStatus._tag === "LoadFailed"
-                    ? [
-                        `${navStatus.url} failed (${navStatus.code ?? "load_failed"}): ${navStatus.description ?? ""}`.trim(),
-                      ]
-                    : [],
-                  [],
+                  previewDiagnostics.consoleErrors,
+                  previewDiagnostics.failedRequests,
                 )}
                 disabled={!tabId}
                 onCaptureErrors={() => {
-                  const consoleErrors =
-                    navStatus._tag === "LoadFailed"
-                      ? [
-                          `${navStatus.url} failed (${navStatus.code ?? "load_failed"}): ${navStatus.description ?? ""}`.trim(),
-                        ]
-                      : [];
                   onSendPrompt(
                     formatPreviewErrorFixPrompt({
                       url: url || null,
                       title: navStatus.title || null,
-                      consoleErrors,
-                      failedRequests: [],
+                      consoleErrors: previewDiagnostics.consoleErrors,
+                      failedRequests: previewDiagnostics.failedRequests,
                     }),
                   );
                 }}

@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { countPreviewDiagnostics, formatPreviewErrorFixPrompt } from "./capturePreviewErrors.logic";
+import {
+  countPreviewDiagnostics,
+  formatPreviewErrorFixPrompt,
+  mergePreviewDiagnostics,
+} from "./capturePreviewErrors.logic";
 
 describe("countPreviewDiagnostics", () => {
   it("counts unique non-empty console errors and failed requests", () => {
@@ -83,5 +87,69 @@ describe("formatPreviewErrorFixPrompt", () => {
     expect(prompt).toContain("Failed requests (12):");
     expect(prompt).toContain("- … and 4 more");
     expect(prompt.length).toBeLessThanOrEqual(4_000);
+  });
+});
+
+describe("mergePreviewDiagnostics", () => {
+  it("returns empty arrays for empty, null, or whitespace-only inputs", () => {
+    expect(mergePreviewDiagnostics({})).toEqual({
+      consoleErrors: [],
+      failedRequests: [],
+    });
+    expect(
+      mergePreviewDiagnostics({
+        loadFailure: "   \n ",
+        liveDiagnostics: null,
+      }),
+    ).toEqual({
+      consoleErrors: [],
+      failedRequests: [],
+    });
+  });
+
+  it("handles loadFailure only", () => {
+    expect(
+      mergePreviewDiagnostics({
+        loadFailure: "  http://localhost:5733 failed (-102): ERR_CONNECTION_REFUSED  ",
+      }),
+    ).toEqual({
+      consoleErrors: ["http://localhost:5733 failed (-102): ERR_CONNECTION_REFUSED"],
+      failedRequests: [],
+    });
+  });
+
+  it("handles liveDiagnostics only and normalizes duplicates", () => {
+    expect(
+      mergePreviewDiagnostics({
+        liveDiagnostics: {
+          consoleErrors: ["  TypeError: x  ", "TypeError: x", ""],
+          failedRequests: ["GET /api/a -> 500", "  GET /api/a -> 500  ", "POST /api/b -> 502"],
+        },
+      }),
+    ).toEqual({
+      consoleErrors: ["TypeError: x"],
+      failedRequests: ["GET /api/a -> 500", "POST /api/b -> 502"],
+    });
+  });
+
+  it("places loadFailure first and deduplicates against liveDiagnostics", () => {
+    expect(
+      mergePreviewDiagnostics({
+        loadFailure: "ERR_CONNECTION_REFUSED",
+        liveDiagnostics: {
+          consoleErrors: [
+            "  ERR_CONNECTION_REFUSED  ",
+            "Uncaught TypeError: Cannot read properties of null",
+          ],
+          failedRequests: ["GET /health -> 503"],
+        },
+      }),
+    ).toEqual({
+      consoleErrors: [
+        "ERR_CONNECTION_REFUSED",
+        "Uncaught TypeError: Cannot read properties of null",
+      ],
+      failedRequests: ["GET /health -> 503"],
+    });
   });
 });

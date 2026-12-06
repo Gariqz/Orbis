@@ -34,8 +34,8 @@ Most AI coding tools optimize for a single model, a single thread, or a noisy ch
 
 - **Zero Lock-In (BYO Subscription & Multi-Provider):** Drive frontier CLI and ACP providers side-by-side in one workspace, route different roles to different models, and switch providers mid-project without losing history or checkpoints.
 - **Architectural Discipline Built Into the UI:** Strict read-only **Plan** inspection stays separated from emerald **Build** execution, paired with 1-click **Approve & Build**, **Build in Worktree**, and separate Plan/Build model assignment.
-- **Verification-First Workflow:** Define per-environment check commands (`typecheck`, `lint`, `test`, `build`), auto-append gates to Build prompts, bound retry cycles, and run 1-click **Verify & Fix** loops before declaring work done.
-- **Built for Uninterrupted Flow:** Ordered **Quota Auto-Failover** chains recover rate-limited sessions in one click, a live SVG **Context Budget Meter** warns before quality degrades, and parallel **Git Worktrees** let multiple agents ship simultaneously without colliding.
+- **Verification-First Workflow:** Define per-environment check commands (`typecheck`, `lint`, `test`, `build`), auto-append gates to Build prompts, execute checks server-side with live pass/fail badges, and trigger 1-click **Fix failures** loops before declaring work done.
+- **Built for Uninterrupted Flow:** Ordered **Quota Auto-Failover** chains recover rate-limited sessions in one click, a live SVG **Context Budget Meter** warns before quality degrades, `/goal` autopilot loops drive work inside **Git Worktrees**, and the `/usage` telemetry dashboard tracks cache hit rates and effective provider cost.
 - **Dual Desktop Runtimes + Remote Surfaces:** Choose full-featured Electron (`.dmg` installer) or the native Rust **Tauri v2** shell, plus Vite web and React Native iOS/Android clients backed by one single event-sourced orchestrator.
 - **Zero-Lag Craft:** GPU-composited animations, virtualized timelines, minimal WebSocket deltas, frosted local-image glass themes, and interactive pixel companions engineered to stay responsive on high-refresh displays.
 
@@ -60,27 +60,37 @@ Most AI coding tools optimize for a single model, a single thread, or a noisy ch
   - `audit` — Reviewer → Security
   - `research` — Researcher → Architect
 
-### 3. Project Verification Gates ("Verify-before-Done")
+### 3. Server-Side Verification Runner & Live Gate Bar (`Verify-before-Done`)
 
-- Configure check commands in **Settings → Agent roles → Verification gates** or load starter presets (`typecheck`, `lint`, `test`, `build`).
-- Enable **Auto-verify after build**, set **Max auto-fix retries** (`0..5`), and trigger manual **Verify & Fix** checks directly from the composer.
+- Configure check commands in **Settings → Agent roles → Verification gates** or auto-detect / load starter presets (`typecheck`, `lint`, `test`, `build`).
+- Enable **Auto-verify after build** and **Max auto-fix retries** (`0..5`), or run **Run checks** server-side directly in `VerificationGateBar` (`VerificationRunner`) with live per-gate pass/fail/timeout badges, bounded stderr logs, and 1-click **Fix failures** prompts.
 
-### 4. Quota Auto-Failover Chain & Live Context Budget Meter
+### 4. Quota Auto-Failover Chain, Context Meter & Telemetry Dashboard
 
-- Build an ordered fallback chain in **Settings → Providers → Quota auto-failover** with optional **Auto-resume on failover**.
-- When an active session hits a quota or usage limit, the recovery banner surfaces an immediate **Switch to &lt;provider&gt;** action that skips unavailable providers or the active model.
-- Monitor context fullness at a glance via the live circular SVG meter in the composer toolbar with 1-click prompt compaction when approaching capacity.
+- Build an ordered fallback chain in **Settings → Providers → Quota auto-failover** with optional **Auto-resume on failover** and immediate **Switch to &lt;provider&gt;** recovery in `UsageLimitRecoveryBanner`.
+- Monitor context fullness via the live circular SVG meter in the composer toolbar with 1-click compaction.
+- Inspect cache hit rates, reasoning share, average cost per session, verification pass rates, and per-provider **Effective $/1M Tokens** on `/usage` (`Harness telemetry`).
 
-### 5. Native Project Memory (Obsidian Sync) & Self-Auditing AI Diff Review
+### 5. Native Project Memory, Shareable Harness Packs & AI Diff Audit
 
-- Connect a workspace Obsidian Vault folder (`Projects/<project>`) and instruction files (`AGENTS.md`, `CLAUDE.md`) under **Settings → Agent roles → Project memory**.
-- Optionally auto-inject compact memory context on a thread's first turn and run 1-click **Sync Vault** updates with strict zero-secret guardrails.
+- Connect a workspace Obsidian Vault folder (`Projects/<project>`) and instruction files (`AGENTS.md`, `CLAUDE.md`) under **Settings → Agent roles → Project memory** with 1-click **Sync Vault** updates and strict zero-secret guardrails.
 - Inspect changes right in the **Diff Panel** and trigger 1-click **AI Audit** passes (`@reviewer` + `@security` combined audit, code review, or security scan).
+- Export, copy, or import **Harness packs** (`orbis-harness-pack.json`, `merge` or `replace`) in **Settings → Agent roles** to share roles, verification gates, model pairs, and instruction files safely without leaking vault paths or credentials.
 
-### 6. Browser Preview Error Capture & Rust Tauri v2 Parity
+### 6. Live CDP Browser Telemetry & Rust Tauri v2 Daily-Driver Parity
 
-- Inspect live apps inside the integrated preview panel and click **Capture Errors** in the preview chrome bar to package the active URL, title, and failure diagnostics straight into a chat fix prompt.
-- Lightweight native shell under `native/desktop-tauri` mirrors desktop window vibrancy (`custom-image` &amp; `ambient` macOS transparency), bootstrap tokens, and Orbis window branding.
+- Continuously stream console errors, uncaught exceptions, failed requests, and `4xx/5xx` responses from the desktop preview over Chrome DevTools Protocol into `CapturePreviewErrorsButton` with live error badge counts and 1-click fix prompts.
+- Lightweight native shell under `native/desktop-tauri` mirrors desktop window vibrancy (`custom-image` &amp; `ambient` macOS transparency), deep-link queueing (`orbis://`), safe native OS notifications, Finder reveal, window zoom factor controls, and live RSS process memory reporting.
+
+### 7. Unattended `/goal` Worktree Autopilot & Scheduled Presets
+
+- Prefix composer tasks with `/goal` (`--worktree`, `--no-verify`, `--max-retries=<n>`) to decompose objectives into milestone execution rules, worktree isolation boundaries, and verification gate retries automatically.
+- Pick 1-click **Autopilot presets** (`Overnight Feature Ship`, `Test Coverage Sweep`, `Refactor & Verify`, `Security Hardening Audit`) directly inside **Settings → Scheduled tasks → New task**.
+
+### 8. Mobile Harness Parity (`apps/mobile`)
+
+- Toggle **Plan / Build auto-switch**, **Verification gates**, **Quota auto-failover**, and **Project memory** directly on iOS &amp; Android under **Settings → Threads**.
+- Expand leading `/goal`, `/role`, `@role`, and `/pipeline` directives natively on send with configured role model and interaction mode resolution.
 
 ---
 
@@ -132,8 +142,8 @@ Most AI coding tools optimize for a single model, a single thread, or a noisy ch
 | `apps/server`          | Node + Effect WebSocket orchestrator, ACP/provider adapters, and event-sourced Git checkpoints      |
 | `apps/web`             | React + Vite UI with frosted glass layering, role pipelines, diff audits, and preview error capture |
 | `apps/desktop`         | Electron macOS/desktop shell with transparent vibrancy and signed/local `.dmg` packaging            |
-| `native/desktop-tauri` | Lightweight Rust Tauri v2 desktop shell                                                             |
-| `apps/mobile`          | React Native iOS &amp; Android companion client                                                     |
+| `native/desktop-tauri` | Lightweight Rust Tauri v2 desktop shell (deep links, notifications, vibrancy, zoom &amp; RSS stats) |
+| `apps/mobile`          | React Native iOS &amp; Android companion client with harness settings &amp; directive parity        |
 | `packages/*`           | Shared Effect/Schema wire contracts, client sync runtime, provider cores, and harness logic         |
 
 ---
@@ -142,14 +152,13 @@ Most AI coding tools optimize for a single model, a single thread, or a noisy ch
 
 ## Roadmap
 
-Planned next milestones to push Orbis further as a self-verifying, multi-agent engineering workstation:
+Planned next-horizon milestones for Orbis:
 
-1. **Server-Side Verification Runner & Stderr Loop:** Execute configured verification gate commands server-side on turn completion, render live per-gate pass/fail badges in `VerificationGateBar`, and automatically stream failing stderr back into bounded fix retries.
-2. **Live CDP Browser Telemetry Stream:** Continuously capture browser console errors, uncaught exceptions, and failed `4xx/5xx` network requests from the integrated preview into `CapturePreviewErrorsButton` with live badge counts.
-3. **Full Tauri v2 Daily-Driver Replacement:** Complete native preview webviews, OS notifications, deep links, and auto-updater parity in `native/desktop-tauri` for sub-100MB idle memory usage.
-4. **Provider Cost, Token & Eval Telemetry Dashboard:** Surface per-provider token consumption, prompt-cache hit rates, turn latency, and harness eval pass rates over time.
-5. **Unattended `/goal` & Scheduled Worktree Autopilot:** Background goal-driven multi-agent loops running inside isolated Git worktrees with mobile push notifications for approvals and final PR diffs.
-6. **Mobile Harness Parity & Shareable Packs:** Bring Plan/Build pairing, Roles/Pipelines, Verification Gates, and Quota Failover controls to `apps/mobile` alongside importable Role/Pipeline/Skill preset bundles.
+1. **Native Tauri Embedded Preview Webviews & Auto-Updater:** Bring native multi-webview browser inspection and signed Rust auto-updates into `native/desktop-tauri` for sub-100MB idle daily-driver builds.
+2. **Multi-Machine Distributed Worktree Dispatch:** Fan `/goal --worktree` sub-milestones across multiple paired remote environments over remote relays with unified milestone progress aggregation.
+3. **PR Review & Merge Autopilot with Mobile Push Approvals:** Continuously watch CI status and review bot comments, dispatching risky production approvals straight to mobile push notifications.
+4. **Harness Eval Benchmarks & Per-Workspace Cost Budgets:** Automated regression benchmarks comparing team role pipelines alongside soft/hard spend caps per project.
+5. **Visual Diff & Live Browser Assertion Gates:** Run layout diff assertions and interactive browser smoke checks natively inside `VerificationRunner`.
 
 ---
 

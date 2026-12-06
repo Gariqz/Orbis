@@ -32,14 +32,28 @@ import { useEffect, useRef, useState } from "react";
 import {
   CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
+  DEFAULT_SERVER_SETTINGS,
   MessageId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type EnvironmentId,
   type ModelSelection,
+  type ProviderInteractionMode,
   type RuntimeMode,
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
+import { findConfiguredAgentRole } from "@t3tools/shared/agentRoles";
+import {
+  buildPipelineOrchestrationPrompt,
+  buildRoleScopedPrompt,
+  DEFAULT_ROLE_PIPELINES,
+  findRolePipeline,
+  parseLeadingRoleOrPipelineDirective,
+} from "@t3tools/shared/agentRolePipelines";
+import {
+  buildGoalAutopilotPrompt,
+  parseGoalAutopilotDirective,
+} from "@t3tools/shared/goalAutopilot";
 
 import {
   parseCodexFeedbackCommand,
@@ -882,6 +896,54 @@ export function useThreadComposerState(input: {
 
     // A redirect belongs to the approval it answers; the armed session waits for the next message.
     const freshContext = beforeDispatch === undefined && isFreshSessionPending(threadKey);
+    const serverSettings = serverConfig?.settings ?? DEFAULT_SERVER_SETTINGS;
+    let outboundText = text;
+    let outboundModelSelection = modelSelection;
+    let outboundInteractionMode: ProviderInteractionMode = DEFAULT_PROVIDER_INTERACTION_MODE;
+    if (beforeDispatch === undefined && text.length > 0) {
+      const goalDirective = parseGoalAutopilotDirective(text);
+      if (goalDirective) {
+        outboundText = buildGoalAutopilotPrompt({
+          objective: goalDirective.objective,
+          useWorktree: goalDirective.useWorktree,
+          skipVerification: goalDirective.skipVerification,
+          maxRetriesOverride: goalDirective.maxRetriesOverride,
+          verificationGates: serverSettings.verificationGates,
+          projectMemory: serverSettings.projectMemory,
+        });
+        outboundInteractionMode = "default";
+      } else {
+        const roleDirective = parseLeadingRoleOrPipelineDirective(
+          text,
+          serverSettings.agentRoles,
+          DEFAULT_ROLE_PIPELINES,
+        );
+        if (roleDirective?.kind === "role") {
+          const role = findConfiguredAgentRole(serverSettings.agentRoles, roleDirective.id);
+          if (role) {
+            outboundText = buildRoleScopedPrompt(roleDirective.cleanedPrompt, role);
+            if (role.interactionMode !== "inherit") {
+              outboundInteractionMode = role.interactionMode;
+            }
+            if (
+              role.modelSelection !== null &&
+              !isModelSelectionUnavailable(serverConfig, role.modelSelection, thread.projectId)
+            ) {
+              outboundModelSelection = role.modelSelection;
+            }
+          }
+        } else if (roleDirective?.kind === "pipeline") {
+          const pipeline = findRolePipeline(DEFAULT_ROLE_PIPELINES, roleDirective.id);
+          if (pipeline) {
+            outboundText = buildPipelineOrchestrationPrompt(
+              roleDirective.cleanedPrompt,
+              pipeline,
+              serverSettings.agentRoles,
+            );
+          }
+        }
+      }
+    }
     const metadata = makeQueuedMessageMetadata();
     // A fresh session drops the context a compaction would summarize. Only a send the notice
     // announced compacts, since the notice's minute clock can trail the exact deadline.
@@ -890,7 +952,7 @@ export function useThreadComposerState(input: {
       !freshContext &&
       followUpDispatchMode === null &&
       appAtomRegistry.get(fullHistoryThreadKeysAtom)[threadKey] !== true &&
-      resumeCompactionTokens(modelSelection, text, metadata.createdAt) !== null;
+      resumeCompactionTokens(outboundModelSelection, outboundText, metadata.createdAt) !== null;
     const messageId = MessageId.make(metadata.messageId);
     onWillEnqueue?.();
     clearThreadComposerError(threadKey);
@@ -899,12 +961,12 @@ export function useThreadComposerState(input: {
       threadId: selectedThreadShell.id,
       messageId,
       commandId: CommandId.make(metadata.commandId),
-      text,
+      text: outboundText,
       attachments,
       context: draft.context,
-      modelSelection,
+      modelSelection: outboundModelSelection,
       runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
-      interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+      interactionMode: outboundInteractionMode,
       ...(compactBeforeSend
         ? { compactBeforeSend, dispatchMode: "queue" as const }
         : followUpDispatchMode === null

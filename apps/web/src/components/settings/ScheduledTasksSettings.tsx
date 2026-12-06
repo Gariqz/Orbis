@@ -82,6 +82,7 @@ import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/qu
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { threadFamilies } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { GoalAutopilotPresetsRow } from "./GoalAutopilotPresetsRow";
 import { WorktreeBaseBranchPicker } from "../WorktreeBaseBranchPicker";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { ConnectionStatusDot, connectionPhaseDotClassName } from "../ConnectionStatusDot";
@@ -1541,6 +1542,7 @@ function ScheduledTaskEditorForm({
           projectId: defaultScheduledTaskProjectId(scopedProjects, scope),
         },
   );
+  const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
   // Pinned first. The chosen project stays listed after it is archived.
   const projects = scopedProjects
     .filter(
@@ -1813,6 +1815,22 @@ function ScheduledTaskEditorForm({
             <p className="text-xs text-destructive" role="status">
               <T>This scheduled task no longer exists.</T>
             </p>
+          ) : null}
+          {!draft.editingId ? (
+            <GoalAutopilotPresetsRow
+              selectedPresetId={selectedPresetId}
+              disabled={saving || !connected}
+              onSelectPreset={(preset) => {
+                setSelectedPresetId(preset.id);
+                setDraft((current) => ({
+                  ...current,
+                  title: preset.title,
+                  prompt: preset.prompt,
+                  workspaceMode: preset.recommendedWorktree ? "worktree" : current.workspaceMode,
+                  interactionMode: "default",
+                }));
+              }}
+            />
           ) : null}
           <Field label={gt`Name`} htmlFor="scheduled-task-title">
             <Input

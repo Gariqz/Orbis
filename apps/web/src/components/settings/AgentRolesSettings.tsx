@@ -59,6 +59,7 @@ import {
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+import { HarnessPackManager } from "./HarnessPackManager";
 import { ProjectMemorySettings } from "./ProjectMemorySettings";
 import { VerificationGatesSettings } from "./VerificationGatesSettings";
 
@@ -326,6 +327,8 @@ function AgentRolesSettings({
       <VerificationGatesSettings environmentId={environmentId} />
 
       <ProjectMemorySettings environmentId={environmentId} />
+
+      <HarnessPackManager environmentId={environmentId} />
 
       {editing !== null ? (
         <AgentRoleDialog

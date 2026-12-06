@@ -38,6 +38,7 @@ export function CapturePreviewErrorsButton({
           onClick={onCaptureErrors}
           disabled={disabled}
           aria-label={label}
+          data-error-count={errorCount}
           type="button"
         />
       }

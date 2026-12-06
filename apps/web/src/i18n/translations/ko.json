@@ -10323,6 +10323,7 @@
     }
   ],
   "0832a03c4dc5eac4": "스레드 만듦",
+  "475b1a9635406c6d": "Failed to run verification checks.",
   "0f99668cb58a4281": [
     [
       "count",
@@ -10333,9 +10334,18 @@
       }
     ]
   ],
+  "eda72db08522aee2": "passed",
+  "165a1c9ccc2ccb64": "실패",
+  "2b7d31f27255f001": "timed out",
+  "95cb323d0cbca788": "skipped",
   "5be788476eff2a2c": "Verify & Fix",
   "f626431e9b206744": "Sync Vault",
+  "4aecd3ebf2eb4f14": "Send to agent",
+  "2cd91261d56234e4": "Running...",
   "e7ddebcfb7598f6e": "Run checks",
+  "d2ea7e729eca41ef": "Fix failures",
+  "eb6c192d02c9d05f": "Hide failure output",
+  "9902f4887ffbb081": "Show failure output",
   "34a2e814d1437969": "마이크 차단됨",
   "fd863349018b1913": "초안을 사용할 수 없음",
   "d5bb0dc2473a1317": "이미 녹음 중",
@@ -10448,6 +10458,7 @@
   "6aa6204471bcf63b": "필요할 때 컨텍스트를 자동으로 압축합니다.",
   "599230b637e5b1a8": "파일 첨부를 보내기 전에 서버를 기다리는 중",
   "68c7c2b2ff49a6a3": "이 서버는 지금 파일 첨부를 받지 않습니다. 보내려면 파일을 제거하세요.",
+  "e8644c2fd3446141": "Goal Autopilot",
   "4de003568e8815a2": "머신 리소스 확인 중",
   "f78afb774a96163b": "리소스 확인이 아직 진행 중입니다. 입력창에서 머신을 선택할 수 있습니다.",
   "07d96b279f79c972": "계속하려면 머신을 선택하세요",
@@ -16137,6 +16148,62 @@
   "6a328224de0502b9": "기본값",
   "3a6db4ed8fb7bb53": "글꼴 검색…",
   "ea08337bcadd35b4": "글꼴이 없습니다.",
+  "5d811833eb4dfd33": ["Apply ", ["title"], " preset"],
+  "d77375988707a2e9": "Autopilot presets",
+  "8e99d4b3e7b4ff09": "Clipboard API is unavailable while copying harness pack.",
+  "66eef2f5c0227f42": "Failed to copy harness pack to the clipboard.",
+  "6ef703c4dcdae796": "Harness packs",
+  "87147b1a781da2e4": "Harness packs unavailable",
+  "8e0b06b6ac126f92": "Connect an environment to export or import shareable harness packs.",
+  "107e36b33a1c84b0": "Harness pack copied",
+  "261993e95450eb4c": "Formatted JSON copied to clipboard without local vault paths or secrets.",
+  "2e7447c7e24383c2": "Could not copy harness pack",
+  "391ce09ff5a40891": ["Downloaded ", ["_gt_1"]],
+  "92ec71156bca70e3": "Local vault paths and secrets were omitted from the exported file.",
+  "0a927769bffd6a83": "Could not read the selected JSON file.",
+  "f736e15e84ed3466": ["Merged \"", ["_gt_1"], "\" into settings"],
+  "55774a242815c99e": ["Replaced settings with \"", ["_gt_1"], "\""],
+  "615016964675d877": "Your local Obsidian vault path was preserved.",
+  "fe7c4c7d471889c1": "Export harness pack",
+  "b9fff797f132ea9d": "Share agent roles, verification gates, plan/build model pair, and instruction files. Local Obsidian vault paths and secrets are never included.",
+  "9b1e02723fe20ff5": "Orbis Harness Pack",
+  "937f3e1fa8754479": "Import harness pack",
+  "09d9c3c9ca29f4e1": "Upload a .json pack file or paste JSON below to preview and merge or replace your harness configuration.",
+  "391b037ff210bf18": "Harness pack JSON",
+  "af4ba18404688290": "Paste harness pack JSON here...",
+  "3a36ac94e6247e61": "Import mode",
+  "ac412f882fb14e29": "Copy JSON",
+  "bff944189ba9c100": "다운로드",
+  "20ec28f9947282bf": "Pack name",
+  "1120092c490b15dd": "Upload .json",
+  "248d73316981f598": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " roles"
+  ],
+  "9cc6c46fba861eb1": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " gates"
+  ],
+  "8189b8af424338b1": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    "instruction files"
+  ],
+  "6b76aed521a09798": "Merge",
+  "b7088cd1c566d9c9": "Replace",
+  "48d9e67ad54218f8": "Appends non-duplicate roles, gates, and files.",
+  "35876a54044f0cbd": "Replaces roles, gates, model pair, and files while keeping local vault path.",
+  "4f113bb0bc732b3d": "Clear",
+  "650ac9f79e85658a": "Apply pack",
   "552e844450a93349": "지울 브라우저 프로필 데이터가 없습니다.",
   "80015361e96c9fa9": "시스템",
   "a5e20701f9d2dcdd": "라이트",
@@ -19652,7 +19719,6 @@
     },
     "의 파일 사용 중"
   ],
-  "bff944189ba9c100": "다운로드",
   "b3976c9787134fd1": "선택됨",
   "f4c5cba0cd5dbb68": "모델 사용",
   "38b344bfa7d50343": "별칭",
@@ -20455,7 +20521,6 @@
   "dc8379827614781d": "제공자 업데이트 중",
   "702991d004304b1c": "대기 중",
   "ff69810de5340bfb": "완료",
-  "165a1c9ccc2ccb64": "실패",
   "34a97cfcb55a8a1b": ["이 앱: ", ["failure"]],
   "ade9e9a774a9731d": [
     [
@@ -20663,6 +20728,67 @@
   "4e3651869ea68676": "설정 진행률",
   "e7bc1ae8c3cc7ad1": [["step"], ", ", ["number"], "단계, ", ["summary"]],
   "714f828e9d55616b": [["step"], ", ", ["number"], "단계"],
+  "90ccec40604a0e75": "Passed",
+  "c1fe374c641d6b6d": "No runs yet",
+  "a2e1cf82ed899ceb": "Provider efficiency",
+  "63d79045107fafc9": "Harness telemetry",
+  "8958e2d2179e0a83": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " sessions"
+  ],
+  "2d001aa4ef60ca27": "Cache hit rate",
+  "ce384db9e4fa9d3c": [
+    "Saved ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "eb8aca2d5d5a5685": "Reasoning share",
+  "e5eb915e38511192": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " of",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " output"
+  ],
+  "ace3a0a41788e6ef": "Avg cost per session",
+  "ffe9ab6482e8ae62": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " tokens/session"
+  ],
+  "fea817cdbdda4ca4": "Verification pass rate",
+  "c4e8fd3d07bd79e0": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " runs, avg",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "944806bfaa10558c": "No verification runs recorded",
+  "f947430ea66050e3": "Provider efficiency",
+  "b4ae29a86f8a6ade": "토큰",
+  "ba71c2ab16526051": "Cache Hit %",
+  "24866795e7f6198f": "Total Cost",
+  "d5cff10a94a5800a": "Effective $/1M Tokens",
+  "3fddbfe20c65ae8d": "No provider usage in this window.",
   "8d802467f2a7f93b": "에이전트 사용량을 표시할까요?",
   "e09f29d2697e403e": "Orbis reads these from each agent, system-wide. Pick which agents to allow.",
   "d0eb90f0a42166b7": "허용 안 함",
@@ -20839,7 +20965,6 @@
   "8a86175b5560c0b4": "분석",
   "f144193ca84271f5": "비용",
   "fc41173bcd7495a4": "비율",
-  "b4ae29a86f8a6ade": "토큰",
   "49c4cd88ca4d260a": "이 기간에 활동이 없습니다.",
   "0a492183a4c7bb3d": "가격 없음",
   "7853bd9e23f25bb6": "합계",

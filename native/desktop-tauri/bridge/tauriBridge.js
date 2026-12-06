@@ -48,10 +48,34 @@
   let localEnvironmentEnabled =
     typeof init.localEnvironmentEnabled === "boolean" ? init.localEnvironmentEnabled : true;
   let windowFullscreen = Boolean(init.windowFullscreen);
+  let windowZoomFactor =
+    typeof init.windowZoomFactor === "number" && Number.isFinite(init.windowZoomFactor)
+      ? init.windowZoomFactor
+      : 1;
   let bootstraps = Array.isArray(init.bootstraps) ? init.bootstraps : [];
+  const webLinkListeners = new Set();
+
+  function notifyWebLinkListeners(url) {
+    if (typeof url !== "string" || !url) return;
+    for (const listener of webLinkListeners) {
+      try {
+        listener(url);
+      } catch {}
+    }
+  }
 
   listenEvent("t3:fullscreen-changed", (nextFullscreen) => {
     windowFullscreen = Boolean(nextFullscreen);
+  });
+
+  listenEvent("t3:zoom-changed", (nextZoom) => {
+    if (typeof nextZoom === "number" && Number.isFinite(nextZoom)) {
+      windowZoomFactor = nextZoom;
+    }
+  });
+
+  listenEvent("t3:web-link", (url) => {
+    notifyWebLinkListeners(url);
   });
 
   listenEvent("t3:bootstraps-changed", (nextBootstraps) => {
@@ -252,7 +276,8 @@
     onQuitShortcut: noopUnsubscribe,
     getWindowFullscreenState: () => windowFullscreen,
     onWindowFullscreenStateChange: (listener) => listenEvent("t3:fullscreen-changed", listener),
-    getWindowZoomFactor: () => 1,
+    getWindowZoomFactor: () => windowZoomFactor,
+    setWindowZoomFactor: (factor) => invoke("set_window_zoom_factor", { factor }),
     getUpdateState: async () => disabledUpdateState,
     setUpdateChannel: async () => disabledUpdateState,
     checkForUpdate: async () => ({ checked: false, state: disabledUpdateState }),
@@ -286,8 +311,20 @@
       }),
     },
     webLinks: {
-      setReady: async () => {},
-      onOpen: noopUnsubscribe,
+      setReady: async (ready = true) => {
+        if (!ready) return;
+        const pending = await invoke("web_links_set_ready");
+        if (Array.isArray(pending)) {
+          pending.forEach((url) => notifyWebLinkListeners(url));
+        }
+      },
+      onOpen: (listener) => {
+        if (typeof listener !== "function") return () => {};
+        webLinkListeners.add(listener);
+        return () => {
+          webLinkListeners.delete(listener);
+        };
+      },
     },
     appActivation: {
       setReady: async () => {},

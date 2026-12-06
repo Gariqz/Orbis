@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   type DesktopPreviewColorScheme,
+  type DesktopPreviewDiagnostics,
   type DesktopPreviewFavicon,
   type PreviewEvent,
   type PreviewListResult,
@@ -27,6 +28,7 @@ export interface DesktopPreviewOverlay {
   controller: "human" | "agent" | "none";
   viewerSize: { readonly width: number; readonly height: number } | null;
   favicon: DesktopPreviewFavicon | null;
+  diagnostics?: DesktopPreviewDiagnostics;
 }
 
 export interface ThreadPreviewState {
@@ -392,6 +394,26 @@ function sameDesktopNavStatus(
   );
 }
 
+function sameStringList(
+  previous: ReadonlyArray<string> | undefined,
+  next: ReadonlyArray<string> | undefined,
+): boolean {
+  const left = previous ?? [];
+  const right = next ?? [];
+  return left.length === right.length && left.every((value, index) => value === right[index]);
+}
+
+function sameDesktopDiagnostics(
+  previous: DesktopPreviewDiagnostics | undefined,
+  next: DesktopPreviewDiagnostics | undefined,
+): boolean {
+  return (
+    previous === next ||
+    (sameStringList(previous?.consoleErrors, next?.consoleErrors) &&
+      sameStringList(previous?.failedRequests, next?.failedRequests))
+  );
+}
+
 function isPreviewStateEqual(
   previous: DesktopPreviewOverlay | null,
   next: DesktopPreviewOverlay | null,
@@ -415,7 +437,8 @@ function isPreviewStateEqual(
       previous.viewerSize?.height === next.viewerSize?.height &&
       previous.favicon?.dataUrl === next.favicon?.dataUrl &&
       previous.favicon?.pageUrl === next.favicon?.pageUrl &&
-      previous.favicon?.capturedAt === next.favicon?.capturedAt)
+      previous.favicon?.capturedAt === next.favicon?.capturedAt &&
+      sameDesktopDiagnostics(previous.diagnostics, next.diagnostics))
   );
 }
 

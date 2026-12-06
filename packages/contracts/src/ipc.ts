@@ -618,6 +618,11 @@ export interface DesktopPreviewFavicon {
   capturedAt: number;
 }
 
+export interface DesktopPreviewDiagnostics {
+  readonly consoleErrors: ReadonlyArray<string>;
+  readonly failedRequests: ReadonlyArray<string>;
+}
+
 export interface DesktopPreviewTabState {
   tabId: string;
   webContentsId: number | null;
@@ -636,6 +641,7 @@ export interface DesktopPreviewTabState {
   /** A streamed viewer's panel size, which a fill tab takes while no desktop window shows it. */
   viewerSize: { readonly width: number; readonly height: number } | null;
   favicon?: DesktopPreviewFavicon;
+  diagnostics?: DesktopPreviewDiagnostics;
   updatedAt: string;
 }
 

@@ -21,6 +21,8 @@ import {
 } from "./runtimeModeConfig";
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
 import { usePrimaryEnvironmentId } from "../../state/environments";
+import { serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { useRightPanelStore } from "~/rightPanelStore";
 import {
   importPastedComposerText,
@@ -64,8 +66,10 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
 } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
@@ -712,6 +716,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     supportsQuestionAttachments,
   });
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const canRunServerVerificationGates = useAtomValue(
+    serverEnvironment.runVerificationGates.permissionAtom(environmentId),
+  );
+  const runServerVerificationGatesCommand = useAtomCommand(serverEnvironment.runVerificationGates);
   const composerDraftTargetKey = composerTargetKey(composerDraftTarget);
   const {
     heldRequestIds,
@@ -2554,10 +2562,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       selectedRoleId,
       selectedPipelineId,
       roles: settings.agentRoles,
+      verificationGates: settings.verificationGates,
+      projectMemory: settings.projectMemory,
+      projectName,
     });
     const effectiveInteractionMode = roleResult.targetInteractionMode ?? interactionMode;
     let nextPrompt = roleResult.finalPrompt;
     if (
+      roleResult.resolvedKind !== "goal" &&
       nextPrompt.trim().length > 0 &&
       props.isFirstThreadTurn &&
       settings.projectMemory.enabled &&
@@ -2572,6 +2584,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }
     }
     if (
+      roleResult.resolvedKind !== "goal" &&
       nextPrompt.trim().length > 0 &&
       effectiveInteractionMode === "default" &&
       settings.verificationGates.enabled &&
@@ -4120,12 +4133,24 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           props.onDispatchHarnessPrompt ? (
             <VerificationGateBar
               environmentId={environmentId}
+              cwd={gitCwd}
               verificationGates={settings.verificationGates}
               disabled={isSendBusy || environmentUnavailable !== null}
               onRunVerification={(verificationPrompt) =>
                 props.onDispatchHarnessPrompt?.(verificationPrompt, {
                   interactionMode: "default",
                 })
+              }
+              onRunServerGates={
+                canRunServerVerificationGates && gitCwd
+                  ? async (input) => {
+                      const result = await runServerVerificationGatesCommand({
+                        environmentId,
+                        input,
+                      });
+                      return AsyncResult.isSuccess(result) ? result.value : null;
+                    }
+                  : undefined
               }
               onSyncToVault={
                 settings.projectMemory.enabled &&

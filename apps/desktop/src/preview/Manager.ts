@@ -12,6 +12,7 @@ import type {
   DesktopPreviewAnnotationVoiceConfig,
   DesktopPreviewAnnotationVoiceState,
   DesktopPreviewColorScheme,
+  DesktopPreviewDiagnostics,
   DesktopPreviewFavicon,
   DesktopPreviewFindResultEvent,
   DesktopPreviewOpenLinkEvent,
@@ -94,6 +95,10 @@ import {
 } from "./GuestProtocol.ts";
 import { isPreviewAnnotationPayload } from "./PickedElementPayload.ts";
 import { captureFavicon, safeHttpOrigin, selectFaviconCandidates } from "./FaviconCapture.ts";
+import {
+  createPreviewDiagnosticsBuffer,
+  type PreviewDiagnosticsBuffer,
+} from "./PreviewDiagnosticsBuffer.ts";
 import { DEFAULT_RECORDING_INPUT_OPTIONS, type RecordingInputOptions } from "./RecordingInput.ts";
 
 export type PreviewNavStatus =
@@ -123,8 +128,132 @@ export interface PreviewTabState {
   capturing: boolean;
   viewerSize: { readonly width: number; readonly height: number } | null;
   favicon?: DesktopPreviewFavicon;
+  diagnostics?: DesktopPreviewDiagnostics;
   serverTab?: { readonly threadId: string; readonly tabId: string };
   updatedAt: string;
+}
+
+const MAX_TRACKED_CDP_REQUESTS = 200;
+
+function formatCdpRemoteArg(raw: unknown): string {
+  if (typeof raw !== "object" || raw === null) {
+    return "";
+  }
+  const arg = raw as Record<string, unknown>;
+  const { value, description, type } = arg;
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+  if (typeof description === "string" && description.length > 0) {
+    return description;
+  }
+  if (typeof type === "string" && type.length > 0) {
+    return `[${type}]`;
+  }
+  return "";
+}
+
+function recordCdpDiagnostic(
+  diagnosticsBuffer: PreviewDiagnosticsBuffer,
+  webContentsId: number,
+  requestUrls: Map<string, string>,
+  method: string,
+  params?: Record<string, unknown>,
+): boolean {
+  if (!params) {
+    return false;
+  }
+  switch (method) {
+    case "Runtime.consoleAPICalled": {
+      if (params.type !== "error") {
+        return false;
+      }
+      const args = Array.isArray(params.args) ? params.args : [];
+      const text = args.map(formatCdpRemoteArg).filter(Boolean).join(" ").trim();
+      return diagnosticsBuffer.recordConsoleError(webContentsId, text || "Console error");
+    }
+    case "Runtime.exceptionThrown": {
+      const details =
+        typeof params.exceptionDetails === "object" && params.exceptionDetails !== null
+          ? (params.exceptionDetails as Record<string, unknown>)
+          : undefined;
+      const exception =
+        details && typeof details.exception === "object" && details.exception !== null
+          ? (details.exception as Record<string, unknown>)
+          : undefined;
+      const text =
+        (typeof exception?.description === "string" && exception.description) ||
+        (typeof exception?.value === "string" && exception.value) ||
+        (typeof details?.text === "string" && details.text) ||
+        "Uncaught exception";
+      return diagnosticsBuffer.recordConsoleError(webContentsId, text);
+    }
+    case "Network.requestWillBeSent": {
+      const requestId = typeof params.requestId === "string" ? params.requestId : null;
+      const request =
+        typeof params.request === "object" && params.request !== null
+          ? (params.request as Record<string, unknown>)
+          : undefined;
+      const url = typeof request?.url === "string" ? request.url : "";
+      if (!requestId || !url) {
+        return false;
+      }
+      if (requestUrls.size >= MAX_TRACKED_CDP_REQUESTS) {
+        const oldestKey = requestUrls.keys().next().value;
+        if (oldestKey !== undefined) {
+          requestUrls.delete(oldestKey);
+        }
+      }
+      const reqMethod = typeof request?.method === "string" ? `${request.method} ` : "";
+      requestUrls.set(requestId, `${reqMethod}${url}`);
+      return false;
+    }
+    case "Network.responseReceived": {
+      const requestId = typeof params.requestId === "string" ? params.requestId : null;
+      if (requestId) {
+        requestUrls.delete(requestId);
+      }
+      const response =
+        typeof params.response === "object" && params.response !== null
+          ? (params.response as Record<string, unknown>)
+          : undefined;
+      const status = typeof response?.status === "number" ? response.status : null;
+      if (status === null || status < 400) {
+        return false;
+      }
+      const statusText = typeof response?.statusText === "string" ? response.statusText.trim() : "";
+      const url = typeof response?.url === "string" ? response.url : "request";
+      return diagnosticsBuffer.recordFailedRequest(
+        webContentsId,
+        `${status}${statusText ? ` ${statusText}` : ""} ${url}`.trim(),
+      );
+    }
+    case "Network.loadingFailed": {
+      const requestId = typeof params.requestId === "string" ? params.requestId : null;
+      const requestUrl = requestId ? requestUrls.get(requestId) : undefined;
+      if (requestId) {
+        requestUrls.delete(requestId);
+      }
+      if (params.canceled === true) {
+        return false;
+      }
+      const errorText = typeof params.errorText === "string" ? params.errorText : "Request failed";
+      const reqType = typeof params.type === "string" ? params.type : "request";
+      const summary = requestUrl
+        ? `${errorText} ${requestUrl}`.trim()
+        : `${errorText} (${reqType})`;
+      return diagnosticsBuffer.recordFailedRequest(webContentsId, summary);
+    }
+    case "Network.loadingFinished": {
+      const requestId = typeof params.requestId === "string" ? params.requestId : null;
+      if (requestId) {
+        requestUrls.delete(requestId);
+      }
+      return false;
+    }
+    default:
+      return false;
+  }
 }
 
 const ZOOM_LEVELS: ReadonlyArray<number> = [
@@ -654,6 +783,18 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   const tabLifecycleGenerations = new Map<string, number>();
   // A guest can fail its first load before registerWebview installs its tab listeners.
   const guestLoadFailures = new Map<number, PreviewAutomationLoadError>();
+  const diagnosticsBuffer = createPreviewDiagnosticsBuffer();
+
+  const attachDiagnostics = (state: PreviewTabState): PreviewTabState => {
+    if (state.webContentsId === null) {
+      return state;
+    }
+    const snapshot = diagnosticsBuffer.snapshot(state.webContentsId);
+    if (snapshot.consoleErrors.length === 0 && snapshot.failedRequests.length === 0) {
+      return state;
+    }
+    return { ...state, diagnostics: snapshot };
+  };
 
   const attempt = <A>(errorContext: PreviewOperationContext, evaluate: () => A) =>
     Effect.try({
@@ -909,10 +1050,11 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     );
 
   const emit = Effect.fn("PreviewManager.emit")(function* (tabId: string, state: PreviewTabState) {
+    const emittedState = attachDiagnostics(state);
     const listeners = yield* Ref.get(listenersRef);
     yield* Effect.forEach(
       listeners,
-      (listener) => deliverEvent("state-change", tabId, () => listener(tabId, state)),
+      (listener) => deliverEvent("state-change", tabId, () => listener(tabId, emittedState)),
       { discard: true },
     );
   });
@@ -925,6 +1067,17 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       yield* emit(tabId, state);
     }
   });
+
+  const emitCurrentTabForWebContents = Effect.fn("PreviewManager.emitCurrentTabForWebContents")(
+    function* (webContentsId: number) {
+      const tabs = yield* SynchronizedRef.get(tabsRef);
+      for (const [tabId, state] of tabs) {
+        if (state.webContentsId === webContentsId) {
+          yield* emitIfCurrent(tabId, state);
+        }
+      }
+    },
+  );
 
   const update = Effect.fn("PreviewManager.update")(function* (
     tabId: string,
@@ -1136,13 +1289,20 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
             ),
             scope,
           );
-          const handleDebuggerMessage = Effect.fnUntraced(function* (method: string) {
+          const requestUrls = new Map<string, string>();
+          const handleDebuggerMessage = Effect.fnUntraced(function* (
+            method: string,
+            params?: Record<string, unknown>,
+          ) {
             if (method === "Runtime.consoleAPICalled" || method === "Runtime.exceptionThrown") {
               yield* Queue.offer(consoleReleases, undefined);
             }
+            if (recordCdpDiagnostic(diagnosticsBuffer, wc.id, requestUrls, method, params)) {
+              yield* emitCurrentTabForWebContents(wc.id);
+            }
           });
-          const onMessage: BrowserControlSession["onMessage"] = (_event, method) => {
-            runFork(handleDebuggerMessage(method));
+          const onMessage: BrowserControlSession["onMessage"] = (_event, method, params) => {
+            runFork(handleDebuggerMessage(method, params));
           };
           const control: BrowserControlSession = {
             webContentsId: wc.id,
@@ -1183,6 +1343,19 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
                 wcDebugger.sendCommand("Emulation.setDefaultBackgroundColorOverride", {
                   color: { r: 255, g: 255, b: 255, a: 1 },
                 }),
+            );
+            yield* Effect.all(
+              [
+                attemptPromise(
+                  { operation: "initializeDebugger.runtimeEnable", webContentsId: wc.id },
+                  () => wcDebugger.sendCommand("Runtime.enable"),
+                ).pipe(Effect.ignore),
+                attemptPromise(
+                  { operation: "initializeDebugger.networkEnable", webContentsId: wc.id },
+                  () => wcDebugger.sendCommand("Network.enable"),
+                ).pipe(Effect.ignore),
+              ],
+              { concurrency: 2, discard: true },
             );
             return [
               control,
@@ -2148,18 +2321,33 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     yield* rendererHistory.register(wc, { surface: "preview" });
     const webContentsId = wc.id;
     wc.on("did-start-navigation", (event) => {
-      if (event.isMainFrame && !event.isSameDocument) guestLoadFailures.delete(webContentsId);
+      if (event.isMainFrame && !event.isSameDocument) {
+        guestLoadFailures.delete(webContentsId);
+        if (diagnosticsBuffer.clear(webContentsId)) {
+          runFork(emitCurrentTabForWebContents(webContentsId));
+        }
+      }
     });
     wc.on("did-fail-load", (_event, code, description, validatedUrl, isMainFrame) => {
       if (code === -3 || !isMainFrame) return;
+      const failureUrl = validatedUrl || wc.getURL();
       guestLoadFailures.set(webContentsId, {
-        url: validatedUrl || wc.getURL(),
+        url: failureUrl,
         code,
         description,
       });
+      if (
+        diagnosticsBuffer.recordFailedRequest(
+          webContentsId,
+          `${failureUrl || "navigation"} failed (${code}): ${description}`.trim(),
+        )
+      ) {
+        runFork(emitCurrentTabForWebContents(webContentsId));
+      }
     });
     wc.once("destroyed", () => {
       guestLoadFailures.delete(webContentsId);
+      diagnosticsBuffer.delete(webContentsId);
       runFork(
         Effect.gen(function* () {
           yield* hideDestroyedGuest(webContentsId);

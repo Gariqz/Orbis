@@ -79,6 +79,8 @@ import {
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { UsageAccessQuestion, type UsageAccessPrompt } from "./UsageAccessDialog";
 import { UsageLimitsSection } from "./UsageLimits";
+import { HarnessTelemetrySection } from "./HarnessTelemetrySection";
+import { readVerificationRunHistory } from "../chat/verificationRunHistory";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
 import { SpeedPremium, UsageModelDialog } from "./UsageModelDialog";
@@ -679,6 +681,10 @@ function UsageOverview({
     0,
   );
   const rankedProviders = rankProvidersByMetric(activeProviders, merged.providers, metric);
+  const telemetryBuckets = selectedEnvironments.flatMap(
+    (environment) =>
+      environment.summary?.buckets.filter((bucket) => !hiddenProviders.has(bucket.provider)) ?? [],
+  );
 
   return (
     <div aria-busy={loadingPartial} className="flex flex-col gap-6">
@@ -901,6 +907,12 @@ function UsageOverview({
           )}
         </section>
       ) : null}
+
+      <HarnessTelemetrySection
+        buckets={telemetryBuckets}
+        totalSessions={merged.sessions}
+        verificationRuns={readVerificationRunHistory()}
+      />
 
       <section className="flex flex-col gap-3">
         <div className="flex items-center justify-between gap-3">

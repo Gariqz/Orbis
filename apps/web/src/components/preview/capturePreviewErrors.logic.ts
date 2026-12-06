@@ -51,6 +51,30 @@ function formatDiagnosticSection(heading: string, entries: ReadonlyArray<string>
   return lines;
 }
 
+export interface MergePreviewDiagnosticsInput {
+  readonly loadFailure?: string | null | undefined;
+  readonly liveDiagnostics?:
+    | {
+        readonly consoleErrors: ReadonlyArray<string>;
+        readonly failedRequests: ReadonlyArray<string>;
+      }
+    | null
+    | undefined;
+}
+
+export function mergePreviewDiagnostics(input: MergePreviewDiagnosticsInput): {
+  readonly consoleErrors: ReadonlyArray<string>;
+  readonly failedRequests: ReadonlyArray<string>;
+} {
+  return {
+    consoleErrors: normalizeDiagnosticEntries([
+      ...(input.loadFailure ? [input.loadFailure] : []),
+      ...(input.liveDiagnostics?.consoleErrors ?? []),
+    ]),
+    failedRequests: normalizeDiagnosticEntries(input.liveDiagnostics?.failedRequests ?? []),
+  };
+}
+
 export function countPreviewDiagnostics(
   consoleErrors: ReadonlyArray<string>,
   failedRequests: ReadonlyArray<string>,

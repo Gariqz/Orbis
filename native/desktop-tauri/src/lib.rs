@@ -1,6 +1,8 @@
 mod backend;
 mod commands;
+mod deeplink;
 mod menu;
+mod notifications;
 mod paths;
 mod settings;
 mod vibrancy;
@@ -63,6 +65,7 @@ fn build_initialization_script(
         "preferredSystemLanguages": ["en-US"],
         "localEnvironmentEnabled": local_environment_enabled,
         "windowFullscreen": false,
+        "windowZoomFactor": 1.0,
         "bootstraps": bootstraps,
         "appBranding": {
             "baseName": "Orbis",
@@ -104,11 +107,20 @@ pub fn run() {
                 .build()
                 .map_err(std::io::Error::other)?;
 
+            let deep_links = deeplink::DeepLinkQueue::default();
+            for arg in std::env::args().skip(1) {
+                if let Some(normalized) = deeplink::normalize_deep_link_url(&arg) {
+                    let _ = deep_links.enqueue(&normalized);
+                }
+            }
+
             app.manage(AppState {
                 paths,
                 backend: backend.clone(),
                 current_backdrop_style: Mutex::new(initial_backdrop.clone()),
                 http_client,
+                deep_links,
+                zoom_factor: Mutex::new(1.0),
             });
 
             #[cfg(unix)]
@@ -191,15 +203,33 @@ pub fn run() {
             commands::start_window_drag,
             commands::toggle_window_maximize,
             commands::set_notification_badge,
+            commands::web_links_set_ready,
+            commands::send_native_notification,
+            commands::reveal_in_folder,
+            commands::get_window_zoom_factor,
+            commands::set_window_zoom_factor,
+            commands::get_process_memory_bytes,
         ])
         .build(tauri::generate_context!())
         .expect("Failed to build Orbis Tauri application");
 
-    app.run(|app_handle, event| {
-        if matches!(event, RunEvent::ExitRequested { .. } | RunEvent::Exit) {
+    app.run(|app_handle, event| match event {
+        RunEvent::ExitRequested { .. } | RunEvent::Exit => {
             let state = app_handle.state::<AppState>();
             tauri::async_runtime::block_on(state.backend.shutdown());
         }
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        RunEvent::Opened { urls } => {
+            let state = app_handle.state::<AppState>();
+            for url in urls {
+                if let deeplink::DeepLinkEnqueueOutcome::Emit(normalized) =
+                    state.deep_links.enqueue(url.as_str())
+                {
+                    let _ = app_handle.emit("t3:web-link", normalized);
+                }
+            }
+        }
+        _ => {}
     });
 }
 

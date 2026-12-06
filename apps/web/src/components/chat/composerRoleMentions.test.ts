@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 import { ProviderInstanceId, type ModelSelection } from "@t3tools/contracts";
-import { DEFAULT_AGENT_ROLES, type AgentRoleConfig } from "@t3tools/contracts/settings";
+import {
+  DEFAULT_AGENT_ROLES,
+  DEFAULT_PROJECT_MEMORY,
+  DEFAULT_VERIFICATION_GATES,
+  type AgentRoleConfig,
+} from "@t3tools/contracts/settings";
 
 import { applySelectedRoleToSubmission } from "./composerRoleMentions";
 
@@ -123,5 +128,54 @@ describe("applySelectedRoleToSubmission", () => {
 
     expect(result.resolvedKind).toBe("role");
     expect(result.targetInteractionMode).toBeNull();
+  });
+
+  it("expands a leading /goal directive with project memory and verification gates", () => {
+    const result = applySelectedRoleToSubmission({
+      prompt: "/goal --worktree --max-retries=3 Harden the auth session flow",
+      selectedRoleId: "architect",
+      selectedPipelineId: null,
+      roles: configuredRoles,
+      projectName: "Orbis",
+      projectMemory: {
+        ...DEFAULT_PROJECT_MEMORY,
+        enabled: true,
+        instructionFiles: ["AGENTS.md"],
+      },
+      verificationGates: {
+        ...DEFAULT_VERIFICATION_GATES,
+        enabled: true,
+        commands: [{ id: "tc", label: "Typecheck", command: "vp run typecheck", enabled: true }],
+      },
+    });
+
+    expect(result.resolvedKind).toBe("goal");
+    expect(result.resolvedLabel).toBe("Goal Autopilot");
+    expect(result.targetModelSelection).toBeNull();
+    expect(result.targetInteractionMode).toBe("default");
+    expect(result.finalPrompt).toContain("<goal_autopilot>");
+    expect(result.finalPrompt).toContain("Harden the auth session flow");
+    expect(result.finalPrompt).toContain("AGENTS.md");
+    expect(result.finalPrompt).toContain("vp run typecheck");
+    expect(result.finalPrompt).toContain("Worktree isolation:");
+    expect(result.finalPrompt).toContain("up to 3 fix-and-verify cycles");
+  });
+
+  it("omits verification gates when /goal --no-verify is passed", () => {
+    const result = applySelectedRoleToSubmission({
+      prompt: "/goal --no-verify Draft architecture notes",
+      selectedRoleId: null,
+      selectedPipelineId: null,
+      roles: configuredRoles,
+      verificationGates: {
+        ...DEFAULT_VERIFICATION_GATES,
+        enabled: true,
+        commands: [{ id: "tc", label: "Typecheck", command: "vp run typecheck", enabled: true }],
+      },
+    });
+
+    expect(result.resolvedKind).toBe("goal");
+    expect(result.targetInteractionMode).toBe("default");
+    expect(result.finalPrompt).not.toContain("vp run typecheck");
   });
 });

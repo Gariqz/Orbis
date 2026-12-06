@@ -1,0 +1,181 @@
+import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts";
+import { T, useGT, Var } from "gt-react-native";
+import { View } from "react-native";
+
+import { AppText as Text } from "../../../components/ui/AppText";
+import { SettingsRow } from "./SettingsRow";
+import { SettingsSection } from "./SettingsSection";
+import { SettingsSwitchRow } from "./SettingsSwitchRow";
+
+export function SettingsHarnessSection({
+  settings,
+  canWrite,
+  onPatch,
+}: {
+  readonly settings: Pick<
+    ServerSettings,
+    "planBuildModelPair" | "verificationGates" | "quotaFailover" | "projectMemory"
+  >;
+  readonly canWrite: boolean;
+  readonly onPatch: (patch: ServerSettingsPatch) => void;
+}) {
+  const gt = useGT();
+
+  const enabledGatesCount = settings.verificationGates.commands.filter(
+    (gate) => gate.enabled && gate.command.trim().length > 0,
+  ).length;
+  const fallbackChainCount = settings.quotaFailover.chain.length;
+  const instructionFilesCount = settings.projectMemory.instructionFiles.length;
+  const hasModelPairConfigured =
+    settings.planBuildModelPair.planModel !== null ||
+    settings.planBuildModelPair.buildModel !== null;
+
+  return (
+    <View className="gap-6">
+      <SettingsSection title={gt`Plan and Build`}>
+        <SettingsSwitchRow
+          icon="arrow.left.arrow.right"
+          label={gt`Plan / Build auto-switch`}
+          subtitle={gt`Automatically switch between configured plan and build models.`}
+          value={settings.planBuildModelPair.enabled}
+          disabled={!canWrite}
+          onValueChange={(enabled) =>
+            onPatch({
+              planBuildModelPair: {
+                ...settings.planBuildModelPair,
+                enabled,
+              },
+            })
+          }
+        />
+        <SettingsRow
+          icon="bolt.circle"
+          label={gt`Model pair`}
+          value={hasModelPairConfigured ? gt`Configured` : gt`Thread defaults`}
+        />
+      </SettingsSection>
+
+      <SettingsSection title={gt`Verification gates`}>
+        <SettingsSwitchRow
+          icon="checkmark.circle"
+          label={gt`Enable verification gates`}
+          subtitle={gt`Require configured check commands to pass before work finishes.`}
+          value={settings.verificationGates.enabled}
+          disabled={!canWrite}
+          onValueChange={(enabled) =>
+            onPatch({
+              verificationGates: {
+                ...settings.verificationGates,
+                enabled,
+              },
+            })
+          }
+        />
+        <SettingsSwitchRow
+          icon="bolt.circle"
+          label={gt`Auto-verify after build`}
+          subtitle={gt`Run verification gates automatically after build tasks.`}
+          value={settings.verificationGates.autoRunAfterBuild}
+          disabled={!canWrite || !settings.verificationGates.enabled}
+          onValueChange={(autoRunAfterBuild) =>
+            onPatch({
+              verificationGates: {
+                ...settings.verificationGates,
+                autoRunAfterBuild,
+              },
+            })
+          }
+        />
+        <SettingsRow
+          icon="list.number"
+          label={gt`Enabled gates`}
+          value={gt`${{ count: enabledGatesCount }} enabled`}
+        />
+      </SettingsSection>
+
+      <SettingsSection title={gt`Quota auto-failover`}>
+        <SettingsSwitchRow
+          icon="arrow.triangle.branch"
+          label={gt`Enable quota failover`}
+          subtitle={gt`Switch to fallback providers when a quota limit is reached.`}
+          value={settings.quotaFailover.enabled}
+          disabled={!canWrite}
+          onValueChange={(enabled) =>
+            onPatch({
+              quotaFailover: {
+                ...settings.quotaFailover,
+                enabled,
+              },
+            })
+          }
+        />
+        <SettingsSwitchRow
+          icon="arrow.clockwise"
+          label={gt`Auto-resume on failover`}
+          subtitle={gt`Continue interrupted turns automatically after switching providers.`}
+          value={settings.quotaFailover.autoResumeOnFailover}
+          disabled={!canWrite || !settings.quotaFailover.enabled}
+          onValueChange={(autoResumeOnFailover) =>
+            onPatch({
+              quotaFailover: {
+                ...settings.quotaFailover,
+                autoResumeOnFailover,
+              },
+            })
+          }
+        />
+        <SettingsRow
+          icon="list.number"
+          label={gt`Fallback chain`}
+          value={gt`${{ count: fallbackChainCount }} entries`}
+        />
+      </SettingsSection>
+
+      <SettingsSection title={gt`Project memory`}>
+        <SettingsSwitchRow
+          icon="brain"
+          label={gt`Enable project memory`}
+          subtitle={gt`Reference workspace instruction files and Obsidian project notes.`}
+          value={settings.projectMemory.enabled}
+          disabled={!canWrite}
+          onValueChange={(enabled) =>
+            onPatch({
+              projectMemory: {
+                ...settings.projectMemory,
+                enabled,
+              },
+            })
+          }
+        />
+        <SettingsSwitchRow
+          icon="doc.text"
+          label={gt`Auto-inject on new threads`}
+          subtitle={gt`Include a project memory hint on the first prompt of new threads.`}
+          value={settings.projectMemory.autoInjectOnNewThread}
+          disabled={!canWrite || !settings.projectMemory.enabled}
+          onValueChange={(autoInjectOnNewThread) =>
+            onPatch({
+              projectMemory: {
+                ...settings.projectMemory,
+                autoInjectOnNewThread,
+              },
+            })
+          }
+        />
+        <SettingsRow
+          icon="doc.on.doc"
+          label={gt`Instruction files`}
+          value={gt`${{ count: instructionFilesCount }} files`}
+        />
+      </SettingsSection>
+
+      <Text textRole="footnote" className="px-2 text-foreground-muted">
+        <T>
+          Harness summary: <Var>{enabledGatesCount}</Var> enabled gates,{" "}
+          <Var>{fallbackChainCount}</Var> failover targets, <Var>{instructionFilesCount}</Var>{" "}
+          instruction files.
+        </T>
+      </Text>
+    </View>
+  );
+}

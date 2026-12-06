@@ -12,6 +12,8 @@ import {
   PUSH_HOOKS_APPROVAL_QUESTION,
   pushHooksApprovalRows,
 } from "@t3tools/client-runtime/state/thread-requests";
+import { classifyApprovalRisk } from "@t3tools/shared/approvalGateway";
+import * as Haptics from "expo-haptics";
 import { T, useGT, useMessages, plural, part as gtPart } from "gt-react-native";
 import { type ComponentRef, useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
@@ -44,15 +46,52 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const canRespond = props.approval.responseCapability === "live";
   const disabled = !canRespond || props.respondingApprovalId === props.approval.requestId;
   const [explanationOpen, setExplanationOpen] = useState(false);
+  const [armedState, setArmedState] = useState<{
+    readonly requestId: RuntimeRequestId;
+    readonly decision: ProviderApprovalDecision;
+  } | null>(null);
+  const armedDecision: ProviderApprovalDecision | null =
+    armedState?.requestId === props.approval.requestId ? armedState.decision : null;
   // T3 Code's own question reads as the app asking: a plain sentence, then what it names.
   const { pushHooks } = props.approval;
+  const risk = classifyApprovalRisk({
+    detail: props.approval.detail,
+    requestKind: props.approval.requestKind,
+    pushHooks,
+  });
+  const isHighRisk = risk.level === "high";
   const detail =
     !pushHooks && props.approval.detail ? approvalTextParts(props.approval.detail) : null;
+
+  const handlePressOption = (decision: ProviderApprovalDecision) => {
+    if (isHighRisk && (decision === "accept" || decision === "acceptForSession")) {
+      if (armedDecision !== decision) {
+        setArmedState({ requestId: props.approval.requestId, decision });
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
+        return;
+      }
+      setArmedState(null);
+      void props.onRespond(props.approval.requestId, decision);
+      return;
+    }
+    setArmedState(null);
+    void props.onRespond(props.approval.requestId, decision);
+  };
+
   return (
     <View className="gap-2.5 rounded-[20px] border border-border bg-card-alt p-4">
-      <Text className="font-t3-bold text-2xs uppercase tracking-[1.1px] text-foreground-secondary">
-        <T>Approval needed</T>
-      </Text>
+      <View className="flex-row items-center justify-between gap-2">
+        <Text className="font-t3-bold text-2xs uppercase tracking-[1.1px] text-foreground-secondary">
+          <T>Approval needed</T>
+        </Text>
+        {isHighRisk ? (
+          <View className="rounded-full border border-warning-foreground/30 bg-warning/20 px-2 py-0.5">
+            <Text className="font-t3-bold text-2xs uppercase tracking-[0.8px] text-warning-foreground">
+              <T>High risk</T>
+            </Text>
+          </View>
+        ) : null}
+      </View>
       <Text className="font-t3-bold text-lg text-foreground">
         {pushHooks
           ? m(PUSH_HOOKS_APPROVAL_QUESTION)
@@ -124,23 +163,37 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
       {warning ? (
         <Text className="font-sans text-xs leading-normal text-warning-foreground">{warning}</Text>
       ) : null}
+      {isHighRisk && armedDecision !== null ? (
+        <Text
+          accessibilityRole="alert"
+          className="font-sans text-xs leading-normal text-warning-foreground"
+        >
+          <T>High-risk action detected. Tap again to confirm approval.</T>
+        </Text>
+      ) : null}
       <View className="gap-2">
-        {options.map((option) => (
-          <Button
-            key={option.decision}
-            label={option.label}
-            tone={
-              option.decision === "accept"
-                ? "primary"
-                : option.decision === "decline"
-                  ? "danger"
-                  : "secondary"
-            }
-            disabled={disabled || !props.canOperateThread}
-            onPress={() => void props.onRespond(props.approval.requestId, option.decision)}
-            fullWidth
-          />
-        ))}
+        {options.map((option) => {
+          const isArmed =
+            isHighRisk &&
+            armedDecision === option.decision &&
+            (option.decision === "accept" || option.decision === "acceptForSession");
+          return (
+            <Button
+              key={option.decision}
+              label={isArmed ? gt`Tap again to confirm` : option.label}
+              tone={
+                option.decision === "accept"
+                  ? "primary"
+                  : option.decision === "decline"
+                    ? "danger"
+                    : "secondary"
+              }
+              disabled={disabled || !props.canOperateThread}
+              onPress={() => handlePressOption(option.decision)}
+              fullWidth
+            />
+          );
+        })}
       </View>
       {!props.canOperateThread ? (
         <Text className="font-sans text-xs text-foreground-muted">

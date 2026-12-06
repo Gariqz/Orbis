@@ -3,6 +3,11 @@ import {
   type VerificationGatesConfig,
 } from "@t3tools/contracts/settings";
 
+import {
+  buildDistributedWorktreeDispatchPrompt,
+  deduplicateDistributedTargets,
+  parseDistributedGoalTargets,
+} from "./distributedGoal.ts";
 import { buildProjectMemoryInjectionPrefix } from "./projectMemory.ts";
 import { buildVerificationGatePrompt, getEnabledVerificationGates } from "./verificationGates.ts";
 
@@ -56,6 +61,8 @@ export interface ParsedGoalAutopilotDirective {
   readonly useWorktree: boolean;
   readonly skipVerification: boolean;
   readonly maxRetriesOverride: number | null;
+  readonly distributed: boolean;
+  readonly dispatchTargets: ReadonlyArray<string>;
 }
 
 function clampMaxRetries(value: number): number {
@@ -73,8 +80,9 @@ function skipLeadingWhitespace(text: string, start: number): number {
 
 /**
  * Parses a leading `/goal` autopilot directive and optional flags (`--worktree`,
- * `--no-verify`, `--max-retries=<n>` or `--max-retries <n>`). Returns `null` when
- * the prompt does not start with `/goal` followed by whitespace or has no objective.
+ * `--no-verify`, `--max-retries=<n>`, `--max-retries <n>`, `--distribute`,
+ * `--dispatch=<a,b>`, or `--dispatch <a,b>`). Returns `null` when the prompt
+ * does not start with `/goal` followed by whitespace or has no objective.
  */
 export function parseGoalAutopilotDirective(
   rawPrompt: string,
@@ -88,6 +96,8 @@ export function parseGoalAutopilotDirective(
   let useWorktree = false;
   let skipVerification = false;
   let maxRetriesOverride: number | null = null;
+  let distributed = false;
+  let dispatchTargets: ReadonlyArray<string> = [];
 
   while (cursor < trimmed.length) {
     const remaining = trimmed.slice(cursor);
@@ -107,6 +117,43 @@ export function parseGoalAutopilotDirective(
       skipVerification = true;
       cursor = skipLeadingWhitespace(trimmed, cursor + token.length);
       continue;
+    }
+
+    if (token === "--distribute") {
+      distributed = true;
+      useWorktree = true;
+      cursor = skipLeadingWhitespace(trimmed, cursor + token.length);
+      continue;
+    }
+
+    const equalsDispatchMatch = /^--dispatch=(.*)$/.exec(token);
+    if (equalsDispatchMatch) {
+      distributed = true;
+      useWorktree = true;
+      dispatchTargets = deduplicateDistributedTargets([
+        ...dispatchTargets,
+        ...parseDistributedGoalTargets(equalsDispatchMatch[1]!),
+      ]);
+      cursor = skipLeadingWhitespace(trimmed, cursor + token.length);
+      continue;
+    }
+
+    if (token === "--dispatch") {
+      const afterFlag = remaining.slice(token.length);
+      const nextTokenMatch = /^(\s+)(\S+)/.exec(afterFlag);
+      if (nextTokenMatch && !nextTokenMatch[2]!.startsWith("--")) {
+        distributed = true;
+        useWorktree = true;
+        dispatchTargets = deduplicateDistributedTargets([
+          ...dispatchTargets,
+          ...parseDistributedGoalTargets(nextTokenMatch[2]!),
+        ]);
+        cursor = skipLeadingWhitespace(
+          trimmed,
+          cursor + token.length + nextTokenMatch[1]!.length + nextTokenMatch[2]!.length,
+        );
+        continue;
+      }
     }
 
     const equalsRetryMatch = /^--max-retries=(-?\d+)$/.exec(token);
@@ -142,6 +189,8 @@ export function parseGoalAutopilotDirective(
     useWorktree,
     skipVerification,
     maxRetriesOverride,
+    distributed,
+    dispatchTargets,
   };
 }
 
@@ -150,6 +199,9 @@ export function buildGoalAutopilotPrompt(input: {
   readonly useWorktree?: boolean;
   readonly skipVerification?: boolean;
   readonly maxRetriesOverride?: number | null;
+  readonly distributed?: boolean;
+  readonly dispatchTargets?: ReadonlyArray<string> | undefined;
+  readonly availableEnvironmentNames?: ReadonlyArray<string> | undefined;
   readonly verificationGates?: VerificationGatesConfig | undefined;
   readonly projectMemory?: ProjectMemoryConfig | undefined;
   readonly projectName?: string | null | undefined;
@@ -200,6 +252,18 @@ export function buildGoalAutopilotPrompt(input: {
         sections.push(`Verification gates:\n${gatePrompt}`);
       }
     }
+  }
+
+  const dispatchTargets = input.dispatchTargets ?? [];
+  if (input.distributed || dispatchTargets.length > 0) {
+    sections.push(
+      buildDistributedWorktreeDispatchPrompt({
+        objective: input.objective,
+        targets: dispatchTargets,
+        availableEnvironmentNames: input.availableEnvironmentNames,
+        useWorktree: input.useWorktree ?? true,
+      }),
+    );
   }
 
   sections.push("</goal_autopilot>");

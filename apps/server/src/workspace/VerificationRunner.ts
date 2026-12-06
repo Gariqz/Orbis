@@ -1,5 +1,7 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Spawns shell gate commands directly with bounded output and explicit SIGTERM/SIGKILL PID termination.
 import * as NodeChildProcess from "node:child_process";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Resolves and confines visual diff PNG paths strictly inside the workspace cwd.
+import * as NodePath from "node:path";
 
 import {
   VerificationRunnerError,
@@ -10,6 +12,7 @@ import {
   type VerificationGateRunResult,
 } from "@t3tools/contracts";
 import { getEnabledVerificationGates } from "@t3tools/shared/verificationGates";
+import { comparePngBuffers, decodePngRgba } from "@t3tools/shared/visualDiff";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -256,6 +259,232 @@ const runHttpAssertion = Effect.fn("VerificationRunner.runHttpAssertion")(functi
   };
 });
 
+function resolvePathInsideCwd(cwd: string, targetPath: string): string | null {
+  const trimmed = targetPath.trim();
+  if (trimmed.length === 0) {
+    return null;
+  }
+  const resolvedCwd = NodePath.resolve(cwd);
+  const resolvedTarget = NodePath.resolve(resolvedCwd, trimmed);
+  const rel = NodePath.relative(resolvedCwd, resolvedTarget);
+  if (rel.length === 0 || NodePath.isAbsolute(rel) || rel.startsWith("..")) {
+    return null;
+  }
+  return resolvedTarget;
+}
+
+function tryVisualOp<A>(
+  fn: () => A,
+): { readonly ok: true; readonly value: A } | { readonly ok: false; readonly message: string } {
+  try {
+    return { ok: true, value: fn() };
+  } catch (error) {
+    return {
+      ok: false,
+      message: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+function readFileOutcome(fileSystem: FileSystem.FileSystem, filePath: string) {
+  return fileSystem.readFile(filePath).pipe(
+    Effect.map((bytes) => ({ ok: true as const, bytes })),
+    Effect.catch((error) =>
+      Effect.succeed({
+        ok: false as const,
+        message: error instanceof Error ? error.message : String(error),
+      }),
+    ),
+  );
+}
+
+const runVisualDiffGate = Effect.fn("VerificationRunner.runVisualDiffGate")(function* (
+  fileSystem: FileSystem.FileSystem,
+  gate: VerificationGateCommand,
+  cwd: string,
+): Effect.fn.Return<SpawnOutcome> {
+  const actualPath = gate.command.trim();
+  const baselinePath = gate.baselinePath?.trim() ?? "";
+  if (baselinePath.length === 0) {
+    return {
+      status: "failed",
+      exitCode: null,
+      output: "Visual diff gate requires a non-empty baselinePath.",
+    };
+  }
+
+  const resolvedActual = resolvePathInsideCwd(cwd, actualPath);
+  if (resolvedActual === null) {
+    return {
+      status: "failed",
+      exitCode: null,
+      output: `Visual actual path must stay inside workspace cwd: ${actualPath}`,
+    };
+  }
+
+  const resolvedBaseline = resolvePathInsideCwd(cwd, baselinePath);
+  if (resolvedBaseline === null) {
+    return {
+      status: "failed",
+      exitCode: null,
+      output: `Visual baseline path must stay inside workspace cwd: ${baselinePath}`,
+    };
+  }
+
+  const actualRead = yield* readFileOutcome(fileSystem, resolvedActual);
+  if (!actualRead.ok) {
+    return {
+      status: "failed",
+      exitCode: null,
+      output: `Failed to read actual PNG at ${actualPath}: ${actualRead.message}`.slice(
+        0,
+        MAX_OUTPUT_CHARS,
+      ),
+    };
+  }
+
+  const actualDecoded = tryVisualOp(() => decodePngRgba(actualRead.bytes));
+  if (!actualDecoded.ok) {
+    return {
+      status: "failed",
+      exitCode: null,
+      output: `Invalid actual PNG at ${actualPath}: ${actualDecoded.message}`.slice(
+        0,
+        MAX_OUTPUT_CHARS,
+      ),
+    };
+  }
+
+  const baselineExists = yield* fileSystem.exists(resolvedBaseline).pipe(
+    Effect.map((exists) => ({ ok: true as const, exists })),
+    Effect.catch((error) =>
+      Effect.succeed({
+        ok: false as const,
+        message: error instanceof Error ? error.message : String(error),
+      }),
+    ),
+  );
+  if (!baselineExists.ok) {
+    return {
+      status: "failed",
+      exitCode: null,
+      output: `Failed to check visual baseline at ${baselinePath}: ${baselineExists.message}`.slice(
+        0,
+        MAX_OUTPUT_CHARS,
+      ),
+    };
+  }
+
+  if (!baselineExists.exists) {
+    if (gate.updateBaseline === false) {
+      return {
+        status: "failed",
+        exitCode: null,
+        output: `Visual baseline not found at ${baselinePath}`,
+      };
+    }
+
+    const createResult = yield* Effect.gen(function* () {
+      yield* fileSystem.makeDirectory(NodePath.dirname(resolvedBaseline), { recursive: true });
+      yield* fileSystem.writeFile(resolvedBaseline, actualRead.bytes);
+    }).pipe(
+      Effect.as({ ok: true as const }),
+      Effect.catch((error) =>
+        Effect.succeed({
+          ok: false as const,
+          message: error instanceof Error ? error.message : String(error),
+        }),
+      ),
+    );
+    if (!createResult.ok) {
+      return {
+        status: "failed",
+        exitCode: null,
+        output:
+          `Failed to create visual baseline at ${baselinePath}: ${createResult.message}`.slice(
+            0,
+            MAX_OUTPUT_CHARS,
+          ),
+      };
+    }
+
+    return {
+      status: "passed",
+      exitCode: 0,
+      output: `Created visual baseline ${baselinePath} (${actualDecoded.value.width}x${actualDecoded.value.height})`,
+    };
+  }
+
+  const baselineRead = yield* readFileOutcome(fileSystem, resolvedBaseline);
+  if (!baselineRead.ok) {
+    return {
+      status: "failed",
+      exitCode: null,
+      output: `Failed to read visual baseline at ${baselinePath}: ${baselineRead.message}`.slice(
+        0,
+        MAX_OUTPUT_CHARS,
+      ),
+    };
+  }
+
+  const diffResult = tryVisualOp(() =>
+    comparePngBuffers({
+      baseline: baselineRead.bytes,
+      actual: actualRead.bytes,
+      maxDiffPercent: gate.maxDiffPercent ?? 1,
+    }),
+  );
+  if (!diffResult.ok) {
+    return {
+      status: "failed",
+      exitCode: null,
+      output:
+        `Failed to compare PNGs ${actualPath} vs ${baselinePath}: ${diffResult.message}`.slice(
+          0,
+          MAX_OUTPUT_CHARS,
+        ),
+    };
+  }
+
+  const diff = diffResult.value;
+  if (gate.updateBaseline === true && !diff.passed) {
+    const writeResult = yield* fileSystem.writeFile(resolvedBaseline, actualRead.bytes).pipe(
+      Effect.as({ ok: true as const }),
+      Effect.catch((error) =>
+        Effect.succeed({
+          ok: false as const,
+          message: error instanceof Error ? error.message : String(error),
+        }),
+      ),
+    );
+    if (!writeResult.ok) {
+      return {
+        status: "failed",
+        exitCode: null,
+        output: `Failed to update visual baseline at ${baselinePath}: ${writeResult.message}`.slice(
+          0,
+          MAX_OUTPUT_CHARS,
+        ),
+      };
+    }
+
+    return {
+      status: "passed",
+      exitCode: 0,
+      output: `Updated visual baseline ${baselinePath} (previous diff ${diff.diffPercent.toFixed(2)}%)`,
+    };
+  }
+
+  const dimensionNote = diff.dimensionMismatch
+    ? ` dimension mismatch (baseline ${diff.baselineWidth}x${diff.baselineHeight})`
+    : "";
+  return {
+    status: diff.passed ? "passed" : "failed",
+    exitCode: diff.passed ? 0 : 1,
+    output: `Visual diff ${actualPath} vs ${baselinePath}${dimensionNote} (${diff.diffPixels}/${diff.totalPixels} pixels, ${diff.diffPercent.toFixed(2)}%, max ${diff.maxDiffPercent}%, ${diff.width}x${diff.height})`,
+  };
+});
+
 export class VerificationRunner extends Context.Service<
   VerificationRunner,
   {
@@ -316,7 +545,9 @@ const make = Effect.gen(function* () {
       const outcome =
         gate.kind === "http"
           ? yield* runHttpAssertion(httpClient, gate, timeoutMs)
-          : yield* runShellCommand(gate.command.trim(), cwd, timeoutMs);
+          : gate.kind === "visual"
+            ? yield* runVisualDiffGate(fileSystem, gate, cwd)
+            : yield* runShellCommand(gate.command.trim(), cwd, timeoutMs);
       const commandFinishedAt = yield* Clock.currentTimeMillis;
       results.push({
         id: gate.id,

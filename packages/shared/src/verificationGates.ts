@@ -14,6 +14,16 @@ export const STARTER_HTTP_ASSERTION_GATE: VerificationGateCommand = {
   expectedStatus: 200,
 };
 
+export const STARTER_VISUAL_DIFF_GATE: VerificationGateCommand = {
+  id: "visual-home",
+  label: "Visual home diff",
+  command: ".orbis/actual/home.png",
+  baselinePath: ".orbis/baselines/home.png",
+  maxDiffPercent: 1,
+  kind: "visual",
+  enabled: true,
+};
+
 export const STARTER_VERIFICATION_GATES: ReadonlyArray<VerificationGateCommand> = [
   {
     id: "typecheck",
@@ -206,6 +216,12 @@ function formatGatePromptLine(gate: VerificationGateCommand, index: number): str
       forbid !== undefined && forbid.length > 0 ? ` and does not contain "${forbid}"` : "";
     return `${index + 1}. ${label}: Verify HTTP GET ${target} returns ${expected}${forbidClause}`;
   }
+  if (gate.kind === "visual") {
+    const baseline = gate.baselinePath?.trim();
+    const baselineDisplay = baseline && baseline.length > 0 ? baseline : "(default)";
+    const maxDiff = gate.maxDiffPercent ?? 1;
+    return `${index + 1}. ${label}: Visual diff: ${target} vs ${baselineDisplay} (max ${maxDiff}%)`;
+  }
   return `${index + 1}. ${label}: \`${target}\``;
 }
 
@@ -214,6 +230,12 @@ function formatGateSummaryItem(gate: VerificationGateCommand): string {
   if (gate.kind === "http") {
     const expected = gate.expectedStatus !== undefined ? String(gate.expectedStatus) : "2xx";
     return `\`HTTP GET ${target} (${expected})\``;
+  }
+  if (gate.kind === "visual") {
+    const baseline = gate.baselinePath?.trim();
+    const baselineDisplay = baseline && baseline.length > 0 ? baseline : "(default)";
+    const maxDiff = gate.maxDiffPercent ?? 1;
+    return `\`Visual diff: ${target} vs ${baselineDisplay} (max ${maxDiff}%)\``;
   }
   return `\`${target}\``;
 }

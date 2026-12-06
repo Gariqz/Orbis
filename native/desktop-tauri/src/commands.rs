@@ -20,7 +20,10 @@ use crate::settings::{
     read_host_environment_id, read_local_environment_enabled, write_client_settings,
     write_connection_catalog, write_local_environment_enabled,
 };
-use crate::updater::{check_github_release_update, TauriUpdateState};
+use crate::updater::{
+    check_github_release_update, download_release_asset, install_downloaded_asset,
+    TauriUpdateActionResult, TauriUpdateState, TauriUpdaterRuntime,
+};
 use crate::vibrancy::{apply_macos_backdrop, apply_window_theme};
 
 const READ_MEDIA_MAX_BYTES: usize = 256 * 1024 * 1024;
@@ -34,7 +37,7 @@ pub struct AppState {
     pub deep_links: crate::deeplink::DeepLinkQueue,
     pub zoom_factor: Mutex<f64>,
     pub preview_windows: PreviewWindowRegistry,
-    pub update_state: Mutex<TauriUpdateState>,
+    pub updater: Mutex<TauriUpdaterRuntime>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -711,9 +714,9 @@ pub fn list_preview_windows(state: State<'_, AppState>) -> Result<Vec<PreviewWin
 #[tauri::command]
 pub fn get_update_state(state: State<'_, AppState>) -> Result<TauriUpdateState, String> {
     state
-        .update_state
+        .updater
         .lock()
-        .map(|guard| guard.clone())
+        .map(|guard| guard.state.clone())
         .map_err(|_| "Update state mutex poisoned".to_string())
 }
 
@@ -724,26 +727,214 @@ pub async fn check_for_update(
 ) -> Result<TauriUpdateState, String> {
     let (current_version, arch, checking_state) = {
         let mut guard = state
-            .update_state
+            .updater
             .lock()
             .map_err(|_| "Update state mutex poisoned".to_string())?;
-        let checking = guard.checking_from();
-        *guard = checking.clone();
-        (guard.current_version.clone(), guard.host_arch.clone(), checking)
+        let checking = guard.begin_check();
+        (guard.state.current_version.clone(), guard.state.host_arch.clone(), checking)
     };
-    let _ = app.emit("t3:update-state", &checking_state);
+    let _ = app.emit("orbis:update-state", &checking_state);
 
-    let next_state =
+    let (next_state, selected_asset) =
         check_github_release_update(&state.http_client, &current_version, &arch).await;
 
-    {
+    let final_state = {
         let mut guard = state
-            .update_state
+            .updater
             .lock()
             .map_err(|_| "Update state mutex poisoned".to_string())?;
-        *guard = next_state.clone();
-    }
-    let _ = app.emit("t3:update-state", &next_state);
+        guard.apply_check_result(next_state, selected_asset)
+    };
+    let _ = app.emit("orbis:update-state", &final_state);
 
-    Ok(next_state)
+    Ok(final_state)
+}
+
+#[tauri::command]
+pub async fn download_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<TauriUpdateActionResult, String> {
+    let (version, url, filename, current_version, downloading_state) = {
+        let mut guard = state
+            .updater
+            .lock()
+            .map_err(|_| "Update state mutex poisoned".to_string())?;
+        match guard.begin_download() {
+            Ok((version, url, filename)) => {
+                let current_version = guard.state.current_version.clone();
+                let downloading_state = guard.state.clone();
+                (version, url, filename, current_version, downloading_state)
+            }
+            Err(current_state) => {
+                let was_missing_asset = current_state.status == "error"
+                    && current_state.error_context.as_deref() == Some("download");
+                if was_missing_asset {
+                    let _ = app.emit("orbis:update-state", &current_state);
+                }
+                return Ok(TauriUpdateActionResult {
+                    accepted: was_missing_asset,
+                    completed: current_state.status == "downloaded",
+                    state: current_state,
+                });
+            }
+        }
+    };
+    let _ = app.emit("orbis:update-state", &downloading_state);
+
+    let updates_dir = match app.path().app_cache_dir() {
+        Ok(cache_dir) => cache_dir.join("updates"),
+        Err(err) => {
+            let error_state = {
+                let mut guard = state
+                    .updater
+                    .lock()
+                    .map_err(|_| "Update state mutex poisoned".to_string())?;
+                guard.finish_download_error(format!("Failed to resolve updates directory: {err}"))
+            };
+            let _ = app.emit("orbis:update-state", &error_state);
+            return Ok(TauriUpdateActionResult {
+                accepted: true,
+                completed: false,
+                state: error_state,
+            });
+        }
+    };
+
+    let download_result = download_release_asset(
+        &state.http_client,
+        &url,
+        &filename,
+        &current_version,
+        &updates_dir,
+        |percent| {
+            if let Ok(mut guard) = state.updater.lock() {
+                let progress_state = guard.update_download_progress(percent);
+                let _ = app.emit("orbis:update-state", &progress_state);
+            }
+        },
+    )
+    .await;
+
+    match download_result {
+        Ok(final_path) => {
+            let downloaded_state = {
+                let mut guard = state
+                    .updater
+                    .lock()
+                    .map_err(|_| "Update state mutex poisoned".to_string())?;
+                guard.finish_download_success(&version, final_path)
+            };
+            let _ = app.emit("orbis:update-state", &downloaded_state);
+            Ok(TauriUpdateActionResult {
+                accepted: true,
+                completed: true,
+                state: downloaded_state,
+            })
+        }
+        Err(err) => {
+            let error_state = {
+                let mut guard = state
+                    .updater
+                    .lock()
+                    .map_err(|_| "Update state mutex poisoned".to_string())?;
+                guard.finish_download_error(err)
+            };
+            let _ = app.emit("orbis:update-state", &error_state);
+            Ok(TauriUpdateActionResult {
+                accepted: true,
+                completed: false,
+                state: error_state,
+            })
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn install_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    expected_version: Option<String>,
+) -> Result<TauriUpdateActionResult, String> {
+    let (asset_path, current_state) = {
+        let guard = state
+            .updater
+            .lock()
+            .map_err(|_| "Update state mutex poisoned".to_string())?;
+        let Some(path) = guard.downloaded_path.clone() else {
+            return Ok(TauriUpdateActionResult {
+                accepted: false,
+                completed: false,
+                state: guard.state.clone(),
+            });
+        };
+        let Some(downloaded_version) = guard.state.downloaded_version.as_deref() else {
+            return Ok(TauriUpdateActionResult {
+                accepted: false,
+                completed: false,
+                state: guard.state.clone(),
+            });
+        };
+        if let Some(expected) = expected_version
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            && expected != downloaded_version
+        {
+            return Ok(TauriUpdateActionResult {
+                accepted: false,
+                completed: false,
+                state: guard.state.clone(),
+            });
+        }
+        (path, guard.state.clone())
+    };
+
+    let updates_dir = match app.path().app_cache_dir() {
+        Ok(cache_dir) => cache_dir.join("updates"),
+        Err(err) => {
+            let error_state = {
+                let mut guard = state
+                    .updater
+                    .lock()
+                    .map_err(|_| "Update state mutex poisoned".to_string())?;
+                guard.mark_install_error(format!("Failed to resolve updates directory: {err}"))
+            };
+            let _ = app.emit("orbis:update-state", &error_state);
+            return Ok(TauriUpdateActionResult {
+                accepted: true,
+                completed: false,
+                state: error_state,
+            });
+        }
+    };
+
+    let install_result =
+        tokio::task::spawn_blocking(move || install_downloaded_asset(&updates_dir, &asset_path))
+            .await
+            .map_err(|err| err.to_string())
+            .and_then(|res| res);
+
+    match install_result {
+        Ok(()) => Ok(TauriUpdateActionResult {
+            accepted: true,
+            completed: true,
+            state: current_state,
+        }),
+        Err(err) => {
+            let error_state = {
+                let mut guard = state
+                    .updater
+                    .lock()
+                    .map_err(|_| "Update state mutex poisoned".to_string())?;
+                guard.mark_install_error(err)
+            };
+            let _ = app.emit("orbis:update-state", &error_state);
+            Ok(TauriUpdateActionResult {
+                accepted: true,
+                completed: false,
+                state: error_state,
+            })
+        }
+    }
 }

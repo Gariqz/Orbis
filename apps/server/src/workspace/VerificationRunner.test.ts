@@ -1,4 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { encodeRgbaPng } from "@t3tools/shared/visualDiff";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -363,6 +364,253 @@ it.layer(NodeServices.layer)("VerificationRunner http gates", (it) => {
         exitCode: null,
       });
       expect(result.results[2]?.output).toContain("HTTP request failed");
+    }),
+  );
+});
+
+function makeSolidPng(width: number, height: number, r: number, g: number, b: number): Uint8Array {
+  const rgba = new Uint8Array(width * height * 4);
+  for (let i = 0; i < rgba.length; i += 4) {
+    rgba[i] = r;
+    rgba[i + 1] = g;
+    rgba[i + 2] = b;
+    rgba[i + 3] = 255;
+  }
+  return encodeRgbaPng(width, height, rgba);
+}
+
+it.layer(layerTest)("VerificationRunner visual gates", (it) => {
+  it.effect("auto-creates missing baseline when updateBaseline is omitted and passes", () =>
+    Effect.gen(function* () {
+      const runner = yield* VerificationRunner.VerificationRunner;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* makeTempDir();
+
+      const actualRel = ".orbis/actual/home.png";
+      const baselineRel = ".orbis/baselines/home.png";
+      const actualAbs = path.join(cwd, actualRel);
+      const baselineAbs = path.join(cwd, baselineRel);
+
+      const png = makeSolidPng(4, 4, 10, 20, 30);
+      yield* fileSystem.makeDirectory(path.dirname(actualAbs), { recursive: true });
+      yield* fileSystem.writeFile(actualAbs, png);
+
+      const result = yield* runner.runGates({
+        cwd,
+        commands: [
+          {
+            id: "visual-home",
+            label: "Visual home diff",
+            command: actualRel,
+            baselinePath: baselineRel,
+            maxDiffPercent: 1,
+            kind: "visual",
+            enabled: true,
+          },
+        ],
+      });
+
+      expect(result.passed).toBe(true);
+      expect(result.results[0]).toMatchObject({
+        id: "visual-home",
+        status: "passed",
+        exitCode: 0,
+      });
+      expect(result.results[0]?.output).toBe(`Created visual baseline ${baselineRel} (4x4)`);
+      expect(yield* fileSystem.exists(baselineAbs)).toBe(true);
+      const writtenBaseline = yield* fileSystem.readFile(baselineAbs);
+      expect(Array.from(writtenBaseline)).toEqual(Array.from(png));
+    }),
+  );
+
+  it.effect("fails when baseline is missing and updateBaseline is false", () =>
+    Effect.gen(function* () {
+      const runner = yield* VerificationRunner.VerificationRunner;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* makeTempDir();
+
+      const actualRel = "actual.png";
+      const baselineRel = "baseline.png";
+      yield* fileSystem.writeFile(path.join(cwd, actualRel), makeSolidPng(2, 2, 0, 0, 0));
+
+      const result = yield* runner.runGates({
+        cwd,
+        commands: [
+          {
+            id: "visual-strict",
+            label: "Visual strict",
+            command: actualRel,
+            baselinePath: baselineRel,
+            kind: "visual",
+            updateBaseline: false,
+            enabled: true,
+          },
+        ],
+      });
+
+      expect(result.passed).toBe(false);
+      expect(result.results[0]).toMatchObject({
+        id: "visual-strict",
+        status: "failed",
+        exitCode: null,
+      });
+      expect(result.results[0]?.output).toBe(`Visual baseline not found at ${baselineRel}`);
+    }),
+  );
+
+  it.effect(
+    "passes within maxDiffPercent, fails above it, and overwrites when updateBaseline is true",
+    () =>
+      Effect.gen(function* () {
+        const runner = yield* VerificationRunner.VerificationRunner;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir();
+
+        const actualRel = "actual.png";
+        const baselineRel = "baseline.png";
+        const baselineRgba = new Uint8Array(4 * 4 * 4).fill(255);
+        const baselinePng = encodeRgbaPng(4, 4, baselineRgba);
+
+        // 1 of 16 pixels changed = 6.25%
+        const actualRgba = baselineRgba.slice();
+        actualRgba[0] = 0;
+        const actualPng = encodeRgbaPng(4, 4, actualRgba);
+
+        yield* fileSystem.writeFile(path.join(cwd, baselineRel), baselinePng);
+        yield* fileSystem.writeFile(path.join(cwd, actualRel), actualPng);
+
+        // Fail at 5%
+        const failed = yield* runner.runGates({
+          cwd,
+          commands: [
+            {
+              id: "visual-fail",
+              label: "Visual fail",
+              command: actualRel,
+              baselinePath: baselineRel,
+              maxDiffPercent: 5,
+              kind: "visual",
+              enabled: true,
+            },
+          ],
+        });
+        expect(failed.passed).toBe(false);
+        expect(failed.results[0]).toMatchObject({
+          status: "failed",
+          exitCode: 1,
+        });
+        expect(failed.results[0]?.output).toContain("1/16 pixels, 6.25%, max 5%, 4x4");
+
+        // Pass at 10%
+        const passed = yield* runner.runGates({
+          cwd,
+          commands: [
+            {
+              id: "visual-pass",
+              label: "Visual pass",
+              command: actualRel,
+              baselinePath: baselineRel,
+              maxDiffPercent: 10,
+              kind: "visual",
+              enabled: true,
+            },
+          ],
+        });
+        expect(passed.passed).toBe(true);
+        expect(passed.results[0]).toMatchObject({
+          status: "passed",
+          exitCode: 0,
+        });
+
+        // Override baseline when updateBaseline is true and diff fails
+        const updated = yield* runner.runGates({
+          cwd,
+          commands: [
+            {
+              id: "visual-update",
+              label: "Visual update",
+              command: actualRel,
+              baselinePath: baselineRel,
+              maxDiffPercent: 1,
+              updateBaseline: true,
+              kind: "visual",
+              enabled: true,
+            },
+          ],
+        });
+        expect(updated.passed).toBe(true);
+        expect(updated.results[0]).toMatchObject({
+          status: "passed",
+          exitCode: 0,
+        });
+        expect(updated.results[0]?.output).toBe(
+          `Updated visual baseline ${baselineRel} (previous diff 6.25%)`,
+        );
+        const overwritten = yield* fileSystem.readFile(path.join(cwd, baselineRel));
+        expect(Array.from(overwritten)).toEqual(Array.from(actualPng));
+      }),
+  );
+
+  it.effect("rejects empty baselinePath and path traversal outside cwd", () =>
+    Effect.gen(function* () {
+      const runner = yield* VerificationRunner.VerificationRunner;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* makeTempDir();
+
+      yield* fileSystem.writeFile(path.join(cwd, "actual.png"), makeSolidPng(2, 2, 1, 2, 3));
+
+      const result = yield* runner.runGates({
+        cwd,
+        commands: [
+          {
+            id: "empty-baseline",
+            label: "Empty baseline",
+            command: "actual.png",
+            baselinePath: "   ",
+            kind: "visual",
+            enabled: true,
+          },
+          {
+            id: "escape-actual",
+            label: "Escape actual",
+            command: "../outside.png",
+            baselinePath: "baseline.png",
+            kind: "visual",
+            enabled: true,
+          },
+          {
+            id: "escape-baseline",
+            label: "Escape baseline",
+            command: "actual.png",
+            baselinePath: "../outside-baseline.png",
+            kind: "visual",
+            enabled: true,
+          },
+          {
+            id: "abs-outside",
+            label: "Absolute outside",
+            command: "actual.png",
+            baselinePath: "/tmp/outside-baseline.png",
+            kind: "visual",
+            enabled: true,
+          },
+        ],
+      });
+
+      expect(result.passed).toBe(false);
+      expect(result.results).toHaveLength(4);
+      expect(result.results[0]?.status).toBe("failed");
+      expect(result.results[0]?.output).toContain("non-empty baselinePath");
+      expect(result.results[1]?.status).toBe("failed");
+      expect(result.results[1]?.output).toContain("inside workspace cwd");
+      expect(result.results[2]?.status).toBe("failed");
+      expect(result.results[2]?.output).toContain("inside workspace cwd");
+      expect(result.results[3]?.status).toBe("failed");
+      expect(result.results[3]?.output).toContain("inside workspace cwd");
     }),
   );
 });

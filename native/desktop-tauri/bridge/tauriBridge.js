@@ -289,14 +289,24 @@
       }
     },
     downloadUpdate: async () => {
-      const state = await invoke("get_update_state").catch(() => disabledUpdateState);
-      return { accepted: false, completed: false, state };
+      try {
+        return await invoke("download_update");
+      } catch {
+        const state = await invoke("get_update_state").catch(() => disabledUpdateState);
+        return { accepted: false, completed: false, state };
+      }
     },
-    installUpdate: async () => {
-      const state = await invoke("get_update_state").catch(() => disabledUpdateState);
-      return { accepted: false, completed: false, state };
+    installUpdate: async (expectedVersion) => {
+      try {
+        return await invoke("install_update", {
+          expectedVersion: expectedVersion ?? null,
+        });
+      } catch {
+        const state = await invoke("get_update_state").catch(() => disabledUpdateState);
+        return { accepted: false, completed: false, state };
+      }
     },
-    onUpdateState: (listener) => listenEvent("t3:update-state", listener),
+    onUpdateState: (listener) => listenEvent("orbis:update-state", listener),
     cliCommand: {
       getState: async () => ({
         supported: false,

@@ -1,5 +1,9 @@
 import type { CostBudgetConfig } from "@t3tools/contracts/settings";
 
+import { formatUsd } from "./usageFormat.ts";
+
+export const COST_BUDGET_EXCEEDED_CODE = "COST_BUDGET_EXCEEDED" as const;
+
 export type CostBudgetStatus = "disabled" | "ok" | "warning" | "exceeded";
 
 export type CostBudgetEvaluation = {
@@ -77,4 +81,18 @@ export function evaluateCostBudget(input: {
     remainingSoftUsd,
     remainingHardUsd,
   };
+}
+
+export function formatCostBudgetBlockMessage(evaluation: CostBudgetEvaluation): string {
+  const spent = formatUsd(clampNonNegativeFinite(evaluation.spentUsd));
+  const limit =
+    evaluation.hardLimitUsd === null
+      ? null
+      : formatUsd(clampNonNegativeFinite(evaluation.hardLimitUsd));
+  const amounts = limit === null ? spent : `${spent} / ${limit}`;
+  return `Monthly hard cost budget exceeded (${amounts}). Raise or disable the cap in Usage -> Cost budget, or retry with override. [${COST_BUDGET_EXCEEDED_CODE}]`;
+}
+
+export function isCostBudgetBlockedError(message: string | null | undefined): boolean {
+  return typeof message === "string" && message.includes(COST_BUDGET_EXCEEDED_CODE);
 }

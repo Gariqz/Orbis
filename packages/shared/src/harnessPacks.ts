@@ -1,5 +1,6 @@
 import {
   AgentRoleConfigs,
+  ApprovalGatewayConfig,
   CostBudgetConfig,
   MAX_AGENT_ROLES,
   MAX_PROJECT_MEMORY_INSTRUCTION_FILES,
@@ -43,13 +44,17 @@ export const HarnessPack = Schema.Struct({
     TrimmedNonEmptyString.check(Schema.isMaxLength(MAX_HARNESS_PACK_INSTRUCTION_FILE_LENGTH)),
   ).check(Schema.isMaxLength(MAX_PROJECT_MEMORY_INSTRUCTION_FILES)),
   costBudget: Schema.optional(CostBudgetConfig),
+  approvalGateway: Schema.optional(ApprovalGatewayConfig),
 });
 export type HarnessPack = typeof HarnessPack.Type;
 
 export type HarnessPackSettingsSlice = Pick<
   ServerSettings,
   "agentRoles" | "verificationGates" | "planBuildModelPair" | "projectMemory"
-> & { readonly costBudget?: CostBudgetConfig | undefined };
+> & {
+  readonly costBudget?: CostBudgetConfig | undefined;
+  readonly approvalGateway?: ApprovalGatewayConfig | undefined;
+};
 
 const decodeHarnessPackJson = Schema.decodeUnknownExit(Schema.fromJsonString(HarnessPack));
 
@@ -87,6 +92,9 @@ function cloneVerificationGate(gate: VerificationGateCommand): VerificationGateC
     ...(gate.kind !== undefined ? { kind: gate.kind } : {}),
     ...(gate.expectedStatus !== undefined ? { expectedStatus: gate.expectedStatus } : {}),
     ...(gate.forbidText !== undefined ? { forbidText: gate.forbidText } : {}),
+    ...(gate.baselinePath !== undefined ? { baselinePath: gate.baselinePath } : {}),
+    ...(gate.maxDiffPercent !== undefined ? { maxDiffPercent: gate.maxDiffPercent } : {}),
+    ...(gate.updateBaseline !== undefined ? { updateBaseline: gate.updateBaseline } : {}),
   };
 }
 
@@ -96,6 +104,17 @@ function cloneCostBudget(config: CostBudgetConfig): CostBudgetConfig {
     monthlySoftLimitUsd: config.monthlySoftLimitUsd,
     monthlyHardLimitUsd: config.monthlyHardLimitUsd,
     warningThresholdPercent: config.warningThresholdPercent,
+    enforceHardLimit: config.enforceHardLimit,
+  };
+}
+
+function cloneApprovalGatewayForExport(config: ApprovalGatewayConfig): ApprovalGatewayConfig {
+  return {
+    enabled: config.enabled,
+    webhookUrl: "",
+    webhookFormat: config.webhookFormat,
+    minRiskLevel: config.minRiskLevel,
+    requireConfirmForHighRisk: config.requireConfirmForHighRisk,
   };
 }
 
@@ -173,6 +192,9 @@ export function exportHarnessPack(input: {
     ...(input.settings.costBudget !== undefined
       ? { costBudget: cloneCostBudget(input.settings.costBudget) }
       : {}),
+    ...(input.settings.approvalGateway !== undefined
+      ? { approvalGateway: cloneApprovalGatewayForExport(input.settings.approvalGateway) }
+      : {}),
   };
 }
 
@@ -212,7 +234,14 @@ export function parseHarnessPackJson(
 
   const decoded = decodeHarnessPackJson(trimmed);
   if (Exit.isSuccess(decoded)) {
-    return { ok: true, pack: decoded.value };
+    const pack =
+      decoded.value.approvalGateway !== undefined
+        ? {
+            ...decoded.value,
+            approvalGateway: cloneApprovalGatewayForExport(decoded.value.approvalGateway),
+          }
+        : decoded.value;
+    return { ok: true, pack };
   }
 
   const failure = Cause.squash(decoded.cause);
@@ -302,6 +331,7 @@ function mergeCostBudget(
       monthlySoftLimitUsd: incoming.monthlySoftLimitUsd ?? current.monthlySoftLimitUsd,
       monthlyHardLimitUsd: incoming.monthlyHardLimitUsd ?? current.monthlyHardLimitUsd,
       warningThresholdPercent: incoming.warningThresholdPercent,
+      enforceHardLimit: incoming.enforceHardLimit || current.enforceHardLimit,
     };
   }
   if (!current.enabled) {
@@ -310,9 +340,48 @@ function mergeCostBudget(
       monthlySoftLimitUsd: incoming.monthlySoftLimitUsd ?? current.monthlySoftLimitUsd,
       monthlyHardLimitUsd: incoming.monthlyHardLimitUsd ?? current.monthlyHardLimitUsd,
       warningThresholdPercent: incoming.warningThresholdPercent,
+      enforceHardLimit: incoming.enforceHardLimit,
     };
   }
   return cloneCostBudget(current);
+}
+
+function mergeApprovalGateway(
+  current: ApprovalGatewayConfig | undefined,
+  incoming: ApprovalGatewayConfig,
+): ApprovalGatewayConfig {
+  if (current === undefined) {
+    return cloneApprovalGatewayForExport(incoming);
+  }
+  if (incoming.enabled || !current.enabled) {
+    return {
+      enabled: incoming.enabled,
+      webhookUrl: current.webhookUrl,
+      webhookFormat: incoming.webhookFormat,
+      minRiskLevel: incoming.minRiskLevel,
+      requireConfirmForHighRisk: incoming.requireConfirmForHighRisk,
+    };
+  }
+  return {
+    enabled: current.enabled,
+    webhookUrl: current.webhookUrl,
+    webhookFormat: current.webhookFormat,
+    minRiskLevel: current.minRiskLevel,
+    requireConfirmForHighRisk: current.requireConfirmForHighRisk,
+  };
+}
+
+function replaceApprovalGatewayPreservingWebhook(
+  current: ApprovalGatewayConfig | undefined,
+  incoming: ApprovalGatewayConfig,
+): ApprovalGatewayConfig {
+  return {
+    enabled: incoming.enabled,
+    webhookUrl: current?.webhookUrl ?? "",
+    webhookFormat: incoming.webhookFormat,
+    minRiskLevel: incoming.minRiskLevel,
+    requireConfirmForHighRisk: incoming.requireConfirmForHighRisk,
+  };
 }
 
 export function mergeHarnessPackIntoSettings(input: {
@@ -334,6 +403,14 @@ export function mergeHarnessPackIntoSettings(input: {
         instructionFiles: normalizeInstructionFiles(pack.projectMemoryInstructionFiles),
       },
       ...(pack.costBudget !== undefined ? { costBudget: cloneCostBudget(pack.costBudget) } : {}),
+      ...(pack.approvalGateway !== undefined
+        ? {
+            approvalGateway: replaceApprovalGatewayPreservingWebhook(
+              currentSettings.approvalGateway,
+              pack.approvalGateway,
+            ),
+          }
+        : {}),
     };
   }
 
@@ -358,6 +435,14 @@ export function mergeHarnessPackIntoSettings(input: {
     },
     ...(pack.costBudget !== undefined
       ? { costBudget: mergeCostBudget(currentSettings.costBudget, pack.costBudget) }
+      : {}),
+    ...(pack.approvalGateway !== undefined
+      ? {
+          approvalGateway: mergeApprovalGateway(
+            currentSettings.approvalGateway,
+            pack.approvalGateway,
+          ),
+        }
       : {}),
   };
 }

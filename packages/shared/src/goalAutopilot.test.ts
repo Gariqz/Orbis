@@ -46,6 +46,8 @@ describe("parseGoalAutopilotDirective", () => {
       useWorktree: false,
       skipVerification: false,
       maxRetriesOverride: null,
+      distributed: false,
+      dispatchTargets: [],
     });
   });
 
@@ -59,6 +61,8 @@ describe("parseGoalAutopilotDirective", () => {
       useWorktree: true,
       skipVerification: true,
       maxRetriesOverride: 3,
+      distributed: false,
+      dispatchTargets: [],
     });
   });
 
@@ -68,6 +72,8 @@ describe("parseGoalAutopilotDirective", () => {
       useWorktree: false,
       skipVerification: false,
       maxRetriesOverride: 5,
+      distributed: false,
+      dispatchTargets: [],
     });
 
     expect(parseGoalAutopilotDirective("/goal --max-retries -4 Fix flaky suite")).toEqual({
@@ -75,6 +81,8 @@ describe("parseGoalAutopilotDirective", () => {
       useWorktree: false,
       skipVerification: false,
       maxRetriesOverride: 0,
+      distributed: false,
+      dispatchTargets: [],
     });
   });
 
@@ -88,6 +96,43 @@ describe("parseGoalAutopilotDirective", () => {
       useWorktree: true,
       skipVerification: false,
       maxRetriesOverride: null,
+      distributed: false,
+      dispatchTargets: [],
+    });
+  });
+
+  it("parses --distribute, --dispatch=<a,b>, and --dispatch <a,b> in any leading flag position", () => {
+    expect(parseGoalAutopilotDirective("/goal --distribute Split work across nodes")).toEqual({
+      objective: "Split work across nodes",
+      useWorktree: true,
+      skipVerification: false,
+      maxRetriesOverride: null,
+      distributed: true,
+      dispatchTargets: [],
+    });
+
+    expect(
+      parseGoalAutopilotDirective(
+        "/goal --no-verify --dispatch=Mac-Studio,mac-studio,VPS-1 --max-retries=2 Run checks",
+      ),
+    ).toEqual({
+      objective: "Run checks",
+      useWorktree: true,
+      skipVerification: true,
+      maxRetriesOverride: 2,
+      distributed: true,
+      dispatchTargets: ["Mac-Studio", "VPS-1"],
+    });
+
+    expect(
+      parseGoalAutopilotDirective("/goal --max-retries 1 --dispatch alpha,beta Build apps"),
+    ).toEqual({
+      objective: "Build apps",
+      useWorktree: true,
+      skipVerification: false,
+      maxRetriesOverride: 1,
+      distributed: true,
+      dispatchTargets: ["alpha", "beta"],
     });
   });
 
@@ -97,6 +142,8 @@ describe("parseGoalAutopilotDirective", () => {
     expect(parseGoalAutopilotDirective("/goal")).toBeNull();
     expect(parseGoalAutopilotDirective("/goal   \n  ")).toBeNull();
     expect(parseGoalAutopilotDirective("/goal --worktree --no-verify --max-retries 2")).toBeNull();
+    expect(parseGoalAutopilotDirective("/goal --distribute")).toBeNull();
+    expect(parseGoalAutopilotDirective("/goal --dispatch mac,vps")).toBeNull();
   });
 });
 
@@ -163,5 +210,29 @@ describe("buildGoalAutopilotPrompt", () => {
     });
 
     expect(prompt).not.toContain("vp run typecheck");
+  });
+
+  it("appends distributed worktree dispatch orchestration block when distributed or dispatchTargets are set", () => {
+    const prompt = buildGoalAutopilotPrompt({
+      objective: "Run server checks; Run web checks",
+      useWorktree: true,
+      distributed: true,
+      dispatchTargets: ["mac-studio", "vps-build"],
+      availableEnvironmentNames: ["mac-studio", "vps-build", "pi-runner"],
+    });
+
+    expect(prompt).toContain("Distributed worktree dispatch:");
+    expect(prompt).toContain("t3_environment_links");
+    expect(prompt).toContain("mac-studio, vps-build");
+    expect(prompt).toContain("Known linked environments: mac-studio, vps-build, pi-runner");
+    expect(prompt).toContain("1. [mac-studio] Run server checks");
+    expect(prompt).toContain("2. [vps-build] Run web checks");
+
+    const targetsOnlyPrompt = buildGoalAutopilotPrompt({
+      objective: "Run smoke tests",
+      dispatchTargets: ["vps-build"],
+    });
+    expect(targetsOnlyPrompt).toContain("Distributed worktree dispatch:");
+    expect(targetsOnlyPrompt).toContain("vps-build");
   });
 });

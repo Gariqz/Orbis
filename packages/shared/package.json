@@ -750,6 +750,18 @@
     "./assistantInsights": {
       "types": "./src/assistantInsights.ts",
       "import": "./src/assistantInsights.ts"
+    },
+    "./visualDiff": {
+      "types": "./src/visualDiff.ts",
+      "import": "./src/visualDiff.ts"
+    },
+    "./approvalGateway": {
+      "types": "./src/approvalGateway.ts",
+      "import": "./src/approvalGateway.ts"
+    },
+    "./distributedGoal": {
+      "types": "./src/distributedGoal.ts",
+      "import": "./src/distributedGoal.ts"
     }
   },
   "scripts": {

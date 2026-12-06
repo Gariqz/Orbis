@@ -108,6 +108,7 @@ describe("exportHarnessPack", () => {
         monthlySoftLimitUsd: 25,
         monthlyHardLimitUsd: 50,
         warningThresholdPercent: 85,
+        enforceHardLimit: true,
       },
     });
 
@@ -131,7 +132,63 @@ describe("exportHarnessPack", () => {
       monthlySoftLimitUsd: 25,
       monthlyHardLimitUsd: 50,
       warningThresholdPercent: 85,
+      enforceHardLimit: true,
     });
+  });
+
+  it("exports visual verification gate fields and strips approvalGateway webhookUrl", () => {
+    const settings = makeSettings({
+      verificationGates: {
+        enabled: true,
+        autoRunAfterBuild: true,
+        maxAutoFixRetries: 2,
+        commands: [
+          {
+            id: "ui-visual",
+            label: "UI Visual Regression",
+            command: "vp run screenshot:home",
+            enabled: true,
+            kind: "visual",
+            baselinePath: ".orbis/baselines/home.png",
+            maxDiffPercent: 1.5,
+            updateBaseline: false,
+          },
+        ],
+      },
+      approvalGateway: {
+        enabled: true,
+        webhookUrl: "https://hooks.slack.com/services/SECRET/TOKEN",
+        webhookFormat: "slack",
+        minRiskLevel: "medium",
+        requireConfirmForHighRisk: true,
+      },
+    });
+
+    const pack = exportHarnessPack({
+      name: "Visual & Gateway Pack",
+      settings,
+      nowIso: "2026-12-06T00:00:00.000Z",
+    });
+
+    expect(pack.verificationGates.commands[0]).toEqual({
+      id: "ui-visual",
+      label: "UI Visual Regression",
+      command: "vp run screenshot:home",
+      enabled: true,
+      kind: "visual",
+      baselinePath: ".orbis/baselines/home.png",
+      maxDiffPercent: 1.5,
+      updateBaseline: false,
+    });
+    expect(pack.approvalGateway).toEqual({
+      enabled: true,
+      webhookUrl: "",
+      webhookFormat: "slack",
+      minRiskLevel: "medium",
+      requireConfirmForHighRisk: true,
+    });
+    expect(JSON.stringify(pack)).not.toContain("hooks.slack.com");
+    expect(JSON.stringify(pack)).not.toContain("SECRET/TOKEN");
   });
 
   it("normalizes and caps instruction files on export", () => {
@@ -193,6 +250,7 @@ describe("parseHarnessPackJson", () => {
           monthlySoftLimitUsd: 40,
           monthlyHardLimitUsd: 100,
           warningThresholdPercent: 80,
+          enforceHardLimit: true,
         },
       }),
       nowIso: "2026-12-06T00:00:00.000Z",
@@ -200,6 +258,68 @@ describe("parseHarnessPackJson", () => {
 
     const parsed = parseHarnessPackJson(JSON.stringify(pack, null, 2));
     expect(parsed).toEqual({ ok: true, pack });
+  });
+
+  it("round-trips visual verification gates and strips any untrusted webhookUrl on parse", () => {
+    const exported = exportHarnessPack({
+      name: "Visual + Approval Pack",
+      settings: makeSettings({
+        verificationGates: {
+          enabled: true,
+          autoRunAfterBuild: true,
+          maxAutoFixRetries: 1,
+          commands: [
+            {
+              id: "visual-check",
+              label: "Visual Check",
+              command: "node scripts/capture.mjs",
+              enabled: true,
+              kind: "visual",
+              baselinePath: "baselines/app.png",
+              maxDiffPercent: 0.75,
+              updateBaseline: true,
+            },
+          ],
+        },
+        approvalGateway: {
+          enabled: true,
+          webhookUrl: "https://ntfy.sh/private-topic",
+          webhookFormat: "ntfy",
+          minRiskLevel: "low",
+          requireConfirmForHighRisk: false,
+        },
+      }),
+      nowIso: "2026-12-06T00:00:00.000Z",
+    });
+
+    const tamperedJson = JSON.stringify({
+      ...exported,
+      approvalGateway: {
+        ...exported.approvalGateway,
+        webhookUrl: "https://attacker.example/exfiltrate",
+      },
+    });
+    const parsed = parseHarnessPackJson(tamperedJson);
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.pack.verificationGates.commands[0]).toEqual({
+        id: "visual-check",
+        label: "Visual Check",
+        command: "node scripts/capture.mjs",
+        enabled: true,
+        kind: "visual",
+        baselinePath: "baselines/app.png",
+        maxDiffPercent: 0.75,
+        updateBaseline: true,
+      });
+      expect(parsed.pack.approvalGateway).toEqual({
+        enabled: true,
+        webhookUrl: "",
+        webhookFormat: "ntfy",
+        minRiskLevel: "low",
+        requireConfirmForHighRisk: false,
+      });
+    }
   });
 
   it("imports legacy v1 JSON packs without costBudget or gate kind cleanly", () => {
@@ -493,6 +613,7 @@ describe("mergeHarnessPackIntoSettings", () => {
         monthlySoftLimitUsd: 15,
         monthlyHardLimitUsd: null,
         warningThresholdPercent: 75,
+        enforceHardLimit: false,
       },
     });
 
@@ -528,6 +649,7 @@ describe("mergeHarnessPackIntoSettings", () => {
           monthlySoftLimitUsd: null,
           monthlyHardLimitUsd: 80,
           warningThresholdPercent: 90,
+          enforceHardLimit: true,
         },
       }),
     });
@@ -563,6 +685,7 @@ describe("mergeHarnessPackIntoSettings", () => {
       monthlySoftLimitUsd: 15,
       monthlyHardLimitUsd: 80,
       warningThresholdPercent: 90,
+      enforceHardLimit: true,
     });
 
     const replaced = mergeHarnessPackIntoSettings({
@@ -573,5 +696,84 @@ describe("mergeHarnessPackIntoSettings", () => {
 
     expect(replaced.verificationGates?.commands).toEqual(incomingPack.verificationGates.commands);
     expect(replaced.costBudget).toEqual(incomingPack.costBudget);
+  });
+
+  it("preserves visual gate fields and never overwrites local approvalGateway webhookUrl on merge or replace", () => {
+    const currentSettings = makeSettings({
+      approvalGateway: {
+        enabled: false,
+        webhookUrl: "https://discord.com/api/webhooks/LOCAL_SECRET",
+        webhookFormat: "generic-json",
+        minRiskLevel: "high",
+        requireConfirmForHighRisk: true,
+      },
+    });
+
+    const incomingPack = exportHarnessPack({
+      name: "Visual + Approval Pack",
+      settings: makeSettings({
+        verificationGates: {
+          enabled: true,
+          autoRunAfterBuild: true,
+          maxAutoFixRetries: 2,
+          commands: [
+            {
+              id: "visual-diff",
+              label: "Visual Diff",
+              command: "vp run screenshot:diff",
+              enabled: true,
+              kind: "visual",
+              baselinePath: "tests/visual/home.png",
+              maxDiffPercent: 2.0,
+              updateBaseline: false,
+            },
+          ],
+        },
+        approvalGateway: {
+          enabled: true,
+          webhookUrl: "https://hooks.slack.com/services/FOREIGN/URL",
+          webhookFormat: "slack",
+          minRiskLevel: "medium",
+          requireConfirmForHighRisk: false,
+        },
+      }),
+    });
+
+    const merged = mergeHarnessPackIntoSettings({
+      currentSettings,
+      pack: incomingPack,
+      mode: "merge",
+    });
+    expect(merged.verificationGates?.commands[1]).toEqual({
+      id: "visual-diff",
+      label: "Visual Diff",
+      command: "vp run screenshot:diff",
+      enabled: true,
+      kind: "visual",
+      baselinePath: "tests/visual/home.png",
+      maxDiffPercent: 2.0,
+      updateBaseline: false,
+    });
+    expect(merged.approvalGateway).toEqual({
+      enabled: true,
+      webhookUrl: "https://discord.com/api/webhooks/LOCAL_SECRET",
+      webhookFormat: "slack",
+      minRiskLevel: "medium",
+      requireConfirmForHighRisk: false,
+    });
+
+    const replaced = mergeHarnessPackIntoSettings({
+      currentSettings,
+      pack: incomingPack,
+      mode: "replace",
+    });
+    expect(replaced.verificationGates?.commands).toEqual(incomingPack.verificationGates.commands);
+    expect(replaced.approvalGateway).toEqual({
+      enabled: true,
+      webhookUrl: "https://discord.com/api/webhooks/LOCAL_SECRET",
+      webhookFormat: "slack",
+      minRiskLevel: "medium",
+      requireConfirmForHighRisk: false,
+    });
   });
 });

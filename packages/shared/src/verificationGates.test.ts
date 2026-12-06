@@ -10,6 +10,7 @@ import {
   buildBuildAutoVerifySuffix,
   buildVerificationGatePrompt,
   STARTER_VERIFICATION_GATES,
+  STARTER_VISUAL_DIFF_GATE,
   suggestVerificationGatesFromFiles,
 } from "./verificationGates.ts";
 
@@ -26,6 +27,18 @@ describe("STARTER_VERIFICATION_GATES", () => {
       expect(gate.command.trim().length).toBeGreaterThan(0);
       expect(gate.enabled).toBe(true);
     }
+  });
+
+  it("provides STARTER_VISUAL_DIFF_GATE with expected defaults", () => {
+    expect(STARTER_VISUAL_DIFF_GATE).toEqual({
+      id: "visual-home",
+      label: "Visual home diff",
+      command: ".orbis/actual/home.png",
+      baselinePath: ".orbis/baselines/home.png",
+      maxDiffPercent: 1,
+      kind: "visual",
+      enabled: true,
+    });
   });
 });
 
@@ -121,6 +134,27 @@ describe("buildVerificationGatePrompt", () => {
         maxRetries: 2,
       }),
     ).toBe("");
+  });
+
+  it("formats visual diff gates with baseline and maxDiffPercent", () => {
+    const prompt = buildVerificationGatePrompt({
+      gates: [
+        STARTER_VISUAL_DIFF_GATE,
+        {
+          id: "visual-default",
+          label: "Visual default",
+          command: "shots/actual.png",
+          kind: "visual",
+          enabled: true,
+        },
+      ],
+      maxRetries: 1,
+    });
+
+    expect(prompt).toContain(
+      "Visual diff: .orbis/actual/home.png vs .orbis/baselines/home.png (max 1%)",
+    );
+    expect(prompt).toContain("Visual diff: shots/actual.png vs (default) (max 1%)");
   });
 });
 

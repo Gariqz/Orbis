@@ -1,3 +1,4 @@
+import { DISTRIBUTED_GOAL_SCHEDULED_PRESET } from "@t3tools/shared/distributedGoal";
 import { GOAL_AUTOPILOT_PRESETS, type GoalAutopilotPreset } from "@t3tools/shared/goalAutopilot";
 import { PR_AUTOPILOT_SCHEDULED_PRESET } from "@t3tools/shared/prAutopilot";
 import { T, useGT } from "gt-react";
@@ -10,6 +11,7 @@ import { Button } from "../ui/button";
 const ALL_AUTOPILOT_PRESETS: ReadonlyArray<GoalAutopilotPreset> = [
   ...GOAL_AUTOPILOT_PRESETS,
   PR_AUTOPILOT_SCHEDULED_PRESET,
+  DISTRIBUTED_GOAL_SCHEDULED_PRESET,
 ];
 
 export function GoalAutopilotPresetsRow({
@@ -33,7 +35,7 @@ export function GoalAutopilotPresetsRow({
           <T>Autopilot presets</T>
         </span>
       </div>
-      <div className="grid gap-2 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         {ALL_AUTOPILOT_PRESETS.map((preset) => {
           const isSelected = selectedPresetId === preset.id;
           return (
@@ -45,7 +47,7 @@ export function GoalAutopilotPresetsRow({
               disabled={disabled}
               aria-pressed={selectedPresetId !== undefined ? isSelected : undefined}
               aria-label={gt`Apply ${{ title: preset.title }} preset`}
-              className="w-full justify-start"
+              className="w-full min-w-0 justify-start"
               onClick={() => onSelectPreset(preset)}
             >
               <span className="flex w-full min-w-0 flex-col items-start gap-1 py-0.5 text-left">

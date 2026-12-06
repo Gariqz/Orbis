@@ -30,6 +30,7 @@ export interface ApplySelectedRoleToSubmissionInput {
   readonly verificationGates?: VerificationGatesConfig | undefined;
   readonly projectMemory?: ProjectMemoryConfig | undefined;
   readonly projectName?: string | null | undefined;
+  readonly linkedEnvironmentNames?: ReadonlyArray<string> | undefined;
 }
 
 export interface AppliedRoleSubmission {
@@ -75,6 +76,9 @@ export function applySelectedRoleToSubmission(
         useWorktree: goalDirective.useWorktree,
         skipVerification: goalDirective.skipVerification,
         maxRetriesOverride: goalDirective.maxRetriesOverride,
+        distributed: goalDirective.distributed,
+        dispatchTargets: goalDirective.dispatchTargets,
+        availableEnvironmentNames: input.linkedEnvironmentNames,
         verificationGates: input.verificationGates,
         projectMemory: input.projectMemory,
         projectName: input.projectName,

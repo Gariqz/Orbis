@@ -273,6 +273,10 @@ function VerificationGateBarContent({
         )
       : [];
   const failedOutput = formatFailingGateOutput(failingResults);
+  const failingVisualDiffs = failingResults.filter(
+    (entry): entry is VerificationGateCommandResult & { readonly diffImageDataUrl: string } =>
+      typeof entry.diffImageDataUrl === "string" && entry.diffImageDataUrl.length > 0,
+  );
 
   const handleFixFailures = () => {
     const prompt = buildVerificationGatePrompt({
@@ -394,6 +398,20 @@ function VerificationGateBarContent({
             <pre className="mt-1.5 max-h-48 overflow-auto rounded-lg border border-border/60 bg-background/80 p-2 font-mono text-2xs whitespace-pre-wrap break-words text-foreground">
               {failedOutput}
             </pre>
+            {failingVisualDiffs.map((result) => (
+              <div key={result.id} className="mt-2 space-y-1">
+                <img
+                  src={result.diffImageDataUrl}
+                  alt={gt`Visual diff overlay for ${{ label: result.label }}`}
+                  className="mt-2 max-h-64 w-auto rounded border border-border object-contain"
+                />
+                {result.diffImagePath ? (
+                  <div className="font-mono text-2xs text-muted-foreground">
+                    {result.diffImagePath}
+                  </div>
+                ) : null}
+              </div>
+            ))}
           </CollapsiblePanel>
         </Collapsible>
       ) : null}

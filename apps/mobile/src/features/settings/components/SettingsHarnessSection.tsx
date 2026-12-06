@@ -1,4 +1,5 @@
 import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts";
+import { detectHarnessSetupReadiness } from "@t3tools/shared/harnessOnboarding";
 import { T, useGT, Var } from "gt-react-native";
 import { View } from "react-native";
 
@@ -25,11 +26,22 @@ export function SettingsHarnessSection({
     | "projectMemory"
     | "costBudget"
     | "approvalGateway"
-  >;
+  > & {
+    readonly agentRoles?: ServerSettings["agentRoles"] | undefined;
+  };
   readonly canWrite: boolean;
   readonly onPatch: (patch: ServerSettingsPatch) => void;
 }) {
   const gt = useGT();
+
+  const readiness = detectHarnessSetupReadiness({
+    agentRoles: settings.agentRoles ?? [],
+    planBuildModelPair: settings.planBuildModelPair,
+    verificationGates: settings.verificationGates,
+    costBudget: settings.costBudget,
+    projectMemory: settings.projectMemory,
+    approvalGateway: settings.approvalGateway,
+  });
 
   const enabledGatesCount = settings.verificationGates.commands.filter(
     (gate) => gate.enabled && gate.command.trim().length > 0,
@@ -58,6 +70,14 @@ export function SettingsHarnessSection({
 
   return (
     <View className="gap-6">
+      <SettingsSection title={gt`Harness readiness`}>
+        <SettingsRow
+          icon="slider.horizontal.3"
+          label={gt`Harness readiness`}
+          value={gt`${{ completed: readiness.completedCount }}/${{ total: readiness.totalCount }} ready (${{ percent: readiness.percent }}%)`}
+        />
+      </SettingsSection>
+
       <SettingsSection title={gt`Plan and Build`}>
         <SettingsSwitchRow
           icon="arrow.left.arrow.right"

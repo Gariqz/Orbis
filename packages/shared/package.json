@@ -762,6 +762,10 @@
     "./distributedGoal": {
       "types": "./src/distributedGoal.ts",
       "import": "./src/distributedGoal.ts"
+    },
+    "./harnessOnboarding": {
+      "types": "./src/harnessOnboarding.ts",
+      "import": "./src/harnessOnboarding.ts"
     }
   },
   "scripts": {

@@ -206,6 +206,16 @@ function clampRetries(maxRetries: number): number {
   return Math.max(0, Math.min(MAX_VERIFICATION_AUTO_FIX_RETRIES, Math.floor(maxRetries)));
 }
 
+function formatVisualCaptureDetails(gate: VerificationGateCommand): string {
+  const captureUrl = gate.captureUrl?.trim();
+  if (!captureUrl) {
+    return "";
+  }
+  const width = gate.viewportWidth ?? 1280;
+  const height = gate.viewportHeight ?? 800;
+  return `, url ${captureUrl} ${width}x${height}`;
+}
+
 function formatGatePromptLine(gate: VerificationGateCommand, index: number): string {
   const label = gate.label.trim();
   const target = gate.command.trim();
@@ -220,7 +230,7 @@ function formatGatePromptLine(gate: VerificationGateCommand, index: number): str
     const baseline = gate.baselinePath?.trim();
     const baselineDisplay = baseline && baseline.length > 0 ? baseline : "(default)";
     const maxDiff = gate.maxDiffPercent ?? 1;
-    return `${index + 1}. ${label}: Visual diff: ${target} vs ${baselineDisplay} (max ${maxDiff}%)`;
+    return `${index + 1}. ${label}: Visual diff: ${target} vs ${baselineDisplay} (max ${maxDiff}%${formatVisualCaptureDetails(gate)})`;
   }
   return `${index + 1}. ${label}: \`${target}\``;
 }
@@ -235,7 +245,7 @@ function formatGateSummaryItem(gate: VerificationGateCommand): string {
     const baseline = gate.baselinePath?.trim();
     const baselineDisplay = baseline && baseline.length > 0 ? baseline : "(default)";
     const maxDiff = gate.maxDiffPercent ?? 1;
-    return `\`Visual diff: ${target} vs ${baselineDisplay} (max ${maxDiff}%)\``;
+    return `\`Visual diff: ${target} vs ${baselineDisplay} (max ${maxDiff}%${formatVisualCaptureDetails(gate)})\``;
   }
   return `\`${target}\``;
 }

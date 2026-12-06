@@ -1683,6 +1683,13 @@ export const VerificationGateCommand = Schema.Struct({
     Schema.Number.check(Schema.isFinite(), Schema.isBetween({ minimum: 0, maximum: 100 })),
   ),
   updateBaseline: Schema.optional(Schema.Boolean),
+  captureUrl: Schema.optional(Schema.String.check(Schema.isMaxLength(2048))),
+  viewportWidth: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: 320, maximum: 3840 })),
+  ),
+  viewportHeight: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: 240, maximum: 2160 })),
+  ),
 });
 export type VerificationGateCommand = typeof VerificationGateCommand.Type;
 

@@ -1,9 +1,11 @@
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   countPreviewDiagnostics,
   formatPreviewErrorFixPrompt,
   mergePreviewDiagnostics,
+  readTauriPreviewDiagnostics,
+  type TauriPreviewDiagnosticsBridge,
 } from "./capturePreviewErrors.logic";
 
 describe("countPreviewDiagnostics", () => {
@@ -151,5 +153,51 @@ describe("mergePreviewDiagnostics", () => {
       ],
       failedRequests: ["GET /health -> 503"],
     });
+  });
+});
+
+describe("readTauriPreviewDiagnostics", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("returns null when global bridge, method, or tabId is missing", async () => {
+    expect(await readTauriPreviewDiagnostics("tab-1")).toBeNull();
+
+    const emptyBridge: TauriPreviewDiagnosticsBridge = {};
+    vi.stubGlobal("__ORBIS_TAURI_PREVIEW__", emptyBridge);
+    expect(await readTauriPreviewDiagnostics("tab-1")).toBeNull();
+    expect(await readTauriPreviewDiagnostics("   ")).toBeNull();
+  });
+
+  it("returns null when bridge rejects or returns non-object", async () => {
+    const rejectingBridge: TauriPreviewDiagnosticsBridge = {
+      getDiagnostics: vi.fn(async () => {
+        throw new Error("IPC error");
+      }),
+    };
+    vi.stubGlobal("__ORBIS_TAURI_PREVIEW__", rejectingBridge);
+    expect(await readTauriPreviewDiagnostics("tab-1")).toBeNull();
+
+    const invalidPayloadBridge: TauriPreviewDiagnosticsBridge = {
+      getDiagnostics: vi.fn(async () => null),
+    };
+    vi.stubGlobal("__ORBIS_TAURI_PREVIEW__", invalidPayloadBridge);
+    expect(await readTauriPreviewDiagnostics("tab-1")).toBeNull();
+  });
+
+  it("reads and normalizes consoleErrors and failedRequests arrays", async () => {
+    const getDiagnostics = vi.fn(async () => ({
+      consoleErrors: ["  TypeError: x  ", "TypeError: x", 42, "", "  "],
+      failedRequests: ["GET /api -> 500", null, "GET /api -> 500", "POST /api -> 502"],
+    }));
+    const bridge: TauriPreviewDiagnosticsBridge = { getDiagnostics };
+    vi.stubGlobal("__ORBIS_TAURI_PREVIEW__", bridge);
+
+    await expect(readTauriPreviewDiagnostics("  tab-1  ")).resolves.toEqual({
+      consoleErrors: ["TypeError: x"],
+      failedRequests: ["GET /api -> 500", "POST /api -> 502"],
+    });
+    expect(getDiagnostics).toHaveBeenCalledWith("tab-1");
   });
 });

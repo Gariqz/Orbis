@@ -96,3 +96,7 @@ export function formatCostBudgetBlockMessage(evaluation: CostBudgetEvaluation): 
 export function isCostBudgetBlockedError(message: string | null | undefined): boolean {
   return typeof message === "string" && message.includes(COST_BUDGET_EXCEEDED_CODE);
 }
+
+export function stripCostBudgetErrorCode(message: string): string {
+  return message.replaceAll(`[${COST_BUDGET_EXCEEDED_CODE}]`, "").replace(/\s+/g, " ").trim();
+}

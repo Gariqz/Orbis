@@ -28,6 +28,8 @@ export const VerificationGateCommandResult = Schema.Struct({
   exitCode: Schema.NullOr(Schema.Int),
   durationMs: NonNegativeInt,
   output: Schema.String,
+  diffImagePath: Schema.optional(Schema.String),
+  diffImageDataUrl: Schema.optional(Schema.String.check(Schema.isMaxLength(220_000))),
 });
 export type VerificationGateCommandResult = typeof VerificationGateCommandResult.Type;
 

@@ -95,6 +95,9 @@ function cloneVerificationGate(gate: VerificationGateCommand): VerificationGateC
     ...(gate.baselinePath !== undefined ? { baselinePath: gate.baselinePath } : {}),
     ...(gate.maxDiffPercent !== undefined ? { maxDiffPercent: gate.maxDiffPercent } : {}),
     ...(gate.updateBaseline !== undefined ? { updateBaseline: gate.updateBaseline } : {}),
+    ...(gate.captureUrl !== undefined ? { captureUrl: gate.captureUrl } : {}),
+    ...(gate.viewportWidth !== undefined ? { viewportWidth: gate.viewportWidth } : {}),
+    ...(gate.viewportHeight !== undefined ? { viewportHeight: gate.viewportHeight } : {}),
   };
 }
 

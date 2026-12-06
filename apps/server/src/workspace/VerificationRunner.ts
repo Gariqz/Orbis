@@ -12,7 +12,11 @@ import {
   type VerificationGateRunResult,
 } from "@t3tools/contracts";
 import { getEnabledVerificationGates } from "@t3tools/shared/verificationGates";
-import { comparePngBuffers, decodePngRgba } from "@t3tools/shared/visualDiff";
+import {
+  buildVisualDiffOverlayPng,
+  comparePngBuffers,
+  decodePngRgba,
+} from "@t3tools/shared/visualDiff";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -27,7 +31,10 @@ const DEFAULT_TIMEOUT_MS = 120_000;
 const MIN_TIMEOUT_MS = 1_000;
 const MAX_TIMEOUT_MS = 300_000;
 const MAX_OUTPUT_CHARS = 16_000;
+const MAX_INLINE_DIFF_IMAGE_BYTES = 150 * 1024;
 const SIGKILL_FALLBACK_MS = 500;
+const DEFAULT_VISUAL_VIEWPORT_WIDTH = 1280;
+const DEFAULT_VISUAL_VIEWPORT_HEIGHT = 800;
 
 function clampTimeoutMs(timeoutMs: number | undefined): number {
   if (timeoutMs === undefined || !Number.isFinite(timeoutMs)) {
@@ -62,7 +69,16 @@ interface SpawnOutcome {
   readonly status: VerificationGateCommandStatus;
   readonly exitCode: number | null;
   readonly output: string;
+  readonly diffImagePath?: string | undefined;
+  readonly diffImageDataUrl?: string | undefined;
 }
+
+export type CaptureVisualScreenshotFn = (input: {
+  readonly url: string;
+  readonly width: number;
+  readonly height: number;
+  readonly timeoutMs: number;
+}) => Effect.Effect<Uint8Array, string>;
 
 const runShellCommand = (
   command: string,
@@ -163,6 +179,50 @@ function parseHttpGateUrl(rawUrl: string): URL | null {
     return null;
   }
 }
+
+function formatPlaywrightCaptureError(error: unknown): string {
+  const detail = error instanceof Error ? error.message : String(error);
+  return `Playwright Chromium capture failed (${detail}). Install Playwright Chromium or provide a pre-captured PNG path.`;
+}
+
+const defaultCaptureVisualScreenshot: CaptureVisualScreenshotFn = Effect.fn(
+  "VerificationRunner.captureVisualScreenshot",
+)(function* (input) {
+  const parsedUrl = parseHttpGateUrl(input.url.trim());
+  if (parsedUrl === null || (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:")) {
+    return yield* Effect.fail(
+      `Invalid visual capture URL "${input.url}": expected an http: or https: URL.`,
+    );
+  }
+
+  const targetUrl = parsedUrl.toString();
+  return yield* Effect.acquireUseRelease(
+    Effect.tryPromise({
+      try: async () => {
+        const { chromium } = await import("playwright-core");
+        return await chromium.launch({ headless: true });
+      },
+      catch: formatPlaywrightCaptureError,
+    }),
+    (browser) =>
+      Effect.tryPromise({
+        try: async () => {
+          const page = await browser.newPage({
+            viewport: { width: input.width, height: input.height },
+          });
+          try {
+            await page.goto(targetUrl, { waitUntil: "load", timeout: input.timeoutMs });
+            const png = await page.screenshot({ type: "png", timeout: input.timeoutMs });
+            return new Uint8Array(png);
+          } finally {
+            await page.close();
+          }
+        },
+        catch: formatPlaywrightCaptureError,
+      }),
+    (browser) => Effect.promise(() => browser.close().catch(() => undefined)),
+  );
+});
 
 const runHttpAssertion = Effect.fn("VerificationRunner.runHttpAssertion")(function* (
   httpClient: HttpClient.HttpClient,
@@ -298,10 +358,17 @@ function readFileOutcome(fileSystem: FileSystem.FileSystem, filePath: string) {
   );
 }
 
+function deriveDiffImageRelativePath(baselinePath: string): string {
+  const parsed = NodePath.parse(baselinePath);
+  return NodePath.join(parsed.dir, `${parsed.name}.diff.png`);
+}
+
 const runVisualDiffGate = Effect.fn("VerificationRunner.runVisualDiffGate")(function* (
   fileSystem: FileSystem.FileSystem,
+  captureVisualScreenshot: CaptureVisualScreenshotFn,
   gate: VerificationGateCommand,
   cwd: string,
+  timeoutMs: number,
 ): Effect.fn.Return<SpawnOutcome> {
   const actualPath = gate.command.trim();
   const baselinePath = gate.baselinePath?.trim() ?? "";
@@ -329,6 +396,66 @@ const runVisualDiffGate = Effect.fn("VerificationRunner.runVisualDiffGate")(func
       exitCode: null,
       output: `Visual baseline path must stay inside workspace cwd: ${baselinePath}`,
     };
+  }
+
+  const rawCaptureUrl = gate.captureUrl?.trim();
+  if (rawCaptureUrl !== undefined && rawCaptureUrl.length > 0) {
+    const parsedCaptureUrl = parseHttpGateUrl(rawCaptureUrl);
+    if (parsedCaptureUrl === null) {
+      return {
+        status: "failed",
+        exitCode: null,
+        output: `Invalid visual capture URL: ${rawCaptureUrl}`,
+      };
+    }
+    if (parsedCaptureUrl.protocol !== "http:" && parsedCaptureUrl.protocol !== "https:") {
+      return {
+        status: "failed",
+        exitCode: null,
+        output: `Unsupported URL protocol "${parsedCaptureUrl.protocol}" for visual capture URL; expected http: or https:.`,
+      };
+    }
+
+    const captureOutcome = yield* captureVisualScreenshot({
+      url: parsedCaptureUrl.toString(),
+      width: gate.viewportWidth ?? DEFAULT_VISUAL_VIEWPORT_WIDTH,
+      height: gate.viewportHeight ?? DEFAULT_VISUAL_VIEWPORT_HEIGHT,
+      timeoutMs,
+    }).pipe(
+      Effect.map((bytes) => ({ ok: true as const, bytes })),
+      Effect.catch((message) => Effect.succeed({ ok: false as const, message })),
+    );
+    if (!captureOutcome.ok) {
+      return {
+        status: "failed",
+        exitCode: null,
+        output: captureOutcome.message.slice(0, MAX_OUTPUT_CHARS),
+      };
+    }
+
+    const writeActualOutcome = yield* Effect.gen(function* () {
+      yield* fileSystem.makeDirectory(NodePath.dirname(resolvedActual), { recursive: true });
+      yield* fileSystem.writeFile(resolvedActual, captureOutcome.bytes);
+    }).pipe(
+      Effect.as({ ok: true as const }),
+      Effect.catch((error) =>
+        Effect.succeed({
+          ok: false as const,
+          message: error instanceof Error ? error.message : String(error),
+        }),
+      ),
+    );
+    if (!writeActualOutcome.ok) {
+      return {
+        status: "failed",
+        exitCode: null,
+        output:
+          `Failed to write captured PNG to ${actualPath}: ${writeActualOutcome.message}`.slice(
+            0,
+            MAX_OUTPUT_CHARS,
+          ),
+      };
+    }
   }
 
   const actualRead = yield* readFileOutcome(fileSystem, resolvedActual);
@@ -478,10 +605,47 @@ const runVisualDiffGate = Effect.fn("VerificationRunner.runVisualDiffGate")(func
   const dimensionNote = diff.dimensionMismatch
     ? ` dimension mismatch (baseline ${diff.baselineWidth}x${diff.baselineHeight})`
     : "";
+
+  let diffImagePath: string | undefined;
+  let diffImageDataUrl: string | undefined;
+  if (!diff.passed && !diff.dimensionMismatch) {
+    const overlayResult = tryVisualOp(() =>
+      buildVisualDiffOverlayPng({
+        baseline: baselineRead.bytes,
+        actual: actualRead.bytes,
+      }),
+    );
+    if (overlayResult.ok && overlayResult.value !== null) {
+      const overlayBytes = overlayResult.value;
+      const diffRelCandidate = deriveDiffImageRelativePath(baselinePath);
+      const resolvedDiff = resolvePathInsideCwd(cwd, diffRelCandidate);
+      if (resolvedDiff !== null) {
+        const writeOverlayOutcome = yield* Effect.gen(function* () {
+          yield* fileSystem.makeDirectory(NodePath.dirname(resolvedDiff), { recursive: true });
+          yield* fileSystem.writeFile(resolvedDiff, overlayBytes);
+        }).pipe(
+          Effect.as({ ok: true as const }),
+          Effect.orElseSucceed(() => ({ ok: false as const })),
+        );
+        if (writeOverlayOutcome.ok) {
+          diffImagePath = NodePath.relative(NodePath.resolve(cwd), resolvedDiff).replaceAll(
+            "\\",
+            "/",
+          );
+        }
+      }
+      if (overlayBytes.byteLength <= MAX_INLINE_DIFF_IMAGE_BYTES) {
+        diffImageDataUrl = `data:image/png;base64,${Buffer.from(overlayBytes).toString("base64")}`;
+      }
+    }
+  }
+
   return {
     status: diff.passed ? "passed" : "failed",
     exitCode: diff.passed ? 0 : 1,
     output: `Visual diff ${actualPath} vs ${baselinePath}${dimensionNote} (${diff.diffPixels}/${diff.totalPixels} pixels, ${diff.diffPercent.toFixed(2)}%, max ${diff.maxDiffPercent}%, ${diff.width}x${diff.height})`,
+    ...(diffImagePath !== undefined ? { diffImagePath } : {}),
+    ...(diffImageDataUrl !== undefined ? { diffImageDataUrl } : {}),
   };
 });
 
@@ -494,10 +658,11 @@ export class VerificationRunner extends Context.Service<
   }
 >()("t3/workspace/VerificationRunner") {}
 
-const make = Effect.gen(function* () {
-  const fileSystem = yield* FileSystem.FileSystem;
-  const httpClient = yield* HttpClient.HttpClient;
-
+function createVerificationRunner(
+  fileSystem: FileSystem.FileSystem,
+  httpClient: HttpClient.HttpClient,
+  captureVisualScreenshot: CaptureVisualScreenshotFn,
+): VerificationRunner["Service"] {
   const runGates: VerificationRunner["Service"]["runGates"] = Effect.fn(
     "VerificationRunner.runGates",
   )(function* (input: VerificationGateRunInput) {
@@ -546,7 +711,7 @@ const make = Effect.gen(function* () {
         gate.kind === "http"
           ? yield* runHttpAssertion(httpClient, gate, timeoutMs)
           : gate.kind === "visual"
-            ? yield* runVisualDiffGate(fileSystem, gate, cwd)
+            ? yield* runVisualDiffGate(fileSystem, captureVisualScreenshot, gate, cwd, timeoutMs)
             : yield* runShellCommand(gate.command.trim(), cwd, timeoutMs);
       const commandFinishedAt = yield* Clock.currentTimeMillis;
       results.push({
@@ -557,6 +722,10 @@ const make = Effect.gen(function* () {
         exitCode: outcome.exitCode,
         durationMs: Math.max(0, Math.round(commandFinishedAt - commandStartedAt)),
         output: outcome.output,
+        ...(outcome.diffImagePath !== undefined ? { diffImagePath: outcome.diffImagePath } : {}),
+        ...(outcome.diffImageDataUrl !== undefined
+          ? { diffImageDataUrl: outcome.diffImageDataUrl }
+          : {}),
       });
     }
 
@@ -573,8 +742,24 @@ const make = Effect.gen(function* () {
   });
 
   return VerificationRunner.of({ runGates });
+}
+
+const make = Effect.gen(function* () {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const httpClient = yield* HttpClient.HttpClient;
+  return createVerificationRunner(fileSystem, httpClient, defaultCaptureVisualScreenshot);
 });
 
 export const layerWithoutHttpClient = Layer.effect(VerificationRunner, make);
 
 export const layer = layerWithoutHttpClient.pipe(Layer.provide(FetchHttpClient.layer));
+
+export const makeLayerWithVisualCapturer = (captureFn: CaptureVisualScreenshotFn) =>
+  Layer.effect(
+    VerificationRunner,
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const httpClient = yield* HttpClient.HttpClient;
+      return createVerificationRunner(fileSystem, httpClient, captureFn);
+    }),
+  ).pipe(Layer.provide(FetchHttpClient.layer));

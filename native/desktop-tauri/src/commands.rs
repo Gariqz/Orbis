@@ -13,7 +13,9 @@ use tauri_plugin_opener::OpenerExt;
 use crate::backend::{BackendManager, LocalBootstrapEntry};
 use crate::paths::{expand_tilde, T3Paths};
 use crate::preview::{
-    preview_window_label, validate_preview_url, PreviewWindowEntry, PreviewWindowRegistry,
+    build_preview_diagnostics_init_script, preview_window_label, validate_preview_url,
+    PreviewDiagnosticsRegistry, PreviewDiagnosticsSnapshot, PreviewWindowEntry,
+    PreviewWindowRegistry,
 };
 use crate::settings::{
     extract_macos_backdrop_style, read_client_settings, read_connection_catalog,
@@ -37,6 +39,7 @@ pub struct AppState {
     pub deep_links: crate::deeplink::DeepLinkQueue,
     pub zoom_factor: Mutex<f64>,
     pub preview_windows: PreviewWindowRegistry,
+    pub preview_diagnostics: PreviewDiagnosticsRegistry,
     pub updater: Mutex<TauriUpdaterRuntime>,
 }
 
@@ -604,6 +607,7 @@ pub fn open_preview_window(
         existing
             .navigate(parsed_url)
             .map_err(|err| err.to_string())?;
+        state.preview_diagnostics.clear(&entry.tab_id);
         if let Some(title_text) = clean_title.as_deref() {
             let _ = existing.set_title(title_text);
         }
@@ -622,7 +626,8 @@ pub fn open_preview_window(
     )
     .title(window_title)
     .inner_size(1100.0, 760.0)
-    .min_inner_size(360.0, 280.0);
+    .min_inner_size(360.0, 280.0)
+    .initialization_script(build_preview_diagnostics_init_script(&stored.tab_id));
 
     match builder.build() {
         Ok(window) => {
@@ -633,6 +638,9 @@ pub fn open_preview_window(
                     && let Some(app_state) = app_for_event.try_state::<AppState>()
                 {
                     app_state.preview_windows.remove_by_label(&label_for_event);
+                    app_state
+                        .preview_diagnostics
+                        .remove_by_label(&label_for_event);
                 }
             });
             Ok(stored)
@@ -661,6 +669,7 @@ pub fn navigate_preview_window(
     window
         .navigate(parsed_url)
         .map_err(|err| err.to_string())?;
+    state.preview_diagnostics.clear(&tab_id);
 
     let existing_tab_id = state
         .preview_windows
@@ -683,12 +692,18 @@ pub fn navigate_preview_window(
 }
 
 #[tauri::command]
-pub fn reload_preview_window(app: AppHandle, tab_id: String) -> Result<(), String> {
+pub fn reload_preview_window(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    tab_id: String,
+) -> Result<(), String> {
     let label = preview_window_label(&tab_id);
     let window = app
         .get_webview_window(&label)
         .ok_or_else(|| format!("Preview window not found for tab '{tab_id}'"))?;
-    window.reload().map_err(|err| err.to_string())
+    window.reload().map_err(|err| err.to_string())?;
+    state.preview_diagnostics.clear(&tab_id);
+    Ok(())
 }
 
 #[tauri::command]
@@ -699,6 +714,7 @@ pub fn close_preview_window(
 ) -> Result<bool, String> {
     let label = preview_window_label(&tab_id);
     let removed = state.preview_windows.remove(&tab_id);
+    state.preview_diagnostics.remove_by_label(&label);
     if let Some(window) = app.get_webview_window(&label) {
         window.close().map_err(|err| err.to_string())?;
         return Ok(true);
@@ -709,6 +725,29 @@ pub fn close_preview_window(
 #[tauri::command]
 pub fn list_preview_windows(state: State<'_, AppState>) -> Result<Vec<PreviewWindowEntry>, String> {
     Ok(state.preview_windows.list())
+}
+
+#[tauri::command]
+pub fn record_preview_diagnostic(
+    state: State<'_, AppState>,
+    tab_id: String,
+    kind: String,
+    message: String,
+) {
+    state.preview_diagnostics.record(&tab_id, &kind, &message);
+}
+
+#[tauri::command]
+pub fn get_preview_diagnostics(
+    state: State<'_, AppState>,
+    tab_id: String,
+) -> PreviewDiagnosticsSnapshot {
+    state.preview_diagnostics.get(&tab_id)
+}
+
+#[tauri::command]
+pub fn clear_preview_diagnostics(state: State<'_, AppState>, tab_id: String) {
+    state.preview_diagnostics.clear(&tab_id);
 }
 
 #[tauri::command]

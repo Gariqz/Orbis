@@ -9478,6 +9478,10 @@
   "5c40f1cc9782862d": "Klicka för att visa kontot",
   "e8077c880effb48e": "Klicka för att dölja kontot",
   "6df4c22a9ae17336": "Hantera användning",
+  "d61eb6b3947a53ed": "Monthly hard cost budget reached",
+  "76d5519b8c24c6dd": "Send once (override)",
+  "e29b41fe94de8c8c": "Open Usage",
+  "210f70f9a5f57498": "Dismiss cost budget notice",
   "afdcf9a76edcdcff": [["additions"], " tillägg, ", ["deletions"], " borttagningar"],
   "4c363d865e9f082e": "Välj ett projekt",
   "348af08b0abfeedd": "Lägg till ett projekt",
@@ -10920,6 +10924,7 @@
       }
     ]
   ],
+  "341f25d9defe7610": ["Visual diff overlay for ", ["label"]],
   "eda72db08522aee2": "passed",
   "165a1c9ccc2ccb64": "misslyckades",
   "2b7d31f27255f001": "timed out",
@@ -17080,6 +17085,98 @@
   "35876a54044f0cbd": "Replaces roles, gates, model pair, and files while keeping local vault path.",
   "4f113bb0bc732b3d": "Clear",
   "650ac9f79e85658a": "Apply pack",
+  "ec945e1cbd91d3da": "Agent roles",
+  "675b40ed14ec68cd": "Plan / Build pair",
+  "75730918eb6cc621": "Verification gates",
+  "1ecd90fbdf879bdd": "Cost budget",
+  "41c78e5f7adb11e2": "Project memory",
+  "c663f4ba2fd97abb": "Approval safety",
+  "f338e74b8af8ca00": "Solo fast",
+  "24afb6db0d2a0555": "Starter gates on, manual verification, and no spend cap.",
+  "06613ed5364196f4": "Fullstack verified",
+  "3bfadcc55360ee6e": "Starter gates, auto-verify after build, HTTP health check, and soft/hard budget alerts.",
+  "249929a7d4658beb": "Autopilot safe",
+  "e7c167fc219dbedb": "Full verification with 3 auto-fix retries, enforced hard cap, and high-risk confirmation.",
+  "03c8113ad663b7ad": "Harness quick setup",
+  "08eb1fe368a045a9": "Harness quick setup unavailable",
+  "96b985418c89601a": "Connect an environment to review readiness and apply a starter harness profile.",
+  "c1cf6957602f6887": ["Applied \"", ["profile"], "\" harness setup"],
+  "bcb949d2932ca950": "Verification gates, budget defaults, and approval safety updated without changing your local vault path or webhook URL.",
+  "130d4ec50651928a": "Readiness checklist",
+  "e46020384376aaf3": "Configure starter verification gates, spend guardrails, project memory, and high-risk confirmation in one guided step.",
+  "37fe33291a81bd95": "Include starter verification gates",
+  "71301170d706ed30": "Auto-verify after build",
+  "3fe3fbf35ab528d2": "Enable monthly cost budget",
+  "291cf34b974ffcbc": "Enforce hard budget cap",
+  "10583a8136c426c7": "Confirm high-risk approvals",
+  "b5c3efbb92e28bbf": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "/",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ready"
+  ],
+  "64fc9d7a31ec5527": "Quick setup",
+  "62ef23c54a4becd8": "Harness quick setup",
+  "1638191066bf38d5": "Pick a starter profile and tune verification, budget, and approval guardrails. Your existing Obsidian vault path and webhook URL stay untouched.",
+  "7d22d07b77e768c7": "Starter profile",
+  "7f81ca0d56372b27": [
+    "Auto-verify (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " retries)"
+  ],
+  "145c8668ffd39cac": "Manual verify",
+  "ebfc1fc60db740f8": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    "/",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "57d990c18061fbdf": "Budget off",
+  "830e92736abe69e3": "Include starter verification gates",
+  "1810654bc1de492b": "Adds missing typecheck, lint, test, build, and HTTP health gates.",
+  "9ca2c7a464c2d579": "Adds missing typecheck, lint, test, and build gates.",
+  "44ee134562fcce4c": "Auto-verify after build",
+  "aa7429f87351f5c4": "Run enabled verification gates automatically after build turns.",
+  "5dc077c9c4519947": "Enable monthly cost budget",
+  "1dd510977e1ef91e": "Track monthly spend against soft warning and hard cap thresholds.",
+  "250115bf6fc9bb35": "Enforce hard budget cap",
+  "7cac89defc411b61": "Pause new agent runs once monthly spend crosses the hard limit.",
+  "299137ccf0c26247": "Confirm high-risk approvals",
+  "842bd0005e6842da": "Require a second confirmation before approving destructive actions.",
+  "30ed01b2cefb5771": "Monthly USD limits preview",
+  "63bbf78084e7bd90": [
+    "Soft ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " · Hard",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "e02765243af00468": "Cost budget disabled (Soft None · Hard None)",
+  "d1c7d7b9521d7031": "Soft limit (USD)",
+  "7bb02e2fb54658ab": "Hard limit (USD)",
+  "2dd67bcf118e0af3": "Apply setup",
   "552e844450a93349": "Det finns inga webbläsarprofildata att rensa.",
   "80015361e96c9fa9": "System",
   "a5e20701f9d2dcdd": "Ljust",
@@ -17736,7 +17833,6 @@
   "cd2acbace965052d": "En eller två bokstäver eller siffror.",
   "fc10b8da35c8560e": "Eller klistra in valfri emoji",
   "4051af9bdf152942": "Spara ikon",
-  "41c78e5f7adb11e2": "Project memory",
   "40a88c80af5f4163": "Project memory unavailable",
   "1fe36a4e39722dfb": "Connect an environment to configure Obsidian vault sync and project instruction files.",
   "39ee6dee2ba8c14d": "Enable project memory",
@@ -20503,12 +20599,10 @@
   "d0c48c036ea14b08": [["name"], " · Inaktiverad"],
   "c792e744936dbe1b": "Lägg till HTTP-källa",
   "4032a03ee5301037": "Den sparade anslutningen och dess autentiseringsuppgifter tas bort från den här miljön.",
-  "75730918eb6cc621": "Verification gates",
   "acc669029c134a55": "Verification gates unavailable",
   "51a269cedc5102dd": "Connect an environment to configure verification gate commands.",
   "2caeac88aec79d75": "Enable verification gates",
   "9e8ffc56852a8b4c": "Require enabled check commands to pass before coding work is considered done.",
-  "71301170d706ed30": "Auto-verify after build",
   "7f60dc554835bb8c": "Append verification gate instructions automatically when running build tasks.",
   "de35058389d8793a": "Max auto-fix retries",
   "f827dd6422a0ee01": "Maximum fix-and-recheck cycles to attempt if any verification gate fails.",
@@ -20531,6 +20625,9 @@
   "f2a840b2eebaf80d": "Application error",
   "3536fb33c6c5f319": ".orbis/baselines/home.png",
   "9a5472101d2a4a00": "1",
+  "ad547fb4ec7f879b": "http://localhost:5733/usage",
+  "30324f2b846573ee": "1280",
+  "50775e3dbe2052e8": "800",
   "59474114a53573d5": "Add visual check",
   "f686049f1e2a3e33": "Add HTTP check",
   "6d767f1f4ebf1ed5": "Load starter presets",
@@ -20564,6 +20661,13 @@
       "v": "v"
     }
   ],
+  "a7dd0277ded6b240": [
+    "Capture ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "247541587760d9aa": "Shell command",
   "946afe45ca395dd5": "HTTP assertion",
   "2854eb06ec262cb4": "Visual diff",
@@ -20574,6 +20678,9 @@
   "ae4b9182696d702e": "Forbidden text (optional)",
   "098c89a5b871d2cf": "Baseline PNG path",
   "18bd6d4f8c5e2e5b": "Max pixel diff (%)",
+  "4da98f7558126afd": "Capture URL (optional)",
+  "042186f8b5b42619": "Viewport width",
+  "d969c1dab74039bb": "Viewport height",
   "d4d5c3f7ad6081dc": "Auto",
   "48127190ce8060ad": "Tryck för att växla, håll ned för att prata",
   "cd68c58680f1bf16": "Håll ned",
@@ -20884,7 +20991,6 @@
   "009cca2f3dd7fb4d": "Chatt",
   "057b5e3a90013be0": "Diffar och pull requests",
   "6cc80e231e32f6d3": "Kortkommandon",
-  "ec945e1cbd91d3da": "Agent roles",
   "c1d65ff684515b18": "Schemalagda uppgifter",
   "d539069ef50b4453": "Versionshantering och ärenden",
   "e3c934558953f8ae": "Delning och åtkomst",
@@ -21777,7 +21883,6 @@
   "0d7cecfb8873b6c3": "On track",
   "786e639aaeb1dcb3": "Approaching limit",
   "51bc0ea34c300f96": "Budget exceeded",
-  "3fe3fbf35ab528d2": "Enable monthly cost budget",
   "8113ae72f16410f0": "Block new runs at hard cap",
   "f310dd2c6c335770": "Cost budget",
   "0ce20b6ef69f993b": "Connect an environment to configure monthly cost budgets.",

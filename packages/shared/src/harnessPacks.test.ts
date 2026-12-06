@@ -152,6 +152,9 @@ describe("exportHarnessPack", () => {
             baselinePath: ".orbis/baselines/home.png",
             maxDiffPercent: 1.5,
             updateBaseline: false,
+            captureUrl: "http://127.0.0.1:5733/",
+            viewportWidth: 1280,
+            viewportHeight: 800,
           },
         ],
       },
@@ -179,6 +182,9 @@ describe("exportHarnessPack", () => {
       baselinePath: ".orbis/baselines/home.png",
       maxDiffPercent: 1.5,
       updateBaseline: false,
+      captureUrl: "http://127.0.0.1:5733/",
+      viewportWidth: 1280,
+      viewportHeight: 800,
     });
     expect(pack.approvalGateway).toEqual({
       enabled: true,
@@ -278,6 +284,9 @@ describe("parseHarnessPackJson", () => {
               baselinePath: "baselines/app.png",
               maxDiffPercent: 0.75,
               updateBaseline: true,
+              captureUrl: "http://localhost:3000/dashboard",
+              viewportWidth: 1440,
+              viewportHeight: 900,
             },
           ],
         },
@@ -311,6 +320,9 @@ describe("parseHarnessPackJson", () => {
         baselinePath: "baselines/app.png",
         maxDiffPercent: 0.75,
         updateBaseline: true,
+        captureUrl: "http://localhost:3000/dashboard",
+        viewportWidth: 1440,
+        viewportHeight: 900,
       });
       expect(parsed.pack.approvalGateway).toEqual({
         enabled: true,
@@ -726,6 +738,9 @@ describe("mergeHarnessPackIntoSettings", () => {
               baselinePath: "tests/visual/home.png",
               maxDiffPercent: 2.0,
               updateBaseline: false,
+              captureUrl: "http://127.0.0.1:4173/",
+              viewportWidth: 1024,
+              viewportHeight: 768,
             },
           ],
         },
@@ -753,6 +768,9 @@ describe("mergeHarnessPackIntoSettings", () => {
       baselinePath: "tests/visual/home.png",
       maxDiffPercent: 2.0,
       updateBaseline: false,
+      captureUrl: "http://127.0.0.1:4173/",
+      viewportWidth: 1024,
+      viewportHeight: 768,
     });
     expect(merged.approvalGateway).toEqual({
       enabled: true,

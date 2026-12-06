@@ -378,6 +378,14 @@
         tabId: String(tabId ?? ""),
       }),
     list: () => invoke("list_preview_windows"),
+    getDiagnostics: (tabId) =>
+      invoke("get_preview_diagnostics", {
+        tabId: String(tabId ?? ""),
+      }),
+    clearDiagnostics: (tabId) =>
+      invoke("clear_preview_diagnostics", {
+        tabId: String(tabId ?? ""),
+      }),
   };
 
   function shouldIgnoreDragTarget(target) {

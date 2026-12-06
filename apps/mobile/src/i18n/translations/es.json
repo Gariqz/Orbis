@@ -12521,6 +12521,8 @@
   "40bca97508c2563d": "All approvals",
   "fbe20b092d5576a2": "Configured",
   "e8e47aa47f3ed89f": "Not configured",
+  "9227f6bb0f592d93": "Harness readiness",
+  "d9e98470cc5962ab": [["completed"], "/", ["total"], " ready (", ["percent"], "%)"],
   "6cd44355ee199754": "Plan and Build",
   "e89dc88b122e73d6": "Plan / Build auto-switch",
   "083097b118364f62": "Automatically switch between configured plan and build models.",

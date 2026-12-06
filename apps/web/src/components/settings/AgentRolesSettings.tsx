@@ -61,6 +61,7 @@ import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsL
 import { useSearchableSetting } from "./settingsSearch";
 import { ApprovalGatewaySettings } from "./ApprovalGatewaySettings";
 import { HarnessPackManager } from "./HarnessPackManager";
+import { HarnessSetupWizard } from "./HarnessSetupWizard";
 import { ProjectMemorySettings } from "./ProjectMemorySettings";
 import { VerificationGatesSettings } from "./VerificationGatesSettings";
 
@@ -209,6 +210,8 @@ function AgentRolesSettings({
 
   return (
     <>
+      <HarnessSetupWizard environmentId={environmentId} />
+
       <SettingsSection
         {...searchableSetting("agent-roles")}
         headerAction={

@@ -6,6 +6,7 @@ import {
   evaluateCostBudget,
   formatCostBudgetBlockMessage,
   isCostBudgetBlockedError,
+  stripCostBudgetErrorCode,
 } from "./costBudgets.ts";
 
 function makeConfig(overrides: Partial<CostBudgetConfig> = {}): CostBudgetConfig {
@@ -228,5 +229,29 @@ describe("isCostBudgetBlockedError", () => {
     expect(isCostBudgetBlockedError("Plain error message")).toBe(false);
     expect(isCostBudgetBlockedError(null)).toBe(false);
     expect(isCostBudgetBlockedError(undefined)).toBe(false);
+  });
+});
+
+describe("stripCostBudgetErrorCode", () => {
+  it("strips trailing and inline cost budget markers and collapses whitespace", () => {
+    const formatted = formatCostBudgetBlockMessage(
+      evaluateCostBudget({
+        spentUsd: 125,
+        config: makeConfig({
+          enabled: true,
+          monthlyHardLimitUsd: 100,
+          enforceHardLimit: true,
+        }),
+      }),
+    );
+
+    expect(stripCostBudgetErrorCode(formatted)).toBe(
+      "Monthly hard cost budget exceeded ($125.00 / $100.00). Raise or disable the cap in Usage -> Cost budget, or retry with override.",
+    );
+    expect(stripCostBudgetErrorCode(`Budget   [${COST_BUDGET_EXCEEDED_CODE}]   reached.`)).toBe(
+      "Budget reached.",
+    );
+    expect(stripCostBudgetErrorCode(`[${COST_BUDGET_EXCEEDED_CODE}]`)).toBe("");
+    expect(stripCostBudgetErrorCode("  Plain   error message  ")).toBe("Plain error message");
   });
 });

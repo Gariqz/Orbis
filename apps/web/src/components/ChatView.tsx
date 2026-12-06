@@ -44,6 +44,7 @@ import { useComposerResume } from "./chat/useComposerResume";
 import { ThreadFind, ThreadFindCanvas } from "./chat/ThreadFindProvider";
 import { closeThreadFind, openThreadFind, useThreadFindOpen } from "./chat/threadFindStore";
 import { THREAD_FIND_BAR_RESERVED_HEIGHT } from "./chat/ThreadFindBar";
+import { costBudgetBlockedBannerItem } from "./chat/CostBudgetBlockedBanner";
 import { useUsageLimitRecoveryBannerItem } from "./chat/UsageLimitRecoveryBanner";
 import {
   resolveNextQuotaFallback,
@@ -3172,7 +3173,13 @@ export default function ChatView(props: ChatViewProps) {
     scrollToEnd,
     setThreadError,
   });
-  const { onSend, captureDetachedSend } = useComposerSend({
+  const {
+    onSend,
+    captureDetachedSend,
+    costBudgetBlockedMessage,
+    dismissCostBudgetBlocked,
+    retryWithCostBudgetOverride,
+  } = useComposerSend({
     environmentId,
     workspaceMissing: missingWorkspace !== null,
     routeThreadKey,
@@ -3416,6 +3423,23 @@ export default function ChatView(props: ChatViewProps) {
             ),
           ]
         : [];
+    const costBudgetBlockedItems: ComposerBannerStackItem[] =
+      costBudgetBlockedMessage === null
+        ? []
+        : [
+            costBudgetBlockedBannerItem(
+              {
+                message: costBudgetBlockedMessage,
+                retrying:
+                  isSendBusy ||
+                  (setupQueueSendThreadKey !== null && setupQueueSendThreadKey === activeThreadKey),
+                onOverrideSend: retryWithCostBudgetOverride,
+                onOpenUsage: () => void navigate({ to: "/usage" }),
+                onDismiss: dismissCostBudgetBlocked,
+              },
+              messages,
+            ),
+          ];
     const limitRecoveryItems = limitRecoveryBanner === null ? [] : [limitRecoveryBanner];
     const extensionStatusBanner = extensionStatusBannerItem(
       deriveProviderExtensionStatuses(serverProjection),
@@ -3438,6 +3462,7 @@ export default function ChatView(props: ChatViewProps) {
       : [];
     if (!localCheckoutBranchMismatch || !showBranchMismatchBanner || !activeBranchMismatchKey) {
       return [
+        ...costBudgetBlockedItems,
         ...feedbackBannerItems,
         ...fallbackItems,
         ...limitRecoveryItems,
@@ -3451,6 +3476,7 @@ export default function ChatView(props: ChatViewProps) {
       ];
     }
     return [
+      ...costBudgetBlockedItems,
       ...feedbackBannerItems,
       ...fallbackItems,
       ...limitRecoveryItems,

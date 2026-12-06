@@ -365,6 +365,20 @@ function normalizeChannelTolerance(value: number | undefined): number {
   return Math.max(0, Math.min(255, Math.floor(value)));
 }
 
+function isPixelDiff(
+  baseline: Uint8Array,
+  actual: Uint8Array,
+  offset: number,
+  channelTolerance: number,
+): boolean {
+  return (
+    Math.abs(baseline[offset]! - actual[offset]!) > channelTolerance ||
+    Math.abs(baseline[offset + 1]! - actual[offset + 1]!) > channelTolerance ||
+    Math.abs(baseline[offset + 2]! - actual[offset + 2]!) > channelTolerance ||
+    Math.abs(baseline[offset + 3]! - actual[offset + 3]!) > channelTolerance
+  );
+}
+
 export function comparePngBuffers(input: {
   readonly baseline: Uint8Array;
   readonly actual: Uint8Array;
@@ -395,13 +409,7 @@ export function comparePngBuffers(input: {
   const totalPixels = actual.width * actual.height;
   let diffPixels = 0;
   for (let i = 0; i < totalPixels; i += 1) {
-    const offset = i * 4;
-    if (
-      Math.abs(baseline.rgba[offset]! - actual.rgba[offset]!) > channelTolerance ||
-      Math.abs(baseline.rgba[offset + 1]! - actual.rgba[offset + 1]!) > channelTolerance ||
-      Math.abs(baseline.rgba[offset + 2]! - actual.rgba[offset + 2]!) > channelTolerance ||
-      Math.abs(baseline.rgba[offset + 3]! - actual.rgba[offset + 3]!) > channelTolerance
-    ) {
+    if (isPixelDiff(baseline.rgba, actual.rgba, i * 4, channelTolerance)) {
       diffPixels += 1;
     }
   }
@@ -419,4 +427,41 @@ export function comparePngBuffers(input: {
     diffPercent,
     maxDiffPercent,
   };
+}
+
+export function buildVisualDiffOverlayPng(input: {
+  readonly baseline: Uint8Array;
+  readonly actual: Uint8Array;
+  readonly channelTolerance?: number | undefined;
+}): Uint8Array | null {
+  const channelTolerance = normalizeChannelTolerance(input.channelTolerance);
+  const baseline = decodePngRgba(input.baseline);
+  const actual = decodePngRgba(input.actual);
+
+  if (baseline.width !== actual.width || baseline.height !== actual.height) {
+    return null;
+  }
+
+  const totalPixels = actual.width * actual.height;
+  const overlayRgba = new Uint8Array(totalPixels * 4);
+  for (let i = 0; i < totalPixels; i += 1) {
+    const offset = i * 4;
+    if (isPixelDiff(baseline.rgba, actual.rgba, offset, channelTolerance)) {
+      overlayRgba[offset] = 255;
+      overlayRgba[offset + 1] = 45;
+      overlayRgba[offset + 2] = 115;
+      overlayRgba[offset + 3] = 255;
+    } else {
+      const r = actual.rgba[offset]!;
+      const g = actual.rgba[offset + 1]!;
+      const b = actual.rgba[offset + 2]!;
+      const dimmed = Math.round((0.299 * r + 0.587 * g + 0.114 * b) * 0.35);
+      overlayRgba[offset] = dimmed;
+      overlayRgba[offset + 1] = dimmed;
+      overlayRgba[offset + 2] = dimmed;
+      overlayRgba[offset + 3] = 255;
+    }
+  }
+
+  return encodeRgbaPng(actual.width, actual.height, overlayRgba);
 }

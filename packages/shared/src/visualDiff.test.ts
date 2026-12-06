@@ -1,7 +1,12 @@
 import * as NodeZlib from "node:zlib";
 import { describe, expect, it } from "vite-plus/test";
 
-import { comparePngBuffers, decodePngRgba, encodeRgbaPng } from "./visualDiff.ts";
+import {
+  buildVisualDiffOverlayPng,
+  comparePngBuffers,
+  decodePngRgba,
+  encodeRgbaPng,
+} from "./visualDiff.ts";
 
 const PNG_SIGNATURE = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
@@ -245,5 +250,49 @@ describe("visualDiff", () => {
       diffPercent: 100,
       maxDiffPercent: 100,
     });
+  });
+
+  it("builds diff overlay PNG with dimmed unchanged pixels, highlighted diff pixels, and null on dimension mismatch", () => {
+    const baselineRgba = new Uint8Array([100, 150, 200, 255, 200, 100, 50, 255]);
+    const baseline = encodeRgbaPng(2, 1, baselineRgba);
+
+    // Identical PNGs -> both pixels dimmed grayscale
+    const identicalOverlay = buildVisualDiffOverlayPng({ baseline, actual: baseline });
+    expect(identicalOverlay).not.toBeNull();
+    const decodedIdentical = decodePngRgba(identicalOverlay!);
+    const expectedLum0 = Math.round((0.299 * 100 + 0.587 * 150 + 0.114 * 200) * 0.35);
+    const expectedLum1 = Math.round((0.299 * 200 + 0.587 * 100 + 0.114 * 50) * 0.35);
+    expect(Array.from(decodedIdentical.rgba)).toEqual([
+      expectedLum0,
+      expectedLum0,
+      expectedLum0,
+      255,
+      expectedLum1,
+      expectedLum1,
+      expectedLum1,
+      255,
+    ]);
+
+    // First pixel differs (> channelTolerance), second pixel stays within default tolerance
+    const actualRgba = new Uint8Array([250, 150, 200, 255, 201, 100, 50, 255]);
+    const actual = encodeRgbaPng(2, 1, actualRgba);
+    const diffOverlay = buildVisualDiffOverlayPng({ baseline, actual });
+    expect(diffOverlay).not.toBeNull();
+    const decodedDiff = decodePngRgba(diffOverlay!);
+    const expectedUnchangedLum = Math.round((0.299 * 201 + 0.587 * 100 + 0.114 * 50) * 0.35);
+    expect(Array.from(decodedDiff.rgba)).toEqual([
+      255,
+      45,
+      115,
+      255,
+      expectedUnchangedLum,
+      expectedUnchangedLum,
+      expectedUnchangedLum,
+      255,
+    ]);
+
+    // Mismatched dimensions -> null
+    const mismatched = encodeRgbaPng(1, 2, new Uint8Array(1 * 2 * 4));
+    expect(buildVisualDiffOverlayPng({ baseline, actual: mismatched })).toBeNull();
   });
 });

@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { encodeRgbaPng } from "@t3tools/shared/visualDiff";
+import { decodePngRgba, encodeRgbaPng } from "@t3tools/shared/visualDiff";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -611,6 +611,252 @@ it.layer(layerTest)("VerificationRunner visual gates", (it) => {
       expect(result.results[2]?.output).toContain("inside workspace cwd");
       expect(result.results[3]?.status).toBe("failed");
       expect(result.results[3]?.output).toContain("inside workspace cwd");
+    }),
+  );
+});
+
+function makeNoisyPng(width: number, height: number, mutateFirstPixel: boolean): Uint8Array {
+  const rgba = new Uint8Array(width * height * 4);
+  let state = 0x12345678;
+  for (let i = 0; i < rgba.length; i += 4) {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    rgba[i] = (state >>> 24) & 0xff;
+    rgba[i + 1] = (state >>> 16) & 0xff;
+    rgba[i + 2] = (state >>> 8) & 0xff;
+    rgba[i + 3] = 255;
+  }
+  if (mutateFirstPixel) {
+    rgba[0] = (rgba[0]! + 128) & 0xff;
+  }
+  return encodeRgbaPng(width, height, rgba);
+}
+
+it.layer(NodeServices.layer)("VerificationRunner visual capture and diff overlay", (it) => {
+  it.effect(
+    "captures screenshot from captureUrl, writes actual PNG, and auto-creates baseline",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir();
+        const capturedPng = makeSolidPng(8, 6, 12, 34, 56);
+        const calls: Array<{ url: string; width: number; height: number; timeoutMs: number }> = [];
+
+        const capturer: VerificationRunner.CaptureVisualScreenshotFn = (input) => {
+          calls.push(input);
+          return Effect.succeed(capturedPng);
+        };
+
+        const result = yield* Effect.gen(function* () {
+          const runner = yield* VerificationRunner.VerificationRunner;
+          return yield* runner.runGates({
+            cwd,
+            timeoutMs: 15_000,
+            commands: [
+              {
+                id: "visual-capture",
+                label: "Visual capture",
+                command: ".orbis/actual/usage.png",
+                baselinePath: ".orbis/baselines/usage.png",
+                captureUrl: "http://localhost:5733/usage",
+                viewportWidth: 1440,
+                viewportHeight: 900,
+                kind: "visual",
+                enabled: true,
+              },
+            ],
+          });
+        }).pipe(Effect.provide(VerificationRunner.makeLayerWithVisualCapturer(capturer)));
+
+        expect(calls).toEqual([
+          {
+            url: "http://localhost:5733/usage",
+            width: 1440,
+            height: 900,
+            timeoutMs: 15_000,
+          },
+        ]);
+        expect(result.passed).toBe(true);
+        expect(result.results[0]).toMatchObject({
+          id: "visual-capture",
+          status: "passed",
+          exitCode: 0,
+        });
+        expect(result.results[0]?.output).toBe(
+          "Created visual baseline .orbis/baselines/usage.png (8x6)",
+        );
+
+        const writtenActual = yield* fileSystem.readFile(path.join(cwd, ".orbis/actual/usage.png"));
+        const writtenBaseline = yield* fileSystem.readFile(
+          path.join(cwd, ".orbis/baselines/usage.png"),
+        );
+        expect(Array.from(writtenActual)).toEqual(Array.from(capturedPng));
+        expect(Array.from(writtenBaseline)).toEqual(Array.from(capturedPng));
+      }),
+  );
+
+  it.effect(
+    "writes .diff.png overlay and attaches diffImagePath + diffImageDataUrl on failure",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir();
+
+        const baselineRel = ".orbis/baselines/home.png";
+        const actualRel = ".orbis/actual/home.png";
+        const baselinePng = makeSolidPng(4, 4, 100, 100, 100);
+        const actualRgba = new Uint8Array(4 * 4 * 4);
+        for (let i = 0; i < actualRgba.length; i += 4) {
+          actualRgba[i] = 100;
+          actualRgba[i + 1] = 100;
+          actualRgba[i + 2] = 100;
+          actualRgba[i + 3] = 255;
+        }
+        actualRgba[0] = 240;
+        const actualPng = encodeRgbaPng(4, 4, actualRgba);
+
+        yield* fileSystem.makeDirectory(path.join(cwd, ".orbis/baselines"), { recursive: true });
+        yield* fileSystem.writeFile(path.join(cwd, baselineRel), baselinePng);
+
+        const capturer: VerificationRunner.CaptureVisualScreenshotFn = () =>
+          Effect.succeed(actualPng);
+
+        const result = yield* Effect.gen(function* () {
+          const runner = yield* VerificationRunner.VerificationRunner;
+          return yield* runner.runGates({
+            cwd,
+            commands: [
+              {
+                id: "visual-diff",
+                label: "Visual diff",
+                command: actualRel,
+                baselinePath: baselineRel,
+                captureUrl: "https://example.test/home",
+                maxDiffPercent: 0,
+                kind: "visual",
+                enabled: true,
+              },
+            ],
+          });
+        }).pipe(Effect.provide(VerificationRunner.makeLayerWithVisualCapturer(capturer)));
+
+        expect(result.passed).toBe(false);
+        const gateResult = result.results[0];
+        expect(gateResult?.status).toBe("failed");
+        expect(gateResult?.exitCode).toBe(1);
+        expect(gateResult?.diffImagePath).toBe(".orbis/baselines/home.diff.png");
+        expect(gateResult?.diffImageDataUrl?.startsWith("data:image/png;base64,")).toBe(true);
+
+        const diffFileBytes = yield* fileSystem.readFile(
+          path.join(cwd, ".orbis/baselines/home.diff.png"),
+        );
+        const decodedOverlay = decodePngRgba(diffFileBytes);
+        expect(decodedOverlay.width).toBe(4);
+        expect(decodedOverlay.height).toBe(4);
+        expect(Array.from(decodedOverlay.rgba.subarray(0, 4))).toEqual([255, 45, 115, 255]);
+      }),
+  );
+
+  it.effect("keeps diffImagePath and omits diffImageDataUrl when overlay exceeds 150 KiB", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* makeTempDir();
+
+      const baselineRel = "large-base.png";
+      const actualRel = "large-actual.png";
+      const baselinePng = makeNoisyPng(550, 550, false);
+      const actualPng = makeNoisyPng(550, 550, true);
+
+      yield* fileSystem.writeFile(path.join(cwd, baselineRel), baselinePng);
+      yield* fileSystem.writeFile(path.join(cwd, actualRel), actualPng);
+
+      const result = yield* Effect.gen(function* () {
+        const runner = yield* VerificationRunner.VerificationRunner;
+        return yield* runner.runGates({
+          cwd,
+          commands: [
+            {
+              id: "visual-large",
+              label: "Visual large",
+              command: actualRel,
+              baselinePath: baselineRel,
+              maxDiffPercent: 0,
+              kind: "visual",
+              enabled: true,
+            },
+          ],
+        });
+      }).pipe(Effect.provide(VerificationRunner.layer));
+
+      expect(result.passed).toBe(false);
+      const gateResult = result.results[0];
+      expect(gateResult?.status).toBe("failed");
+      expect(gateResult?.diffImagePath).toBe("large-base.diff.png");
+      expect(gateResult?.diffImageDataUrl).toBeUndefined();
+
+      const diffBytes = yield* fileSystem.readFile(path.join(cwd, "large-base.diff.png"));
+      expect(diffBytes.byteLength).toBeGreaterThan(150 * 1024);
+    }),
+  );
+
+  it.effect("rejects invalid captureUrl and formats capturer errors cleanly", () =>
+    Effect.gen(function* () {
+      const cwd = yield* makeTempDir();
+      let called = false;
+      const failingCapturer: VerificationRunner.CaptureVisualScreenshotFn = () => {
+        called = true;
+        return Effect.fail(
+          "Playwright Chromium capture failed (Executable doesn't exist). Install Playwright Chromium or provide a pre-captured PNG path.",
+        );
+      };
+
+      const result = yield* Effect.gen(function* () {
+        const runner = yield* VerificationRunner.VerificationRunner;
+        return yield* runner.runGates({
+          cwd,
+          commands: [
+            {
+              id: "bad-capture-url",
+              label: "Bad capture URL",
+              command: "actual.png",
+              baselinePath: "baseline.png",
+              captureUrl: "file:///etc/passwd",
+              kind: "visual",
+              enabled: true,
+            },
+            {
+              id: "malformed-capture-url",
+              label: "Malformed capture URL",
+              command: "actual.png",
+              baselinePath: "baseline.png",
+              captureUrl: "not a url",
+              kind: "visual",
+              enabled: true,
+            },
+            {
+              id: "capturer-failure",
+              label: "Capturer failure",
+              command: "actual.png",
+              baselinePath: "baseline.png",
+              captureUrl: "http://localhost:5733/usage",
+              kind: "visual",
+              enabled: true,
+            },
+          ],
+        });
+      }).pipe(Effect.provide(VerificationRunner.makeLayerWithVisualCapturer(failingCapturer)));
+
+      expect(called).toBe(true);
+      expect(result.passed).toBe(false);
+      expect(result.results[0]?.status).toBe("failed");
+      expect(result.results[0]?.output).toContain("Unsupported URL protocol");
+      expect(result.results[1]?.status).toBe("failed");
+      expect(result.results[1]?.output).toContain("Invalid visual capture URL");
+      expect(result.results[2]?.status).toBe("failed");
+      expect(result.results[2]?.output).toContain("Playwright Chromium capture failed");
+      expect(result.results[2]?.output).toContain("Install Playwright Chromium");
     }),
   );
 });

@@ -147,6 +147,27 @@ describe("buildVerificationGatePrompt", () => {
           kind: "visual",
           enabled: true,
         },
+        {
+          id: "visual-capture",
+          label: "Visual capture",
+          command: "shots/usage.png",
+          baselinePath: "shots/usage-base.png",
+          captureUrl: "http://localhost:5733/usage",
+          kind: "visual",
+          enabled: true,
+        },
+        {
+          id: "visual-custom-vp",
+          label: "Visual mobile",
+          command: "shots/mobile.png",
+          baselinePath: "shots/mobile-base.png",
+          captureUrl: "http://localhost:5733/mobile",
+          viewportWidth: 390,
+          viewportHeight: 844,
+          maxDiffPercent: 0.5,
+          kind: "visual",
+          enabled: true,
+        },
       ],
       maxRetries: 1,
     });
@@ -155,6 +176,12 @@ describe("buildVerificationGatePrompt", () => {
       "Visual diff: .orbis/actual/home.png vs .orbis/baselines/home.png (max 1%)",
     );
     expect(prompt).toContain("Visual diff: shots/actual.png vs (default) (max 1%)");
+    expect(prompt).toContain(
+      "Visual diff: shots/usage.png vs shots/usage-base.png (max 1%, url http://localhost:5733/usage 1280x800)",
+    );
+    expect(prompt).toContain(
+      "Visual diff: shots/mobile.png vs shots/mobile-base.png (max 0.5%, url http://localhost:5733/mobile 390x844)",
+    );
   });
 });
 
@@ -213,5 +240,28 @@ describe("buildBuildAutoVerifySuffix", () => {
     expect(suffix).not.toContain("vp lint");
     expect(suffix).toContain("pass/fail counts");
     expect(suffix).toContain("2 cycles");
+
+    const visualConfig: VerificationGatesConfig = {
+      enabled: true,
+      autoRunAfterBuild: true,
+      maxAutoFixRetries: 1,
+      commands: [
+        {
+          id: "visual-capture",
+          label: "Visual capture",
+          command: "shots/actual.png",
+          baselinePath: "shots/base.png",
+          captureUrl: "http://localhost:5733/usage",
+          viewportWidth: 1440,
+          viewportHeight: 900,
+          kind: "visual",
+          enabled: true,
+        },
+      ],
+    };
+    const visualSuffix = buildBuildAutoVerifySuffix(visualConfig);
+    expect(visualSuffix).toContain(
+      "`Visual diff: shots/actual.png vs shots/base.png (max 1%, url http://localhost:5733/usage 1440x900)`",
+    );
   });
 });

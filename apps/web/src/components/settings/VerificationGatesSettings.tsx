@@ -38,6 +38,15 @@ const RETRY_OPTIONS = Array.from(
   (_, index) => index,
 );
 
+function isValidHttpUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 function buildUniqueGateId(
   label: string,
   existingCommands: ReadonlyArray<VerificationGateCommand>,
@@ -103,6 +112,9 @@ function VerificationGatesSettingsContent({
   const [forbidText, setForbidText] = useState("");
   const [baselinePath, setBaselinePath] = useState("");
   const [maxDiffPercent, setMaxDiffPercent] = useState("1");
+  const [captureUrl, setCaptureUrl] = useState("");
+  const [viewportWidth, setViewportWidth] = useState("");
+  const [viewportHeight, setViewportHeight] = useState("");
 
   const config = settings.verificationGates;
   const commands = config.commands;
@@ -137,13 +149,39 @@ function VerificationGatesSettingsContent({
     (Number.isFinite(parsedMaxDiffPercent) &&
       parsedMaxDiffPercent >= 0 &&
       parsedMaxDiffPercent <= 100);
+  const trimmedCaptureUrl = captureUrl.trim();
+  const isCaptureUrlValid =
+    kind !== "visual" ||
+    trimmedCaptureUrl.length === 0 ||
+    (trimmedCaptureUrl.length <= 2048 && isValidHttpUrl(trimmedCaptureUrl));
+  const trimmedViewportWidth = viewportWidth.trim();
+  const parsedViewportWidth =
+    kind === "visual" && trimmedViewportWidth.length > 0 ? Number(trimmedViewportWidth) : undefined;
+  const isViewportWidthValid =
+    parsedViewportWidth === undefined ||
+    (Number.isInteger(parsedViewportWidth) &&
+      parsedViewportWidth >= 320 &&
+      parsedViewportWidth <= 3840);
+  const trimmedViewportHeight = viewportHeight.trim();
+  const parsedViewportHeight =
+    kind === "visual" && trimmedViewportHeight.length > 0
+      ? Number(trimmedViewportHeight)
+      : undefined;
+  const isViewportHeightValid =
+    parsedViewportHeight === undefined ||
+    (Number.isInteger(parsedViewportHeight) &&
+      parsedViewportHeight >= 240 &&
+      parsedViewportHeight <= 2160);
   const canAddGate =
     !atCommandLimit &&
     trimmedLabel.length > 0 &&
     trimmedCommand.length > 0 &&
     isExpectedStatusValid &&
     isBaselinePathValid &&
-    isMaxDiffPercentValid;
+    isMaxDiffPercentValid &&
+    isCaptureUrlValid &&
+    isViewportWidthValid &&
+    isViewportHeightValid;
 
   const updateGates = (patch: Partial<VerificationGatesConfig>) => {
     updateSettings({
@@ -202,6 +240,13 @@ function VerificationGatesSettingsContent({
               kind: "visual",
               baselinePath: trimmedBaselinePath.slice(0, 500),
               maxDiffPercent: parsedMaxDiffPercent ?? 1,
+              ...(trimmedCaptureUrl.length > 0
+                ? { captureUrl: trimmedCaptureUrl.slice(0, 2048) }
+                : {}),
+              ...(parsedViewportWidth !== undefined ? { viewportWidth: parsedViewportWidth } : {}),
+              ...(parsedViewportHeight !== undefined
+                ? { viewportHeight: parsedViewportHeight }
+                : {}),
             }
           : {
               id: buildUniqueGateId(trimmedLabel, commands),
@@ -219,6 +264,9 @@ function VerificationGatesSettingsContent({
     setForbidText("");
     setBaselinePath("");
     setMaxDiffPercent("1");
+    setCaptureUrl("");
+    setViewportWidth("");
+    setViewportHeight("");
   };
 
   const handleToggleGate = (id: string, enabled: boolean) => {
@@ -389,6 +437,21 @@ function VerificationGatesSettingsContent({
                     </T>
                   </span>
                 ) : null}
+                {gate.kind === "visual" && gate.captureUrl ? (
+                  <span className="text-xs text-muted-foreground">
+                    <T>
+                      Capture <Var>{gate.captureUrl}</Var>
+                    </T>
+                  </span>
+                ) : null}
+                {gate.kind === "visual" &&
+                (gate.captureUrl ||
+                  gate.viewportWidth !== undefined ||
+                  gate.viewportHeight !== undefined) ? (
+                  <Badge variant="outline" size="sm">
+                    {`${gate.viewportWidth ?? 1280}x${gate.viewportHeight ?? 800}`}
+                  </Badge>
+                ) : null}
               </span>
             }
             control={
@@ -538,39 +601,95 @@ function VerificationGatesSettingsContent({
           ) : null}
 
           {kind === "visual" ? (
-            <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,12rem)]">
-              <div className="space-y-1">
-                <Label htmlFor={`${formId}-baseline-path`}>
-                  <T>Baseline PNG path</T>
-                </Label>
-                <Input
-                  id={`${formId}-baseline-path`}
-                  size="sm"
-                  font="mono"
-                  maxLength={500}
-                  value={baselinePath}
-                  disabled={atCommandLimit}
-                  onChange={(event) => setBaselinePath(event.currentTarget.value)}
-                  placeholder={gt`.orbis/baselines/home.png`}
-                />
+            <div className="space-y-2">
+              <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,12rem)]">
+                <div className="space-y-1">
+                  <Label htmlFor={`${formId}-baseline-path`}>
+                    <T>Baseline PNG path</T>
+                  </Label>
+                  <Input
+                    id={`${formId}-baseline-path`}
+                    size="sm"
+                    font="mono"
+                    maxLength={500}
+                    value={baselinePath}
+                    disabled={atCommandLimit}
+                    onChange={(event) => setBaselinePath(event.currentTarget.value)}
+                    placeholder={gt`.orbis/baselines/home.png`}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor={`${formId}-max-diff-percent`}>
+                    <T>Max pixel diff (%)</T>
+                  </Label>
+                  <Input
+                    id={`${formId}-max-diff-percent`}
+                    type="number"
+                    min={0}
+                    max={100}
+                    step="0.1"
+                    size="sm"
+                    font="mono"
+                    value={maxDiffPercent}
+                    disabled={atCommandLimit}
+                    onChange={(event) => setMaxDiffPercent(event.currentTarget.value)}
+                    placeholder={gt`1`}
+                  />
+                </div>
               </div>
-              <div className="space-y-1">
-                <Label htmlFor={`${formId}-max-diff-percent`}>
-                  <T>Max pixel diff (%)</T>
-                </Label>
-                <Input
-                  id={`${formId}-max-diff-percent`}
-                  type="number"
-                  min={0}
-                  max={100}
-                  step="0.1"
-                  size="sm"
-                  font="mono"
-                  value={maxDiffPercent}
-                  disabled={atCommandLimit}
-                  onChange={(event) => setMaxDiffPercent(event.currentTarget.value)}
-                  placeholder={gt`1`}
-                />
+
+              <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,8rem)_minmax(0,8rem)]">
+                <div className="space-y-1">
+                  <Label htmlFor={`${formId}-capture-url`}>
+                    <T>Capture URL (optional)</T>
+                  </Label>
+                  <Input
+                    id={`${formId}-capture-url`}
+                    size="sm"
+                    font="mono"
+                    maxLength={2048}
+                    value={captureUrl}
+                    disabled={atCommandLimit}
+                    onChange={(event) => setCaptureUrl(event.currentTarget.value)}
+                    placeholder={gt`http://localhost:5733/usage`}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor={`${formId}-viewport-width`}>
+                    <T>Viewport width</T>
+                  </Label>
+                  <Input
+                    id={`${formId}-viewport-width`}
+                    type="number"
+                    min={320}
+                    max={3840}
+                    step={1}
+                    size="sm"
+                    font="mono"
+                    value={viewportWidth}
+                    disabled={atCommandLimit}
+                    onChange={(event) => setViewportWidth(event.currentTarget.value)}
+                    placeholder={gt`1280`}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor={`${formId}-viewport-height`}>
+                    <T>Viewport height</T>
+                  </Label>
+                  <Input
+                    id={`${formId}-viewport-height`}
+                    type="number"
+                    min={240}
+                    max={2160}
+                    step={1}
+                    size="sm"
+                    font="mono"
+                    value={viewportHeight}
+                    disabled={atCommandLimit}
+                    onChange={(event) => setViewportHeight(event.currentTarget.value)}
+                    placeholder={gt`800`}
+                  />
+                </div>
               </div>
             </div>
           ) : null}

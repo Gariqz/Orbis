@@ -51,6 +51,51 @@ function formatDiagnosticSection(heading: string, entries: ReadonlyArray<string>
   return lines;
 }
 
+export interface TauriPreviewDiagnosticsBridge {
+  readonly getDiagnostics?: ((tabId: string) => Promise<unknown>) | undefined;
+  readonly clearDiagnostics?: ((tabId: string) => Promise<unknown>) | undefined;
+}
+
+function toStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value.filter((entry): entry is string => typeof entry === "string");
+}
+
+export async function readTauriPreviewDiagnostics(tabId: string): Promise<{
+  readonly consoleErrors: ReadonlyArray<string>;
+  readonly failedRequests: ReadonlyArray<string>;
+} | null> {
+  const trimmedTabId = tabId.trim();
+  if (trimmedTabId.length === 0) {
+    return null;
+  }
+  const host = (typeof window !== "undefined" ? window : globalThis) as typeof globalThis & {
+    readonly __ORBIS_TAURI_PREVIEW__?: TauriPreviewDiagnosticsBridge | undefined;
+  };
+  const getDiagnostics = host.__ORBIS_TAURI_PREVIEW__?.getDiagnostics;
+  if (typeof getDiagnostics !== "function") {
+    return null;
+  }
+  try {
+    const raw = await getDiagnostics(trimmedTabId);
+    if (!raw || typeof raw !== "object") {
+      return null;
+    }
+    const snapshot = raw as {
+      readonly consoleErrors?: unknown;
+      readonly failedRequests?: unknown;
+    };
+    return {
+      consoleErrors: normalizeDiagnosticEntries(toStringArray(snapshot.consoleErrors)),
+      failedRequests: normalizeDiagnosticEntries(toStringArray(snapshot.failedRequests)),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export interface MergePreviewDiagnosticsInput {
   readonly loadFailure?: string | null | undefined;
   readonly liveDiagnostics?:

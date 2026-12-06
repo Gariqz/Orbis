@@ -20,6 +20,7 @@ import {
   withMessageContext,
   makeThreadErrorSetter,
 } from "../ChatView.logic";
+import { isCostBudgetBlockedError } from "@t3tools/shared/costBudgets";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
 import {
@@ -52,7 +53,7 @@ import {
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
 import { createModelSelection } from "@t3tools/shared/model";
-import { type SetStateAction, useLayoutEffect, useRef } from "react";
+import { type SetStateAction, useLayoutEffect, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import {
   isAtomCommandInterrupted,
@@ -436,6 +437,33 @@ export function useComposerSend(input: ComposerSendInput) {
   const { sendInFlight: sendInFlightRef } = draftSendState(routeThreadKey);
   const composerSendGenerationRef = useRef(0);
   const environmentUnavailableSendToastSlotRef = useRef(0);
+  const [costBudgetBlocked, setCostBudgetBlocked] = useState<{
+    readonly threadKey: string;
+    readonly message: string;
+  } | null>(null);
+  const lastBlockedSendRef = useRef<{
+    readonly threadKey: string;
+    readonly dispatchMode: ComposerDispatchMode;
+    readonly submissionIntent: ComposerSubmissionIntent;
+    readonly directAnnotation:
+      | {
+          annotation: PreviewAnnotationPayload;
+          image: ComposerImageAttachment | null;
+        }
+      | undefined;
+    readonly detachedOverride:
+      | {
+          readonly prompt: string;
+          readonly sendContext: ReturnType<
+            NonNullable<ComposerHandleRef["current"]>["getSendContext"]
+          >;
+        }
+      | undefined;
+    readonly fallbackPrompt: string;
+    readonly fallbackSendContext:
+      | ReturnType<NonNullable<ComposerHandleRef["current"]>["getSendContext"]>
+      | undefined;
+  } | null>(null);
   // A send awaits uploads before it declines, so it reads the approvals pending by then.
   const pendingApprovalsRef = useRef(pendingApprovals);
   const respondingRequestIdsRef = useRef(respondingRequestIds);
@@ -457,8 +485,10 @@ export function useComposerSend(input: ComposerSendInput) {
       readonly prompt: string;
       readonly sendContext: ReturnType<NonNullable<ComposerHandleRef["current"]>["getSendContext"]>;
     },
+    options?: { readonly overrideCostBudget?: boolean | undefined },
   ) => {
     e?.preventDefault();
+    const overrideCostBudget = options?.overrideCostBudget === true;
     // What the user pressed send on; uploads below can take a while, and a redirect must not
     // decline approvals for a draft that changed meanwhile.
     let promptAtSend = detachedOverride ? detachedOverride.prompt : promptRef.current;
@@ -1584,6 +1614,7 @@ export function useComposerSend(input: ComposerSendInput) {
           modelSelection: ctxSelectedModelSelection,
           runtimeMode,
           interactionMode,
+          ...(overrideCostBudget ? { overrideCostBudget: true } : {}),
         },
       });
       if (compactResult._tag === "Failure") {
@@ -1657,6 +1688,7 @@ export function useComposerSend(input: ComposerSendInput) {
           interactionMode,
           dispatchMode: turnDispatchMode,
           ...(freshArm === undefined ? {} : { freshContext: true }),
+          ...(overrideCostBudget ? { overrideCostBudget: true } : {}),
           ...(bootstrap ? { bootstrap } : {}),
           createdAt: messageCreatedAt,
         },
@@ -1689,6 +1721,10 @@ export function useComposerSend(input: ComposerSendInput) {
         failure = startResult;
       } else {
         turnStartSucceeded = true;
+        setCostBudgetBlocked((current) => (current?.threadKey === routeThreadKey ? null : current));
+        if (lastBlockedSendRef.current?.threadKey === routeThreadKey) {
+          lastBlockedSendRef.current = null;
+        }
         if (isSkillReloadCommand(trimmed)) {
           void refreshProviders({
             environmentId,
@@ -1892,10 +1928,26 @@ export function useComposerSend(input: ComposerSendInput) {
       }
       if (!isAtomCommandInterrupted(failure)) {
         const error = squashAtomCommandFailure(failure);
-        setThreadError(
-          threadIdForSend,
-          thrownErrorMessage(error, m) ?? m(msg("Failed to send message.")),
-        );
+        const errorDetail =
+          error instanceof Error ? (thrownErrorMessage(error, m) ?? error.message) : null;
+        const fallbackErrorMessage = errorDetail ?? m(msg("Failed to send message."));
+        if (errorDetail !== null && isCostBudgetBlockedError(errorDetail)) {
+          setCostBudgetBlocked({ threadKey: routeThreadKey, message: errorDetail });
+          lastBlockedSendRef.current = {
+            threadKey: routeThreadKey,
+            dispatchMode,
+            submissionIntent,
+            directAnnotation,
+            detachedOverride,
+            fallbackPrompt: promptAtSend,
+            fallbackSendContext: sendCtx,
+          };
+        } else {
+          setCostBudgetBlocked((current) =>
+            current?.threadKey === routeThreadKey ? null : current,
+          );
+          setThreadError(threadIdForSend, fallbackErrorMessage);
+        }
         if (
           draftId &&
           (backgroundDraftOpened || currentRouteThreadKeyRef.current !== routeThreadKey)
@@ -1907,7 +1959,7 @@ export function useComposerSend(input: ComposerSendInput) {
                 submissionIntent === "background"
                   ? m(msg("Background task failed"))
                   : m(msg("Could not start thread")),
-              description: thrownErrorMessage(error, m) ?? m(msg("Failed to send message.")),
+              description: fallbackErrorMessage,
               actionProps: {
                 children: m(msg("Open draft")),
                 onClick: () => {
@@ -1983,5 +2035,43 @@ export function useComposerSend(input: ComposerSendInput) {
   // No load-balancing refresh: it bails once the draft is no longer displayed, which is the
   // only time a detached send runs, so the draft keeps the environment it was dictated for.
   const captureDetachedSend = useStableCallback(() => onSend);
-  return { onSend: onSendWithRouting, captureDetachedSend };
+  const costBudgetBlockedMessage =
+    costBudgetBlocked?.threadKey === routeThreadKey ? costBudgetBlocked.message : null;
+  const dismissCostBudgetBlocked = useStableCallback(() => {
+    setCostBudgetBlocked((current) => (current?.threadKey === routeThreadKey ? null : current));
+    if (lastBlockedSendRef.current?.threadKey === routeThreadKey) {
+      lastBlockedSendRef.current = null;
+    }
+  });
+  const retryWithCostBudgetOverride = useStableCallback(() => {
+    if (costBudgetBlocked?.threadKey !== routeThreadKey) return;
+    const blocked =
+      lastBlockedSendRef.current?.threadKey === routeThreadKey ? lastBlockedSendRef.current : null;
+    const liveDraft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
+    const hasLiveComposerContent =
+      composerDraftHasUserContent(liveDraft) || promptRef.current.trim().length > 0;
+    const detachedOverride =
+      blocked?.detachedOverride ??
+      (!hasLiveComposerContent && blocked?.fallbackSendContext
+        ? {
+            prompt: blocked.fallbackPrompt,
+            sendContext: blocked.fallbackSendContext,
+          }
+        : undefined);
+    void onSendWithRouting(
+      undefined,
+      blocked?.dispatchMode ?? "auto",
+      blocked?.submissionIntent ?? "foreground",
+      blocked?.directAnnotation,
+      detachedOverride,
+      { overrideCostBudget: true },
+    );
+  });
+  return {
+    onSend: onSendWithRouting,
+    captureDetachedSend,
+    costBudgetBlockedMessage,
+    dismissCostBudgetBlocked,
+    retryWithCostBudgetOverride,
+  };
 }

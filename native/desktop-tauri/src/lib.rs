@@ -124,6 +124,7 @@ pub fn run() {
                 deep_links,
                 zoom_factor: Mutex::new(1.0),
                 preview_windows: preview::PreviewWindowRegistry::default(),
+                preview_diagnostics: preview::PreviewDiagnosticsRegistry::default(),
                 updater: Mutex::new(updater::TauriUpdaterRuntime::initial(
                     &app_version,
                     detect_arch(),
@@ -221,6 +222,9 @@ pub fn run() {
             commands::reload_preview_window,
             commands::close_preview_window,
             commands::list_preview_windows,
+            commands::record_preview_diagnostic,
+            commands::get_preview_diagnostics,
+            commands::clear_preview_diagnostics,
             commands::get_update_state,
             commands::check_for_update,
             commands::download_update,
@@ -233,6 +237,15 @@ pub fn run() {
         RunEvent::ExitRequested { .. } | RunEvent::Exit => {
             let state = app_handle.state::<AppState>();
             tauri::async_runtime::block_on(state.backend.shutdown());
+        }
+        RunEvent::WindowEvent {
+            label,
+            event: WindowEvent::Destroyed,
+            ..
+        } => {
+            if let Some(state) = app_handle.try_state::<AppState>() {
+                state.preview_diagnostics.remove_by_label(&label);
+            }
         }
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         RunEvent::Opened { urls } => {

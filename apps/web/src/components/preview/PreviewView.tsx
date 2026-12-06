@@ -85,6 +85,7 @@ import {
   countPreviewDiagnostics,
   formatPreviewErrorFixPrompt,
   mergePreviewDiagnostics,
+  readTauriPreviewDiagnostics,
 } from "./capturePreviewErrors.logic";
 import { commitBrowserViewportChange } from "~/browser/browserViewportActions";
 import { browserResponsiveViewportForToggle, useBrowserDefaults } from "~/browser/browserDefaults";
@@ -279,13 +280,31 @@ export function PreviewView({
   const refreshDisabled = navStatus._tag === "Idle";
   const isUnreachable = navStatus._tag === "LoadFailed";
   const showEmptyState = navStatus._tag === "Idle";
+  const previewLoadFailure =
+    navStatus._tag === "LoadFailed"
+      ? `${navStatus.url} failed (${navStatus.code ?? "load_failed"}): ${navStatus.description ?? ""}`.trim()
+      : null;
   const previewDiagnostics = mergePreviewDiagnostics({
-    loadFailure:
-      navStatus._tag === "LoadFailed"
-        ? `${navStatus.url} failed (${navStatus.code ?? "load_failed"}): ${navStatus.description ?? ""}`.trim()
-        : null,
+    loadFailure: previewLoadFailure,
     liveDiagnostics: desktopOverlay?.diagnostics,
   });
+  const handleCapturePreviewErrors = async () => {
+    if (!onSendPrompt || !tabId) return;
+    const liveDiagnostics =
+      desktopOverlay?.diagnostics ?? (await readTauriPreviewDiagnostics(tabId));
+    const mergedDiagnostics = mergePreviewDiagnostics({
+      loadFailure: previewLoadFailure,
+      liveDiagnostics,
+    });
+    onSendPrompt(
+      formatPreviewErrorFixPrompt({
+        url: url || null,
+        title: navStatus._tag === "Idle" ? null : navStatus.title || null,
+        consoleErrors: mergedDiagnostics.consoleErrors,
+        failedRequests: mergedDiagnostics.failedRequests,
+      }),
+    );
+  };
   const serverStreamPending =
     isServerTab && !showEmptyState && !isUnreachable && serverStreamSettledTabId !== runtimeTabId;
   const controller = desktopOverlay?.controller ?? "none";
@@ -1037,14 +1056,7 @@ export function PreviewView({
                 )}
                 disabled={!tabId}
                 onCaptureErrors={() => {
-                  onSendPrompt(
-                    formatPreviewErrorFixPrompt({
-                      url: url || null,
-                      title: navStatus.title || null,
-                      consoleErrors: previewDiagnostics.consoleErrors,
-                      failedRequests: previewDiagnostics.failedRequests,
-                    }),
-                  );
+                  void handleCapturePreviewErrors().catch(() => undefined);
                 }}
               />
             ) : null}

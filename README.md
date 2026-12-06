@@ -60,35 +60,36 @@ Most AI coding tools optimize for a single model, a single thread, or a noisy ch
   - `audit` — Reviewer → Security
   - `research` — Researcher → Architect
 
-### 3. Server-Side Verification & HTTP Assertion Gates ("Verify-before-Done")
+### 3. Server-Side Verification, HTTP Assertions &amp; Visual Pixel-Diff Gates
 
-- Configure shell check commands (`typecheck`, `lint`, `test`, `build`) AND **HTTP assertion gates** (`expectedStatus`, optional `forbidText` error detection) in **Settings → Agent roles → Verification gates**.
+- Configure shell check commands (`typecheck`, `lint`, `test`, `build`), **HTTP assertion gates** (`expectedStatus`, `forbidText`), AND zero-dependency **Visual pixel-diff regression gates** (PNG baseline vs actual comparison with configurable `maxDiffPercent` and path-traversal protection) in **Settings → Agent roles → Verification gates**.
 - Enable **Auto-verify after build** and **Max auto-fix retries** (`0..5`), or click **Run checks** directly in `VerificationGateBar` (`VerificationRunner`) with live per-gate pass/fail/timeout badges, bounded logs, and 1-click **Fix failures** prompts.
 
-### 4. Quota Auto-Failover Chain, Cost Budgets & Eval Telemetry Dashboard
+### 4. Quota Auto-Failover, Server Hard Cost Budgets &amp; Eval Telemetry
 
 - Build an ordered fallback chain in **Settings → Providers → Quota auto-failover** with optional **Auto-resume on failover** and immediate **Switch to &lt;provider&gt;** recovery in `UsageLimitRecoveryBanner`.
-- Track monthly **Cost budgets** (`Soft limit`, `Hard cap`, utilization bar, warning threshold %) and inspect **Harness telemetry** (cache hit rate, reasoning share, avg cost/session, verification pass rate, per-provider **Effective $/1M Tokens**, and **Harness eval benchmarks** per role/pipeline) on `/usage`.
+- Configure workspace **Cost budgets** (`Soft limit`, `Hard cap`, warning threshold %, and opt-in **Block new runs at hard cap** enforced server-side with `CostBudgetGuard` + 30s spend cache) and inspect **Harness telemetry** (cache hit rate, reasoning share, avg cost/session, verification pass rate, **Effective $/1M Tokens**, and **Harness eval benchmarks**) on `/usage`.
 
-### 5. Native Project Memory, Shareable Harness Packs & PR Autopilot
+### 5. Native Project Memory, Push Approval Gateways, Packs &amp; PR Autopilot
 
 - Connect a workspace Obsidian Vault folder (`Projects/<project>`) and instruction files (`AGENTS.md`, `CLAUDE.md`) under **Settings → Agent roles → Project memory** with 1-click **Sync Vault** updates and strict zero-secret guardrails.
-- Inspect changes right in the **Diff Panel** with 1-click **AI Audit** passes, and launch **PR Autopilot** (**Diagnose & Fix CI**, **Triage Review Comments**, **Merge Readiness Audit**) directly from open pull requests.
-- Export, copy, or import **Harness packs** (`orbis-harness-pack.json`, `merge` or `replace`) in **Settings → Agent roles** to share roles, shell &amp; HTTP gates, model pairs, cost budgets, and instruction files safely without leaking local vault paths or credentials.
+- Forward pending approval alerts to mobile or external channels (**Generic JSON**, **ntfy**, **Discord**, **Slack**) with risk-level filtering and test delivery under **Settings → Agent roles → Approval push gateway**.
+- Inspect changes right in the **Diff Panel** with 1-click **AI Audit** passes, and launch **PR Autopilot** (**Diagnose &amp; Fix CI**, **Triage Review Comments**, **Merge Readiness Audit**) directly from open pull requests.
+- Export, copy, or import **Harness packs** (`orbis-harness-pack.json`, `merge` or `replace`) in **Settings → Agent roles** to share roles, shell/HTTP/visual gates, model pairs, cost budgets, approval gateway defaults (webhook URL stripped safely), and instruction files.
 
-### 6. Live CDP Browser Telemetry & Rust Tauri v2 Daily-Driver Parity
+### 6. Live CDP Telemetry, Rust Tauri v2 Updater &amp; Cross-Platform Releases
 
 - Continuously stream console errors, uncaught exceptions, failed requests, and `4xx/5xx` responses from the desktop preview over Chrome DevTools Protocol into `CapturePreviewErrorsButton` with live error badge counts and 1-click fix prompts.
-- Lightweight native shell under `native/desktop-tauri` supports macOS vibrancy (`custom-image` &amp; `ambient`), deep-link queueing (`orbis://`), safe native OS notifications, Finder reveal, window zoom factor controls, live RSS memory reporting, multi-window native preview webviews, GitHub release update checks, and standalone `Orbis-Rust` `.dmg` packaging.
+- Lightweight native shell under `native/desktop-tauri` supports macOS vibrancy (`custom-image` &amp; `ambient`), deep-link queueing (`orbis://`), safe native OS notifications, Finder reveal, window zoom factor controls, live RSS memory reporting, multi-window native preview webviews, GitHub release update check/download/install, and `.github/workflows/orbis-release.yml` cross-platform artifact automation (`macos-15`, `ubuntu-24.04`, `windows-latest`).
 
-### 7. Unattended `/goal` Worktree Autopilot & Scheduled Presets
+### 7. Multi-Machine Distributed `/goal` Autopilot &amp; Scheduled Presets
 
-- Prefix composer tasks with `/goal` (`--worktree`, `--no-verify`, `--max-retries=<n>`) to decompose objectives into milestone execution rules, worktree isolation boundaries, and verification gate retries automatically.
-- Pick 1-click **Autopilot presets** (`Overnight Feature Ship`, `Test Coverage Sweep`, `Refactor & Verify`, `Security Hardening Audit`, `PR CI & Review Triage`) directly inside **Settings → Scheduled tasks → New task**.
+- Prefix composer tasks with `/goal` (`--worktree`, `--no-verify`, `--max-retries=<n>`, `--distribute`, `--dispatch=<env1,env2>`) to decompose objectives into isolated worktrees locally or fan independent milestones across paired remote environments (`t3_environment_links`) with unified aggregation.
+- Pick 1-click **Autopilot presets** (`Overnight Feature Ship`, `Test Coverage Sweep`, `Refactor &amp; Verify`, `Security Hardening Audit`, `PR CI &amp; Review Triage`, `Distributed Worktree Fleet`) directly inside **Settings → Scheduled tasks → New task**.
 
-### 8. Mobile Harness Parity (`apps/mobile`)
+### 8. Mobile Harness &amp; High-Risk Approval Gate (`apps/mobile`)
 
-- Toggle **Plan / Build auto-switch**, **Verification gates**, **Quota auto-failover**, **Project memory**, and **Monthly cost budget** directly on iOS &amp; Android under **Settings → Threads**.
+- Toggle **Plan / Build auto-switch**, **Verification gates**, **Quota auto-failover**, **Project memory**, **Monthly cost budget**, and **Approval push gateway** directly on iOS &amp; Android under **Settings → Threads**, with automated 2-tap confirmation + haptics when approving high-risk commands or push hooks.
 - Expand leading `/goal`, `/role`, `@role`, and `/pipeline` directives natively on send with configured role model and interaction mode resolution.
 
 ---
@@ -163,10 +164,10 @@ Most AI coding tools optimize for a single model, a single thread, or a noisy ch
 
 Planned next-horizon milestones for Orbis:
 
-1. **Multi-Machine Distributed Worktree Dispatch:** Fan `/goal --worktree` sub-milestones across multiple paired remote environments over encrypted relays with unified progress aggregation.
-2. **Mobile Push Approval Gateways:** Deliver high-risk shell, deploy, and PR merge approval prompts to iOS &amp; Android via APNs/FCM notifications with 1-tap biometrics.
-3. **Notarized Cross-Platform Auto-Install Releases:** Automate signed macOS, Linux, and Windows release artifacts so both Electron and Tauri shells install binary upgrades cleanly in-app.
-4. **Visual Pixel-Diff Regression Gates:** Capture component/route screenshot baselines and assert layout diffs natively inside `VerificationRunner`.
+1. **Native APNs / FCM Direct Push Relay:** Deliver end-to-end signed APNs &amp; FCM background approval notifications with 1-tap biometric signing when running native iOS/Android builds.
+2. **Signed &amp; Notarized Release Credentials:** Wire production Apple Developer &amp; Windows signing certificates into `.github/workflows/orbis-release.yml` for zero-warning OS upgrades.
+3. **Automated Browser Visual Capture Hooks:** Pair live preview navigation snapshots with visual pixel-diff gates inside `VerificationRunner` for 1-click baseline updates.
+4. **Team Shared Workspace RBAC:** Fine-grained environment roles, shared approval policies, and audit trails across team members.
 
 ---
 

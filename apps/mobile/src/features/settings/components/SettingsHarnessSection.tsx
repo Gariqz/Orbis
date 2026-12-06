@@ -19,7 +19,12 @@ export function SettingsHarnessSection({
 }: {
   readonly settings: Pick<
     ServerSettings,
-    "planBuildModelPair" | "verificationGates" | "quotaFailover" | "projectMemory" | "costBudget"
+    | "planBuildModelPair"
+    | "verificationGates"
+    | "quotaFailover"
+    | "projectMemory"
+    | "costBudget"
+    | "approvalGateway"
   >;
   readonly canWrite: boolean;
   readonly onPatch: (patch: ServerSettingsPatch) => void;
@@ -42,6 +47,14 @@ export function SettingsHarnessSection({
   const costBudgetLimitsSummary = hasBudgetLimits
     ? gt`Soft ${{ soft: softLimitText }} · Hard ${{ hard: hardLimitText }}`
     : gt`Configure on desktop or web`;
+  const approvalRiskThresholdLabel =
+    settings.approvalGateway.minRiskLevel === "high"
+      ? gt`High risk only`
+      : settings.approvalGateway.minRiskLevel === "medium"
+        ? gt`Medium & high`
+        : gt`All approvals`;
+  const approvalWebhookStatus =
+    settings.approvalGateway.webhookUrl.trim().length > 0 ? gt`Configured` : gt`Not configured`;
 
   return (
     <View className="gap-6">
@@ -203,6 +216,45 @@ export function SettingsHarnessSection({
           label={gt`USD limits`}
           value={costBudgetLimitsSummary}
         />
+      </SettingsSection>
+
+      <SettingsSection title={gt`Approval push gateway`}>
+        <SettingsSwitchRow
+          icon="bell.badge"
+          label={gt`Enable gateway`}
+          subtitle={gt`Forward pending approval alerts to your configured webhook endpoint.`}
+          value={settings.approvalGateway.enabled}
+          disabled={!canWrite}
+          onValueChange={(enabled) =>
+            onPatch({
+              approvalGateway: {
+                ...settings.approvalGateway,
+                enabled,
+              },
+            })
+          }
+        />
+        <SettingsSwitchRow
+          icon="exclamationmark.shield"
+          label={gt`Confirm high-risk approvals`}
+          subtitle={gt`Require a second tap before approving destructive commands, deploys, or push hooks.`}
+          value={settings.approvalGateway.requireConfirmForHighRisk}
+          disabled={!canWrite}
+          onValueChange={(requireConfirmForHighRisk) =>
+            onPatch({
+              approvalGateway: {
+                ...settings.approvalGateway,
+                requireConfirmForHighRisk,
+              },
+            })
+          }
+        />
+        <SettingsRow
+          icon="exclamationmark.triangle"
+          label={gt`Risk threshold`}
+          value={approvalRiskThresholdLabel}
+        />
+        <SettingsRow icon="link" label={gt`Webhook`} value={approvalWebhookStatus} />
       </SettingsSection>
 
       <Text textRole="footnote" className="px-2 text-foreground-muted">

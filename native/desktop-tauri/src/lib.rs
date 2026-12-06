@@ -124,7 +124,7 @@ pub fn run() {
                 deep_links,
                 zoom_factor: Mutex::new(1.0),
                 preview_windows: preview::PreviewWindowRegistry::default(),
-                update_state: Mutex::new(updater::TauriUpdateState::initial(
+                updater: Mutex::new(updater::TauriUpdaterRuntime::initial(
                     &app_version,
                     detect_arch(),
                 )),
@@ -223,6 +223,8 @@ pub fn run() {
             commands::list_preview_windows,
             commands::get_update_state,
             commands::check_for_update,
+            commands::download_update,
+            commands::install_update,
         ])
         .build(tauri::generate_context!())
         .expect("Failed to build Orbis Tauri application");

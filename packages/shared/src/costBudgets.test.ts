@@ -1,7 +1,12 @@
 import { DEFAULT_COST_BUDGET, type CostBudgetConfig } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 
-import { evaluateCostBudget } from "./costBudgets.ts";
+import {
+  COST_BUDGET_EXCEEDED_CODE,
+  evaluateCostBudget,
+  formatCostBudgetBlockMessage,
+  isCostBudgetBlockedError,
+} from "./costBudgets.ts";
 
 function makeConfig(overrides: Partial<CostBudgetConfig> = {}): CostBudgetConfig {
   return {
@@ -182,5 +187,46 @@ describe("evaluateCostBudget", () => {
       remainingSoftUsd: 0,
       remainingHardUsd: 0,
     });
+  });
+});
+
+describe("formatCostBudgetBlockMessage", () => {
+  it("formats spent and hard cap USD with the exceeded code", () => {
+    const evaluation = evaluateCostBudget({
+      spentUsd: 125,
+      config: makeConfig({
+        enabled: true,
+        monthlyHardLimitUsd: 100,
+        enforceHardLimit: true,
+      }),
+    });
+
+    const message = formatCostBudgetBlockMessage(evaluation);
+    expect(message).toContain(`[${COST_BUDGET_EXCEEDED_CODE}]`);
+    expect(message).toContain("$125.00 / $100.00");
+    expect(isCostBudgetBlockedError(message)).toBe(true);
+  });
+
+  it("handles null hardLimitUsd safely", () => {
+    const evaluation = evaluateCostBudget({
+      spentUsd: 12.5,
+      config: makeConfig({
+        enabled: true,
+        monthlyHardLimitUsd: null,
+      }),
+    });
+
+    const message = formatCostBudgetBlockMessage(evaluation);
+    expect(message).toContain("$12.50");
+    expect(message).toContain(`[${COST_BUDGET_EXCEEDED_CODE}]`);
+  });
+});
+
+describe("isCostBudgetBlockedError", () => {
+  it("detects the cost budget exceeded code only when present", () => {
+    expect(isCostBudgetBlockedError(`[${COST_BUDGET_EXCEEDED_CODE}] blocked`)).toBe(true);
+    expect(isCostBudgetBlockedError("Plain error message")).toBe(false);
+    expect(isCostBudgetBlockedError(null)).toBe(false);
+    expect(isCostBudgetBlockedError(undefined)).toBe(false);
   });
 });

@@ -178,4 +178,26 @@ describe("applySelectedRoleToSubmission", () => {
     expect(result.targetInteractionMode).toBe("default");
     expect(result.finalPrompt).not.toContain("vp run typecheck");
   });
+
+  it("expands /goal --dispatch and passes linkedEnvironmentNames into distributed prompt", () => {
+    const result = applySelectedRoleToSubmission({
+      prompt: "/goal --dispatch=mac-studio,vps-1 Run server tests; Run web tests",
+      selectedRoleId: null,
+      selectedPipelineId: null,
+      roles: configuredRoles,
+      linkedEnvironmentNames: ["mac-studio", "vps-1", "arm-runner"],
+    });
+
+    expect(result.resolvedKind).toBe("goal");
+    expect(result.targetInteractionMode).toBe("default");
+    expect(result.finalPrompt).toContain("Worktree isolation:");
+    expect(result.finalPrompt).toContain("Distributed worktree dispatch:");
+    expect(result.finalPrompt).toContain("t3_environment_links");
+    expect(result.finalPrompt).toContain("mac-studio, vps-1");
+    expect(result.finalPrompt).toContain(
+      "Known linked environments: mac-studio, vps-1, arm-runner",
+    );
+    expect(result.finalPrompt).toContain("1. [mac-studio] Run server tests");
+    expect(result.finalPrompt).toContain("2. [vps-1] Run web tests");
+  });
 });

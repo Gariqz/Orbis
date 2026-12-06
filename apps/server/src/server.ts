@@ -8,6 +8,8 @@ import * as WorkspacePreviewRevisions from "./assets/WorkspacePreviewRevisions.t
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as VerificationRunner from "./workspace/VerificationRunner.ts";
+import * as CostBudgetGuard from "./workspace/CostBudgetGuard.ts";
+import * as ApprovalGatewayService from "./workspace/ApprovalGatewayService.ts";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
 import * as PullRequestWatchReactor from "./orchestration-v2/PullRequestWatchReactor.ts";
 import * as DelegatedTaskQuestionReactor from "./orchestration-v2/DelegatedTaskQuestionReactor.ts";
@@ -747,6 +749,11 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   layerIdleCompactionWorker,
   StorageCleanup.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
   VerificationRunner.layer,
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      yield* (yield* ApprovalGatewayService.ApprovalGatewayService).startMilestoneSubscriber;
+    }),
+  ).pipe(Layer.provideMerge(ApprovalGatewayService.layer)),
   DatabaseStorage.layer.pipe(
     Layer.provide(ProjectionMaintenance.layer),
     Layer.provide(layerServerRestart),
@@ -882,6 +889,9 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
 
 const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
   Layer.provideMerge(layerUsage),
+  Layer.provideMerge(
+    CostBudgetGuard.layer.pipe(Layer.provide(Layer.merge(layerUsage, layerServerSettings))),
+  ),
   Layer.provideMerge(layerBackground),
   // The same layer the event sink uses; memoized, subscriptions and batch ranking share it.
   Layer.provideMerge(ThreadViewers.layer),

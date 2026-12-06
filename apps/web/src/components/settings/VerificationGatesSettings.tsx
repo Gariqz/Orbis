@@ -9,9 +9,17 @@ import {
 import {
   STARTER_HTTP_ASSERTION_GATE,
   STARTER_VERIFICATION_GATES,
+  STARTER_VISUAL_DIFF_GATE,
 } from "@t3tools/shared/verificationGates";
 import { T, useGT, Var } from "gt-react";
-import { GlobeIcon, ListChecksIcon, PlusIcon, ShieldCheckIcon, Trash2Icon } from "lucide-react";
+import {
+  GlobeIcon,
+  ImageIcon,
+  ListChecksIcon,
+  PlusIcon,
+  ShieldCheckIcon,
+  Trash2Icon,
+} from "lucide-react";
 import { useId, useState } from "react";
 
 import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
@@ -93,6 +101,8 @@ function VerificationGatesSettingsContent({
   const [command, setCommand] = useState("");
   const [expectedStatus, setExpectedStatus] = useState("");
   const [forbidText, setForbidText] = useState("");
+  const [baselinePath, setBaselinePath] = useState("");
+  const [maxDiffPercent, setMaxDiffPercent] = useState("1");
 
   const config = settings.verificationGates;
   const commands = config.commands;
@@ -103,6 +113,7 @@ function VerificationGatesSettingsContent({
   );
   const canLoadStarterPresets = !atCommandLimit && missingStarterGates.length > 0;
   const canAddHttpStarterGate = !atCommandLimit && !existingIds.has(STARTER_HTTP_ASSERTION_GATE.id);
+  const canAddVisualStarterGate = !atCommandLimit && !existingIds.has(STARTER_VISUAL_DIFF_GATE.id);
   const trimmedLabel = label.trim();
   const trimmedCommand = command.trim();
   const trimmedExpectedStatus = expectedStatus.trim();
@@ -114,11 +125,25 @@ function VerificationGatesSettingsContent({
       parsedExpectedStatus >= 100 &&
       parsedExpectedStatus <= 599);
   const trimmedForbidText = forbidText.trim();
+  const trimmedBaselinePath = baselinePath.trim();
+  const trimmedMaxDiffPercent = maxDiffPercent.trim();
+  const parsedMaxDiffPercent =
+    kind === "visual" && trimmedMaxDiffPercent.length > 0
+      ? Number(trimmedMaxDiffPercent)
+      : undefined;
+  const isBaselinePathValid = kind !== "visual" || trimmedBaselinePath.length > 0;
+  const isMaxDiffPercentValid =
+    parsedMaxDiffPercent === undefined ||
+    (Number.isFinite(parsedMaxDiffPercent) &&
+      parsedMaxDiffPercent >= 0 &&
+      parsedMaxDiffPercent <= 100);
   const canAddGate =
     !atCommandLimit &&
     trimmedLabel.length > 0 &&
     trimmedCommand.length > 0 &&
-    isExpectedStatusValid;
+    isExpectedStatusValid &&
+    isBaselinePathValid &&
+    isMaxDiffPercentValid;
 
   const updateGates = (patch: Partial<VerificationGatesConfig>) => {
     updateSettings({
@@ -145,6 +170,13 @@ function VerificationGatesSettingsContent({
     });
   };
 
+  const handleAddVisualStarterGate = () => {
+    if (!canAddVisualStarterGate) return;
+    updateGates({
+      commands: [...commands, STARTER_VISUAL_DIFF_GATE],
+    });
+  };
+
   const handleAddGate = (event: React.FormEvent) => {
     event.preventDefault();
     if (!canAddGate) return;
@@ -161,13 +193,23 @@ function VerificationGatesSettingsContent({
               ? { forbidText: trimmedForbidText.slice(0, 200) }
               : {}),
           }
-        : {
-            id: buildUniqueGateId(trimmedLabel, commands),
-            label: trimmedLabel,
-            command: trimmedCommand,
-            enabled: true,
-            kind: "shell",
-          };
+        : kind === "visual"
+          ? {
+              id: buildUniqueGateId(trimmedLabel, commands),
+              label: trimmedLabel,
+              command: trimmedCommand,
+              enabled: true,
+              kind: "visual",
+              baselinePath: trimmedBaselinePath.slice(0, 500),
+              maxDiffPercent: parsedMaxDiffPercent ?? 1,
+            }
+          : {
+              id: buildUniqueGateId(trimmedLabel, commands),
+              label: trimmedLabel,
+              command: trimmedCommand,
+              enabled: true,
+              kind: "shell",
+            };
     updateGates({
       commands: [...commands, nextGate],
     });
@@ -175,6 +217,8 @@ function VerificationGatesSettingsContent({
     setCommand("");
     setExpectedStatus("");
     setForbidText("");
+    setBaselinePath("");
+    setMaxDiffPercent("1");
   };
 
   const handleToggleGate = (id: string, enabled: boolean) => {
@@ -196,6 +240,15 @@ function VerificationGatesSettingsContent({
       icon={<ShieldCheckIcon className="size-4" aria-hidden />}
       headerAction={
         <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={!canAddVisualStarterGate}
+            onClick={handleAddVisualStarterGate}
+          >
+            <ImageIcon aria-hidden />
+            <T>Add visual check</T>
+          </Button>
           <Button
             size="xs"
             variant="outline"
@@ -294,6 +347,13 @@ function VerificationGatesSettingsContent({
                     <T>HTTP</T>
                   </Badge>
                 </span>
+              ) : gate.kind === "visual" ? (
+                <span className="inline-flex items-center gap-2">
+                  <span>{gate.label}</span>
+                  <Badge variant="secondary" size="sm">
+                    <T>Visual</T>
+                  </Badge>
+                </span>
               ) : (
                 gate.label
               )
@@ -312,6 +372,20 @@ function VerificationGatesSettingsContent({
                   <span className="text-xs text-muted-foreground">
                     <T>
                       Forbid <Var>{`"${gate.forbidText}"`}</Var>
+                    </T>
+                  </span>
+                ) : null}
+                {gate.kind === "visual" && gate.baselinePath ? (
+                  <span className="text-xs text-muted-foreground">
+                    <T>
+                      Baseline <Var>{gate.baselinePath}</Var>
+                    </T>
+                  </span>
+                ) : null}
+                {gate.kind === "visual" ? (
+                  <span className="text-xs text-muted-foreground">
+                    <T>
+                      Max diff <Var>{`${gate.maxDiffPercent ?? 1}%`}</Var>
                     </T>
                   </span>
                 ) : null}
@@ -346,7 +420,9 @@ function VerificationGatesSettingsContent({
             ? gt`Maximum of ${{ max: MAX_VERIFICATION_GATE_COMMANDS }} verification gates reached.`
             : kind === "http"
               ? gt`Define a short label and HTTP URL to verify during verification.`
-              : gt`Define a short label and shell command to run during verification.`
+              : kind === "visual"
+                ? gt`Compare a rendered PNG screenshot against a workspace baseline PNG.`
+                : gt`Define a short label and shell command to run during verification.`
         }
       >
         <form onSubmit={handleAddGate} className="mt-3 space-y-2.5 pb-3">
@@ -356,7 +432,7 @@ function VerificationGatesSettingsContent({
             value={[kind]}
             onValueChange={(next) => {
               const chosen = next[0];
-              if (chosen === "shell" || chosen === "http") {
+              if (chosen === "shell" || chosen === "http" || chosen === "visual") {
                 setKind(chosen);
               }
             }}
@@ -366,6 +442,9 @@ function VerificationGatesSettingsContent({
             </Toggle>
             <Toggle value="http" disabled={atCommandLimit}>
               <T>HTTP assertion</T>
+            </Toggle>
+            <Toggle value="visual" disabled={atCommandLimit}>
+              <T>Visual diff</T>
             </Toggle>
           </ToggleGroup>
 
@@ -380,12 +459,24 @@ function VerificationGatesSettingsContent({
                 value={label}
                 disabled={atCommandLimit}
                 onChange={(event) => setLabel(event.currentTarget.value)}
-                placeholder={kind === "http" ? gt`App health` : gt`Typecheck`}
+                placeholder={
+                  kind === "http"
+                    ? gt`App health`
+                    : kind === "visual"
+                      ? gt`Visual home diff`
+                      : gt`Typecheck`
+                }
               />
             </div>
             <div className="space-y-1">
               <Label htmlFor={`${formId}-command`}>
-                {kind === "http" ? <T>URL</T> : <T>Command</T>}
+                {kind === "http" ? (
+                  <T>URL</T>
+                ) : kind === "visual" ? (
+                  <T>Actual PNG path</T>
+                ) : (
+                  <T>Command</T>
+                )}
               </Label>
               <Input
                 id={`${formId}-command`}
@@ -394,7 +485,13 @@ function VerificationGatesSettingsContent({
                 value={command}
                 disabled={atCommandLimit}
                 onChange={(event) => setCommand(event.currentTarget.value)}
-                placeholder={kind === "http" ? gt`http://localhost:5733` : gt`vp run typecheck`}
+                placeholder={
+                  kind === "http"
+                    ? gt`http://localhost:5733`
+                    : kind === "visual"
+                      ? gt`.orbis/actual/home.png`
+                      : gt`vp run typecheck`
+                }
               />
             </div>
             <Button type="submit" size="sm" variant="outline" disabled={!canAddGate}>
@@ -435,6 +532,44 @@ function VerificationGatesSettingsContent({
                   disabled={atCommandLimit}
                   onChange={(event) => setForbidText(event.currentTarget.value)}
                   placeholder={gt`Application error`}
+                />
+              </div>
+            </div>
+          ) : null}
+
+          {kind === "visual" ? (
+            <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,12rem)]">
+              <div className="space-y-1">
+                <Label htmlFor={`${formId}-baseline-path`}>
+                  <T>Baseline PNG path</T>
+                </Label>
+                <Input
+                  id={`${formId}-baseline-path`}
+                  size="sm"
+                  font="mono"
+                  maxLength={500}
+                  value={baselinePath}
+                  disabled={atCommandLimit}
+                  onChange={(event) => setBaselinePath(event.currentTarget.value)}
+                  placeholder={gt`.orbis/baselines/home.png`}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor={`${formId}-max-diff-percent`}>
+                  <T>Max pixel diff (%)</T>
+                </Label>
+                <Input
+                  id={`${formId}-max-diff-percent`}
+                  type="number"
+                  min={0}
+                  max={100}
+                  step="0.1"
+                  size="sm"
+                  font="mono"
+                  value={maxDiffPercent}
+                  disabled={atCommandLimit}
+                  onChange={(event) => setMaxDiffPercent(event.currentTarget.value)}
+                  placeholder={gt`1`}
                 />
               </div>
             </div>

@@ -109,6 +109,11 @@ import {
   VerificationRunnerError,
 } from "./verification.ts";
 import {
+  ApprovalGatewayError,
+  ApprovalGatewayTestInput,
+  ApprovalGatewayTestResult,
+} from "./approvalGateway.ts";
+import {
   FilesystemGetMetadataInput,
   FilesystemGetMetadataResult,
   FilesystemBrowseInput,
@@ -622,6 +627,7 @@ export const WS_METHODS = {
   serverRemoveKeybinding: "server.removeKeybinding",
   serverRunStorageCleanup: "server.runStorageCleanup",
   serverRunVerificationGates: "server.runVerificationGates",
+  serverTestApprovalGateway: "server.testApprovalGateway",
   serverGetStorageCleanupReport: "server.getStorageCleanupReport",
   serverGetDatabaseStorage: "server.getDatabaseStorage",
   serverReclaimDatabaseSpace: "server.reclaimDatabaseSpace",
@@ -996,6 +1002,11 @@ const WsServerRunVerificationGatesRpc = Rpc.make(WS_METHODS.serverRunVerificatio
   payload: VerificationGateRunInput,
   success: VerificationGateRunResult,
   error: Schema.Union([VerificationRunnerError, EnvironmentAuthorizationError]),
+});
+const WsServerTestApprovalGatewayRpc = Rpc.make(WS_METHODS.serverTestApprovalGateway, {
+  payload: ApprovalGatewayTestInput,
+  success: ApprovalGatewayTestResult,
+  error: Schema.Union([ApprovalGatewayError, EnvironmentAuthorizationError]),
 });
 const WsServerGetStorageCleanupReportRpc = Rpc.make(WS_METHODS.serverGetStorageCleanupReport, {
   payload: Schema.Struct({}),
@@ -2726,6 +2737,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsScheduledTasksGetWebhookDeliveryRpc,
   WsServerReportClientActivityRpc,
   WsServerRunVerificationGatesRpc,
+  WsServerTestApprovalGatewayRpc,
   WsCloudGetRelayClientStatusRpc,
   WsCloudInstallRelayClientRpc,
   WsPullRequestsListRpc,

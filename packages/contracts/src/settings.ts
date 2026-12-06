@@ -1665,7 +1665,7 @@ export const DEFAULT_PLAN_BUILD_MODEL_PAIR: PlanBuildModelPairConfig = Schema.de
   PlanBuildModelPairConfig,
 )({});
 
-export const VerificationGateKind = Schema.Literals(["shell", "http"]);
+export const VerificationGateKind = Schema.Literals(["shell", "http", "visual"]);
 export type VerificationGateKind = typeof VerificationGateKind.Type;
 
 export const VerificationGateCommand = Schema.Struct({
@@ -1678,6 +1678,11 @@ export const VerificationGateCommand = Schema.Struct({
     Schema.Int.check(Schema.isBetween({ minimum: 100, maximum: 599 })),
   ),
   forbidText: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
+  baselinePath: Schema.optional(Schema.String.check(Schema.isMaxLength(500))),
+  maxDiffPercent: Schema.optional(
+    Schema.Number.check(Schema.isFinite(), Schema.isBetween({ minimum: 0, maximum: 100 })),
+  ),
+  updateBaseline: Schema.optional(Schema.Boolean),
 });
 export type VerificationGateCommand = typeof VerificationGateCommand.Type;
 
@@ -1746,9 +1751,33 @@ export const CostBudgetConfig = Schema.Struct({
   warningThresholdPercent: Schema.Int.check(Schema.isBetween({ minimum: 10, maximum: 100 })).pipe(
     Schema.withDecodingDefault(Effect.succeed(80)),
   ),
+  enforceHardLimit: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
 });
 export type CostBudgetConfig = typeof CostBudgetConfig.Type;
 export const DEFAULT_COST_BUDGET: CostBudgetConfig = Schema.decodeSync(CostBudgetConfig)({});
+
+export const ApprovalRiskLevel = Schema.Literals(["low", "medium", "high"]);
+export type ApprovalRiskLevel = typeof ApprovalRiskLevel.Type;
+
+export const ApprovalGatewayFormat = Schema.Literals(["generic-json", "ntfy", "discord", "slack"]);
+export type ApprovalGatewayFormat = typeof ApprovalGatewayFormat.Type;
+
+export const MAX_APPROVAL_GATEWAY_URL_LENGTH = 1000;
+export const ApprovalGatewayConfig = Schema.Struct({
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  webhookUrl: Schema.String.check(Schema.isMaxLength(MAX_APPROVAL_GATEWAY_URL_LENGTH)).pipe(
+    Schema.withDecodingDefault(Effect.succeed("")),
+  ),
+  webhookFormat: ApprovalGatewayFormat.pipe(
+    Schema.withDecodingDefault(Effect.succeed("generic-json")),
+  ),
+  minRiskLevel: ApprovalRiskLevel.pipe(Schema.withDecodingDefault(Effect.succeed("high"))),
+  requireConfirmForHighRisk: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+});
+export type ApprovalGatewayConfig = typeof ApprovalGatewayConfig.Type;
+export const DEFAULT_APPROVAL_GATEWAY: ApprovalGatewayConfig = Schema.decodeSync(
+  ApprovalGatewayConfig,
+)({});
 
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
@@ -2023,6 +2052,9 @@ export const ServerSettings = Schema.Struct({
   ),
   costBudget: CostBudgetConfig.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_COST_BUDGET)),
+  ),
+  approvalGateway: ApprovalGatewayConfig.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_APPROVAL_GATEWAY)),
   ),
 });
 export type ServerSettings = typeof ServerSettings.Type;
@@ -2429,6 +2461,7 @@ export const ServerSettingsPatch = Schema.Struct({
   quotaFailover: Schema.optionalKey(QuotaFailoverConfig),
   projectMemory: Schema.optionalKey(ProjectMemoryConfig),
   costBudget: Schema.optionalKey(CostBudgetConfig),
+  approvalGateway: Schema.optionalKey(ApprovalGatewayConfig),
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 

@@ -90,6 +90,7 @@ function HarnessPackManagerContent({ environmentId }: { readonly environmentId: 
         planBuildModelPair: settings.planBuildModelPair,
         projectMemory: settings.projectMemory,
         costBudget: settings.costBudget,
+        approvalGateway: settings.approvalGateway,
       },
     });
     return JSON.stringify(pack, null, 2);
@@ -142,6 +143,7 @@ function HarnessPackManagerContent({ environmentId }: { readonly environmentId: 
         planBuildModelPair: settings.planBuildModelPair,
         projectMemory: settings.projectMemory,
         costBudget: settings.costBudget,
+        approvalGateway: settings.approvalGateway,
       },
       pack: parsedResult.pack,
       mode: importMode,
@@ -214,6 +216,7 @@ function HarnessPackManagerContent({ environmentId }: { readonly environmentId: 
           "planBuildModelPair",
           "projectMemory",
           "costBudget",
+          "approvalGateway",
         ]}
         title={gt`Import harness pack`}
         description={gt`Upload a .json pack file or paste JSON below to preview and merge or replace your harness configuration.`}

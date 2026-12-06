@@ -1603,6 +1603,14 @@ export function createServerEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) => `${environmentId}:${input.cwd}`,
       },
     }),
+    testApprovalGateway: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:test-approval-gateway",
+      tag: WS_METHODS.serverTestApprovalGateway,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId }) => environmentId,
+      },
+    }),
     prepareTriage: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:prepare-triage",
       tag: WS_METHODS.serverPrepareTriage,

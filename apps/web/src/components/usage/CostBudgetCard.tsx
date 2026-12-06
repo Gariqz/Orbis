@@ -117,7 +117,7 @@ function CostBudgetCardContent({
   const settings = useEnvironmentSettings(environmentId);
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
   const config = settings.costBudget ?? DEFAULT_COST_BUDGET;
-  const configKey = `${config.enabled}:${config.monthlySoftLimitUsd ?? ""}:${config.monthlyHardLimitUsd ?? ""}:${config.warningThresholdPercent}`;
+  const configKey = `${config.enabled}:${config.monthlySoftLimitUsd ?? ""}:${config.monthlyHardLimitUsd ?? ""}:${config.warningThresholdPercent}:${config.enforceHardLimit}`;
 
   return (
     <CostBudgetCardForm
@@ -143,8 +143,10 @@ function CostBudgetCardForm({
   const softLimitId = useId();
   const hardLimitId = useId();
   const warningPercentId = useId();
+  const enforceHardLimitId = useId();
 
   const [draftEnabled, setDraftEnabled] = useState(config.enabled);
+  const [draftEnforceHardLimit, setDraftEnforceHardLimit] = useState(config.enforceHardLimit);
   const [softLimitInput, setSoftLimitInput] = useState(
     config.monthlySoftLimitUsd === null ? "" : String(config.monthlySoftLimitUsd),
   );
@@ -168,13 +170,15 @@ function CostBudgetCardForm({
     monthlySoftLimitUsd: parsedSoft.valid ? parsedSoft.value : config.monthlySoftLimitUsd,
     monthlyHardLimitUsd: parsedHard.valid ? parsedHard.value : config.monthlyHardLimitUsd,
     warningThresholdPercent: parsedWarning.value,
+    enforceHardLimit: draftEnforceHardLimit,
   };
 
   const isDirty =
     draftConfig.enabled !== config.enabled ||
     draftConfig.monthlySoftLimitUsd !== config.monthlySoftLimitUsd ||
     draftConfig.monthlyHardLimitUsd !== config.monthlyHardLimitUsd ||
-    draftConfig.warningThresholdPercent !== config.warningThresholdPercent;
+    draftConfig.warningThresholdPercent !== config.warningThresholdPercent ||
+    draftConfig.enforceHardLimit !== config.enforceHardLimit;
 
   const evaluation = evaluateCostBudget({
     spentUsd,
@@ -330,6 +334,28 @@ function CostBudgetCardForm({
         <Button size="xs" disabled={!isValid || !isDirty} onClick={handleSave}>
           <T>Save budget</T>
         </Button>
+      </div>
+
+      <div className="flex items-center justify-between gap-3 border-t border-border/60 pt-2.5">
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <label htmlFor={enforceHardLimitId} className="text-xs font-medium text-foreground">
+            <T>Block new runs at hard cap</T>
+          </label>
+          <p className="text-xs text-muted-foreground">
+            <T>
+              Enforced on the server when monthly spend hits the hard cap; raise the cap or override
+              on retry to resume.
+            </T>
+          </p>
+        </div>
+        <Switch
+          id={enforceHardLimitId}
+          size="sm"
+          checked={draftEnforceHardLimit}
+          disabled={!draftEnabled || draftConfig.monthlyHardLimitUsd === null}
+          onCheckedChange={(checked) => setDraftEnforceHardLimit(Boolean(checked))}
+          aria-label={gt`Block new runs at hard cap`}
+        />
       </div>
     </section>
   );

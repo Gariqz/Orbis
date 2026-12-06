@@ -1,10 +1,16 @@
 import { GOAL_AUTOPILOT_PRESETS, type GoalAutopilotPreset } from "@t3tools/shared/goalAutopilot";
+import { PR_AUTOPILOT_SCHEDULED_PRESET } from "@t3tools/shared/prAutopilot";
 import { T, useGT } from "gt-react";
 import { GitBranchIcon, TargetIcon } from "lucide-react";
 
 import { cn } from "../../lib/utils";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+
+const ALL_AUTOPILOT_PRESETS: ReadonlyArray<GoalAutopilotPreset> = [
+  ...GOAL_AUTOPILOT_PRESETS,
+  PR_AUTOPILOT_SCHEDULED_PRESET,
+];
 
 export function GoalAutopilotPresetsRow({
   onSelectPreset,
@@ -28,7 +34,7 @@ export function GoalAutopilotPresetsRow({
         </span>
       </div>
       <div className="grid gap-2 sm:grid-cols-2">
-        {GOAL_AUTOPILOT_PRESETS.map((preset) => {
+        {ALL_AUTOPILOT_PRESETS.map((preset) => {
           const isSelected = selectedPresetId === preset.id;
           return (
             <Button

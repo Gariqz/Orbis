@@ -4,7 +4,9 @@ mod deeplink;
 mod menu;
 mod notifications;
 mod paths;
+pub mod preview;
 mod settings;
+pub mod updater;
 mod vibrancy;
 
 use std::sync::Mutex;
@@ -121,6 +123,11 @@ pub fn run() {
                 http_client,
                 deep_links,
                 zoom_factor: Mutex::new(1.0),
+                preview_windows: preview::PreviewWindowRegistry::default(),
+                update_state: Mutex::new(updater::TauriUpdateState::initial(
+                    &app_version,
+                    detect_arch(),
+                )),
             });
 
             #[cfg(unix)]
@@ -209,6 +216,13 @@ pub fn run() {
             commands::get_window_zoom_factor,
             commands::set_window_zoom_factor,
             commands::get_process_memory_bytes,
+            commands::open_preview_window,
+            commands::navigate_preview_window,
+            commands::reload_preview_window,
+            commands::close_preview_window,
+            commands::list_preview_windows,
+            commands::get_update_state,
+            commands::check_for_update,
         ])
         .build(tauri::generate_context!())
         .expect("Failed to build Orbis Tauri application");

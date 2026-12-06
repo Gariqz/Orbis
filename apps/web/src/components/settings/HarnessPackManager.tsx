@@ -89,6 +89,7 @@ function HarnessPackManagerContent({ environmentId }: { readonly environmentId: 
         verificationGates: settings.verificationGates,
         planBuildModelPair: settings.planBuildModelPair,
         projectMemory: settings.projectMemory,
+        costBudget: settings.costBudget,
       },
     });
     return JSON.stringify(pack, null, 2);
@@ -140,6 +141,7 @@ function HarnessPackManagerContent({ environmentId }: { readonly environmentId: 
         verificationGates: settings.verificationGates,
         planBuildModelPair: settings.planBuildModelPair,
         projectMemory: settings.projectMemory,
+        costBudget: settings.costBudget,
       },
       pack: parsedResult.pack,
       mode: importMode,
@@ -206,7 +208,13 @@ function HarnessPackManagerContent({ environmentId }: { readonly environmentId: 
 
       <SettingsRow
         serverScoped
-        settingKeys={["agentRoles", "verificationGates", "planBuildModelPair", "projectMemory"]}
+        settingKeys={[
+          "agentRoles",
+          "verificationGates",
+          "planBuildModelPair",
+          "projectMemory",
+          "costBudget",
+        ]}
         title={gt`Import harness pack`}
         description={gt`Upload a .json pack file or paste JSON below to preview and merge or replace your harness configuration.`}
         control={

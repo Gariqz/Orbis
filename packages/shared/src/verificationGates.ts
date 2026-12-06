@@ -5,6 +5,15 @@ import {
   type VerificationGatesConfig,
 } from "@t3tools/contracts/settings";
 
+export const STARTER_HTTP_ASSERTION_GATE: VerificationGateCommand = {
+  id: "app-health",
+  label: "App health",
+  command: "http://localhost:5733",
+  enabled: true,
+  kind: "http",
+  expectedStatus: 200,
+};
+
 export const STARTER_VERIFICATION_GATES: ReadonlyArray<VerificationGateCommand> = [
   {
     id: "typecheck",
@@ -187,6 +196,28 @@ function clampRetries(maxRetries: number): number {
   return Math.max(0, Math.min(MAX_VERIFICATION_AUTO_FIX_RETRIES, Math.floor(maxRetries)));
 }
 
+function formatGatePromptLine(gate: VerificationGateCommand, index: number): string {
+  const label = gate.label.trim();
+  const target = gate.command.trim();
+  if (gate.kind === "http") {
+    const expected = gate.expectedStatus !== undefined ? String(gate.expectedStatus) : "2xx";
+    const forbid = gate.forbidText?.trim();
+    const forbidClause =
+      forbid !== undefined && forbid.length > 0 ? ` and does not contain "${forbid}"` : "";
+    return `${index + 1}. ${label}: Verify HTTP GET ${target} returns ${expected}${forbidClause}`;
+  }
+  return `${index + 1}. ${label}: \`${target}\``;
+}
+
+function formatGateSummaryItem(gate: VerificationGateCommand): string {
+  const target = gate.command.trim();
+  if (gate.kind === "http") {
+    const expected = gate.expectedStatus !== undefined ? String(gate.expectedStatus) : "2xx";
+    return `\`HTTP GET ${target} (${expected})\``;
+  }
+  return `\`${target}\``;
+}
+
 export function buildVerificationGatePrompt(input: {
   readonly gates: ReadonlyArray<VerificationGateCommand>;
   readonly maxRetries: number;
@@ -198,16 +229,14 @@ export function buildVerificationGatePrompt(input: {
   }
 
   const retries = clampRetries(input.maxRetries);
-  const gateLines = enabledGates.map(
-    (gate, index) => `${index + 1}. ${gate.label.trim()}: \`${gate.command.trim()}\``,
-  );
+  const gateLines = enabledGates.map(formatGatePromptLine);
 
   const lines = [
-    "Run every enabled verification gate command below before declaring this task complete:",
+    "Run every enabled verification gate check below before declaring this task complete:",
     ...gateLines,
     "",
     "Requirements:",
-    "- Execute each command after your final edit and report exact pass/fail counts and exit status for every gate.",
+    "- Execute each check after your final edit and report exact pass/fail counts and status or exit code for every gate.",
     retries > 0
       ? `- If any gate fails, diagnose the root cause, fix the code, and re-run the failing gates for up to ${retries} fix-and-verify ${retries === 1 ? "cycle" : "cycles"}. If failures persist after ${retries} ${retries === 1 ? "cycle" : "cycles"}, stop and report the exact failing output.`
       : "- If any gate fails, stop immediately and report the exact failing command and output without claiming completion.",
@@ -231,7 +260,7 @@ export function buildBuildAutoVerifySuffix(config: VerificationGatesConfig): str
     return null;
   }
 
-  const commandList = enabledGates.map((gate) => `\`${gate.command.trim()}\``).join(", ");
+  const commandList = enabledGates.map(formatGateSummaryItem).join(", ");
   const retries = clampRetries(config.maxAutoFixRetries);
   const retryClause =
     retries > 0

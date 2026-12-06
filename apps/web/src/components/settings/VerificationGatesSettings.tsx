@@ -3,20 +3,26 @@ import {
   MAX_VERIFICATION_AUTO_FIX_RETRIES,
   MAX_VERIFICATION_GATE_COMMANDS,
   type VerificationGateCommand,
+  type VerificationGateKind,
   type VerificationGatesConfig,
 } from "@t3tools/contracts/settings";
-import { STARTER_VERIFICATION_GATES } from "@t3tools/shared/verificationGates";
-import { T, useGT } from "gt-react";
-import { ListChecksIcon, PlusIcon, ShieldCheckIcon, Trash2Icon } from "lucide-react";
+import {
+  STARTER_HTTP_ASSERTION_GATE,
+  STARTER_VERIFICATION_GATES,
+} from "@t3tools/shared/verificationGates";
+import { T, useGT, Var } from "gt-react";
+import { GlobeIcon, ListChecksIcon, PlusIcon, ShieldCheckIcon, Trash2Icon } from "lucide-react";
 import { useId, useState } from "react";
 
 import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
 import { usePrimaryEnvironmentId } from "../../state/environments";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
 const RETRY_OPTIONS = Array.from(
@@ -82,8 +88,11 @@ function VerificationGatesSettingsContent({
   const formId = useId();
   const settings = useEnvironmentSettings(environmentId);
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
+  const [kind, setKind] = useState<VerificationGateKind>("shell");
   const [label, setLabel] = useState("");
   const [command, setCommand] = useState("");
+  const [expectedStatus, setExpectedStatus] = useState("");
+  const [forbidText, setForbidText] = useState("");
 
   const config = settings.verificationGates;
   const commands = config.commands;
@@ -93,9 +102,23 @@ function VerificationGatesSettingsContent({
     (preset) => !existingIds.has(preset.id),
   );
   const canLoadStarterPresets = !atCommandLimit && missingStarterGates.length > 0;
+  const canAddHttpStarterGate = !atCommandLimit && !existingIds.has(STARTER_HTTP_ASSERTION_GATE.id);
   const trimmedLabel = label.trim();
   const trimmedCommand = command.trim();
-  const canAddGate = !atCommandLimit && trimmedLabel.length > 0 && trimmedCommand.length > 0;
+  const trimmedExpectedStatus = expectedStatus.trim();
+  const parsedExpectedStatus =
+    kind === "http" && trimmedExpectedStatus.length > 0 ? Number(trimmedExpectedStatus) : undefined;
+  const isExpectedStatusValid =
+    parsedExpectedStatus === undefined ||
+    (Number.isInteger(parsedExpectedStatus) &&
+      parsedExpectedStatus >= 100 &&
+      parsedExpectedStatus <= 599);
+  const trimmedForbidText = forbidText.trim();
+  const canAddGate =
+    !atCommandLimit &&
+    trimmedLabel.length > 0 &&
+    trimmedCommand.length > 0 &&
+    isExpectedStatusValid;
 
   const updateGates = (patch: Partial<VerificationGatesConfig>) => {
     updateSettings({
@@ -115,20 +138,43 @@ function VerificationGatesSettingsContent({
     });
   };
 
+  const handleAddHttpStarterGate = () => {
+    if (!canAddHttpStarterGate) return;
+    updateGates({
+      commands: [...commands, STARTER_HTTP_ASSERTION_GATE],
+    });
+  };
+
   const handleAddGate = (event: React.FormEvent) => {
     event.preventDefault();
     if (!canAddGate) return;
-    const nextGate: VerificationGateCommand = {
-      id: buildUniqueGateId(trimmedLabel, commands),
-      label: trimmedLabel,
-      command: trimmedCommand,
-      enabled: true,
-    };
+    const nextGate: VerificationGateCommand =
+      kind === "http"
+        ? {
+            id: buildUniqueGateId(trimmedLabel, commands),
+            label: trimmedLabel,
+            command: trimmedCommand,
+            enabled: true,
+            kind: "http",
+            ...(parsedExpectedStatus !== undefined ? { expectedStatus: parsedExpectedStatus } : {}),
+            ...(trimmedForbidText.length > 0
+              ? { forbidText: trimmedForbidText.slice(0, 200) }
+              : {}),
+          }
+        : {
+            id: buildUniqueGateId(trimmedLabel, commands),
+            label: trimmedLabel,
+            command: trimmedCommand,
+            enabled: true,
+            kind: "shell",
+          };
     updateGates({
       commands: [...commands, nextGate],
     });
     setLabel("");
     setCommand("");
+    setExpectedStatus("");
+    setForbidText("");
   };
 
   const handleToggleGate = (id: string, enabled: boolean) => {
@@ -149,15 +195,26 @@ function VerificationGatesSettingsContent({
       title={gt`Verification gates`}
       icon={<ShieldCheckIcon className="size-4" aria-hidden />}
       headerAction={
-        <Button
-          size="xs"
-          variant="outline"
-          disabled={!canLoadStarterPresets}
-          onClick={handleLoadStarterPresets}
-        >
-          <ListChecksIcon aria-hidden />
-          <T>Load starter presets</T>
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={!canAddHttpStarterGate}
+            onClick={handleAddHttpStarterGate}
+          >
+            <GlobeIcon aria-hidden />
+            <T>Add HTTP check</T>
+          </Button>
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={!canLoadStarterPresets}
+            onClick={handleLoadStarterPresets}
+          >
+            <ListChecksIcon aria-hidden />
+            <T>Load starter presets</T>
+          </Button>
+        </div>
       }
     >
       <SettingsRow
@@ -229,9 +286,36 @@ function VerificationGatesSettingsContent({
         commands.map((gate) => (
           <SettingsRow
             key={gate.id}
-            title={gate.label}
+            title={
+              gate.kind === "http" ? (
+                <span className="inline-flex items-center gap-2">
+                  <span>{gate.label}</span>
+                  <Badge variant="info" size="sm">
+                    <T>HTTP</T>
+                  </Badge>
+                </span>
+              ) : (
+                gate.label
+              )
+            }
             description={
-              <code className="font-mono text-xs text-muted-foreground">{gate.command}</code>
+              <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                <code className="font-mono text-xs text-muted-foreground">{gate.command}</code>
+                {gate.kind === "http" && gate.expectedStatus !== undefined ? (
+                  <span className="text-xs text-muted-foreground">
+                    <T>
+                      Status <Var>{gate.expectedStatus}</Var>
+                    </T>
+                  </span>
+                ) : null}
+                {gate.kind === "http" && gate.forbidText ? (
+                  <span className="text-xs text-muted-foreground">
+                    <T>
+                      Forbid <Var>{`"${gate.forbidText}"`}</Var>
+                    </T>
+                  </span>
+                ) : null}
+              </span>
             }
             control={
               <div className="flex items-center gap-2">
@@ -260,44 +344,101 @@ function VerificationGatesSettingsContent({
         description={
           atCommandLimit
             ? gt`Maximum of ${{ max: MAX_VERIFICATION_GATE_COMMANDS }} verification gates reached.`
-            : gt`Define a short label and shell command to run during verification.`
+            : kind === "http"
+              ? gt`Define a short label and HTTP URL to verify during verification.`
+              : gt`Define a short label and shell command to run during verification.`
         }
       >
-        <form
-          onSubmit={handleAddGate}
-          className="mt-3 grid gap-2 pb-3 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)_auto] sm:items-end"
-        >
-          <div className="space-y-1">
-            <Label htmlFor={`${formId}-label`}>
-              <T>Label</T>
-            </Label>
-            <Input
-              id={`${formId}-label`}
-              size="sm"
-              value={label}
-              disabled={atCommandLimit}
-              onChange={(event) => setLabel(event.currentTarget.value)}
-              placeholder={gt`Typecheck`}
-            />
+        <form onSubmit={handleAddGate} className="mt-3 space-y-2.5 pb-3">
+          <ToggleGroup
+            aria-label={gt`Gate kind`}
+            variant="segmented"
+            value={[kind]}
+            onValueChange={(next) => {
+              const chosen = next[0];
+              if (chosen === "shell" || chosen === "http") {
+                setKind(chosen);
+              }
+            }}
+          >
+            <Toggle value="shell" disabled={atCommandLimit}>
+              <T>Shell command</T>
+            </Toggle>
+            <Toggle value="http" disabled={atCommandLimit}>
+              <T>HTTP assertion</T>
+            </Toggle>
+          </ToggleGroup>
+
+          <div className="grid gap-2 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)_auto] sm:items-end">
+            <div className="space-y-1">
+              <Label htmlFor={`${formId}-label`}>
+                <T>Label</T>
+              </Label>
+              <Input
+                id={`${formId}-label`}
+                size="sm"
+                value={label}
+                disabled={atCommandLimit}
+                onChange={(event) => setLabel(event.currentTarget.value)}
+                placeholder={kind === "http" ? gt`App health` : gt`Typecheck`}
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor={`${formId}-command`}>
+                {kind === "http" ? <T>URL</T> : <T>Command</T>}
+              </Label>
+              <Input
+                id={`${formId}-command`}
+                size="sm"
+                font="mono"
+                value={command}
+                disabled={atCommandLimit}
+                onChange={(event) => setCommand(event.currentTarget.value)}
+                placeholder={kind === "http" ? gt`http://localhost:5733` : gt`vp run typecheck`}
+              />
+            </div>
+            <Button type="submit" size="sm" variant="outline" disabled={!canAddGate}>
+              <PlusIcon aria-hidden />
+              <T>Add gate</T>
+            </Button>
           </div>
-          <div className="space-y-1">
-            <Label htmlFor={`${formId}-command`}>
-              <T>Command</T>
-            </Label>
-            <Input
-              id={`${formId}-command`}
-              size="sm"
-              font="mono"
-              value={command}
-              disabled={atCommandLimit}
-              onChange={(event) => setCommand(event.currentTarget.value)}
-              placeholder={gt`vp run typecheck`}
-            />
-          </div>
-          <Button type="submit" size="sm" variant="outline" disabled={!canAddGate}>
-            <PlusIcon aria-hidden />
-            <T>Add gate</T>
-          </Button>
+
+          {kind === "http" ? (
+            <div className="grid gap-2 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)]">
+              <div className="space-y-1">
+                <Label htmlFor={`${formId}-expected-status`}>
+                  <T>Expected status (optional)</T>
+                </Label>
+                <Input
+                  id={`${formId}-expected-status`}
+                  type="number"
+                  min={100}
+                  max={599}
+                  step={1}
+                  size="sm"
+                  font="mono"
+                  value={expectedStatus}
+                  disabled={atCommandLimit}
+                  onChange={(event) => setExpectedStatus(event.currentTarget.value)}
+                  placeholder={gt`200`}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor={`${formId}-forbid-text`}>
+                  <T>Forbidden text (optional)</T>
+                </Label>
+                <Input
+                  id={`${formId}-forbid-text`}
+                  size="sm"
+                  maxLength={200}
+                  value={forbidText}
+                  disabled={atCommandLimit}
+                  onChange={(event) => setForbidText(event.currentTarget.value)}
+                  placeholder={gt`Application error`}
+                />
+              </div>
+            </div>
+          ) : null}
         </form>
       </SettingsRow>
     </SettingsSection>

@@ -3,6 +3,7 @@ import * as NodeChildProcess from "node:child_process";
 
 import {
   VerificationRunnerError,
+  type VerificationGateCommand,
   type VerificationGateCommandResult,
   type VerificationGateCommandStatus,
   type VerificationGateRunInput,
@@ -14,6 +15,10 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 const DEFAULT_TIMEOUT_MS = 120_000;
 const MIN_TIMEOUT_MS = 1_000;
@@ -148,6 +153,109 @@ const runShellCommand = (
     });
   });
 
+function parseHttpGateUrl(rawUrl: string): URL | null {
+  try {
+    return new URL(rawUrl);
+  } catch {
+    return null;
+  }
+}
+
+const runHttpAssertion = Effect.fn("VerificationRunner.runHttpAssertion")(function* (
+  httpClient: HttpClient.HttpClient,
+  gate: VerificationGateCommand,
+  timeoutMs: number,
+): Effect.fn.Return<SpawnOutcome> {
+  const rawUrl = gate.command.trim();
+  const parsedUrl = parseHttpGateUrl(rawUrl);
+  if (parsedUrl === null) {
+    return {
+      status: "failed",
+      exitCode: null,
+      output: `Invalid HTTP gate URL: ${rawUrl}`,
+    };
+  }
+
+  if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+    return {
+      status: "failed",
+      exitCode: null,
+      output: `Unsupported URL protocol "${parsedUrl.protocol}" for HTTP gate; expected http: or https:.`,
+    };
+  }
+
+  const url = parsedUrl.toString();
+  const responseOutcome = yield* Effect.gen(function* () {
+    const response = yield* httpClient.execute(HttpClientRequest.get(url));
+    const text = yield* response.text;
+    return { status: response.status, text };
+  }).pipe(
+    Effect.timeoutOption(timeoutMs),
+    Effect.map((result) => ({ ok: true as const, result })),
+    Effect.catch((error) =>
+      Effect.succeed({
+        ok: false as const,
+        message: error instanceof Error ? error.message : String(error),
+      }),
+    ),
+  );
+
+  if (!responseOutcome.ok) {
+    return {
+      status: "failed",
+      exitCode: null,
+      output: `HTTP request failed for ${url}: ${responseOutcome.message}`.slice(
+        0,
+        MAX_OUTPUT_CHARS,
+      ),
+    };
+  }
+
+  if (Option.isNone(responseOutcome.result)) {
+    return {
+      status: "timed_out",
+      exitCode: null,
+      output: `HTTP assertion timed out after ${timeoutMs}ms: ${url}`,
+    };
+  }
+
+  const { status, text } = responseOutcome.result.value;
+  const preview = text.slice(0, MAX_OUTPUT_CHARS);
+  const statusPassed =
+    gate.expectedStatus !== undefined
+      ? status === gate.expectedStatus
+      : status >= 200 && status < 300;
+
+  if (!statusPassed) {
+    const expectedDesc =
+      gate.expectedStatus !== undefined ? `HTTP ${gate.expectedStatus}` : "HTTP 2xx";
+    const detail = `Expected ${expectedDesc}, received HTTP ${status} for ${url}`;
+    return {
+      status: "failed",
+      exitCode: status,
+      output: (preview.length > 0 ? `${detail}\n${preview}` : detail).slice(0, MAX_OUTPUT_CHARS),
+    };
+  }
+
+  const forbidden = gate.forbidText?.trim();
+  if (forbidden !== undefined && forbidden.length > 0) {
+    if (preview.toLowerCase().includes(forbidden.toLowerCase())) {
+      const detail = `Response from ${url} matched forbidden text "${forbidden}"`;
+      return {
+        status: "failed",
+        exitCode: status,
+        output: (preview.length > 0 ? `${detail}\n${preview}` : detail).slice(0, MAX_OUTPUT_CHARS),
+      };
+    }
+  }
+
+  return {
+    status: "passed",
+    exitCode: status,
+    output: `HTTP ${status} ${url} (${text.length} chars)`,
+  };
+});
+
 export class VerificationRunner extends Context.Service<
   VerificationRunner,
   {
@@ -159,6 +267,7 @@ export class VerificationRunner extends Context.Service<
 
 const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
+  const httpClient = yield* HttpClient.HttpClient;
 
   const runGates: VerificationRunner["Service"]["runGates"] = Effect.fn(
     "VerificationRunner.runGates",
@@ -204,7 +313,10 @@ const make = Effect.gen(function* () {
       }
 
       const commandStartedAt = yield* Clock.currentTimeMillis;
-      const outcome = yield* runShellCommand(gate.command.trim(), cwd, timeoutMs);
+      const outcome =
+        gate.kind === "http"
+          ? yield* runHttpAssertion(httpClient, gate, timeoutMs)
+          : yield* runShellCommand(gate.command.trim(), cwd, timeoutMs);
       const commandFinishedAt = yield* Clock.currentTimeMillis;
       results.push({
         id: gate.id,
@@ -232,4 +344,6 @@ const make = Effect.gen(function* () {
   return VerificationRunner.of({ runGates });
 });
 
-export const layer = Layer.effect(VerificationRunner, make);
+export const layerWithoutHttpClient = Layer.effect(VerificationRunner, make);
+
+export const layer = layerWithoutHttpClient.pipe(Layer.provide(FetchHttpClient.layer));

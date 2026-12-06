@@ -78,10 +78,60 @@ describe("exportHarnessPack", () => {
     expect(pack.verificationGates).toEqual(settings.verificationGates);
     expect(pack.planBuildModelPair).toEqual(settings.planBuildModelPair);
     expect(pack.projectMemoryInstructionFiles).toEqual(["AGENTS.md", "CLAUDE.md"]);
+    expect(pack.costBudget).toBeUndefined();
 
     const serialized = JSON.stringify(pack);
     expect(serialized).not.toContain("obsidianVaultPath");
     expect(serialized).not.toContain("secret-local");
+  });
+
+  it("exports HTTP verification gate fields and costBudget when configured", () => {
+    const settings = makeSettings({
+      verificationGates: {
+        enabled: true,
+        autoRunAfterBuild: true,
+        maxAutoFixRetries: 2,
+        commands: [
+          {
+            id: "api-health",
+            label: "API Health",
+            command: "http://127.0.0.1:3000/health",
+            enabled: true,
+            kind: "http",
+            expectedStatus: 200,
+            forbidText: "error",
+          },
+        ],
+      },
+      costBudget: {
+        enabled: true,
+        monthlySoftLimitUsd: 25,
+        monthlyHardLimitUsd: 50,
+        warningThresholdPercent: 85,
+      },
+    });
+
+    const pack = exportHarnessPack({
+      name: "Budget & HTTP Pack",
+      settings,
+      nowIso: "2026-12-06T00:00:00.000Z",
+    });
+
+    expect(pack.verificationGates.commands[0]).toEqual({
+      id: "api-health",
+      label: "API Health",
+      command: "http://127.0.0.1:3000/health",
+      enabled: true,
+      kind: "http",
+      expectedStatus: 200,
+      forbidText: "error",
+    });
+    expect(pack.costBudget).toEqual({
+      enabled: true,
+      monthlySoftLimitUsd: 25,
+      monthlyHardLimitUsd: 50,
+      warningThresholdPercent: 85,
+    });
   });
 
   it("normalizes and caps instruction files on export", () => {
@@ -115,6 +165,78 @@ describe("parseHarnessPackJson", () => {
 
     const parsed = parseHarnessPackJson(JSON.stringify(pack, null, 2));
     expect(parsed).toEqual({ ok: true, pack });
+  });
+
+  it("round-trips HTTP verification gates and costBudget", () => {
+    const pack = exportHarnessPack({
+      name: "HTTP + Budget Pack",
+      description: "Includes HTTP check and cost budget",
+      settings: makeSettings({
+        verificationGates: {
+          enabled: true,
+          autoRunAfterBuild: false,
+          maxAutoFixRetries: 1,
+          commands: [
+            {
+              id: "preview-ping",
+              label: "Preview Ping",
+              command: "https://localhost:3773/healthz",
+              enabled: true,
+              kind: "http",
+              expectedStatus: 204,
+              forbidText: "panic",
+            },
+          ],
+        },
+        costBudget: {
+          enabled: true,
+          monthlySoftLimitUsd: 40,
+          monthlyHardLimitUsd: 100,
+          warningThresholdPercent: 80,
+        },
+      }),
+      nowIso: "2026-12-06T00:00:00.000Z",
+    });
+
+    const parsed = parseHarnessPackJson(JSON.stringify(pack, null, 2));
+    expect(parsed).toEqual({ ok: true, pack });
+  });
+
+  it("imports legacy v1 JSON packs without costBudget or gate kind cleanly", () => {
+    const legacyV1Json = JSON.stringify({
+      version: 1,
+      name: "Legacy v1 Pack",
+      description: "Created before costBudget and http gates",
+      exportedAt: "2026-01-01T00:00:00.000Z",
+      agentRoles: [makeRole("coder", "Coder")],
+      verificationGates: {
+        enabled: true,
+        autoRunAfterBuild: false,
+        maxAutoFixRetries: 2,
+        commands: [
+          { id: "typecheck", label: "Typecheck", command: "vp run typecheck", enabled: true },
+        ],
+      },
+      planBuildModelPair: {
+        enabled: false,
+        planModel: null,
+        buildModel: null,
+      },
+      projectMemoryInstructionFiles: ["AGENTS.md"],
+    });
+
+    const parsed = parseHarnessPackJson(legacyV1Json);
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.pack.version).toBe(1);
+      expect(parsed.pack.costBudget).toBeUndefined();
+      const patch = mergeHarnessPackIntoSettings({
+        currentSettings: makeSettings(),
+        pack: parsed.pack,
+        mode: "merge",
+      });
+      expect(patch.costBudget).toBeUndefined();
+    }
   });
 
   it("rejects empty, malformed, or wrong-version JSON", () => {
@@ -345,5 +467,111 @@ describe("mergeHarnessPackIntoSettings", () => {
       obsidianVaultPath: "/Users/local-only/Vault",
       instructionFiles: ["AGENTS.md"],
     });
+    expect(patch.costBudget).toBeUndefined();
+  });
+
+  it("preserves HTTP verification gate fields and merges/replaces costBudget", () => {
+    const currentSettings = makeSettings({
+      verificationGates: {
+        enabled: true,
+        autoRunAfterBuild: true,
+        maxAutoFixRetries: 2,
+        commands: [
+          {
+            id: "existing-http",
+            label: "Existing HTTP",
+            command: "http://127.0.0.1:3000/status",
+            enabled: true,
+            kind: "http",
+            expectedStatus: 200,
+            forbidText: "down",
+          },
+        ],
+      },
+      costBudget: {
+        enabled: false,
+        monthlySoftLimitUsd: 15,
+        monthlyHardLimitUsd: null,
+        warningThresholdPercent: 75,
+      },
+    });
+
+    const incomingPack = exportHarnessPack({
+      name: "Extended Pack",
+      settings: makeSettings({
+        verificationGates: {
+          enabled: true,
+          autoRunAfterBuild: false,
+          maxAutoFixRetries: 3,
+          commands: [
+            {
+              id: "existing-http",
+              label: "Duplicate HTTP",
+              command: "http://127.0.0.1:3000/status",
+              enabled: true,
+              kind: "http",
+              expectedStatus: 201,
+            },
+            {
+              id: "new-http",
+              label: "New HTTP",
+              command: "http://127.0.0.1:4000/ready",
+              enabled: true,
+              kind: "http",
+              expectedStatus: 204,
+              forbidText: "fatal",
+            },
+          ],
+        },
+        costBudget: {
+          enabled: true,
+          monthlySoftLimitUsd: null,
+          monthlyHardLimitUsd: 80,
+          warningThresholdPercent: 90,
+        },
+      }),
+    });
+
+    const merged = mergeHarnessPackIntoSettings({
+      currentSettings,
+      pack: incomingPack,
+      mode: "merge",
+    });
+
+    expect(merged.verificationGates?.commands).toEqual([
+      {
+        id: "existing-http",
+        label: "Existing HTTP",
+        command: "http://127.0.0.1:3000/status",
+        enabled: true,
+        kind: "http",
+        expectedStatus: 200,
+        forbidText: "down",
+      },
+      {
+        id: "new-http",
+        label: "New HTTP",
+        command: "http://127.0.0.1:4000/ready",
+        enabled: true,
+        kind: "http",
+        expectedStatus: 204,
+        forbidText: "fatal",
+      },
+    ]);
+    expect(merged.costBudget).toEqual({
+      enabled: true,
+      monthlySoftLimitUsd: 15,
+      monthlyHardLimitUsd: 80,
+      warningThresholdPercent: 90,
+    });
+
+    const replaced = mergeHarnessPackIntoSettings({
+      currentSettings,
+      pack: incomingPack,
+      mode: "replace",
+    });
+
+    expect(replaced.verificationGates?.commands).toEqual(incomingPack.verificationGates.commands);
+    expect(replaced.costBudget).toEqual(incomingPack.costBudget);
   });
 });

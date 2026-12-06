@@ -106,7 +106,13 @@ import {
   pullRequestRefKey,
   usePullRequestDetail,
 } from "./usePullRequestDetail";
+import {
+  buildPrAutopilotPrompt,
+  summarizePrAutopilotReadiness,
+  type PrAutopilotMode,
+} from "@t3tools/shared/prAutopilot";
 import { PullRequestActionsMenu } from "./PullRequestActionsMenu";
+import { PullRequestAutopilotMenu } from "./PullRequestAutopilotMenu";
 import {
   PullRequestApproveWorkflowsButton,
   PullRequestCheckoutMenu,
@@ -491,6 +497,10 @@ export function PullRequestDetailPanel({
   const reviewGuidesEnabled = useEnvironmentSettings(
     environmentId,
     (settings) => settings.reviewGuidesEnabled,
+  );
+  const verificationGates = useEnvironmentSettings(
+    environmentId,
+    (settings) => settings.verificationGates,
   );
   const guideKey = guideRunKey(environmentId, reference);
   const pageTab = useGuideRunStore((state) =>
@@ -1586,6 +1596,45 @@ export function PullRequestDetailPanel({
         ).length
       : 0;
 
+  const autopilotChecks = (checksStale || !detail ? [] : detail.checks)
+    .filter((check) => !check.placeholder)
+    .map((check) => ({
+      name: check.name,
+      state: check.status === "action-required" ? "action_required" : check.status,
+    }));
+  const autopilotFailingChecks = autopilotChecks.filter(
+    (check) =>
+      check.state === "failure" || check.state === "action_required" || check.state === "cancelled",
+  );
+  const autopilotUnresolvedThreads = (detail?.reviewThreads ?? [])
+    .filter((thread) => !thread.isResolved)
+    .map((thread) => ({
+      path: thread.path,
+      line: thread.line,
+      author: thread.comments[0]?.author?.login ?? null,
+      body: thread.comments[0]?.body ?? null,
+    }));
+  const autopilotSummary = summarizePrAutopilotReadiness({
+    checks: autopilotChecks,
+    unresolvedThreads: autopilotUnresolvedThreads,
+    mergeability: detail?.mergeability ?? null,
+  });
+  const startPrAutopilot = (mode: PrAutopilotMode) => {
+    if (!detail) return;
+    const prompt = buildPrAutopilotPrompt({
+      mode,
+      number: detail.number,
+      title: detail.title,
+      url: detail.url,
+      headBranch: detail.headBranch,
+      baseBranch: detail.baseBranch,
+      failingChecks: autopilotFailingChecks,
+      unresolvedThreads: autopilotUnresolvedThreads,
+      verificationGates,
+    });
+    void startHandoff(`autopilot:${mode}`, { prompt });
+  };
+
   const checkoutControl =
     context === "page" ? (
       <PullRequestCheckoutMenu
@@ -1732,6 +1781,16 @@ export function PullRequestDetailPanel({
                 resolveConflicts={resolveConflictsControl}
               />
               {checkoutControl}
+              {detail && detail.state === "open" ? (
+                <PullRequestAutopilotMenu
+                  failingChecksCount={autopilotSummary.failingChecks}
+                  pendingChecksCount={autopilotSummary.pendingChecks}
+                  unresolvedThreadsCount={autopilotSummary.unresolvedThreads}
+                  recommendedMode={autopilotSummary.recommendedMode}
+                  disabled={handoff !== null || (!canFixFindings && attachTarget === null)}
+                  onSelectMode={startPrAutopilot}
+                />
+              ) : null}
               <PullRequestActionsMenu
                 environmentId={environmentId}
                 reference={reference}

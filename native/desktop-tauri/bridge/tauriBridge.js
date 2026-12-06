@@ -278,12 +278,25 @@
     onWindowFullscreenStateChange: (listener) => listenEvent("t3:fullscreen-changed", listener),
     getWindowZoomFactor: () => windowZoomFactor,
     setWindowZoomFactor: (factor) => invoke("set_window_zoom_factor", { factor }),
-    getUpdateState: async () => disabledUpdateState,
-    setUpdateChannel: async () => disabledUpdateState,
-    checkForUpdate: async () => ({ checked: false, state: disabledUpdateState }),
-    downloadUpdate: async () => ({ accepted: false, completed: false, state: disabledUpdateState }),
-    installUpdate: async () => ({ accepted: false, completed: false, state: disabledUpdateState }),
-    onUpdateState: noopUnsubscribe,
+    getUpdateState: async () => invoke("get_update_state").catch(() => disabledUpdateState),
+    setUpdateChannel: async () => invoke("get_update_state").catch(() => disabledUpdateState),
+    checkForUpdate: async () => {
+      try {
+        const state = await invoke("check_for_update");
+        return { checked: state.status !== "error", state };
+      } catch {
+        return { checked: false, state: disabledUpdateState };
+      }
+    },
+    downloadUpdate: async () => {
+      const state = await invoke("get_update_state").catch(() => disabledUpdateState);
+      return { accepted: false, completed: false, state };
+    },
+    installUpdate: async () => {
+      const state = await invoke("get_update_state").catch(() => disabledUpdateState);
+      return { accepted: false, completed: false, state };
+    },
+    onUpdateState: (listener) => listenEvent("t3:update-state", listener),
     cliCommand: {
       getState: async () => ({
         supported: false,
@@ -332,6 +345,29 @@
       onRequest: noopUnsubscribe,
     },
     // `preview` is intentionally omitted so `isPreviewSupportedInRuntime()` stays false.
+  };
+
+  window.__ORBIS_TAURI_PREVIEW__ = {
+    open: (tabId, url, title) =>
+      invoke("open_preview_window", {
+        tabId: String(tabId ?? ""),
+        url: String(url ?? ""),
+        title: title == null ? null : String(title),
+      }),
+    navigate: (tabId, url) =>
+      invoke("navigate_preview_window", {
+        tabId: String(tabId ?? ""),
+        url: String(url ?? ""),
+      }),
+    reload: (tabId) =>
+      invoke("reload_preview_window", {
+        tabId: String(tabId ?? ""),
+      }),
+    close: (tabId) =>
+      invoke("close_preview_window", {
+        tabId: String(tabId ?? ""),
+      }),
+    list: () => invoke("list_preview_windows"),
   };
 
   function shouldIgnoreDragTarget(target) {

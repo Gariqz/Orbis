@@ -11,7 +11,7 @@ const repoRoot = NodePath.resolve(tauriRoot, "../..");
 const tauriConfig = JSON.parse(
   NodeFS.readFileSync(NodePath.join(tauriRoot, "tauri.conf.json"), "utf8"),
 );
-const productName = tauriConfig.productName || "T3 Code Rust";
+const productName = tauriConfig.productName || "Orbis";
 const version = tauriConfig.version || "0.1.13";
 
 const appCandidates = [
@@ -41,7 +41,7 @@ if (!NodeFS.existsSync(serverEntry)) {
 
 const releaseDir = NodePath.join(repoRoot, "release");
 NodeFS.mkdirSync(releaseDir, { recursive: true });
-const dmgOut = NodePath.join(releaseDir, `T3-Code-Rust-${version}-arm64.dmg`);
+const dmgOut = NodePath.join(releaseDir, `Orbis-Rust-${version}-arm64.dmg`);
 const stagingDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-tauri-dmg-"));
 
 try {

@@ -79,6 +79,8 @@ import {
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { UsageAccessQuestion, type UsageAccessPrompt } from "./UsageAccessDialog";
 import { UsageLimitsSection } from "./UsageLimits";
+import { CostBudgetCard } from "./CostBudgetCard";
+import { HarnessEvalBenchmarksCard } from "./HarnessEvalBenchmarksCard";
 import { HarnessTelemetrySection } from "./HarnessTelemetrySection";
 import { readVerificationRunHistory } from "../chat/verificationRunHistory";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
@@ -685,6 +687,7 @@ function UsageOverview({
     (environment) =>
       environment.summary?.buckets.filter((bucket) => !hiddenProviders.has(bucket.provider)) ?? [],
   );
+  const verificationRuns = readVerificationRunHistory();
 
   return (
     <div aria-busy={loadingPartial} className="flex flex-col gap-6">
@@ -911,8 +914,15 @@ function UsageOverview({
       <HarnessTelemetrySection
         buckets={telemetryBuckets}
         totalSessions={merged.sessions}
-        verificationRuns={readVerificationRunHistory()}
+        verificationRuns={verificationRuns}
       />
+
+      <CostBudgetCard
+        environmentId={selectedEnvironments[0]?.environmentId ?? null}
+        spentUsd={merged.costUsd}
+      />
+
+      <HarnessEvalBenchmarksCard verificationRuns={verificationRuns} />
 
       <section className="flex flex-col gap-3">
         <div className="flex items-center justify-between gap-3">

@@ -12,11 +12,15 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::backend::{BackendManager, LocalBootstrapEntry};
 use crate::paths::{expand_tilde, T3Paths};
+use crate::preview::{
+    preview_window_label, validate_preview_url, PreviewWindowEntry, PreviewWindowRegistry,
+};
 use crate::settings::{
     extract_macos_backdrop_style, read_client_settings, read_connection_catalog,
     read_host_environment_id, read_local_environment_enabled, write_client_settings,
     write_connection_catalog, write_local_environment_enabled,
 };
+use crate::updater::{check_github_release_update, TauriUpdateState};
 use crate::vibrancy::{apply_macos_backdrop, apply_window_theme};
 
 const READ_MEDIA_MAX_BYTES: usize = 256 * 1024 * 1024;
@@ -29,6 +33,8 @@ pub struct AppState {
     pub http_client: reqwest::Client,
     pub deep_links: crate::deeplink::DeepLinkQueue,
     pub zoom_factor: Mutex<f64>,
+    pub preview_windows: PreviewWindowRegistry,
+    pub update_state: Mutex<TauriUpdateState>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -558,4 +564,186 @@ pub fn get_process_memory_bytes() -> Option<u64> {
     {
         None
     }
+}
+
+#[tauri::command]
+pub fn open_preview_window(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    tab_id: String,
+    url: String,
+    title: Option<String>,
+) -> Result<PreviewWindowEntry, String> {
+    let parsed_url = validate_preview_url(&url)?;
+    let normalized_url = parsed_url.to_string();
+    let label = preview_window_label(&tab_id);
+    let clean_tab_id = {
+        let trimmed = tab_id.trim();
+        if trimmed.is_empty() {
+            "main".to_string()
+        } else {
+            trimmed.to_string()
+        }
+    };
+    let clean_title = title
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+
+    let entry = PreviewWindowEntry {
+        tab_id: clean_tab_id,
+        label: label.clone(),
+        url: normalized_url,
+    };
+
+    if let Some(existing) = app.get_webview_window(&label) {
+        existing
+            .navigate(parsed_url)
+            .map_err(|err| err.to_string())?;
+        if let Some(title_text) = clean_title.as_deref() {
+            let _ = existing.set_title(title_text);
+        }
+        let _ = existing.unminimize();
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        return state.preview_windows.upsert(entry);
+    }
+
+    let stored = state.preview_windows.upsert(entry)?;
+    let window_title = clean_title.as_deref().unwrap_or("Orbis Preview");
+    let builder = tauri::WebviewWindowBuilder::new(
+        &app,
+        &label,
+        tauri::WebviewUrl::External(parsed_url),
+    )
+    .title(window_title)
+    .inner_size(1100.0, 760.0)
+    .min_inner_size(360.0, 280.0);
+
+    match builder.build() {
+        Ok(window) => {
+            let app_for_event = app.clone();
+            let label_for_event = label.clone();
+            window.on_window_event(move |event| {
+                if let tauri::WindowEvent::Destroyed = event
+                    && let Some(app_state) = app_for_event.try_state::<AppState>()
+                {
+                    app_state.preview_windows.remove_by_label(&label_for_event);
+                }
+            });
+            Ok(stored)
+        }
+        Err(err) => {
+            state.preview_windows.remove_by_label(&label);
+            Err(err.to_string())
+        }
+    }
+}
+
+#[tauri::command]
+pub fn navigate_preview_window(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    tab_id: String,
+    url: String,
+) -> Result<PreviewWindowEntry, String> {
+    let parsed_url = validate_preview_url(&url)?;
+    let normalized_url = parsed_url.to_string();
+    let label = preview_window_label(&tab_id);
+    let window = app
+        .get_webview_window(&label)
+        .ok_or_else(|| format!("Preview window not found for tab '{tab_id}'"))?;
+
+    window
+        .navigate(parsed_url)
+        .map_err(|err| err.to_string())?;
+
+    let existing_tab_id = state
+        .preview_windows
+        .get(&tab_id)
+        .map(|entry| entry.tab_id)
+        .unwrap_or_else(|| {
+            let trimmed = tab_id.trim();
+            if trimmed.is_empty() {
+                "main".to_string()
+            } else {
+                trimmed.to_string()
+            }
+        });
+
+    state.preview_windows.upsert(PreviewWindowEntry {
+        tab_id: existing_tab_id,
+        label,
+        url: normalized_url,
+    })
+}
+
+#[tauri::command]
+pub fn reload_preview_window(app: AppHandle, tab_id: String) -> Result<(), String> {
+    let label = preview_window_label(&tab_id);
+    let window = app
+        .get_webview_window(&label)
+        .ok_or_else(|| format!("Preview window not found for tab '{tab_id}'"))?;
+    window.reload().map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub fn close_preview_window(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    tab_id: String,
+) -> Result<bool, String> {
+    let label = preview_window_label(&tab_id);
+    let removed = state.preview_windows.remove(&tab_id);
+    if let Some(window) = app.get_webview_window(&label) {
+        window.close().map_err(|err| err.to_string())?;
+        return Ok(true);
+    }
+    Ok(removed.is_some())
+}
+
+#[tauri::command]
+pub fn list_preview_windows(state: State<'_, AppState>) -> Result<Vec<PreviewWindowEntry>, String> {
+    Ok(state.preview_windows.list())
+}
+
+#[tauri::command]
+pub fn get_update_state(state: State<'_, AppState>) -> Result<TauriUpdateState, String> {
+    state
+        .update_state
+        .lock()
+        .map(|guard| guard.clone())
+        .map_err(|_| "Update state mutex poisoned".to_string())
+}
+
+#[tauri::command]
+pub async fn check_for_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<TauriUpdateState, String> {
+    let (current_version, arch, checking_state) = {
+        let mut guard = state
+            .update_state
+            .lock()
+            .map_err(|_| "Update state mutex poisoned".to_string())?;
+        let checking = guard.checking_from();
+        *guard = checking.clone();
+        (guard.current_version.clone(), guard.host_arch.clone(), checking)
+    };
+    let _ = app.emit("t3:update-state", &checking_state);
+
+    let next_state =
+        check_github_release_update(&state.http_client, &current_version, &arch).await;
+
+    {
+        let mut guard = state
+            .update_state
+            .lock()
+            .map_err(|_| "Update state mutex poisoned".to_string())?;
+        *guard = next_state.clone();
+    }
+    let _ = app.emit("t3:update-state", &next_state);
+
+    Ok(next_state)
 }

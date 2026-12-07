@@ -124,7 +124,8 @@ export const invalidateSettingsSecrets = Effect.fn("SettingsSecrets.invalidate")
       | "easDeviceHosts"
       | "simlockDeviceHosts"
       | "cloudSpeechCredentials"
-    >,
+    > &
+      Partial<Pick<ServerSettings, "messagingGateways">>,
     E
   >,
 ) {
@@ -137,6 +138,12 @@ export const invalidateSettingsSecrets = Effect.fn("SettingsSecrets.invalidate")
       ),
       ...collectDeviceHostSecretReferences(current),
       ...Object.values(current.cloudSpeechCredentials).filter(isSecretReference),
+      ...[
+        current.messagingGateways?.telegram.botToken,
+        current.messagingGateways?.discord.botToken,
+        current.messagingGateways?.slack.botToken,
+        current.messagingGateways?.slack.appToken,
+      ].filter(isSecretReference),
     ]),
     Effect.orElseSucceed(() => undefined),
   );

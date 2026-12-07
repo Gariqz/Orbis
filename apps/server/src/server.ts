@@ -10,6 +10,8 @@ import * as StorageCleanup from "./storageCleanup.ts";
 import * as VerificationRunner from "./workspace/VerificationRunner.ts";
 import * as CostBudgetGuard from "./workspace/CostBudgetGuard.ts";
 import * as ApprovalGatewayService from "./workspace/ApprovalGatewayService.ts";
+import * as ChannelGatewayService from "./workspace/ChannelGatewayService.ts";
+import * as SelfImprovingMemoryService from "./workspace/SelfImprovingMemoryService.ts";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
 import * as PullRequestWatchReactor from "./orchestration-v2/PullRequestWatchReactor.ts";
 import * as DelegatedTaskQuestionReactor from "./orchestration-v2/DelegatedTaskQuestionReactor.ts";
@@ -741,6 +743,12 @@ const layerServerRestart = Layer.effect(
   }),
 );
 
+const layerSelfImprovingMemory = Layer.effectDiscard(
+  Effect.gen(function* () {
+    yield* (yield* SelfImprovingMemoryService.SelfImprovingMemoryService).startMilestoneSubscriber;
+  }),
+).pipe(Layer.provideMerge(SelfImprovingMemoryService.layer));
+
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   AgentAwarenessRelay.layer,
   ProviderHostPathWatcher.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),
@@ -754,6 +762,14 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       yield* (yield* ApprovalGatewayService.ApprovalGatewayService).startMilestoneSubscriber;
     }),
   ).pipe(Layer.provideMerge(ApprovalGatewayService.layer)),
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      yield* (yield* ChannelGatewayService.ChannelGatewayService).startRuntime;
+    }),
+  ).pipe(
+    Layer.provideMerge(ChannelGatewayService.layer),
+    Layer.provideMerge(layerSelfImprovingMemory),
+  ),
   DatabaseStorage.layer.pipe(
     Layer.provide(ProjectionMaintenance.layer),
     Layer.provide(layerServerRestart),

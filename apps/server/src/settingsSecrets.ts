@@ -3,12 +3,15 @@ import {
   ClaudeSettings,
   CloudSpeechCredentials,
   CodexSettings,
+  DiscordGatewayConfig,
   EasDeviceHostConfig,
   type ProviderInstanceConfig,
   type ProviderInstanceId,
   type ServerSettings,
   type SettingsSecretValue,
   SimlockDeviceHostConfig,
+  SlackGatewayConfig,
+  TelegramGatewayConfig,
   TextGeneratorConfig,
   UsageLimitSourceConfig,
   type UsageLimitSourceId,
@@ -45,6 +48,9 @@ const textGeneratorSecretFields = secretSettingsFields(TextGeneratorConfig);
 const voiceSecretFields = secretSettingsFields(CloudSpeechCredentials);
 const easDeviceHostSecretFields = secretSettingsFields(EasDeviceHostConfig);
 const simlockDeviceHostSecretFields = secretSettingsFields(SimlockDeviceHostConfig);
+const telegramGatewaySecretFields = secretSettingsFields(TelegramGatewayConfig);
+const discordGatewaySecretFields = secretSettingsFields(DiscordGatewayConfig);
+const slackGatewaySecretFields = secretSettingsFields(SlackGatewayConfig);
 const encode = (value: string) => Buffer.from(value, "utf8").toString("base64url");
 
 export interface SettingsSecret {
@@ -241,6 +247,31 @@ function mapSecretFieldGroups(
       ) as SimlockDeviceHostConfig,
   );
 
+  const messagingGateways = {
+    ...settings.messagingGateways,
+    telegram: mapFields(
+      settings.messagingGateways.telegram,
+      telegramGatewaySecretFields,
+      (field, serverHost) =>
+        `messaging-gateway-telegram-${encode(field)}` +
+        (serverHost === null ? "" : `-${encode(serverHost)}`),
+    ) as ServerSettings["messagingGateways"]["telegram"],
+    discord: mapFields(
+      settings.messagingGateways.discord,
+      discordGatewaySecretFields,
+      (field, serverHost) =>
+        `messaging-gateway-discord-${encode(field)}` +
+        (serverHost === null ? "" : `-${encode(serverHost)}`),
+    ) as ServerSettings["messagingGateways"]["discord"],
+    slack: mapFields(
+      settings.messagingGateways.slack,
+      slackGatewaySecretFields,
+      (field, serverHost) =>
+        `messaging-gateway-slack-${encode(field)}` +
+        (serverHost === null ? "" : `-${encode(serverHost)}`),
+    ) as ServerSettings["messagingGateways"]["slack"],
+  };
+
   return {
     ...settings,
     cloudSpeechCredentials: mapFields(
@@ -248,6 +279,7 @@ function mapSecretFieldGroups(
       voiceSecretFields,
       (provider) => `voice-cloud-${provider}`,
     ) as ServerSettings["cloudSpeechCredentials"],
+    messagingGateways,
     providerInstances,
     sourceControlHosts,
     usageLimitSources,

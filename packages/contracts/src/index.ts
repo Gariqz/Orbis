@@ -81,3 +81,4 @@ export * from "./settingsSecretValue.ts";
 export * from "./clientRpcPermissions.ts";
 export * from "./verification.ts";
 export * from "./approvalGateway.ts";
+export * from "./memoryAndGateways.ts";

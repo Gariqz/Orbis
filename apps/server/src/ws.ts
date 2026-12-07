@@ -218,6 +218,8 @@ import { makePrepareTerminalLaunch } from "./workspace/restoreMissingWorktree.ts
 import * as VerificationRunner from "./workspace/VerificationRunner.ts";
 import * as CostBudgetGuard from "./workspace/CostBudgetGuard.ts";
 import * as ApprovalGatewayService from "./workspace/ApprovalGatewayService.ts";
+import * as ChannelGatewayService from "./workspace/ChannelGatewayService.ts";
+import * as SelfImprovingMemoryService from "./workspace/SelfImprovingMemoryService.ts";
 import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtocol.ts";
 import { withSocketHeartbeat } from "./socketHeartbeat.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
@@ -765,24 +767,32 @@ const ServerWsRpcGroup = WsRpcGroup.middleware(RpcInstrumentation);
 // crosses TypeScript's instantiation limit and the layer's requirements degrade to
 // `any`, so the handlers are registered as two disjoint, smaller groups.
 type ServerWsRpc = RpcGroup.Rpcs<typeof ServerWsRpcGroup>;
-const SPLIT_WS_RPC_PREFIXES = [
-  "server",
+const SERVER_PROVIDER_WS_RPC_PREFIXES = ["server", "provider"] as const;
+const WORK_ORCH_WS_RPC_PREFIXES = [
   "pullRequests",
   "issues",
   "issueTrackers",
-  "provider",
   "orchestration",
+  "workflows",
 ] as const;
-type SplitWsRpc = Extract<
+type ServerProviderWsRpc = Extract<
   ServerWsRpc,
-  { readonly _tag: `${(typeof SPLIT_WS_RPC_PREFIXES)[number]}.${string}` }
+  { readonly _tag: `${(typeof SERVER_PROVIDER_WS_RPC_PREFIXES)[number]}.${string}` }
 >;
-const isSplitWsRpc = (rpc: ServerWsRpc): rpc is SplitWsRpc =>
-  SPLIT_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
-const isOtherWsRpc = (rpc: ServerWsRpc): rpc is Exclude<ServerWsRpc, SplitWsRpc> =>
-  !isSplitWsRpc(rpc);
+type WorkOrchWsRpc = Extract<
+  ServerWsRpc,
+  { readonly _tag: `${(typeof WORK_ORCH_WS_RPC_PREFIXES)[number]}.${string}` }
+>;
+type OtherWsRpc = Exclude<ServerWsRpc, ServerProviderWsRpc | WorkOrchWsRpc>;
+const isServerProviderWsRpc = (rpc: ServerWsRpc): rpc is ServerProviderWsRpc =>
+  SERVER_PROVIDER_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
+const isWorkOrchWsRpc = (rpc: ServerWsRpc): rpc is WorkOrchWsRpc =>
+  WORK_ORCH_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
+const isOtherWsRpc = (rpc: ServerWsRpc): rpc is OtherWsRpc =>
+  !isServerProviderWsRpc(rpc) && !isWorkOrchWsRpc(rpc);
 const serverWsRpcs = Array.from(ServerWsRpcGroup.requests.values());
-const SplitWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isSplitWsRpc));
+const ServerProviderWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isServerProviderWsRpc));
+const WorkOrchWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isWorkOrchWsRpc));
 const OtherWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isOtherWsRpc));
 function toAuthAccessStreamEvent(
   change: Exclude<
@@ -1621,6 +1631,8 @@ export const layerWsRpc = (
       const storageCleanup = yield* StorageCleanup.StorageCleanup;
       const verificationRunner = yield* VerificationRunner.VerificationRunner;
       const approvalGateway = yield* ApprovalGatewayService.ApprovalGatewayService;
+      const selfImprovingMemory = yield* SelfImprovingMemoryService.SelfImprovingMemoryService;
+      const channelGateway = yield* ChannelGatewayService.ChannelGatewayService;
       const costBudgetGuard = yield* Effect.serviceOption(CostBudgetGuard.CostBudgetGuard);
       const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -2145,16 +2157,30 @@ export const layerWsRpc = (
                     )
                 : Effect.void
               ).pipe(
-                Effect.andThen(
+                Effect.flatMap(() =>
+                  command.type === "message.dispatch" &&
+                  command.guestMessageId === undefined &&
+                  command.text.trim().length > 0
+                    ? selfImprovingMemory
+                        .augmentPromptForThread({
+                          threadId: command.threadId,
+                          text: command.text,
+                        })
+                        .pipe(Effect.map((text) => ({ ...command, text })))
+                    : Effect.succeed(command),
+                ),
+                Effect.andThen((effectiveCommand) =>
                   startup
                     .enqueueCommand(
-                      (command.type === "prepared-run.retry"
-                        ? threadLaunch.retryPreparation(command)
+                      (effectiveCommand.type === "prepared-run.retry"
+                        ? threadLaunch.retryPreparation(effectiveCommand)
                         : ThreadMessageIntake.dispatchCommand(
-                            ThreadManagementService.withCreationProvenance(command, {
+                            ThreadManagementService.withCreationProvenance(effectiveCommand, {
                               createdBy: "user",
                               creationSource:
-                                "creationSource" in command ? command.creationSource : "web",
+                                "creationSource" in effectiveCommand
+                                  ? effectiveCommand.creationSource
+                                  : "web",
                             }),
                             {
                               managesProviders:
@@ -2165,15 +2191,17 @@ export const layerWsRpc = (
                     )
                     .pipe(
                       Effect.tap((result) =>
-                        result.replayed ? Effect.void : recordClientCommandAnalytics(command),
+                        result.replayed
+                          ? Effect.void
+                          : recordClientCommandAnalytics(effectiveCommand),
                       ),
                       Effect.map((result) => ({ sequence: result.sequence })),
                       Effect.mapError((cause) => {
                         if (cause._tag === "EnvironmentAuthorizationError") return cause;
                         const detail = userFacingDispatchErrorMessage(cause);
                         return new OrchestrationV2DispatchCommandError({
-                          commandId: command.commandId,
-                          commandType: command.type,
+                          commandId: effectiveCommand.commandId,
+                          commandType: effectiveCommand.type,
                           message: detail ?? "Failed to dispatch orchestration V2 command",
                           ...(detail === undefined ? {} : { detail }),
                           cause,
@@ -2337,38 +2365,56 @@ export const layerWsRpc = (
                       }),
                     ),
                     Effect.flatMap((workspaceStrategy) =>
-                      ThreadMessageIntake.launchThread({
-                        commandId: input.commandId,
-                        ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
-                        ...(input.reuseExistingThread === undefined
-                          ? {}
-                          : { reuseExistingThread: input.reuseExistingThread }),
-                        projectId: input.projectId,
-                        title: input.title,
-                        ...(input.generateTitle === undefined
-                          ? {}
-                          : { generateTitle: input.generateTitle }),
-                        modelSelection: input.modelSelection,
-                        runtimeMode: input.runtimeMode,
-                        interactionMode: input.interactionMode,
-                        workspaceStrategy,
-                        ...(input.initialMessage === undefined
-                          ? {}
-                          : {
-                              initialMessage: {
-                                ...(input.initialMessage.messageId === undefined
-                                  ? {}
-                                  : { messageId: input.initialMessage.messageId }),
-                                text: input.initialMessage.text,
-                                attachments: input.initialMessage.attachments,
-                                ...(input.initialMessage.context === undefined
-                                  ? {}
-                                  : { context: input.initialMessage.context }),
-                              },
-                            }),
-                        createdBy: "user",
-                        creationSource: input.creationSource ?? "web",
-                      }),
+                      (input.initialMessage !== undefined &&
+                      input.initialMessage.text.trim().length > 0
+                        ? selfImprovingMemory
+                            .augmentPromptForThread({
+                              projectId: input.projectId,
+                              text: input.initialMessage.text,
+                            })
+                            .pipe(
+                              Effect.map((text) => ({
+                                ...input.initialMessage!,
+                                text,
+                              })),
+                            )
+                        : Effect.succeed(input.initialMessage)
+                      ).pipe(
+                        Effect.flatMap((initialMessage) =>
+                          ThreadMessageIntake.launchThread({
+                            commandId: input.commandId,
+                            ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
+                            ...(input.reuseExistingThread === undefined
+                              ? {}
+                              : { reuseExistingThread: input.reuseExistingThread }),
+                            projectId: input.projectId,
+                            title: input.title,
+                            ...(input.generateTitle === undefined
+                              ? {}
+                              : { generateTitle: input.generateTitle }),
+                            modelSelection: input.modelSelection,
+                            runtimeMode: input.runtimeMode,
+                            interactionMode: input.interactionMode,
+                            workspaceStrategy,
+                            ...(initialMessage === undefined
+                              ? {}
+                              : {
+                                  initialMessage: {
+                                    ...(initialMessage.messageId === undefined
+                                      ? {}
+                                      : { messageId: initialMessage.messageId }),
+                                    text: initialMessage.text,
+                                    attachments: initialMessage.attachments,
+                                    ...(initialMessage.context === undefined
+                                      ? {}
+                                      : { context: initialMessage.context }),
+                                  },
+                                }),
+                            createdBy: "user",
+                            creationSource: input.creationSource ?? "web",
+                          }),
+                        ),
+                      ),
                     ),
                     Effect.provide(intakeContext),
                   ),
@@ -2917,6 +2963,15 @@ export const layerWsRpc = (
         [WS_METHODS.serverGetStorageCleanupReport]: () => storageCleanup.reports,
         [WS_METHODS.serverRunVerificationGates]: (input) => verificationRunner.runGates(input),
         [WS_METHODS.serverTestApprovalGateway]: (input) => approvalGateway.testGateway(input),
+        [WS_METHODS.serverMemoryRetrieve]: (input) => selfImprovingMemory.retrieveContext(input),
+        [WS_METHODS.serverMemoryConsolidate]: (input) =>
+          selfImprovingMemory.consolidateThread(input),
+        [WS_METHODS.serverMemoryListProposals]: (_input) => selfImprovingMemory.listProposals(),
+        [WS_METHODS.serverMemoryResolveProposal]: (input) =>
+          selfImprovingMemory.resolveProposal(input),
+        [WS_METHODS.serverGatewaysStatus]: (_input) => channelGateway.getStatus,
+        [WS_METHODS.serverGatewaysAction]: (input) => channelGateway.performAction(input),
+        [WS_METHODS.serverGatewaysSendTest]: (input) => channelGateway.sendTestMessage(input),
         [WS_METHODS.serverGetDatabaseStorage]: () => databaseStorage.status,
         [WS_METHODS.serverReclaimDatabaseSpace]: () => databaseStorage.requestReclaim,
         [WS_METHODS.peerLinksList]: (_input) =>
@@ -4002,12 +4057,15 @@ export const layerWsRpc = (
             ),
           ),
       });
-      const splitHandlers: Pick<typeof handlers, SplitWsRpc["_tag"]> = handlers;
-      const otherHandlers: Pick<typeof handlers, Exclude<ServerWsRpc, SplitWsRpc>["_tag"]> =
-        handlers;
+      const serverProviderHandlers: Pick<typeof handlers, ServerProviderWsRpc["_tag"]> = handlers;
+      const workOrchHandlers: Pick<typeof handlers, WorkOrchWsRpc["_tag"]> = handlers;
+      const otherHandlers: Pick<typeof handlers, OtherWsRpc["_tag"]> = handlers;
       return Context.merge(
-        yield* SplitWsRpcGroup.toHandlers(splitHandlers),
-        yield* OtherWsRpcGroup.toHandlers(otherHandlers),
+        yield* ServerProviderWsRpcGroup.toHandlers(serverProviderHandlers),
+        Context.merge(
+          yield* WorkOrchWsRpcGroup.toHandlers(workOrchHandlers),
+          yield* OtherWsRpcGroup.toHandlers(otherHandlers),
+        ),
       );
     }),
   );

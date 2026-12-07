@@ -1,0 +1,262 @@
+import type { MemoryProposal } from "@t3tools/contracts";
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  chunkMarkdownByHeadings,
+  computeTokenJaccard,
+  extractMemoryCandidatesFromTranscript,
+  formatRetrievedMemoryContext,
+  redactMemorySecrets,
+  scoreAndSelectMemorySnippets,
+  upsertMemoryMarkdownSection,
+} from "./selfImprovingMemory.ts";
+
+describe("redactMemorySecrets", () => {
+  it("redacts API keys, tokens, JWTs, PEM keys, and key-value credentials while preserving key names", () => {
+    const sample = [
+      "openai=sk-abcdefghijklmnopqrstuvwxyz1234",
+      "gh=ghp_1234567890abcdef1234567890",
+      "ghpat=github_pat_1234567890abcdef1234567890",
+      "google=AIzaSyA1234567890bcdefghijklmnop",
+      "slack=xoxb-1234567890-abcdef12345",
+      "tg=123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZ123456",
+      "jwt=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.sig123456",
+      "Authorization: Bearer super_secret_bearer_token_123",
+      'password="mySuperSecretPassword"',
+      "api_key: my-very-secret-key-999&foo=bar",
+      "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAtoken\n-----END RSA PRIVATE KEY-----",
+    ].join("\n");
+
+    const redacted = redactMemorySecrets(sample);
+
+    expect(redacted).not.toContain("sk-abcdefghijklmnopqrstuvwxyz1234");
+    expect(redacted).not.toContain("ghp_1234567890abcdef1234567890");
+    expect(redacted).not.toContain("github_pat_1234567890abcdef1234567890");
+    expect(redacted).not.toContain("AIzaSyA1234567890bcdefghijklmnop");
+    expect(redacted).not.toContain("xoxb-1234567890-abcdef12345");
+    expect(redacted).not.toContain("123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZ123456");
+    expect(redacted).not.toContain("eyJhbGciOiJIUzI1NiJ9");
+    expect(redacted).not.toContain("super_secret_bearer_token_123");
+    expect(redacted).not.toContain("mySuperSecretPassword");
+    expect(redacted).not.toContain("my-very-secret-key-999");
+    expect(redacted).not.toContain("MIIEowIBAAKCAQEAtoken");
+
+    expect(redacted).toContain("password=[REDACTED]");
+    expect(redacted).toContain("api_key: [REDACTED]&foo=bar");
+    expect(redacted).toContain("[REDACTED]");
+  });
+});
+
+describe("chunkMarkdownByHeadings", () => {
+  it("strips YAML frontmatter, splits on H2/H3 headings, and skips empty sections", () => {
+    const markdown = [
+      "---",
+      "title: Decisions",
+      "tags: [memory]",
+      "---",
+      "",
+      "Intro context before any heading.",
+      "",
+      "## Empty Section",
+      "",
+      "## Effect Services",
+      "Use Context.Service and Effect.fn for server services.",
+      "",
+      "### Code Fence Heading",
+      "```md",
+      "## Not a real heading inside code block",
+      "```",
+      "After fence text.",
+    ].join("\n");
+
+    const chunks = chunkMarkdownByHeadings(
+      "/vault/Projects/t3code/Decisions.md",
+      "Projects/t3code/Decisions.md",
+      markdown,
+      "2026-12-07T00:00:00.000Z",
+    );
+
+    expect(chunks).toHaveLength(3);
+    expect(chunks[0]).toMatchObject({
+      sectionTitle: "Overview",
+      text: "Intro context before any heading.",
+    });
+    expect(chunks[1]).toMatchObject({
+      sectionTitle: "Effect Services",
+      text: "Use Context.Service and Effect.fn for server services.",
+    });
+    expect(chunks[2]?.sectionTitle).toBe("Code Fence Heading");
+    expect(chunks[2]?.text).toContain("## Not a real heading inside code block");
+    expect(chunks[2]?.text).toContain("After fence text.");
+  });
+});
+
+describe("scoreAndSelectMemorySnippets & formatRetrievedMemoryContext", () => {
+  it("ranks matching project and heading chunks higher, respects maxChars/maxSnippets, and formats output", () => {
+    const nowIso = "2026-12-07T00:00:00.000Z";
+    const chunks = [
+      {
+        filePath: "/vault/Projects/other/Notes.md",
+        relativePath: "Projects/other/Notes.md",
+        sectionTitle: "Random",
+        text: "Unrelated notes about gardening and cooking.",
+        updatedAt: nowIso,
+      },
+      {
+        filePath: "/vault/Projects/other/Effect.md",
+        relativePath: "Projects/other/Effect.md",
+        sectionTitle: "Notes",
+        text: "We sometimes mention sqlite migrations here.",
+        updatedAt: "2020-01-01T00:00:00.000Z",
+      },
+      {
+        filePath: "/vault/Projects/t3code/Decisions.md",
+        relativePath: "Projects/t3code/Decisions.md",
+        sectionTitle: "SQLite Migrations",
+        text: "Always run sqlite migrations using NodeSqliteClient and Effect layers.",
+        updatedAt: nowIso,
+      },
+      {
+        filePath: "/vault/User — Preferences.md",
+        relativePath: "User — Preferences.md",
+        sectionTitle: "SQLite Style",
+        text: "Prefer concise Effect services with sqlite queries.",
+        updatedAt: nowIso,
+      },
+    ];
+
+    const snippets = scoreAndSelectMemorySnippets(chunks, {
+      query: "Tolong cek sqlite migrations untuk project ini",
+      projectName: "t3code",
+      maxChars: 1200,
+      maxSnippets: 2,
+    });
+
+    expect(snippets).toHaveLength(2);
+    expect(snippets[0]?.relativePath).toBe("Projects/t3code/Decisions.md");
+    expect(snippets[0]?.score).toBeGreaterThan(snippets[1]?.score ?? 0);
+
+    const formatted = formatRetrievedMemoryContext(snippets);
+    expect(formatted).toContain("<recalled_obsidian_memory>");
+    expect(formatted).toContain("</recalled_obsidian_memory>");
+    expect(formatted).toContain("[Projects/t3code/Decisions.md — SQLite Migrations]");
+    expect(formatted.length).toBeLessThanOrEqual(1200);
+    expect(formatRetrievedMemoryContext([])).toBe("");
+  });
+});
+
+describe("computeTokenJaccard", () => {
+  it("computes normalized token similarity", () => {
+    expect(
+      computeTokenJaccard("Always use TypeScript strict mode", "Always use TypeScript strict mode"),
+    ).toBe(1);
+    expect(computeTokenJaccard("alpha beta", "gamma delta")).toBe(0);
+    expect(computeTokenJaccard("", "alpha")).toBe(0);
+  });
+});
+
+describe("extractMemoryCandidatesFromTranscript", () => {
+  it("extracts preference, pitfall, decision, and journal proposals with redaction and dedup", () => {
+    const messages = [
+      {
+        role: "user",
+        text: "Selalu gunakan bahasa Indonesia untuk ringkasan, and don't ever log sk-1234567890abcdef123456.",
+      },
+      {
+        role: "assistant",
+        text: [
+          "Root cause: Sqlite connection leaked when scope closed early.",
+          "Decision: Use Context.Service and Effect.fn for SelfImprovingMemoryService.",
+        ].join("\n"),
+      },
+      {
+        role: "assistant",
+        text: "Decision: Use Context.Service and Effect.fn for SelfImprovingMemoryService.",
+      },
+    ];
+
+    const proposals = extractMemoryCandidatesFromTranscript(messages, {
+      projectName: "t3code",
+      threadId: "thread-1",
+      dateIso: "2026-12-07T10:00:00.000Z",
+      existingCorpus: ["Root cause: Sqlite connection leaked when scope closed early."],
+    });
+
+    const kinds = proposals.map((p) => p.kind);
+    expect(kinds).toContain("preference");
+    expect(kinds).toContain("decision");
+    expect(kinds).toContain("journal");
+    // Pitfall matched existingCorpus via Jaccard >= 0.72 so it should be deduplicated.
+    expect(kinds).not.toContain("pitfall");
+
+    const pref = proposals.find((p) => p.kind === "preference");
+    expect(pref?.targetFile).toBe("User — Preferences.md");
+    expect(pref?.content).toContain("[REDACTED]");
+    expect(pref?.content).not.toContain("sk-1234567890abcdef123456");
+    expect(pref?.confidence).toBe("high");
+
+    const decisions = proposals.filter((p) => p.kind === "decision");
+    expect(decisions).toHaveLength(1);
+    expect(decisions[0]?.targetFile).toBe("Projects/t3code/Decisions.md");
+
+    const journal = proposals.find((p) => p.kind === "journal");
+    expect(journal?.targetFile).toBe("Projects/t3code/Journal/2026-12-07.md");
+    expect(journal?.content).toContain("Ask:");
+    expect(journal?.content).toContain("Outcome:");
+  });
+});
+
+describe("upsertMemoryMarkdownSection", () => {
+  const proposal: MemoryProposal = {
+    id: "mem-abc12345",
+    kind: "decision",
+    title: "Use Effect Services",
+    content: "Use Context.Service and Effect.fn for workspace services.",
+    targetFile: "Projects/t3code/Decisions.md",
+    sourceThreadId: "thread-42",
+    createdAt: "2026-12-07T10:00:00.000Z",
+    confidence: "high",
+  };
+
+  it("creates heading and section when file is empty, and replaces matching entry in place", () => {
+    const initial = upsertMemoryMarkdownSection("", proposal, "2026-12-07T10:00:00.000Z");
+    expect(initial).toContain("# Decisions");
+    expect(initial).toContain("## Architectural Decisions");
+    expect(initial).toContain(
+      "<!-- orbis-memory id:mem-abc12345 thread:thread-42 updated:2026-12-07T10:00:00.000Z -->",
+    );
+
+    const updatedProposal: MemoryProposal = {
+      ...proposal,
+      content: "Use Context.Service, Layer, and Effect.fn for workspace services.",
+    };
+    const updated = upsertMemoryMarkdownSection(
+      initial,
+      updatedProposal,
+      "2026-12-08T12:00:00.000Z",
+    );
+
+    const matches = updated.match(/id:mem-abc12345/g);
+    expect(matches).toHaveLength(1);
+    expect(updated).toContain("updated:2026-12-08T12:00:00.000Z");
+    expect(updated).toContain("Layer");
+  });
+
+  it("replaces semantically duplicate bullets under the same section", () => {
+    const existing = [
+      "# Decisions",
+      "",
+      "## Architectural Decisions",
+      "",
+      "- **Old Title** (2026-12-01): Use Context.Service and Effect.fn for workspace services.",
+      "",
+      "## Other Notes",
+      "- Keep this untouched.",
+    ].join("\n");
+
+    const updated = upsertMemoryMarkdownSection(existing, proposal, "2026-12-07T10:00:00.000Z");
+    expect(updated).not.toContain("**Old Title**");
+    expect(updated).toContain("**Use Effect Services**");
+    expect(updated).toContain("## Other Notes\n- Keep this untouched.");
+  });
+});

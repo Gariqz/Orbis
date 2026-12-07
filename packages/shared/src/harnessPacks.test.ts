@@ -3,6 +3,7 @@ import {
   MAX_AGENT_ROLES,
   MAX_PROJECT_MEMORY_INSTRUCTION_FILES,
   MAX_VERIFICATION_GATE_COMMANDS,
+  ProjectId,
   ProviderInstanceId,
   type AgentRoleConfig,
   type AgentRoleId,
@@ -793,5 +794,263 @@ describe("mergeHarnessPackIntoSettings", () => {
       minRiskLevel: "medium",
       requireConfirmForHighRisk: false,
     });
+  });
+
+  it("round-trips self-improving projectMemoryOptions and strips messagingGateways bot/app tokens", () => {
+    const settings = makeSettings({
+      projectMemory: {
+        enabled: true,
+        autoInjectOnNewThread: true,
+        obsidianVaultPath: "/Users/private-local/Obsidian Vault",
+        instructionFiles: ["AGENTS.md"],
+        selfImproveMode: "review-queue",
+        autoRetrieveContext: true,
+        maxRetrievedChars: 3600,
+        minTurnsBeforeConsolidate: 4,
+        redactSecrets: true,
+      },
+      messagingGateways: {
+        enabled: true,
+        defaultProjectId: "proj-local-1" as ProjectId,
+        requireApprovalForRemoteTools: true,
+        telegram: {
+          enabled: true,
+          botToken: "123456:TG_SUPER_SECRET_TOKEN",
+          allowedChatIds: ["999888777"],
+        },
+        discord: {
+          enabled: true,
+          botToken: "DISCORD_SUPER_SECRET_TOKEN",
+          allowedChannelIds: ["chan-1"],
+          allowedUserIds: ["user-1"],
+        },
+        slack: {
+          enabled: true,
+          botToken: "xoxb-SLACK-BOT-SECRET",
+          appToken: "xapp-SLACK-APP-SECRET",
+          allowedChannelIds: ["C12345"],
+          allowedUserIds: ["U12345"],
+        },
+        whatsapp: {
+          enabled: true,
+          selfChatOnly: true,
+          allowedPhoneNumbers: ["+15550001111"],
+        },
+      },
+    });
+
+    const exported = exportHarnessPack({
+      name: "Memory & Gateways Pack",
+      settings,
+      nowIso: "2026-12-07T00:00:00.000Z",
+    });
+
+    expect(exported.projectMemoryOptions).toEqual({
+      selfImproveMode: "review-queue",
+      autoRetrieveContext: true,
+      maxRetrievedChars: 3600,
+      minTurnsBeforeConsolidate: 4,
+      redactSecrets: true,
+    });
+    expect(exported.messagingGateways).toEqual({
+      enabled: true,
+      defaultProjectId: null,
+      requireApprovalForRemoteTools: true,
+      telegram: { enabled: true, botToken: "", allowedChatIds: [] },
+      discord: { enabled: true, botToken: "", allowedChannelIds: [], allowedUserIds: [] },
+      slack: {
+        enabled: true,
+        botToken: "",
+        appToken: "",
+        allowedChannelIds: [],
+        allowedUserIds: [],
+      },
+      whatsapp: { enabled: true, selfChatOnly: true, allowedPhoneNumbers: [] },
+    });
+
+    const serialized = JSON.stringify(exported, null, 2);
+    expect(serialized).not.toContain("private-local");
+    expect(serialized).not.toContain("TG_SUPER_SECRET_TOKEN");
+    expect(serialized).not.toContain("DISCORD_SUPER_SECRET_TOKEN");
+    expect(serialized).not.toContain("xoxb-SLACK-BOT-SECRET");
+    expect(serialized).not.toContain("xapp-SLACK-APP-SECRET");
+    expect(serialized).not.toContain("+15550001111");
+    expect(serialized).not.toContain("999888777");
+    expect(serialized).not.toContain("proj-local-1");
+
+    const parsed = parseHarnessPackJson(serialized);
+    expect(parsed).toEqual({ ok: true, pack: exported });
+
+    const tampered = JSON.stringify({
+      ...exported,
+      messagingGateways: {
+        ...exported.messagingGateways,
+        telegram: { enabled: true, botToken: "LEAKED_TG", allowedChatIds: ["111"] },
+        discord: {
+          enabled: true,
+          botToken: "LEAKED_DC",
+          allowedChannelIds: ["c1"],
+          allowedUserIds: ["u1"],
+        },
+        slack: {
+          enabled: true,
+          botToken: "xoxb-LEAKED",
+          appToken: "xapp-LEAKED",
+          allowedChannelIds: ["c2"],
+          allowedUserIds: ["u2"],
+        },
+      },
+    });
+    const parsedTampered = parseHarnessPackJson(tampered);
+    expect(parsedTampered.ok).toBe(true);
+    if (parsedTampered.ok) {
+      expect(parsedTampered.pack.messagingGateways?.telegram.botToken).toBe("");
+      expect(parsedTampered.pack.messagingGateways?.discord.botToken).toBe("");
+      expect(parsedTampered.pack.messagingGateways?.slack.botToken).toBe("");
+      expect(parsedTampered.pack.messagingGateways?.slack.appToken).toBe("");
+    }
+  });
+
+  it("preserves local messagingGateways tokens, allowlists, and vault path on merge and replace", () => {
+    const localSettings = makeSettings({
+      projectMemory: {
+        enabled: true,
+        autoInjectOnNewThread: true,
+        obsidianVaultPath: "/Users/local-vault/Vault",
+        instructionFiles: ["AGENTS.md"],
+        selfImproveMode: "off",
+        autoRetrieveContext: false,
+        maxRetrievedChars: 1800,
+        minTurnsBeforeConsolidate: 2,
+        redactSecrets: true,
+      },
+      messagingGateways: {
+        enabled: false,
+        defaultProjectId: "local-project" as ProjectId,
+        requireApprovalForRemoteTools: false,
+        telegram: {
+          enabled: false,
+          botToken: "local-tg-token",
+          allowedChatIds: ["local-chat-1"],
+        },
+        discord: {
+          enabled: true,
+          botToken: "local-dc-token",
+          allowedChannelIds: ["local-dc-chan"],
+          allowedUserIds: ["local-dc-user"],
+        },
+        slack: {
+          enabled: false,
+          botToken: "local-slack-bot",
+          appToken: "local-slack-app",
+          allowedChannelIds: ["local-sl-chan"],
+          allowedUserIds: ["local-sl-user"],
+        },
+        whatsapp: {
+          enabled: false,
+          selfChatOnly: true,
+          allowedPhoneNumbers: ["+15559990000"],
+        },
+      },
+    });
+
+    const incomingPack = exportHarnessPack({
+      name: "Shared Team Pack",
+      settings: makeSettings({
+        projectMemory: {
+          enabled: true,
+          autoInjectOnNewThread: true,
+          obsidianVaultPath: "/Users/foreign/Vault",
+          instructionFiles: ["CLAUDE.md"],
+          selfImproveMode: "auto-apply",
+          autoRetrieveContext: true,
+          maxRetrievedChars: 4200,
+          minTurnsBeforeConsolidate: 5,
+          redactSecrets: false,
+        },
+        messagingGateways: {
+          enabled: true,
+          defaultProjectId: "foreign-project" as ProjectId,
+          requireApprovalForRemoteTools: true,
+          telegram: { enabled: true, botToken: "foreign-tg", allowedChatIds: ["999"] },
+          discord: {
+            enabled: true,
+            botToken: "foreign-dc",
+            allowedChannelIds: ["dc-c"],
+            allowedUserIds: ["dc-u"],
+          },
+          slack: {
+            enabled: true,
+            botToken: "foreign-sl-bot",
+            appToken: "foreign-sl-app",
+            allowedChannelIds: ["sl-c"],
+            allowedUserIds: ["sl-u"],
+          },
+          whatsapp: {
+            enabled: true,
+            selfChatOnly: false,
+            allowedPhoneNumbers: ["+15551112222"],
+          },
+        },
+      }),
+    });
+
+    const merged = mergeHarnessPackIntoSettings({
+      currentSettings: localSettings,
+      pack: incomingPack,
+      mode: "merge",
+    });
+    expect(merged.projectMemory).toEqual({
+      enabled: true,
+      autoInjectOnNewThread: true,
+      obsidianVaultPath: "/Users/local-vault/Vault",
+      instructionFiles: ["AGENTS.md", "CLAUDE.md"],
+      selfImproveMode: "auto-apply",
+      autoRetrieveContext: true,
+      maxRetrievedChars: 4200,
+      minTurnsBeforeConsolidate: 5,
+      redactSecrets: false,
+    });
+    expect(merged.messagingGateways).toEqual({
+      enabled: true,
+      defaultProjectId: "local-project",
+      requireApprovalForRemoteTools: true,
+      telegram: {
+        enabled: true,
+        botToken: "local-tg-token",
+        allowedChatIds: ["local-chat-1"],
+      },
+      discord: {
+        enabled: true,
+        botToken: "local-dc-token",
+        allowedChannelIds: ["local-dc-chan"],
+        allowedUserIds: ["local-dc-user"],
+      },
+      slack: {
+        enabled: true,
+        botToken: "local-slack-bot",
+        appToken: "local-slack-app",
+        allowedChannelIds: ["local-sl-chan"],
+        allowedUserIds: ["local-sl-user"],
+      },
+      whatsapp: {
+        enabled: true,
+        selfChatOnly: false,
+        allowedPhoneNumbers: ["+15559990000"],
+      },
+    });
+
+    const replaced = mergeHarnessPackIntoSettings({
+      currentSettings: localSettings,
+      pack: incomingPack,
+      mode: "replace",
+    });
+    expect(replaced.projectMemory?.obsidianVaultPath).toBe("/Users/local-vault/Vault");
+    expect(replaced.projectMemory?.selfImproveMode).toBe("auto-apply");
+    expect(replaced.messagingGateways?.telegram.botToken).toBe("local-tg-token");
+    expect(replaced.messagingGateways?.discord.botToken).toBe("local-dc-token");
+    expect(replaced.messagingGateways?.slack.botToken).toBe("local-slack-bot");
+    expect(replaced.messagingGateways?.slack.appToken).toBe("local-slack-app");
+    expect(replaced.messagingGateways?.defaultProjectId).toBe("local-project");
   });
 });

@@ -12,7 +12,9 @@ mod vibrancy;
 use std::sync::Mutex;
 
 use serde_json::json;
-use tauri::{Emitter, Manager, RunEvent, TitleBarStyle, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+#[cfg(target_os = "macos")]
+use tauri::TitleBarStyle;
 
 use crate::backend::BackendManager;
 use crate::commands::AppState;

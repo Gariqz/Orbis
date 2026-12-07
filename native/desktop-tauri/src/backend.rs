@@ -200,6 +200,9 @@ impl BackendManager {
             .env_remove("T3CODE_NO_BROWSER")
             .env_remove("T3CODE_BOOTSTRAP_FD");
 
+        #[cfg(target_os = "windows")]
+        cmd.creation_flags(0x0800_0000);
+
         let mut child = cmd.spawn().map_err(|err| {
             format!(
                 "Failed to spawn T3 server (`{}` `{}`): {err}",
@@ -409,7 +412,10 @@ impl BackendManager {
                 .status();
         }
         #[cfg(not(unix))]
-        let _ = child.start_kill();
+        {
+            let _ = pid;
+            let _ = child.start_kill();
+        }
 
         match tokio::time::timeout(Duration::from_secs(3), child.wait()).await {
             Ok(_) => {}
@@ -430,6 +436,8 @@ impl Drop for BackendInner {
             let _ = std::process::Command::new("/bin/kill")
                 .args(["-TERM", &raw_pid.to_string()])
                 .status();
+            #[cfg(not(unix))]
+            let _ = raw_pid;
         }
     }
 }

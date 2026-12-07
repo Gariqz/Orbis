@@ -3,6 +3,7 @@ import * as NodeChildProcess from "node:child_process";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Resolves and confines visual diff PNG paths strictly inside the workspace cwd.
 import * as NodePath from "node:path";
 
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   VerificationRunnerError,
   type VerificationGateCommand,
@@ -43,8 +44,35 @@ function clampTimeoutMs(timeoutMs: number | undefined): number {
   return Math.max(MIN_TIMEOUT_MS, Math.min(MAX_TIMEOUT_MS, Math.floor(timeoutMs)));
 }
 
-function terminateChildProcess(child: NodeChildProcess.ChildProcess): void {
+function killWindowsProcessTree(child: NodeChildProcess.ChildProcess): void {
+  const fallbackKill = () => {
+    try {
+      child.kill();
+    } catch {
+      // Child already exited before fallback kill.
+    }
+  };
+  try {
+    const killer = NodeChildProcess.spawn("taskkill", ["/pid", String(child.pid), "/t", "/f"], {
+      stdio: "ignore",
+      windowsHide: true,
+    });
+    killer.on("error", fallbackKill);
+    killer.unref?.();
+  } catch {
+    fallbackKill();
+  }
+}
+
+function terminateChildProcess(
+  child: NodeChildProcess.ChildProcess,
+  platform: NodeJS.Platform,
+): void {
   if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) {
+    return;
+  }
+  if (platform === "win32") {
+    killWindowsProcessTree(child);
     return;
   }
   try {
@@ -54,8 +82,15 @@ function terminateChildProcess(child: NodeChildProcess.ChildProcess): void {
   }
 }
 
-function forceKillChildProcess(child: NodeChildProcess.ChildProcess): void {
+function forceKillChildProcess(
+  child: NodeChildProcess.ChildProcess,
+  platform: NodeJS.Platform,
+): void {
   if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) {
+    return;
+  }
+  if (platform === "win32") {
+    killWindowsProcessTree(child);
     return;
   }
   try {
@@ -84,12 +119,14 @@ const runShellCommand = (
   command: string,
   cwd: string,
   timeoutMs: number,
+  platform: NodeJS.Platform,
 ): Effect.Effect<SpawnOutcome> =>
   Effect.callback<SpawnOutcome>((resume) => {
     const child = NodeChildProcess.spawn(command, {
       cwd,
       shell: true,
       stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
     });
 
     let settled = false;
@@ -126,11 +163,11 @@ const runShellCommand = (
     // @effect-diagnostics-next-line globalTimersInEffect:off -- Timeout and SIGKILL grace timers bound the child PID inside Effect.callback and are cleared on exit or interruption.
     const timeoutTimer = setTimeout(() => {
       timedOut = true;
-      terminateChildProcess(child);
+      terminateChildProcess(child, platform);
       // @effect-diagnostics-next-line globalTimers:off -- Escalates to SIGKILL only on the spawned child PID if SIGTERM does not exit within 500ms.
       killTimer = setTimeout(() => {
         if (!settled) {
-          forceKillChildProcess(child);
+          forceKillChildProcess(child, platform);
         }
       }, SIGKILL_FALLBACK_MS);
     }, timeoutMs);
@@ -163,10 +200,10 @@ const runShellCommand = (
     return Effect.sync(() => {
       settled = true;
       clearTimers();
-      terminateChildProcess(child);
+      terminateChildProcess(child, platform);
       // @effect-diagnostics-next-line globalTimersInEffect:off -- Escalates interruption cleanup to SIGKILL only for the spawned child PID.
       const interruptKillTimer = setTimeout(() => {
-        forceKillChildProcess(child);
+        forceKillChildProcess(child, platform);
       }, SIGKILL_FALLBACK_MS);
       interruptKillTimer.unref?.();
     });
@@ -687,6 +724,7 @@ function createVerificationRunner(
       });
     }
 
+    const platform = yield* HostProcess.Platform;
     const timeoutMs = clampTimeoutMs(input.timeoutMs);
     const enabledGates = new Set(getEnabledVerificationGates(input.commands));
     const totalStartedAt = yield* Clock.currentTimeMillis;
@@ -712,7 +750,7 @@ function createVerificationRunner(
           ? yield* runHttpAssertion(httpClient, gate, timeoutMs)
           : gate.kind === "visual"
             ? yield* runVisualDiffGate(fileSystem, captureVisualScreenshot, gate, cwd, timeoutMs)
-            : yield* runShellCommand(gate.command.trim(), cwd, timeoutMs);
+            : yield* runShellCommand(gate.command.trim(), cwd, timeoutMs, platform);
       const commandFinishedAt = yield* Clock.currentTimeMillis;
       results.push({
         id: gate.id,

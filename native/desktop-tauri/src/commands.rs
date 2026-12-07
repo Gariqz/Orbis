@@ -502,18 +502,14 @@ pub async fn reveal_in_folder(path: String) -> Result<(), String> {
         }
         #[cfg(target_os = "windows")]
         {
-            let status = std::process::Command::new("explorer")
+            std::process::Command::new("explorer")
                 .arg(format!("/select,{}", target.display()))
                 .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
-                .status()
+                .spawn()
                 .map_err(|err| err.to_string())?;
-            if status.success() {
-                Ok(())
-            } else {
-                Err(format!("Failed to reveal path: {trimmed}"))
-            }
+            Ok(())
         }
         #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
         {

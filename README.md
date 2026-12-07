@@ -70,13 +70,13 @@ Most AI coding tools optimize for a single model, a single thread, or a noisy ch
 - Build an ordered fallback chain in **Settings → Providers → Quota auto-failover** with optional **Auto-resume on failover** and immediate **Switch to &lt;provider&gt;** recovery in `UsageLimitRecoveryBanner`.
 - Configure workspace **Cost budgets** (`Soft limit`, `Hard cap`, warning threshold %, and opt-in **Block new runs at hard cap** enforced server-side with `CostBudgetGuard` + 30s spend cache) with inline composer recovery (**Send once (override)** &amp; **Open Usage** in `CostBudgetBlockedBanner`) and inspect **Harness telemetry** (cache hit rate, reasoning share, avg cost/session, verification pass rate, **Effective $/1M Tokens**, and **Harness eval benchmarks**) on `/usage`.
 
-### 5. Harness Quick-Setup Wizard, Project Memory, Approval Gateways &amp; Packs
+### 5. Harness Quick-Setup Wizard, Self-Improving Memory, Messaging Gateways &amp; Packs
 
-- Run the 1-click **Harness quick setup** wizard &amp; 6-pillar readiness checklist (`Solo fast`, `Fullstack verified`, `Autopilot safe`) in **Settings → Agent roles** to configure starter gates, budget caps, and high-risk safety in seconds without touching local vault paths or webhook secrets.
-- Connect a workspace Obsidian Vault folder (`Projects/<project>`) and instruction files (`AGENTS.md`, `CLAUDE.md`) under **Settings → Agent roles → Project memory** with 1-click **Sync Vault** updates and strict zero-secret guardrails.
-- Forward pending approval alerts to mobile or external channels (**Generic JSON**, **ntfy**, **Discord**, **Slack**) with risk-level filtering and test delivery under **Settings → Agent roles → Approval push gateway**.
+- Run the 1-click **Harness quick setup** wizard &amp; 6-pillar readiness checklist (`Solo fast`, `Fullstack verified`, `Autopilot safe`) in **Settings → Agent roles** to configure starter gates, budget caps, and high-risk safety in seconds without touching local vault paths or webhook/channel secrets.
+- Connect a workspace Obsidian Vault folder (`Projects/<project>`) and instruction files (`AGENTS.md`, `CLAUDE.md`) under **Settings → Agent roles → Project memory** with **Self-Improving Memory**: automatic `<recalled_obsidian_memory>` server-side context recall before turns, post-session consolidation in `review-queue` (with inline **Approve / Dismiss** queue) or `auto-apply` mode, deduplication, and strict secret redaction (`SelfImprovingMemoryService`).
+- Control Orbis remotely from anywhere with zero public IP via **Messaging gateways** (**Telegram**, **Discord** Gateway v10, **Slack** Socket Mode, and **WhatsApp QR** via `@whiskeysockets/baileys`) featuring live QR rendering in Settings, encrypted server secret storage, strict default-deny allowlists with `/pair <code>` authorization, `/new` / `/projects` / `/project` commands, interactive **Approve / Deny** tool forwarding, and one-way **Approval push gateway** alerts (**Generic JSON**, **ntfy**, **Discord**, **Slack**).
 - Inspect changes right in the **Diff Panel** with 1-click **AI Audit** passes, and launch **PR Autopilot** (**Diagnose &amp; Fix CI**, **Triage Review Comments**, **Merge Readiness Audit**) directly from open pull requests.
-- Export, copy, or import **Harness packs** (`orbis-harness-pack.json`, `merge` or `replace`) in **Settings → Agent roles** to share roles, shell/HTTP/visual gates, model pairs, cost budgets, approval gateway defaults (webhook URL stripped safely), and instruction files.
+- Export, copy, or import **Harness packs** (`orbis-harness-pack.json`, `merge` or `replace`) in **Settings → Agent roles** to share roles, shell/HTTP/visual gates, model pairs, cost budgets, self-improving memory defaults, approval/messaging gateway defaults (tokens, webhook URLs, allowlists, and vault paths stripped safely), and instruction files.
 
 ### 6. Live CDP Telemetry, Rust Tauri v2 Parity &amp; Cross-Platform Releases
 
@@ -90,7 +90,7 @@ Most AI coding tools optimize for a single model, a single thread, or a noisy ch
 
 ### 8. Mobile Harness &amp; High-Risk Approval Gate (`apps/mobile`)
 
-- Toggle **Plan / Build auto-switch**, **Verification gates**, **Quota auto-failover**, **Project memory**, **Monthly cost budget**, and **Approval push gateway** directly on iOS &amp; Android under **Settings → Threads**, with automated 2-tap confirmation + haptics when approving high-risk commands or push hooks.
+- Toggle **Plan / Build auto-switch**, **Verification gates**, **Quota auto-failover**, **Project memory** (**Self-improving memory**), **Monthly cost budget**, **Approval push gateway**, and **Messaging gateways** directly on iOS &amp; Android under **Settings → Threads**, with automated 2-tap confirmation + haptics when approving high-risk commands or push hooks.
 - Expand leading `/goal`, `/role`, `@role`, and `/pipeline` directives natively on send with configured role model and interaction mode resolution.
 
 ---

@@ -5,7 +5,9 @@ import {
   MAX_AGENT_ROLES,
   MAX_PROJECT_MEMORY_INSTRUCTION_FILES,
   MAX_VERIFICATION_GATE_COMMANDS,
+  MessagingGatewaysConfig,
   PlanBuildModelPairConfig,
+  ProjectMemorySelfImproveMode,
   TrimmedNonEmptyString,
   TrimmedString,
   VerificationGatesConfig,
@@ -30,6 +32,19 @@ const MAX_HARNESS_PACK_TIMESTAMP_LENGTH = 64;
 const MAX_HARNESS_PACK_INSTRUCTION_FILE_LENGTH = 260;
 const MAX_HARNESS_PACK_JSON_BYTES = 512_000;
 
+export const HarnessPackProjectMemoryOptions = Schema.Struct({
+  selfImproveMode: Schema.optional(ProjectMemorySelfImproveMode),
+  autoRetrieveContext: Schema.optional(Schema.Boolean),
+  maxRetrievedChars: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: 500, maximum: 8000 })),
+  ),
+  minTurnsBeforeConsolidate: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 20 })),
+  ),
+  redactSecrets: Schema.optional(Schema.Boolean),
+});
+export type HarnessPackProjectMemoryOptions = typeof HarnessPackProjectMemoryOptions.Type;
+
 export const HarnessPack = Schema.Struct({
   version: Schema.Literal(ORBIS_HARNESS_PACK_VERSION),
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(MAX_HARNESS_PACK_NAME_LENGTH)),
@@ -43,8 +58,10 @@ export const HarnessPack = Schema.Struct({
   projectMemoryInstructionFiles: Schema.Array(
     TrimmedNonEmptyString.check(Schema.isMaxLength(MAX_HARNESS_PACK_INSTRUCTION_FILE_LENGTH)),
   ).check(Schema.isMaxLength(MAX_PROJECT_MEMORY_INSTRUCTION_FILES)),
+  projectMemoryOptions: Schema.optional(HarnessPackProjectMemoryOptions),
   costBudget: Schema.optional(CostBudgetConfig),
   approvalGateway: Schema.optional(ApprovalGatewayConfig),
+  messagingGateways: Schema.optional(MessagingGatewaysConfig),
 });
 export type HarnessPack = typeof HarnessPack.Type;
 
@@ -54,6 +71,7 @@ export type HarnessPackSettingsSlice = Pick<
 > & {
   readonly costBudget?: CostBudgetConfig | undefined;
   readonly approvalGateway?: ApprovalGatewayConfig | undefined;
+  readonly messagingGateways?: MessagingGatewaysConfig | undefined;
 };
 
 const decodeHarnessPackJson = Schema.decodeUnknownExit(Schema.fromJsonString(HarnessPack));
@@ -121,6 +139,66 @@ function cloneApprovalGatewayForExport(config: ApprovalGatewayConfig): ApprovalG
   };
 }
 
+function extractProjectMemoryOptionsForExport(
+  projectMemory: ServerSettings["projectMemory"],
+): HarnessPackProjectMemoryOptions | undefined {
+  const options: {
+    selfImproveMode?: HarnessPackProjectMemoryOptions["selfImproveMode"];
+    autoRetrieveContext?: boolean;
+    maxRetrievedChars?: number;
+    minTurnsBeforeConsolidate?: number;
+    redactSecrets?: boolean;
+  } = {};
+  if (projectMemory.selfImproveMode !== undefined) {
+    options.selfImproveMode = projectMemory.selfImproveMode;
+  }
+  if (projectMemory.autoRetrieveContext !== undefined) {
+    options.autoRetrieveContext = projectMemory.autoRetrieveContext;
+  }
+  if (projectMemory.maxRetrievedChars !== undefined) {
+    options.maxRetrievedChars = projectMemory.maxRetrievedChars;
+  }
+  if (projectMemory.minTurnsBeforeConsolidate !== undefined) {
+    options.minTurnsBeforeConsolidate = projectMemory.minTurnsBeforeConsolidate;
+  }
+  if (projectMemory.redactSecrets !== undefined) {
+    options.redactSecrets = projectMemory.redactSecrets;
+  }
+  return Object.keys(options).length > 0 ? options : undefined;
+}
+
+function cloneMessagingGatewaysForExport(config: MessagingGatewaysConfig): MessagingGatewaysConfig {
+  // Never export bot/app tokens, local project IDs, or personal allowlist identifiers.
+  return {
+    enabled: config.enabled,
+    defaultProjectId: null,
+    requireApprovalForRemoteTools: config.requireApprovalForRemoteTools,
+    telegram: {
+      enabled: config.telegram.enabled,
+      botToken: "",
+      allowedChatIds: [],
+    },
+    discord: {
+      enabled: config.discord.enabled,
+      botToken: "",
+      allowedChannelIds: [],
+      allowedUserIds: [],
+    },
+    slack: {
+      enabled: config.slack.enabled,
+      botToken: "",
+      appToken: "",
+      allowedChannelIds: [],
+      allowedUserIds: [],
+    },
+    whatsapp: {
+      enabled: config.whatsapp.enabled,
+      selfChatOnly: config.whatsapp.selfChatOnly,
+      allowedPhoneNumbers: [],
+    },
+  };
+}
+
 function cloneVerificationGates(config: VerificationGatesConfig): VerificationGatesConfig {
   return {
     enabled: config.enabled,
@@ -180,7 +258,9 @@ export function exportHarnessPack(input: {
     .trim()
     .slice(0, MAX_HARNESS_PACK_TIMESTAMP_LENGTH);
 
-  // Only instructionFiles are exported from projectMemory; local vault paths stay on the host.
+  const projectMemoryOptions = extractProjectMemoryOptionsForExport(input.settings.projectMemory);
+
+  // Only instructionFiles and non-secret self-improving flags are exported from projectMemory; local vault paths stay on the host.
   return {
     version: ORBIS_HARNESS_PACK_VERSION,
     name: cleanName,
@@ -192,11 +272,15 @@ export function exportHarnessPack(input: {
     projectMemoryInstructionFiles: normalizeInstructionFiles(
       input.settings.projectMemory.instructionFiles,
     ),
+    ...(projectMemoryOptions !== undefined ? { projectMemoryOptions } : {}),
     ...(input.settings.costBudget !== undefined
       ? { costBudget: cloneCostBudget(input.settings.costBudget) }
       : {}),
     ...(input.settings.approvalGateway !== undefined
       ? { approvalGateway: cloneApprovalGatewayForExport(input.settings.approvalGateway) }
+      : {}),
+    ...(input.settings.messagingGateways !== undefined
+      ? { messagingGateways: cloneMessagingGatewaysForExport(input.settings.messagingGateways) }
       : {}),
   };
 }
@@ -237,13 +321,15 @@ export function parseHarnessPackJson(
 
   const decoded = decodeHarnessPackJson(trimmed);
   if (Exit.isSuccess(decoded)) {
-    const pack =
-      decoded.value.approvalGateway !== undefined
-        ? {
-            ...decoded.value,
-            approvalGateway: cloneApprovalGatewayForExport(decoded.value.approvalGateway),
-          }
-        : decoded.value;
+    const pack: HarnessPack = {
+      ...decoded.value,
+      ...(decoded.value.approvalGateway !== undefined
+        ? { approvalGateway: cloneApprovalGatewayForExport(decoded.value.approvalGateway) }
+        : {}),
+      ...(decoded.value.messagingGateways !== undefined
+        ? { messagingGateways: cloneMessagingGatewaysForExport(decoded.value.messagingGateways) }
+        : {}),
+    };
     return { ok: true, pack };
   }
 
@@ -387,6 +473,80 @@ function replaceApprovalGatewayPreservingWebhook(
   };
 }
 
+function mergeMessagingGatewaysPreservingSecrets(
+  current: MessagingGatewaysConfig | undefined,
+  incoming: MessagingGatewaysConfig,
+  mode: "merge" | "replace",
+): MessagingGatewaysConfig {
+  if (current === undefined) {
+    return cloneMessagingGatewaysForExport(incoming);
+  }
+  const adopt = mode === "replace" || !current.enabled;
+  return {
+    enabled: mode === "replace" ? incoming.enabled : current.enabled || incoming.enabled,
+    defaultProjectId: current.defaultProjectId,
+    requireApprovalForRemoteTools: adopt
+      ? incoming.requireApprovalForRemoteTools
+      : current.requireApprovalForRemoteTools,
+    telegram: {
+      enabled: adopt
+        ? incoming.telegram.enabled
+        : current.telegram.enabled || incoming.telegram.enabled,
+      botToken: current.telegram.botToken,
+      allowedChatIds: [...current.telegram.allowedChatIds],
+    },
+    discord: {
+      enabled: adopt
+        ? incoming.discord.enabled
+        : current.discord.enabled || incoming.discord.enabled,
+      botToken: current.discord.botToken,
+      allowedChannelIds: [...current.discord.allowedChannelIds],
+      allowedUserIds: [...current.discord.allowedUserIds],
+    },
+    slack: {
+      enabled: adopt ? incoming.slack.enabled : current.slack.enabled || incoming.slack.enabled,
+      botToken: current.slack.botToken,
+      appToken: current.slack.appToken,
+      allowedChannelIds: [...current.slack.allowedChannelIds],
+      allowedUserIds: [...current.slack.allowedUserIds],
+    },
+    whatsapp: {
+      enabled: adopt
+        ? incoming.whatsapp.enabled
+        : current.whatsapp.enabled || incoming.whatsapp.enabled,
+      selfChatOnly: adopt ? incoming.whatsapp.selfChatOnly : current.whatsapp.selfChatOnly,
+      allowedPhoneNumbers: [...current.whatsapp.allowedPhoneNumbers],
+    },
+  };
+}
+
+function resolveProjectMemoryWithOptions(input: {
+  readonly current: ServerSettings["projectMemory"];
+  readonly instructionFiles: ReadonlyArray<string>;
+  readonly options: HarnessPackProjectMemoryOptions | undefined;
+}): ServerSettings["projectMemory"] {
+  const { current, instructionFiles, options } = input;
+  const base: ServerSettings["projectMemory"] = {
+    enabled: current.enabled,
+    autoInjectOnNewThread: current.autoInjectOnNewThread,
+    obsidianVaultPath: current.obsidianVaultPath,
+    instructionFiles: [...instructionFiles],
+  };
+  const nextSelfImproveMode = options?.selfImproveMode ?? current.selfImproveMode;
+  const nextAutoRetrieve = options?.autoRetrieveContext ?? current.autoRetrieveContext;
+  const nextMaxChars = options?.maxRetrievedChars ?? current.maxRetrievedChars;
+  const nextMinTurns = options?.minTurnsBeforeConsolidate ?? current.minTurnsBeforeConsolidate;
+  const nextRedactSecrets = options?.redactSecrets ?? current.redactSecrets;
+  return {
+    ...base,
+    ...(nextSelfImproveMode !== undefined ? { selfImproveMode: nextSelfImproveMode } : {}),
+    ...(nextAutoRetrieve !== undefined ? { autoRetrieveContext: nextAutoRetrieve } : {}),
+    ...(nextMaxChars !== undefined ? { maxRetrievedChars: nextMaxChars } : {}),
+    ...(nextMinTurns !== undefined ? { minTurnsBeforeConsolidate: nextMinTurns } : {}),
+    ...(nextRedactSecrets !== undefined ? { redactSecrets: nextRedactSecrets } : {}),
+  };
+}
+
 export function mergeHarnessPackIntoSettings(input: {
   readonly currentSettings: HarnessPackSettingsSlice;
   readonly pack: HarnessPack;
@@ -399,18 +559,26 @@ export function mergeHarnessPackIntoSettings(input: {
       agentRoles: pack.agentRoles.slice(0, MAX_AGENT_ROLES).map(cloneAgentRole),
       verificationGates: cloneVerificationGates(pack.verificationGates),
       planBuildModelPair: clonePlanBuildModelPair(pack.planBuildModelPair),
-      projectMemory: {
-        enabled: currentSettings.projectMemory.enabled,
-        autoInjectOnNewThread: currentSettings.projectMemory.autoInjectOnNewThread,
-        obsidianVaultPath: currentSettings.projectMemory.obsidianVaultPath,
+      projectMemory: resolveProjectMemoryWithOptions({
+        current: currentSettings.projectMemory,
         instructionFiles: normalizeInstructionFiles(pack.projectMemoryInstructionFiles),
-      },
+        options: pack.projectMemoryOptions,
+      }),
       ...(pack.costBudget !== undefined ? { costBudget: cloneCostBudget(pack.costBudget) } : {}),
       ...(pack.approvalGateway !== undefined
         ? {
             approvalGateway: replaceApprovalGatewayPreservingWebhook(
               currentSettings.approvalGateway,
               pack.approvalGateway,
+            ),
+          }
+        : {}),
+      ...(pack.messagingGateways !== undefined
+        ? {
+            messagingGateways: mergeMessagingGatewaysPreservingSecrets(
+              currentSettings.messagingGateways,
+              pack.messagingGateways,
+              "replace",
             ),
           }
         : {}),
@@ -427,15 +595,14 @@ export function mergeHarnessPackIntoSettings(input: {
       currentSettings.planBuildModelPair,
       pack.planBuildModelPair,
     ),
-    projectMemory: {
-      enabled: currentSettings.projectMemory.enabled,
-      autoInjectOnNewThread: currentSettings.projectMemory.autoInjectOnNewThread,
-      obsidianVaultPath: currentSettings.projectMemory.obsidianVaultPath,
+    projectMemory: resolveProjectMemoryWithOptions({
+      current: currentSettings.projectMemory,
       instructionFiles: normalizeInstructionFiles([
         ...currentSettings.projectMemory.instructionFiles,
         ...pack.projectMemoryInstructionFiles,
       ]),
-    },
+      options: pack.projectMemoryOptions,
+    }),
     ...(pack.costBudget !== undefined
       ? { costBudget: mergeCostBudget(currentSettings.costBudget, pack.costBudget) }
       : {}),
@@ -444,6 +611,15 @@ export function mergeHarnessPackIntoSettings(input: {
           approvalGateway: mergeApprovalGateway(
             currentSettings.approvalGateway,
             pack.approvalGateway,
+          ),
+        }
+      : {}),
+    ...(pack.messagingGateways !== undefined
+      ? {
+          messagingGateways: mergeMessagingGatewaysPreservingSecrets(
+            currentSettings.messagingGateways,
+            pack.messagingGateways,
+            "merge",
           ),
         }
       : {}),

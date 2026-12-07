@@ -62,6 +62,7 @@ import { useSearchableSetting } from "./settingsSearch";
 import { ApprovalGatewaySettings } from "./ApprovalGatewaySettings";
 import { HarnessPackManager } from "./HarnessPackManager";
 import { HarnessSetupWizard } from "./HarnessSetupWizard";
+import { MessagingGatewaysSettings } from "./MessagingGatewaysSettings";
 import { ProjectMemorySettings } from "./ProjectMemorySettings";
 import { VerificationGatesSettings } from "./VerificationGatesSettings";
 
@@ -333,6 +334,8 @@ function AgentRolesSettings({
       <ProjectMemorySettings environmentId={environmentId} />
 
       <ApprovalGatewaySettings environmentId={environmentId} />
+
+      <MessagingGatewaysSettings environmentId={environmentId} />
 
       <HarnessPackManager environmentId={environmentId} />
 

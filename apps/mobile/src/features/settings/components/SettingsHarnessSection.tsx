@@ -1,4 +1,8 @@
-import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts";
+import {
+  DEFAULT_MESSAGING_GATEWAYS,
+  type ServerSettings,
+  type ServerSettingsPatch,
+} from "@t3tools/contracts";
 import { detectHarnessSetupReadiness } from "@t3tools/shared/harnessOnboarding";
 import { T, useGT, Var } from "gt-react-native";
 import { View } from "react-native";
@@ -28,6 +32,7 @@ export function SettingsHarnessSection({
     | "approvalGateway"
   > & {
     readonly agentRoles?: ServerSettings["agentRoles"] | undefined;
+    readonly messagingGateways?: ServerSettings["messagingGateways"] | undefined;
   };
   readonly canWrite: boolean;
   readonly onPatch: (patch: ServerSettingsPatch) => void;
@@ -67,6 +72,20 @@ export function SettingsHarnessSection({
         : gt`All approvals`;
   const approvalWebhookStatus =
     settings.approvalGateway.webhookUrl.trim().length > 0 ? gt`Configured` : gt`Not configured`;
+  const selfImproveMode = settings.projectMemory.selfImproveMode ?? "off";
+  const selfImproveLabel =
+    selfImproveMode === "auto-apply"
+      ? gt`Auto-apply`
+      : selfImproveMode === "review-queue"
+        ? gt`Review queue`
+        : gt`Off`;
+  const messagingGateways = settings.messagingGateways ?? DEFAULT_MESSAGING_GATEWAYS;
+  const activeGatewayChannelsCount = [
+    messagingGateways.telegram.enabled,
+    messagingGateways.discord.enabled,
+    messagingGateways.slack.enabled,
+    messagingGateways.whatsapp.enabled,
+  ].filter(Boolean).length;
 
   return (
     <View className="gap-6">
@@ -213,6 +232,7 @@ export function SettingsHarnessSection({
           label={gt`Instruction files`}
           value={gt`${{ count: instructionFilesCount }} files`}
         />
+        <SettingsRow icon="arrow.clockwise" label={gt`Self-improving`} value={selfImproveLabel} />
       </SettingsSection>
 
       <SettingsSection title={gt`Cost budget`}>
@@ -275,6 +295,29 @@ export function SettingsHarnessSection({
           value={approvalRiskThresholdLabel}
         />
         <SettingsRow icon="link" label={gt`Webhook`} value={approvalWebhookStatus} />
+      </SettingsSection>
+
+      <SettingsSection title={gt`Messaging gateways`}>
+        <SettingsSwitchRow
+          icon="bubble.left.and.bubble.right"
+          label={gt`Enable messaging gateways`}
+          subtitle={gt`Control Orbis remotely from Telegram, Discord, Slack, or WhatsApp.`}
+          value={messagingGateways.enabled}
+          disabled={!canWrite}
+          onValueChange={(enabled) =>
+            onPatch({
+              messagingGateways: {
+                ...messagingGateways,
+                enabled,
+              },
+            })
+          }
+        />
+        <SettingsRow
+          icon="ellipsis.bubble"
+          label={gt`Active channels`}
+          value={gt`${{ count: activeGatewayChannelsCount }}/4 (Telegram / Discord / Slack / WhatsApp)`}
+        />
       </SettingsSection>
 
       <Text textRole="footnote" className="px-2 text-foreground-muted">

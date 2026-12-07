@@ -1732,6 +1732,12 @@ export const DEFAULT_QUOTA_FAILOVER: QuotaFailoverConfig = Schema.decodeSync(Quo
 
 export const MAX_PROJECT_MEMORY_VAULT_PATH_LENGTH = 500;
 export const MAX_PROJECT_MEMORY_INSTRUCTION_FILES = 8;
+export const ProjectMemorySelfImproveMode = Schema.Literals(["off", "review-queue", "auto-apply"]);
+export type ProjectMemorySelfImproveMode = typeof ProjectMemorySelfImproveMode.Type;
+export const DEFAULT_PROJECT_MEMORY_SELF_IMPROVE_MODE: ProjectMemorySelfImproveMode = "off";
+export const DEFAULT_PROJECT_MEMORY_MAX_RETRIEVED_CHARS = 2400;
+export const DEFAULT_PROJECT_MEMORY_MIN_TURNS_BEFORE_CONSOLIDATE = 2;
+
 export const ProjectMemoryConfig = Schema.Struct({
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   autoInjectOnNewThread: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
@@ -1741,6 +1747,15 @@ export const ProjectMemoryConfig = Schema.Struct({
   instructionFiles: Schema.Array(TrimmedNonEmptyString)
     .check(Schema.isMaxLength(MAX_PROJECT_MEMORY_INSTRUCTION_FILES))
     .pipe(Schema.withDecodingDefault(Effect.succeed(["AGENTS.md", "CLAUDE.md"]))),
+  selfImproveMode: Schema.optional(ProjectMemorySelfImproveMode),
+  autoRetrieveContext: Schema.optional(Schema.Boolean),
+  maxRetrievedChars: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: 500, maximum: 8000 })),
+  ),
+  minTurnsBeforeConsolidate: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 20 })),
+  ),
+  redactSecrets: Schema.optional(Schema.Boolean),
 });
 export type ProjectMemoryConfig = typeof ProjectMemoryConfig.Type;
 export const DEFAULT_PROJECT_MEMORY: ProjectMemoryConfig = Schema.decodeSync(ProjectMemoryConfig)(
@@ -1784,6 +1799,75 @@ export const ApprovalGatewayConfig = Schema.Struct({
 export type ApprovalGatewayConfig = typeof ApprovalGatewayConfig.Type;
 export const DEFAULT_APPROVAL_GATEWAY: ApprovalGatewayConfig = Schema.decodeSync(
   ApprovalGatewayConfig,
+)({});
+
+export const MessagingGatewayChannel = Schema.Literals([
+  "telegram",
+  "discord",
+  "slack",
+  "whatsapp",
+]);
+export type MessagingGatewayChannel = typeof MessagingGatewayChannel.Type;
+export const MAX_GATEWAY_ALLOWLIST_ENTRIES = 32;
+export const MAX_GATEWAY_IDENTIFIER_LENGTH = 120;
+
+const GatewayAllowlist = Schema.Array(
+  TrimmedNonEmptyString.check(Schema.isMaxLength(MAX_GATEWAY_IDENTIFIER_LENGTH)),
+).check(Schema.isMaxLength(MAX_GATEWAY_ALLOWLIST_ENTRIES));
+
+export const TelegramGatewayConfig = Schema.Struct({
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  botToken: SettingsSecretValue.pipe(secretSetting, Schema.withDecodingDefault(Effect.succeed(""))),
+  allowedChatIds: GatewayAllowlist.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+});
+export type TelegramGatewayConfig = typeof TelegramGatewayConfig.Type;
+
+export const DiscordGatewayConfig = Schema.Struct({
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  botToken: SettingsSecretValue.pipe(secretSetting, Schema.withDecodingDefault(Effect.succeed(""))),
+  allowedChannelIds: GatewayAllowlist.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  allowedUserIds: GatewayAllowlist.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+});
+export type DiscordGatewayConfig = typeof DiscordGatewayConfig.Type;
+
+export const SlackGatewayConfig = Schema.Struct({
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  botToken: SettingsSecretValue.pipe(secretSetting, Schema.withDecodingDefault(Effect.succeed(""))),
+  appToken: SettingsSecretValue.pipe(secretSetting, Schema.withDecodingDefault(Effect.succeed(""))),
+  allowedChannelIds: GatewayAllowlist.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  allowedUserIds: GatewayAllowlist.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+});
+export type SlackGatewayConfig = typeof SlackGatewayConfig.Type;
+
+export const WhatsAppGatewayConfig = Schema.Struct({
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  selfChatOnly: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  allowedPhoneNumbers: GatewayAllowlist.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+});
+export type WhatsAppGatewayConfig = typeof WhatsAppGatewayConfig.Type;
+
+export const MessagingGatewaysConfig = Schema.Struct({
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  defaultProjectId: Schema.NullOr(ProjectId).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
+  requireApprovalForRemoteTools: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(true)),
+  ),
+  telegram: TelegramGatewayConfig.pipe(
+    Schema.withDecodingDefault(Effect.succeed(Schema.decodeSync(TelegramGatewayConfig)({}))),
+  ),
+  discord: DiscordGatewayConfig.pipe(
+    Schema.withDecodingDefault(Effect.succeed(Schema.decodeSync(DiscordGatewayConfig)({}))),
+  ),
+  slack: SlackGatewayConfig.pipe(
+    Schema.withDecodingDefault(Effect.succeed(Schema.decodeSync(SlackGatewayConfig)({}))),
+  ),
+  whatsapp: WhatsAppGatewayConfig.pipe(
+    Schema.withDecodingDefault(Effect.succeed(Schema.decodeSync(WhatsAppGatewayConfig)({}))),
+  ),
+});
+export type MessagingGatewaysConfig = typeof MessagingGatewaysConfig.Type;
+export const DEFAULT_MESSAGING_GATEWAYS: MessagingGatewaysConfig = Schema.decodeSync(
+  MessagingGatewaysConfig,
 )({});
 
 export const ServerSettings = Schema.Struct({
@@ -2062,6 +2146,9 @@ export const ServerSettings = Schema.Struct({
   ),
   approvalGateway: ApprovalGatewayConfig.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_APPROVAL_GATEWAY)),
+  ),
+  messagingGateways: MessagingGatewaysConfig.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_MESSAGING_GATEWAYS)),
   ),
 });
 export type ServerSettings = typeof ServerSettings.Type;
@@ -2469,6 +2556,7 @@ export const ServerSettingsPatch = Schema.Struct({
   projectMemory: Schema.optionalKey(ProjectMemoryConfig),
   costBudget: Schema.optionalKey(CostBudgetConfig),
   approvalGateway: Schema.optionalKey(ApprovalGatewayConfig),
+  messagingGateways: Schema.optionalKey(MessagingGatewaysConfig),
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 

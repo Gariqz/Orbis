@@ -95,6 +95,14 @@
       "types": "./src/projectMemory.ts",
       "import": "./src/projectMemory.ts"
     },
+    "./selfImprovingMemory": {
+      "types": "./src/selfImprovingMemory.ts",
+      "import": "./src/selfImprovingMemory.ts"
+    },
+    "./messagingGateways": {
+      "types": "./src/messagingGateways.ts",
+      "import": "./src/messagingGateways.ts"
+    },
     "./harnessTelemetry": {
       "types": "./src/harnessTelemetry.ts",
       "import": "./src/harnessTelemetry.ts"

@@ -13313,6 +13313,8 @@
   "40bca97508c2563d": "All approvals",
   "fbe20b092d5576a2": "Configured",
   "e8e47aa47f3ed89f": "Not configured",
+  "dc01d727c101893e": "Auto-apply",
+  "9d92af0dcb1f52d1": "Review queue",
   "9227f6bb0f592d93": "Harness readiness",
   "d9e98470cc5962ab": [["completed"], "/", ["total"], " ready (", ["percent"], "%)"],
   "6cd44355ee199754": "Plan and Build",
@@ -13341,6 +13343,7 @@
   "d6a49f178212479a": "Include a project memory hint on the first prompt of new threads.",
   "dafeeedb44ded75d": "Instruction files",
   "77160d499a814870": [["count"], " files"],
+  "2df5f3e9b71eaede": "Self-improving",
   "1ecd90fbdf879bdd": "Cost budget",
   "095ec50969d70ee1": "Monthly cost budget",
   "1257e31d4b9b80cc": "Warn or pause new agent runs when monthly spend crosses configured limits.",
@@ -13352,6 +13355,11 @@
   "3a702adb58e78b63": "Require a second tap before approving destructive commands, deploys, or push hooks.",
   "c855e3a66fc2d51d": "Risk threshold",
   "7230018479b32834": "Webhook",
+  "97cb3990afc2d9ff": "Messaging gateways",
+  "474a56811568dfdb": "Enable messaging gateways",
+  "de5487fabc0117d9": "Control Orbis remotely from Telegram, Discord, Slack, or WhatsApp.",
+  "00b47c87a3af2cad": "Active channels",
+  "d3838da41495be3e": [["count"], "/4 (Telegram / Discord / Slack / WhatsApp)"],
   "9bd47d23a1812ea7": [
     "Harness summary: ",
     {

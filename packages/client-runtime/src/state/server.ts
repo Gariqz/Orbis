@@ -1611,6 +1611,58 @@ export function createServerEnvironmentAtoms<R, E>(
         key: ({ environmentId }) => environmentId,
       },
     }),
+    memoryRetrieve: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:memory-retrieve",
+      tag: WS_METHODS.serverMemoryRetrieve,
+    }),
+    memoryConsolidate: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:memory-consolidate",
+      tag: WS_METHODS.serverMemoryConsolidate,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => `${environmentId}:${input.threadId}`,
+      },
+    }),
+    memoryListProposals: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:memory-list-proposals",
+      tag: WS_METHODS.serverMemoryListProposals,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId }) => environmentId,
+      },
+    }),
+    memoryResolveProposal: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:memory-resolve-proposal",
+      tag: WS_METHODS.serverMemoryResolveProposal,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => `${environmentId}:${input.proposalId}`,
+      },
+    }),
+    gatewaysStatus: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:gateways-status",
+      tag: WS_METHODS.serverGatewaysStatus,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId }) => environmentId,
+      },
+    }),
+    gatewaysAction: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:gateways-action",
+      tag: WS_METHODS.serverGatewaysAction,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => `${environmentId}:${input.channel}`,
+      },
+    }),
+    gatewaysSendTest: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:gateways-send-test",
+      tag: WS_METHODS.serverGatewaysSendTest,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => `${environmentId}:${input.channel}`,
+      },
+    }),
     prepareTriage: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:prepare-triage",
       tag: WS_METHODS.serverPrepareTriage,

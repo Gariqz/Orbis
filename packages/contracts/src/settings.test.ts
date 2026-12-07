@@ -634,5 +634,20 @@ describe("harness upgrade settings defaults", () => {
       obsidianVaultPath: "",
       instructionFiles: ["AGENTS.md", "CLAUDE.md"],
     });
+    expect(decoded.messagingGateways).toEqual({
+      enabled: false,
+      defaultProjectId: null,
+      requireApprovalForRemoteTools: true,
+      telegram: { enabled: false, botToken: "", allowedChatIds: [] },
+      discord: { enabled: false, botToken: "", allowedChannelIds: [], allowedUserIds: [] },
+      slack: {
+        enabled: false,
+        botToken: "",
+        appToken: "",
+        allowedChannelIds: [],
+        allowedUserIds: [],
+      },
+      whatsapp: { enabled: false, selfChatOnly: true, allowedPhoneNumbers: [] },
+    });
   });
 });

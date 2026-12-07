@@ -114,6 +114,21 @@ import {
   ApprovalGatewayTestResult,
 } from "./approvalGateway.ts";
 import {
+  MemoryConsolidateInput,
+  MemoryConsolidateResult,
+  MemoryProposalResolveInput,
+  MemoryProposalResolveResult,
+  MemoryProposalsListResult,
+  MemoryRetrieveInput,
+  MemoryRetrieveResult,
+  MemoryServiceError,
+  MessagingGatewayActionInput,
+  MessagingGatewayActionResult,
+  MessagingGatewayError,
+  MessagingGatewaysStatusResult,
+  MessagingGatewayTestMessageInput,
+} from "./memoryAndGateways.ts";
+import {
   FilesystemGetMetadataInput,
   FilesystemGetMetadataResult,
   FilesystemBrowseInput,
@@ -628,6 +643,13 @@ export const WS_METHODS = {
   serverRunStorageCleanup: "server.runStorageCleanup",
   serverRunVerificationGates: "server.runVerificationGates",
   serverTestApprovalGateway: "server.testApprovalGateway",
+  serverMemoryRetrieve: "server.memoryRetrieve",
+  serverMemoryConsolidate: "server.memoryConsolidate",
+  serverMemoryListProposals: "server.memoryListProposals",
+  serverMemoryResolveProposal: "server.memoryResolveProposal",
+  serverGatewaysStatus: "server.gatewaysStatus",
+  serverGatewaysAction: "server.gatewaysAction",
+  serverGatewaysSendTest: "server.gatewaysSendTest",
   serverGetStorageCleanupReport: "server.getStorageCleanupReport",
   serverGetDatabaseStorage: "server.getDatabaseStorage",
   serverReclaimDatabaseSpace: "server.reclaimDatabaseSpace",
@@ -1007,6 +1029,41 @@ const WsServerTestApprovalGatewayRpc = Rpc.make(WS_METHODS.serverTestApprovalGat
   payload: ApprovalGatewayTestInput,
   success: ApprovalGatewayTestResult,
   error: Schema.Union([ApprovalGatewayError, EnvironmentAuthorizationError]),
+});
+const WsServerMemoryRetrieveRpc = Rpc.make(WS_METHODS.serverMemoryRetrieve, {
+  payload: MemoryRetrieveInput,
+  success: MemoryRetrieveResult,
+  error: Schema.Union([MemoryServiceError, EnvironmentAuthorizationError]),
+});
+const WsServerMemoryConsolidateRpc = Rpc.make(WS_METHODS.serverMemoryConsolidate, {
+  payload: MemoryConsolidateInput,
+  success: MemoryConsolidateResult,
+  error: Schema.Union([MemoryServiceError, EnvironmentAuthorizationError]),
+});
+const WsServerMemoryListProposalsRpc = Rpc.make(WS_METHODS.serverMemoryListProposals, {
+  payload: Schema.Struct({}),
+  success: MemoryProposalsListResult,
+  error: Schema.Union([MemoryServiceError, EnvironmentAuthorizationError]),
+});
+const WsServerMemoryResolveProposalRpc = Rpc.make(WS_METHODS.serverMemoryResolveProposal, {
+  payload: MemoryProposalResolveInput,
+  success: MemoryProposalResolveResult,
+  error: Schema.Union([MemoryServiceError, EnvironmentAuthorizationError]),
+});
+const WsServerGatewaysStatusRpc = Rpc.make(WS_METHODS.serverGatewaysStatus, {
+  payload: Schema.Struct({}),
+  success: MessagingGatewaysStatusResult,
+  error: EnvironmentAuthorizationError,
+});
+const WsServerGatewaysActionRpc = Rpc.make(WS_METHODS.serverGatewaysAction, {
+  payload: MessagingGatewayActionInput,
+  success: MessagingGatewayActionResult,
+  error: Schema.Union([MessagingGatewayError, EnvironmentAuthorizationError]),
+});
+const WsServerGatewaysSendTestRpc = Rpc.make(WS_METHODS.serverGatewaysSendTest, {
+  payload: MessagingGatewayTestMessageInput,
+  success: MessagingGatewayActionResult,
+  error: Schema.Union([MessagingGatewayError, EnvironmentAuthorizationError]),
 });
 const WsServerGetStorageCleanupReportRpc = Rpc.make(WS_METHODS.serverGetStorageCleanupReport, {
   payload: Schema.Struct({}),
@@ -2738,6 +2795,13 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerReportClientActivityRpc,
   WsServerRunVerificationGatesRpc,
   WsServerTestApprovalGatewayRpc,
+  WsServerMemoryRetrieveRpc,
+  WsServerMemoryConsolidateRpc,
+  WsServerMemoryListProposalsRpc,
+  WsServerMemoryResolveProposalRpc,
+  WsServerGatewaysStatusRpc,
+  WsServerGatewaysActionRpc,
+  WsServerGatewaysSendTestRpc,
   WsCloudGetRelayClientStatusRpc,
   WsCloudInstallRelayClientRpc,
   WsPullRequestsListRpc,

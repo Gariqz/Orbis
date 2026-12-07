@@ -29,6 +29,13 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.serverRunStorageCleanup]: AuthSettingsWriteScope,
   [WS_METHODS.serverRunVerificationGates]: AuthTerminalOperateScope,
   [WS_METHODS.serverTestApprovalGateway]: AuthSettingsWriteScope,
+  [WS_METHODS.serverMemoryRetrieve]: AuthOrchestrationReadScope,
+  [WS_METHODS.serverMemoryConsolidate]: AuthSettingsWriteScope,
+  [WS_METHODS.serverMemoryListProposals]: AuthOrchestrationReadScope,
+  [WS_METHODS.serverMemoryResolveProposal]: AuthSettingsWriteScope,
+  [WS_METHODS.serverGatewaysStatus]: AuthOrchestrationReadScope,
+  [WS_METHODS.serverGatewaysAction]: AuthSettingsWriteScope,
+  [WS_METHODS.serverGatewaysSendTest]: AuthSettingsWriteScope,
   // Restarts the server, as an update does.
   [WS_METHODS.serverReclaimDatabaseSpace]: AuthEnvironmentMaintainScope,
   [WS_METHODS.serverCheckOtlpEndpoint]: AuthSettingsWriteScope,

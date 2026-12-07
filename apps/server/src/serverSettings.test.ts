@@ -4183,3 +4183,93 @@ it.effect("publishes edits made before the restored settings watch is registered
     }).pipe(Effect.provide(settingsLayer));
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
+
+it.effect("stores messagingGateways tokens in ServerSecretStore, redacts, and preserves them", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const config = yield* ServerConfig.ServerConfig;
+    const secrets = yield* ServerSecretStore.ServerSecretStore;
+    const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+
+    const saved = yield* serverSettings.updateSettings({
+      messagingGateways: {
+        enabled: true,
+        defaultProjectId: null,
+        requireApprovalForRemoteTools: true,
+        telegram: {
+          enabled: true,
+          botToken: "123456:tg-secret-token",
+          allowedChatIds: ["111"],
+        },
+        discord: {
+          enabled: true,
+          botToken: "dc-secret-token",
+          allowedChannelIds: ["222"],
+          allowedUserIds: ["333"],
+        },
+        slack: {
+          enabled: true,
+          botToken: "xoxb-slack-bot-token",
+          appToken: "xapp-slack-app-token",
+          allowedChannelIds: ["C444"],
+          allowedUserIds: ["U555"],
+        },
+        whatsapp: {
+          enabled: false,
+          selfChatOnly: true,
+          allowedPhoneNumbers: [],
+        },
+      },
+    });
+
+    assert.equal(saved.messagingGateways.telegram.botToken, "123456:tg-secret-token");
+    assert.equal(saved.messagingGateways.discord.botToken, "dc-secret-token");
+    assert.equal(saved.messagingGateways.slack.botToken, "xoxb-slack-bot-token");
+    assert.equal(saved.messagingGateways.slack.appToken, "xapp-slack-app-token");
+
+    const diskSettings = yield* fs.readFileString(config.settingsPath);
+    assert.notInclude(diskSettings, "123456:tg-secret-token");
+    assert.notInclude(diskSettings, "dc-secret-token");
+    assert.notInclude(diskSettings, "xoxb-slack-bot-token");
+    assert.notInclude(diskSettings, "xapp-slack-app-token");
+
+    const encode = (value: string) => Buffer.from(value, "utf8").toString("base64url");
+    const tgSecret = yield* secrets.get(`messaging-gateway-telegram-${encode("botToken")}`);
+    const dcSecret = yield* secrets.get(`messaging-gateway-discord-${encode("botToken")}`);
+    const slackBotSecret = yield* secrets.get(`messaging-gateway-slack-${encode("botToken")}`);
+    const slackAppSecret = yield* secrets.get(`messaging-gateway-slack-${encode("appToken")}`);
+    assert.isTrue(Option.isSome(tgSecret));
+    assert.isTrue(Option.isSome(dcSecret));
+    assert.isTrue(Option.isSome(slackBotSecret));
+    assert.isTrue(Option.isSome(slackAppSecret));
+
+    const redacted = ServerSettingsModule.redactServerSettingsForClient(saved, {
+      secretReferences: false,
+    });
+    assert.equal(redacted.messagingGateways.telegram.botToken, SECRET_REDACTED);
+    assert.equal(redacted.messagingGateways.discord.botToken, SECRET_REDACTED);
+    assert.equal(redacted.messagingGateways.slack.botToken, SECRET_REDACTED);
+    assert.equal(redacted.messagingGateways.slack.appToken, SECRET_REDACTED);
+
+    const patched = yield* serverSettings.updateSettings({
+      messagingGateways: {
+        ...redacted.messagingGateways,
+        telegram: {
+          ...redacted.messagingGateways.telegram,
+          allowedChatIds: ["111", "999"],
+        },
+      },
+    });
+    assert.deepEqual(patched.messagingGateways.telegram.allowedChatIds, ["111", "999"]);
+    assert.equal(patched.messagingGateways.telegram.botToken, "123456:tg-secret-token");
+    assert.equal(patched.messagingGateways.discord.botToken, "dc-secret-token");
+    assert.equal(patched.messagingGateways.slack.botToken, "xoxb-slack-bot-token");
+    assert.equal(patched.messagingGateways.slack.appToken, "xapp-slack-app-token");
+  }).pipe(
+    Effect.provide(
+      layerServerSettingsWithSecrets().pipe(
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  ),
+);

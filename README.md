@@ -15,7 +15,7 @@
   <a href="#architecture">Architecture</a> ·
   <a href="#roadmap">Roadmap</a> ·
   <a href="#development">Development</a> ·
-  <a href="#packaging-macos-arm64">Packaging</a>
+  <a href="#packaging">Packaging</a>
 </p>
 
 <p align="center">
@@ -193,9 +193,9 @@ vp test run <files>
 
 ---
 
-<a id="packaging-macos-arm64"></a>
+<a id="packaging"></a>
 
-## Packaging (macOS arm64)
+## Packaging (macOS &amp; Windows)
 
 ```bash
 # Electron macOS arm64 installer
@@ -203,9 +203,15 @@ vp run dist:desktop:dmg:arm64
 
 # Lightweight Rust Tauri v2 macOS arm64 installer
 vp run dist:tauri:dmg:arm64
+
+# Electron Windows x64 NSIS installer
+vp run dist:desktop:win:x64
+
+# Lightweight Rust Tauri v2 Windows x64 installers (NSIS & MSI)
+vp run dist:tauri:win:x64
 ```
 
-Packaged installers are written to `release/Orbis-<version>-arm64.dmg` and `release/Orbis-Rust-<version>-arm64.dmg`.
+Packaged installers are written to `release/Orbis-<version>-arm64.dmg`, `release/Orbis-Rust-<version>-arm64.dmg`, `release/Orbis-<version>-x64.exe`, and `native/desktop-tauri/target/release/bundle/{nsis,msi}` (`Orbis-Rust-<version>-x64-setup.exe` / `.msi` in CI releases).
 
 ## License
 

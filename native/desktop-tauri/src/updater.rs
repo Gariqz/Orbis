@@ -397,11 +397,31 @@ pub fn select_release_asset(
         },
         "linux" => find_matching(&|name| name.to_ascii_lowercase().ends_with(".appimage"))
             .or_else(|| find_matching(&|name| name.to_ascii_lowercase().ends_with(".deb"))),
-        "windows" | "win32" => find_matching(&|name| {
-            name.to_ascii_lowercase().ends_with("-setup.exe")
-        })
-        .or_else(|| find_matching(&|name| name.to_ascii_lowercase().ends_with(".exe")))
-        .or_else(|| find_matching(&|name| name.to_ascii_lowercase().ends_with(".msi"))),
+        "windows" | "win32" => {
+            let is_arm64_name = |lower: &str| lower.contains("arm64") || lower.contains("aarch64");
+            let is_x64_name = |lower: &str| lower.contains("x64") || lower.contains("x86_64");
+            let select_by_ext = |filter: &dyn Fn(&str) -> bool| -> Option<ReleaseAssetInfo> {
+                for ext in ["-setup.exe", ".exe", ".msi"] {
+                    if let Some(matched) = find_matching(&|name| {
+                        let lower = name.to_ascii_lowercase();
+                        lower.ends_with(ext) && filter(&lower)
+                    }) {
+                        return Some(matched);
+                    }
+                }
+                None
+            };
+
+            if matches!(arch_norm.as_str(), "arm64" | "aarch64") {
+                select_by_ext(&|lower| lower.starts_with("orbis-rust-") && is_arm64_name(lower))
+                    .or_else(|| select_by_ext(&|lower| is_arm64_name(lower)))
+                    .or_else(|| select_by_ext(&|lower| !is_x64_name(lower)))
+            } else {
+                select_by_ext(&|lower| lower.starts_with("orbis-rust-") && is_x64_name(lower))
+                    .or_else(|| select_by_ext(&|lower| is_x64_name(lower)))
+                    .or_else(|| select_by_ext(&|lower| !is_arm64_name(lower)))
+            }
+        }
         _ => None,
     }
 }
@@ -792,9 +812,12 @@ pub fn install_downloaded_asset(updates_dir: &Path, asset_path: &Path) -> Result
 
     #[cfg(target_os = "windows")]
     {
+        use std::os::windows::process::CommandExt;
+
         std::process::Command::new("cmd")
             .args(["/C", "start", ""])
             .arg(&verified_path)
+            .creation_flags(0x0800_0000)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -988,6 +1011,48 @@ mod tests {
             Some("Orbis_0.1.14_x64_en-US.msi".to_string())
         );
         assert_eq!(select_release_asset(&assets, "freebsd", "x64"), None);
+    }
+
+    #[test]
+    fn select_release_asset_picks_windows_installer_by_arch() {
+        let assets = vec![
+            make_asset("Orbis-0.1.14-x64.exe"),
+            make_asset("Orbis-Rust-0.1.14-arm64-setup.exe"),
+            make_asset("Orbis-Rust-0.1.14-x64-setup.exe"),
+            make_asset("Orbis_0.1.14_x64_en-US.msi"),
+        ];
+
+        assert_eq!(
+            select_release_asset(&assets, "windows", "x64").map(|a| a.name),
+            Some("Orbis-Rust-0.1.14-x64-setup.exe".to_string())
+        );
+        assert_eq!(
+            select_release_asset(&assets, "win32", "x86_64").map(|a| a.name),
+            Some("Orbis-Rust-0.1.14-x64-setup.exe".to_string())
+        );
+        assert_eq!(
+            select_release_asset(&assets, "windows", "arm64").map(|a| a.name),
+            Some("Orbis-Rust-0.1.14-arm64-setup.exe".to_string())
+        );
+        assert_eq!(
+            select_release_asset(&assets, "win32", "aarch64").map(|a| a.name),
+            Some("Orbis-Rust-0.1.14-arm64-setup.exe".to_string())
+        );
+
+        let x64_only = vec![
+            make_asset("Orbis-0.1.14-x64.exe"),
+            make_asset("Orbis-Rust-0.1.14-x64-setup.exe"),
+        ];
+        assert_eq!(
+            select_release_asset(&x64_only, "windows", "arm64"),
+            None
+        );
+
+        let arm64_only = vec![make_asset("Orbis-Rust-0.1.14-arm64-setup.exe")];
+        assert_eq!(
+            select_release_asset(&arm64_only, "windows", "x64"),
+            None
+        );
     }
 
     #[test]

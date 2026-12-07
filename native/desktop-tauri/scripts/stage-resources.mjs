@@ -13,12 +13,27 @@ const args = new Set(process.argv.slice(2));
 const skipBuild = args.has("--skip-build");
 const devOnly = args.has("--dev");
 
+// oxlint-disable-next-line t3code/no-global-process-runtime -- standalone build script outside Effect runtime
+const platform = process.platform;
+// oxlint-disable-next-line t3code/no-global-process-runtime -- standalone build script outside Effect runtime
+const arch = process.arch === "x64" ? "x64" : "arm64";
+
 function run(cmd, cmdArgs, cwd = repoRoot, extraEnv = {}) {
   NodeChildProcess.execFileSync(cmd, cmdArgs, {
     cwd,
     stdio: "inherit",
     env: { ...process.env, ...extraEnv },
+    shell: platform === "win32",
   });
+}
+
+function fffBinaryPackageName(targetPlatform, targetArch) {
+  const map = {
+    darwin: `@ff-labs/fff-bin-darwin-${targetArch}`,
+    win32: `@ff-labs/fff-bin-win32-${targetArch}`,
+    linux: `@ff-labs/fff-bin-linux-${targetArch}-gnu`,
+  };
+  return map[targetPlatform] ?? map.linux;
 }
 
 function parseSimpleCatalogFromWorkspaceYaml(yamlText) {
@@ -72,18 +87,28 @@ for (const entry of NodeFS.readdirSync(serverDistSrc, { withFileTypes: true })) 
   );
 }
 
-const resourceMonitorSrc = NodePath.join(
-  repoRoot,
-  "native",
-  "resource-monitor",
-  "target",
-  "release",
-  "t3-resource-monitor",
-);
-if (NodeFS.existsSync(resourceMonitorSrc)) {
-  const monitorDest = NodePath.join(serverResourcesDir, "t3-resource-monitor");
+const monitorBinaryName = platform === "win32" ? "t3-resource-monitor.exe" : "t3-resource-monitor";
+const monitorTargetDir = NodePath.join(repoRoot, "native", "resource-monitor", "target");
+const monitorCandidates = [
+  NodePath.join(monitorTargetDir, "release", monitorBinaryName),
+  ...(platform === "win32"
+    ? [
+        NodePath.join(
+          monitorTargetDir,
+          arch === "arm64" ? "aarch64-pc-windows-msvc" : "x86_64-pc-windows-msvc",
+          "release",
+          monitorBinaryName,
+        ),
+      ]
+    : []),
+];
+const resourceMonitorSrc = monitorCandidates.find((candidate) => NodeFS.existsSync(candidate));
+if (resourceMonitorSrc) {
+  const monitorDest = NodePath.join(serverResourcesDir, monitorBinaryName);
   NodeFS.copyFileSync(resourceMonitorSrc, monitorDest);
-  NodeFS.chmodSync(monitorDest, 0o755);
+  if (platform !== "win32") {
+    NodeFS.chmodSync(monitorDest, 0o755);
+  }
 }
 
 const rootPkg = JSON.parse(NodeFS.readFileSync(NodePath.join(repoRoot, "package.json"), "utf8"));
@@ -100,12 +125,11 @@ const resolvedServerDeps = Object.fromEntries(
   ]),
 );
 
-// oxlint-disable-next-line t3code/no-global-process-runtime -- standalone build script outside Effect runtime
-const arch = process.arch === "x64" ? "x64" : "arm64";
 const fffNodeVersion = resolvedServerDeps["@ff-labs/fff-node"];
+const fffBinPackage = fffBinaryPackageName(platform, arch);
 const dependencies = {
   ...selectCliRuntimeExternalDependencies(resolvedServerDeps),
-  ...(fffNodeVersion ? { [`@ff-labs/fff-bin-darwin-${arch}`]: fffNodeVersion } : {}),
+  ...(fffNodeVersion ? { [fffBinPackage]: fffNodeVersion } : {}),
 };
 
 NodeFS.writeFileSync(
@@ -128,7 +152,7 @@ NodeFS.writeFileSync(
   [
     "supportedArchitectures:",
     "  os:",
-    "    - darwin",
+    `    - ${platform}`,
     "  cpu:",
     `    - ${arch}`,
     "nodeLinker: hoisted",
@@ -144,7 +168,7 @@ NodeFS.writeFileSync(
 
 run("vp", ["install", "--prod"], serverResourcesDir);
 
-const platformKey = `darwin-${arch}`;
+const platformKey = `${platform}-${arch}`;
 const prebuildsDir = NodePath.join(serverResourcesDir, "node_modules", "node-pty", "prebuilds");
 if (NodeFS.existsSync(prebuildsDir)) {
   for (const entry of NodeFS.readdirSync(prebuildsDir)) {

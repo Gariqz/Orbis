@@ -84,6 +84,12 @@
     }
   });
 
+  listenEvent("orbis:native-drag-drop", (payload) => {
+    if (payload && typeof payload === "object") {
+      window.dispatchEvent(new CustomEvent("orbis:native-drag-drop", { detail: payload }));
+    }
+  });
+
   // Match Electron's macOS traffic-light top-left clearance inset before first paint.
   if (init.clientPlatform === "darwin") {
     document.documentElement.style.setProperty("--desktop-window-controls-inset", "90px");

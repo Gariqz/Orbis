@@ -495,6 +495,9 @@ function OpenCommandPaletteDialog(props: {
   const deferredQuery = useDeferredValue(query);
   const isActionsOnly = deferredQuery.startsWith(">");
   const [highlightedItemValue, setHighlightedItemValue] = useState<string | null>(null);
+  const [highlightedItemReason, setHighlightedItemReason] = useState<
+    "keyboard" | "pointer" | "none" | null
+  >(null);
   const resultListRef = useRef<LegendListRef | null>(null);
   // A pushed view drops the typed highlight until the user moves it again.
   const highlightClearedRef = useRef(viewStack.length > 0);
@@ -503,6 +506,7 @@ function OpenCommandPaletteDialog(props: {
   function clearTypedHighlight(): void {
     highlightClearedRef.current = true;
     setHighlightedItemValue(null);
+    setHighlightedItemReason(null);
   }
   const clientSettings = useClientSettings(selectCommandPaletteClientSettings);
   const moveWorkspace = useAtomCommand(projectEnvironment.moveThreadWorkspace, {
@@ -1104,6 +1108,7 @@ function OpenCommandPaletteDialog(props: {
     dispatchSearch({ type: "push", view });
     highlightClearedRef.current = true;
     setHighlightedItemValue(null);
+    setHighlightedItemReason(null);
   });
 
   const popView = useStableCallback((): void => {
@@ -1120,6 +1125,7 @@ function OpenCommandPaletteDialog(props: {
     }
     dispatchSearch({ type: "back" });
     setHighlightedItemValue(null);
+    setHighlightedItemReason(null);
   });
 
   function handleQueryChange(nextQuery: string, source: EventTarget | null): void {
@@ -2405,6 +2411,7 @@ function OpenCommandPaletteDialog(props: {
           remoteUrl,
         });
         setHighlightedItemValue(null);
+        setHighlightedItemReason(null);
         setQuery(destinationPath);
         setBrowseGeneration((generation) => generation + 1);
         return;
@@ -2449,6 +2456,7 @@ function OpenCommandPaletteDialog(props: {
         remoteUrl,
       });
       setHighlightedItemValue(null);
+      setHighlightedItemReason(null);
       setQuery(destinationPath);
       setBrowseGeneration((generation) => generation + 1);
       return;
@@ -2579,6 +2587,7 @@ function OpenCommandPaletteDialog(props: {
       () => prefetchBrowsePath(getBrowseDirectoryPath(nextQuery)),
       () => {
         setHighlightedItemValue(null);
+        setHighlightedItemReason(null);
         setQuery(nextQuery);
         setBrowseGeneration((generation) => generation + 1);
       },
@@ -2596,6 +2605,7 @@ function OpenCommandPaletteDialog(props: {
       () => prefetchBrowsePath(parentPath),
       () => {
         setHighlightedItemValue(null);
+        setHighlightedItemReason(null);
         setQuery(nextQuery);
         setBrowseGeneration((generation) => generation + 1);
       },
@@ -2780,6 +2790,8 @@ function OpenCommandPaletteDialog(props: {
           getCommandPaletteInputPlaceholder(paletteMode, messages));
   const isSubmenu = paletteMode === "submenu" || paletteMode === "submenu-browse";
   const hasHighlightedBrowseItem = highlightedItemValue?.startsWith("browse:") ?? false;
+  const hasKeyboardHighlightedBrowseItem =
+    hasHighlightedBrowseItem && highlightedItemReason === "keyboard";
   const canWriteSourceControl = useEnvironmentScope(
     addProjectCloneFlow?.environmentId ?? null,
     AuthSourceControlWriteScope,
@@ -2803,7 +2815,7 @@ function OpenCommandPaletteDialog(props: {
     !isBrowsePending &&
     browseAccessError === null &&
     query.trim().length > 0 &&
-    !hasHighlightedBrowseItem &&
+    !hasKeyboardHighlightedBrowseItem &&
     (hasTrailingPathSeparator(query) ? !browseResult : exactBrowseEntry === null);
   const useMetaForMod = isMacPlatform(navigator.platform);
   const submitModifierLabel = useMetaForMod ? "\u2318" : "Ctrl";
@@ -2817,7 +2829,9 @@ function OpenCommandPaletteDialog(props: {
         : willCreateProjectPath
           ? gt`Create & Add`
           : gt`Add`;
-  const addShortcutLabel = hasHighlightedBrowseItem ? `${submitModifierLabel} Enter` : "Enter";
+  const addShortcutLabel = hasKeyboardHighlightedBrowseItem
+    ? `${submitModifierLabel} Enter`
+    : "Enter";
   const hasHighlightedNewProjectItem = newProjectFlow !== null && highlightedItemValue !== null;
   const createShortcutLabel = hasHighlightedNewProjectItem
     ? `${submitModifierLabel} Enter`
@@ -2968,10 +2982,12 @@ function OpenCommandPaletteDialog(props: {
     const shouldSubmitBrowsePath =
       canSubmitBrowsePath &&
       event.key === "Enter" &&
-      (!hasHighlightedBrowseItem || isPrimaryModifierPressed(event));
+      (!hasKeyboardHighlightedBrowseItem || isPrimaryModifierPressed(event));
 
     if (shouldSubmitBrowsePath) {
+      (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
       event.preventDefault();
+      event.stopPropagation();
       if (isCloneDestinationStep) {
         void submitAddProjectCloneFlow(resolvedAddProjectPath);
       } else {
@@ -3018,6 +3034,7 @@ function OpenCommandPaletteDialog(props: {
       } else if (completion && !pinnedCloneDirectoryName) {
         claimTab();
         setHighlightedItemValue(null);
+        setHighlightedItemReason(null);
         setQuery(`${browsePath.directoryPath}${completion.name}`);
       } else if (isBrowsePending) {
         // Nothing to complete yet; keep Tab so a fast typist is not thrown out while entries load.
@@ -3037,6 +3054,7 @@ function OpenCommandPaletteDialog(props: {
       event.preventDefault();
       highlightClearedRef.current = false;
       setHighlightedItemValue(firstItemValue);
+      setHighlightedItemReason("keyboard");
       scrollCommandPaletteRowIntoView(
         resultListRef.current,
         resultRows.rowIndexByItemIndex[0] ?? 0,
@@ -3093,6 +3111,13 @@ function OpenCommandPaletteDialog(props: {
     if (!api) {
       return;
     }
+    const focusPaletteInput = () => {
+      document
+        .querySelector<HTMLInputElement>(
+          '[data-command-palette="true"] input:not(:disabled):not([aria-hidden="true"])',
+        )
+        ?.focus();
+    };
 
     const closeProjectView = captureProjectViewClose();
     const paletteAtPick = useCommandPaletteStore.getState();
@@ -3127,12 +3152,21 @@ function OpenCommandPaletteDialog(props: {
           Object.keys(pickerOptions).length > 0 ? pickerOptions : undefined,
         );
       }
-    } catch {
+    } catch (error: unknown) {
       setIsPickingProjectFolder(false);
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Couldn't open the folder picker`,
+          description: thrownErrorMessage(error, m) ?? undefined,
+        }),
+      );
+      focusPaletteInput();
       return;
     }
     setIsPickingProjectFolder(false);
     if (!pickedPath || folderSelectionIsStale()) {
+      focusPaletteInput();
       return;
     }
     if (parseWslUncPath(pickedPath)) {
@@ -3310,13 +3344,16 @@ function OpenCommandPaletteDialog(props: {
           : gt`Select`
       : addProjectCloneFlow?.step === "repository"
         ? (remoteProjectButtonLabel ?? gt`Continue`)
-        : !canSubmitBrowsePath || hasHighlightedBrowseItem
+        : !canSubmitBrowsePath || hasKeyboardHighlightedBrowseItem
           ? gt`Select`
           : undefined;
 
   const footerTrailing = canOpenProjectFromFileManager ? (
     <CommandFooterAction
       disabled={isPickingProjectFolder || workspaceFolderPending}
+      onMouseDown={(event) => {
+        event.preventDefault();
+      }}
       onClick={() => {
         void handleOpenProjectFromFileManager();
       }}
@@ -3348,7 +3385,7 @@ function OpenCommandPaletteDialog(props: {
               : isBrowsing
                 ? browseInputEndPaddingClass({
                     willCreateProjectPath,
-                    hasHighlightedBrowseItem,
+                    hasHighlightedBrowseItem: hasKeyboardHighlightedBrowseItem,
                   })
                 : undefined,
         placeholder: inputPlaceholder,
@@ -3377,7 +3414,19 @@ function OpenCommandPaletteDialog(props: {
       onItemHighlighted={(value, eventDetails) => {
         if (eventDetails.reason === "none" && highlightClearedRef.current) return;
         highlightClearedRef.current = false;
-        setHighlightedItemValue(typeof value === "string" ? value : null);
+        if (typeof value === "string") {
+          setHighlightedItemValue(value);
+          setHighlightedItemReason(
+            eventDetails.reason === "keyboard"
+              ? "keyboard"
+              : eventDetails.reason === "pointer"
+                ? "pointer"
+                : "none",
+          );
+        } else {
+          setHighlightedItemValue(null);
+          setHighlightedItemReason(null);
+        }
         const rowIndex = resultRows.rowIndexByItemIndex[eventDetails.index];
         if (eventDetails.reason === "keyboard" && rowIndex !== undefined) {
           scrollCommandPaletteRowIntoView(

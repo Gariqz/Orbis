@@ -9,10 +9,13 @@ mod settings;
 pub mod updater;
 mod vibrancy;
 
+use std::path::PathBuf;
 use std::sync::Mutex;
 
 use serde_json::json;
-use tauri::{Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{
+    DragDropEvent, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+};
 #[cfg(target_os = "macos")]
 use tauri::TitleBarStyle;
 
@@ -52,6 +55,29 @@ fn app_display_name(is_debug: bool) -> &'static str {
     } else {
         "Orbis"
     }
+}
+
+fn classify_dropped_paths(paths: &[PathBuf]) -> (Vec<String>, Vec<String>) {
+    let mut directories = Vec::new();
+    let mut files = Vec::new();
+    for path in paths {
+        let value = path.to_string_lossy().into_owned();
+        if path.is_dir() {
+            directories.push(value);
+        } else {
+            files.push(value);
+        }
+    }
+    (directories, files)
+}
+
+fn physical_to_logical(x: f64, y: f64, scale_factor: f64) -> (f64, f64) {
+    let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
+        scale_factor
+    } else {
+        1.0
+    };
+    (x / scale, y / scale)
 }
 
 fn build_initialization_script(
@@ -180,11 +206,65 @@ pub fn run() {
             });
 
             let window_for_events = window.clone();
-            window.on_window_event(move |event| {
-                if let WindowEvent::Resized(_) = event {
+            window.on_window_event(move |event| match event {
+                WindowEvent::Resized(_) => {
                     let is_fullscreen = window_for_events.is_fullscreen().unwrap_or(false);
                     let _ = window_for_events.emit("t3:fullscreen-changed", is_fullscreen);
                 }
+                WindowEvent::DragDrop(drag_event) => {
+                    let scale = window_for_events.scale_factor().unwrap_or(1.0);
+                    match drag_event {
+                        DragDropEvent::Enter { paths, position } => {
+                            let (dirs, files) = classify_dropped_paths(paths);
+                            let (x, y) = physical_to_logical(position.x, position.y, scale);
+                            let _ = window_for_events.emit(
+                                "orbis:native-drag-drop",
+                                json!({
+                                    "kind": "enter",
+                                    "directories": dirs,
+                                    "files": files,
+                                    "x": x,
+                                    "y": y,
+                                }),
+                            );
+                        }
+                        DragDropEvent::Over { position } => {
+                            let (x, y) = physical_to_logical(position.x, position.y, scale);
+                            let _ = window_for_events.emit(
+                                "orbis:native-drag-drop",
+                                json!({
+                                    "kind": "over",
+                                    "x": x,
+                                    "y": y,
+                                }),
+                            );
+                        }
+                        DragDropEvent::Drop { paths, position } => {
+                            let (dirs, files) = classify_dropped_paths(paths);
+                            let (x, y) = physical_to_logical(position.x, position.y, scale);
+                            let _ = window_for_events.emit(
+                                "orbis:native-drag-drop",
+                                json!({
+                                    "kind": "drop",
+                                    "directories": dirs,
+                                    "files": files,
+                                    "x": x,
+                                    "y": y,
+                                }),
+                            );
+                        }
+                        DragDropEvent::Leave => {
+                            let _ = window_for_events.emit(
+                                "orbis:native-drag-drop",
+                                json!({
+                                    "kind": "leave",
+                                }),
+                            );
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
             });
 
             Ok(())
@@ -279,5 +359,47 @@ mod tests {
         let script = build_initialization_script("0.1.13", true, &[]);
         assert!(script.contains(r#""baseName":"Orbis""#));
         assert!(!script.contains("T3 Code Rust"));
+    }
+
+    #[test]
+    fn classify_dropped_paths_separates_directories_and_files() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system time after unix epoch")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "orbis-dragdrop-test-{}-{nanos}",
+            std::process::id()
+        ));
+        let sub_dir = root.join("folder");
+        let file_path = root.join("notes.txt");
+        let missing_path = root.join("missing.txt");
+        std::fs::create_dir_all(&sub_dir).expect("create sub dir");
+        std::fs::write(&file_path, b"hi").expect("write temp file");
+
+        let (dirs, files) =
+            classify_dropped_paths(&[sub_dir.clone(), file_path.clone(), missing_path.clone()]);
+        assert_eq!(dirs, vec![sub_dir.to_string_lossy().into_owned()]);
+        assert_eq!(
+            files,
+            vec![
+                file_path.to_string_lossy().into_owned(),
+                missing_path.to_string_lossy().into_owned(),
+            ]
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn physical_to_logical_scales_and_guards_invalid_factors() {
+        assert_eq!(physical_to_logical(200.0, 100.0, 2.0), (100.0, 50.0));
+        assert_eq!(physical_to_logical(120.0, 60.0, 0.0), (120.0, 60.0));
+        assert_eq!(physical_to_logical(120.0, 60.0, -2.0), (120.0, 60.0));
+        assert_eq!(physical_to_logical(120.0, 60.0, f64::NAN), (120.0, 60.0));
+        assert_eq!(
+            physical_to_logical(120.0, 60.0, f64::INFINITY),
+            (120.0, 60.0)
+        );
     }
 }

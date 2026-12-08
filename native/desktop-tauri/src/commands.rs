@@ -151,9 +151,25 @@ pub fn set_theme(window: WebviewWindow, theme: String) {
     apply_window_theme(&window, &theme);
 }
 
+fn resolve_initial_directory(raw: &str, home_dir: &std::path::Path) -> Option<PathBuf> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let expanded = expand_tilde(trimmed, home_dir);
+    if expanded.is_dir() {
+        return Some(expanded);
+    }
+    expanded
+        .parent()
+        .filter(|parent| parent.is_dir())
+        .map(std::path::Path::to_path_buf)
+}
+
 #[tauri::command]
 pub async fn pick_folder(
     app: AppHandle,
+    window: WebviewWindow,
     state: State<'_, AppState>,
     options: Option<PickFolderOptions>,
 ) -> Result<Option<String>, String> {
@@ -169,14 +185,16 @@ pub async fn pick_folder(
     }
 
     let mut builder = app.dialog().file();
-    if let Some(raw_initial) = options.and_then(|o| o.initial_path) {
-        let trimmed = raw_initial.trim();
-        if !trimmed.is_empty() {
-            let expanded = expand_tilde(trimmed, &state.paths.home_dir);
-            if expanded.exists() {
-                builder = builder.set_directory(expanded);
-            }
-        }
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    {
+        builder = builder.set_parent(&window);
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let _ = &window;
+    if let Some(raw_initial) = options.and_then(|o| o.initial_path)
+        && let Some(dir) = resolve_initial_directory(&raw_initial, &state.paths.home_dir)
+    {
+        builder = builder.set_directory(dir);
     }
 
     let (tx, rx) = tokio::sync::oneshot::channel();
@@ -186,12 +204,14 @@ pub async fn pick_folder(
             .map(|p| p.to_string_lossy().into_owned());
         let _ = tx.send(path);
     });
-    Ok(rx.await.ok().flatten())
+    rx.await
+        .map_err(|_| "Folder picker dialog failed to respond.".to_string())
 }
 
 #[tauri::command]
 pub async fn pick_project_favicon(
     app: AppHandle,
+    window: WebviewWindow,
     state: State<'_, AppState>,
     initial_path: Option<String>,
 ) -> Result<Option<String>, String> {
@@ -206,14 +226,16 @@ pub async fn pick_project_favicon(
             "tiff", "webp", "icns",
         ],
     );
-    if let Some(raw_initial) = initial_path {
-        let trimmed = raw_initial.trim();
-        if !trimmed.is_empty() {
-            let expanded = expand_tilde(trimmed, &state.paths.home_dir);
-            if expanded.exists() {
-                builder = builder.set_directory(expanded);
-            }
-        }
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    {
+        builder = builder.set_parent(&window);
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let _ = &window;
+    if let Some(raw_initial) = initial_path
+        && let Some(dir) = resolve_initial_directory(&raw_initial, &state.paths.home_dir)
+    {
+        builder = builder.set_directory(dir);
     }
 
     let (tx, rx) = tokio::sync::oneshot::channel();
@@ -223,15 +245,23 @@ pub async fn pick_project_favicon(
             .map(|p| p.to_string_lossy().into_owned());
         let _ = tx.send(path);
     });
-    Ok(rx.await.ok().flatten())
+    rx.await
+        .map_err(|_| "Image picker dialog failed to respond.".to_string())
 }
 
 #[tauri::command]
 pub async fn pick_theme_files(
     app: AppHandle,
+    window: WebviewWindow,
     state: State<'_, AppState>,
 ) -> Result<Option<Vec<PickedThemeFile>>, String> {
     let mut builder = app.dialog().file().add_filter("JSON", &["json"]);
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    {
+        builder = builder.set_parent(&window);
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let _ = &window;
     let extensions_dir = state.paths.home_dir.join(".vscode").join("extensions");
     if extensions_dir.exists() {
         builder = builder.set_directory(extensions_dir);
@@ -248,7 +278,10 @@ pub async fn pick_theme_files(
         let _ = tx.send(paths);
     });
 
-    let Some(paths) = rx.await.ok().flatten() else {
+    let Some(paths) = rx
+        .await
+        .map_err(|_| "Theme file picker dialog failed to respond.".to_string())?
+    else {
         return Ok(None);
     };
     if paths.is_empty() {
@@ -971,5 +1004,94 @@ pub async fn install_update(
                 state: error_state,
             })
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn make_temp_dir(label: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system time after unix epoch")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "orbis-commands-test-{label}-{}-{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    #[test]
+    fn resolve_initial_directory_returns_existing_directory() {
+        let temp_root = make_temp_dir("existing-dir");
+        let resolved = resolve_initial_directory(
+            &temp_root.to_string_lossy(),
+            std::path::Path::new("/nonexistent-home"),
+        );
+        assert_eq!(resolved, Some(temp_root.clone()));
+        let _ = fs::remove_dir_all(&temp_root);
+    }
+
+    #[test]
+    fn resolve_initial_directory_falls_back_to_existing_parent_for_file_or_missing_leaf() {
+        let temp_root = make_temp_dir("parent-fallback");
+        let file_path = temp_root.join("sample.txt");
+        fs::write(&file_path, b"hello").expect("write temp file");
+        let missing_leaf = temp_root.join("does-not-exist");
+
+        assert_eq!(
+            resolve_initial_directory(
+                &file_path.to_string_lossy(),
+                std::path::Path::new("/nonexistent-home")
+            ),
+            Some(temp_root.clone())
+        );
+        assert_eq!(
+            resolve_initial_directory(
+                &missing_leaf.to_string_lossy(),
+                std::path::Path::new("/nonexistent-home")
+            ),
+            Some(temp_root.clone())
+        );
+
+        let _ = fs::remove_dir_all(&temp_root);
+    }
+
+    #[test]
+    fn resolve_initial_directory_expands_tilde_against_home_dir() {
+        let home = make_temp_dir("tilde-home");
+        let projects = home.join("projects");
+        fs::create_dir_all(&projects).expect("create projects dir");
+
+        assert_eq!(resolve_initial_directory("~", &home), Some(home.clone()));
+        assert_eq!(
+            resolve_initial_directory("~/projects", &home),
+            Some(projects)
+        );
+
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn resolve_initial_directory_returns_none_for_empty_or_whitespace() {
+        let home = std::path::Path::new("/tmp");
+        assert_eq!(resolve_initial_directory("", home), None);
+        assert_eq!(resolve_initial_directory("   \t\n ", home), None);
+    }
+
+    #[test]
+    fn resolve_initial_directory_returns_none_when_path_and_parent_are_missing() {
+        let temp_root = make_temp_dir("missing-parent");
+        let missing = temp_root.join("missing-parent-dir").join("leaf");
+        let _ = fs::remove_dir_all(&temp_root);
+
+        assert_eq!(
+            resolve_initial_directory(&missing.to_string_lossy(), temp_root.as_path()),
+            None
+        );
     }
 }

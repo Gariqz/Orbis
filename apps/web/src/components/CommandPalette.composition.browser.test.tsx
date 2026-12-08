@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
+
+import "~/index.css";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import {
@@ -16,11 +18,13 @@ import { CommandPalette } from "./CommandPalette";
 import { openCommandPalette } from "../commandPaletteBus";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { moveDraftToProject } from "../lib/moveDraftToProject";
+import { isMacPlatform } from "../lib/utils";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { filesystemEnvironment } from "../state/filesystem";
 import { projectEnvironment } from "../state/projects";
 import { sourceControlEnvironment } from "../state/sourceControl";
 import { openThreadWorkspaceDialog } from "../state/threadWorkspace";
+import { toastManager } from "./ui/toast";
 import { AsyncResult } from "effect/reactivity";
 
 const createdProject = {
@@ -618,4 +622,83 @@ it("looks up a corrected repository name after the pending reply for the old one
   expect(scopes.lookupRepository).toHaveBeenLastCalledWith(
     expect.objectContaining({ input: { provider: "github", repository: "example/corrected" } }),
   );
+});
+
+it("treats pointer hover and keyboard highlight differently in local folder browse mode", async () => {
+  setup();
+  scopes.hasRemote = true;
+  const remoteEnvironmentId = EnvironmentId.make("remote");
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+  // Hovering a directory row does not override plain Enter submitting the typed path.
+  await act(() => openCommandPalette({ open: "add-project" }));
+  await page.getByText("Build machine", { exact: true }).click();
+  await page.getByText("Local folder", { exact: true }).click();
+  const input = page.getByRole("combobox");
+  await expect.element(input).toHaveValue("/remote/");
+  const appRow = page.getByText("app", { exact: true });
+  await expect.element(appRow).toBeVisible();
+  await appRow.hover();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(input).not.toBeInTheDocument();
+  expect(scopes.addProject).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      environmentId: remoteEnvironmentId,
+      input: expect.objectContaining({ workspaceRoot: "/remote" }),
+    }),
+  );
+
+  // Keyboard-highlighting a directory row lets plain Enter descend, and Mod+Enter submits the folder.
+  scopes.addProject.mockClear();
+  await act(() => openCommandPalette({ open: "add-project" }));
+  await page.getByText("Build machine", { exact: true }).click();
+  await page.getByText("Local folder", { exact: true }).click();
+  await expect.element(input).toHaveValue("/remote/");
+  await expect.element(page.getByText("app", { exact: true })).toBeVisible();
+  await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+  await expect
+    .element(page.getByRole("option", { name: "app" }))
+    .toHaveAttribute("data-highlighted");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(input).toHaveValue("/remote/app/");
+  expect(scopes.addProject).not.toHaveBeenCalled();
+
+  await expect.element(page.getByText("..", { exact: true })).toBeVisible();
+  await userEvent.keyboard("{ArrowDown}");
+  await expect
+    .element(page.getByRole("option", { name: ".." }))
+    .toHaveAttribute("data-highlighted");
+  const mod = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+  await userEvent.keyboard(`{${mod}>}{Enter}{/${mod}}`);
+  await expect.element(input).not.toBeInTheDocument();
+  expect(scopes.addProject).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      environmentId: remoteEnvironmentId,
+      input: expect.objectContaining({ workspaceRoot: "/remote/app" }),
+    }),
+  );
+});
+
+it("surfaces an error toast and refocuses the input when pickFolder rejects", async () => {
+  setup();
+  const pickFolder = vi.fn().mockRejectedValue(new Error("Dialog channel closed"));
+  using _bridge = stubGlobal("desktopBridge", {
+    getWslState: async () => null,
+    pickFolder,
+  });
+  using toast = vi.spyOn(toastManager, "add");
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "add-project" }));
+  await page.getByText("Local folder", { exact: true }).click();
+  await page.getByRole("button", { name: /^Open in / }).click();
+
+  await expect.poll(() => toast.mock.calls.length).toBeGreaterThanOrEqual(1);
+  expect(toast).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: "error",
+      title: "Couldn't open the folder picker",
+      description: "Dialog channel closed",
+    }),
+  );
+  await expect.element(page.getByRole("combobox")).toHaveFocus();
 });

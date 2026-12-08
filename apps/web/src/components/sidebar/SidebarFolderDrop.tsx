@@ -5,9 +5,10 @@ import {
 import * as Schema from "effect/Schema";
 import { FolderPlusIcon } from "lucide-react";
 import { useGT } from "gt-react";
-import { useState, type DragEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 
 import { useOpenLocalWorkspace } from "../../hooks/useOpenLocalWorkspace";
+import { useStableCallback } from "../../hooks/useStableCallback";
 import { randomUUID } from "../../lib/utils";
 import { resolveDroppedFolderPath } from "../chat/folderDrop";
 import { splitTransferredFiles } from "../chat/workspaceFileDrop";
@@ -21,6 +22,14 @@ function isFileDrag(event: DragEvent) {
   return event.dataTransfer.types.includes("Files");
 }
 
+interface NativeDragDropDetail {
+  readonly kind?: "enter" | "over" | "drop" | "leave";
+  readonly directories?: ReadonlyArray<string>;
+  readonly files?: ReadonlyArray<string>;
+  readonly x?: number;
+  readonly y?: number;
+}
+
 /**
  * Folders dropped from the OS file manager open as projects, like `t3 <dir>`.
  * Thread rows take file drops for themselves by calling preventDefault first;
@@ -30,11 +39,25 @@ function isFileDrag(event: DragEvent) {
 export function SidebarFolderDrop(props: { children: ReactNode }) {
   const gt = useGT();
   const [isActive, setIsActive] = useState(false);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const nativeDragHasFoldersRef = useRef(false);
   const openLocalWorkspace = useOpenLocalWorkspace();
   const bridge = window.desktopBridge;
   const setActive = (active: boolean) => setFileDragActive(setIsActive, active);
 
-  const addFolders = async (folders: File[]) => {
+  const showFilesOnlyToast = () => {
+    toastManager.add(
+      stackedThreadToast({
+        type: "info",
+        title: gt`Only folders can be added as projects`,
+        description: gt`Drop files on a thread to attach them.`,
+      }),
+    );
+  };
+
+  const addFolderEntries = async (
+    entries: ReadonlyArray<{ readonly name: string; readonly workspaceRoot: string | null }>,
+  ) => {
     if (bridge === undefined) {
       toastManager.add(
         stackedThreadToast({
@@ -57,28 +80,99 @@ export function SidebarFolderDrop(props: { children: ReactNode }) {
       return;
     }
     // One at a time, so the last folder is the one left open.
-    for (const folder of folders) {
-      const workspaceRoot = resolveDroppedFolderPath(folder, bridge.getPathForFile);
+    for (const entry of entries) {
       const response =
-        workspaceRoot === null
+        entry.workspaceRoot === null
           ? null
           : await openLocalWorkspace.open({
               version: DESKTOP_APP_ACTIVATION_PROTOCOL_VERSION,
               requestId: randomUUID(),
               type: "open-workspace",
-              workspaceRoot,
+              workspaceRoot: entry.workspaceRoot,
               platform,
             });
       if (response?.ok) continue;
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt`Could not add "${{ name: folder.name }}"`,
+          title: gt`Could not add "${{ name: entry.name }}"`,
           description: response?.message ?? gt`Orbis could not read the folder's path.`,
         }),
       );
     }
   };
+
+  const addFolders = async (folders: File[]) => {
+    await addFolderEntries(
+      folders.map((folder) => ({
+        name: folder.name,
+        workspaceRoot: resolveDroppedFolderPath(folder, bridge?.getPathForFile),
+      })),
+    );
+  };
+
+  const isInsideContainer = (x: unknown, y: unknown) => {
+    if (
+      typeof x !== "number" ||
+      typeof y !== "number" ||
+      !Number.isFinite(x) ||
+      !Number.isFinite(y)
+    ) {
+      return false;
+    }
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect || rect.width === 0 || rect.height === 0) return false;
+    return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+  };
+
+  const handleNativeDragDrop = useStableCallback((event: Event) => {
+    const detail = (event as CustomEvent<NativeDragDropDetail>).detail;
+    if (!detail || typeof detail !== "object") return;
+    const directories = Array.isArray(detail.directories) ? detail.directories : [];
+    const files = Array.isArray(detail.files) ? detail.files : [];
+    switch (detail.kind) {
+      case "enter": {
+        nativeDragHasFoldersRef.current = directories.length > 0;
+        setActive(nativeDragHasFoldersRef.current && isInsideContainer(detail.x, detail.y));
+        break;
+      }
+      case "over": {
+        setActive(nativeDragHasFoldersRef.current && isInsideContainer(detail.x, detail.y));
+        break;
+      }
+      case "leave": {
+        nativeDragHasFoldersRef.current = false;
+        setActive(false);
+        break;
+      }
+      case "drop": {
+        nativeDragHasFoldersRef.current = false;
+        setActive(false);
+        if (!isInsideContainer(detail.x, detail.y)) break;
+        if (directories.length > 0) {
+          void addFolderEntries(
+            directories.map((dir) => ({
+              name: dir.split(/[\\/]/).filter(Boolean).at(-1) ?? dir,
+              workspaceRoot: dir,
+            })),
+          );
+        } else if (files.length > 0) {
+          showFilesOnlyToast();
+        }
+        break;
+      }
+    }
+  });
+
+  const hasDesktopBridge = bridge !== undefined;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to native Tauri window drag-drop events forwarded by tauriBridge.js
+  useEffect(() => {
+    if (!hasDesktopBridge) return;
+    window.addEventListener("orbis:native-drag-drop", handleNativeDragDrop);
+    return () => {
+      window.removeEventListener("orbis:native-drag-drop", handleNativeDragDrop);
+    };
+  }, [hasDesktopBridge, handleNativeDragDrop]);
 
   const onDragOver = (event: DragEvent) => {
     if (!isFileDrag(event)) return;
@@ -93,6 +187,7 @@ export function SidebarFolderDrop(props: { children: ReactNode }) {
 
   return (
     <div
+      ref={containerRef}
       className="relative flex min-h-0 flex-1 flex-col"
       onDragEnter={onDragOver}
       onDragOver={onDragOver}
@@ -109,13 +204,7 @@ export function SidebarFolderDrop(props: { children: ReactNode }) {
         const { files, folders } = splitTransferredFiles(event.dataTransfer);
         if (folders.length > 0) void addFolders(folders);
         if (files.length > 0 && !claimedByRow) {
-          toastManager.add(
-            stackedThreadToast({
-              type: "info",
-              title: gt`Only folders can be added as projects`,
-              description: gt`Drop files on a thread to attach them.`,
-            }),
-          );
+          showFilesOnlyToast();
         }
       }}
     >

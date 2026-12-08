@@ -267,7 +267,12 @@ export const make = Effect.gen(function* () {
             const code = (error.cause as NodeJS.ErrnoException | undefined)?.code;
             return code === "EACCES" || code === "EPERM";
           },
-          () => Effect.succeed([]),
+          (error) =>
+            Effect.logWarning("Permission denied while browsing workspace directory", {
+              parentPath,
+              partialPath: input.partialPath,
+              code: (error.cause as NodeJS.ErrnoException | undefined)?.code,
+            }).pipe(Effect.as([])),
         ),
       );
 

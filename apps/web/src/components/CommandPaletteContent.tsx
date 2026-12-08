@@ -14,7 +14,18 @@ function claimFocusInOpenDialog(input: HTMLInputElement) {
   const active = input.ownerDocument.activeElement;
   const dialog = input.closest<HTMLElement>('[role="dialog"]');
   if (active === null || active === input.ownerDocument.body || dialog?.contains(active)) {
-    (input.disabled ? dialog : input)?.focus();
+    const target = input.disabled ? dialog : input;
+    target?.focus();
+    // WKWebView can drop synchronous focus on content remounts; restore it on the next microtask.
+    if (!input.disabled && input.ownerDocument.activeElement !== input) {
+      queueMicrotask(() => {
+        if (!input.isConnected || input.disabled) return;
+        const current = input.ownerDocument.activeElement;
+        if (current === null || current === input.ownerDocument.body || current === dialog) {
+          input.focus();
+        }
+      });
+    }
   }
 }
 
@@ -85,6 +96,11 @@ export function CommandPaletteContent({
                 ? "max-h-[min(34rem,76vh)]"
                 : "flex max-h-[min(28rem,70vh)] min-h-0 flex-col"
           }
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              event.preventDefault();
+            }
+          }}
         >
           {children}
         </CommandPanel>

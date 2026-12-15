@@ -5,10 +5,11 @@
 <h1 align="center">Orbis</h1>
 
 <p align="center">
-  <strong>Multi-agent coding workstation &amp; autonomous engineering harness for macOS, web, and mobile</strong>
+  <strong>Multi-agent coding workstation &amp; autonomous engineering harness for macOS, Windows, web, and mobile</strong>
 </p>
 
 <p align="center">
+  <a href="#download">Download</a> ·
   <a href="#why-orbis">Why Orbis</a> ·
   <a href="#harness-capabilities">Harness Capabilities</a> ·
   <a href="#interface-showcase">Showcase</a> ·
@@ -23,6 +24,17 @@
 </p>
 
 **Orbis** is an open, BYO-subscription coding-agent workstation built around a high-throughput local Effect/WebSocket orchestrator. Instead of locking you into one vendor or one IDE, Orbis lets you orchestrate Antigravity, Claude Code, Codex, OpenCode, Cursor, Kiro, Pi, Muse, and fx from one unified control plane across desktop, web, and mobile.
+
+---
+
+<a id="download"></a>
+
+## Download
+
+Prebuilt desktop installers are published on [GitHub Releases](https://github.com/Gariqz/Orbis/releases/latest):
+
+- **Windows (x64 — Lightweight `.exe`):** `Orbis-Rust-<version>-x64-setup.exe` — Rust Tauri v2 + native WebView2 + bundled self-contained Node runtime with LZMA per-user NSIS installer (no Node.js pre-install or admin UAC required; unsigned builds may show Windows SmartScreen **More info → Run anyway**).
+- **macOS (Apple Silicon):** `Orbis-Rust-<version>-arm64.dmg` (lightweight Rust Tauri v2 shell).
 
 ---
 
@@ -207,12 +219,18 @@ vp run dist:tauri:dmg:arm64
 # Electron Windows x64 NSIS installer
 vp run dist:desktop:win:x64
 
-# Lightweight Rust Tauri v2 Windows x64 installers (NSIS & MSI)
+# Lightweight Rust Tauri v2 Windows x64 NSIS installer (`Orbis-Rust-<version>-x64-setup.exe` under `native/desktop-tauri/target/release/bundle/nsis`)
 vp run dist:tauri:win:x64
 ```
 
-Packaged installers are written to `release/Orbis-<version>-arm64.dmg`, `release/Orbis-Rust-<version>-arm64.dmg`, `release/Orbis-<version>-x64.exe`, and `native/desktop-tauri/target/release/bundle/{nsis,msi}` (`Orbis-Rust-<version>-x64-setup.exe` / `.msi` in CI releases).
+Packaged installers are written to `release/Orbis-<version>-arm64.dmg`, `release/Orbis-Rust-<version>-arm64.dmg`, `release/Orbis-<version>-x64.exe`, and `native/desktop-tauri/target/release/bundle/nsis` (`Orbis-Rust-<version>-x64-setup.exe` in lightweight CI releases; full Windows builds also emit `.msi` under `native/desktop-tauri/target/release/bundle/msi`).
 
 ## License
 
-Licensed under the [MIT License](./LICENSE).
+Source code is licensed under the [MIT License](./LICENSE).
+
+### Fork & Trademark Notice
+
+**Orbis** is an independent, unofficial open-source fork based on the MIT-licensed source code of [T3 Code](https://github.com/pingdotgg/t3code), and is **not affiliated with, endorsed by, or maintained by T3 Tools, Inc.**
+
+Orbis names, icons, and branding belong to Orbis (no T3 logos or wordmarks are used), and all source code remains under the [MIT License](./LICENSE). See [TRADEMARK.md](./TRADEMARK.md) for upstream trademark and branding policies.

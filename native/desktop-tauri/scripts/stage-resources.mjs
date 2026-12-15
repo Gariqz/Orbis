@@ -17,13 +17,74 @@ const devOnly = args.has("--dev");
 const platform = process.platform;
 // oxlint-disable-next-line t3code/no-global-process-runtime -- standalone build script outside Effect runtime
 const arch = process.arch === "x64" ? "x64" : "arm64";
+const bundleNode =
+  args.has("--bundle-node") || (platform === "win32" && process.env.ORBIS_BUNDLE_NODE !== "0");
+
+function normalizeWindowsPathEntry(entry) {
+  const trimmed = entry.trim().replace(/^"|"$/g, "");
+  const msysMatch = /^\/([a-zA-Z])(?:\/(.*))?$/.exec(trimmed);
+  if (msysMatch) {
+    const drive = msysMatch[1].toUpperCase();
+    const rest = (msysMatch[2] ?? "").replaceAll("/", "\\");
+    return `${drive}:\\${rest}`;
+  }
+  return trimmed;
+}
+
+function resolveVpCommand() {
+  const explicit = process.env.VP_BIN?.trim();
+  if (explicit) {
+    return explicit;
+  }
+
+  if (platform === "win32") {
+    const userProfile = process.env.USERPROFILE?.trim();
+    const localAppData = process.env.LOCALAPPDATA?.trim();
+    const candidates = [
+      ...(userProfile
+        ? [
+            NodePath.join(userProfile, ".vite-plus", "bin", "vp.exe"),
+            NodePath.join(userProfile, ".vite-plus", "bin", "vp.cmd"),
+          ]
+        : []),
+      ...(localAppData ? [NodePath.join(localAppData, "vite-plus", "bin", "vp.exe")] : []),
+    ];
+
+    for (const candidate of candidates) {
+      if (NodeFS.existsSync(candidate)) {
+        return candidate;
+      }
+    }
+
+    const pathEnv = process.env.PATH ?? "";
+    for (const rawSegment of pathEnv.split(NodePath.delimiter)) {
+      if (!rawSegment.trim()) continue;
+      const dir = normalizeWindowsPathEntry(rawSegment);
+      for (const binName of ["vp.exe", "vp.cmd"]) {
+        const candidate = NodePath.join(dir, binName);
+        if (NodeFS.existsSync(candidate)) {
+          return candidate;
+        }
+      }
+    }
+  }
+
+  return "vp";
+}
 
 function run(cmd, cmdArgs, cwd = repoRoot, extraEnv = {}) {
-  NodeChildProcess.execFileSync(cmd, cmdArgs, {
+  const resolvedCmd = cmd === "vp" ? resolveVpCommand() : cmd;
+  const lowerCmd = resolvedCmd.toLowerCase();
+  const useShell =
+    platform === "win32" &&
+    (lowerCmd.endsWith(".cmd") ||
+      lowerCmd.endsWith(".bat") ||
+      (!resolvedCmd.includes("/") && !resolvedCmd.includes("\\")));
+  NodeChildProcess.execFileSync(resolvedCmd, cmdArgs, {
     cwd,
     stdio: "inherit",
     env: { ...process.env, ...extraEnv },
-    shell: platform === "win32",
+    shell: useShell,
   });
 }
 
@@ -168,12 +229,64 @@ NodeFS.writeFileSync(
 
 run("vp", ["install", "--prod"], serverResourcesDir);
 
+const PRUNABLE_FILE_SUFFIXES = [".map", ".d.ts", ".d.mts", ".d.cts"];
+
+function pruneNodeModulesArtifacts(rootDir) {
+  if (!NodeFS.existsSync(rootDir)) return;
+  const stack = [rootDir];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    for (const entry of NodeFS.readdirSync(current, { withFileTypes: true })) {
+      const fullPath = NodePath.join(current, entry.name);
+      if (entry.isDirectory()) {
+        stack.push(fullPath);
+      } else if (
+        entry.isFile() &&
+        PRUNABLE_FILE_SUFFIXES.some((suffix) => entry.name.endsWith(suffix))
+      ) {
+        NodeFS.rmSync(fullPath, { force: true });
+      }
+    }
+  }
+}
+
+const nodeModulesDir = NodePath.join(serverResourcesDir, "node_modules");
+pruneNodeModulesArtifacts(nodeModulesDir);
+
 const platformKey = `${platform}-${arch}`;
-const prebuildsDir = NodePath.join(serverResourcesDir, "node_modules", "node-pty", "prebuilds");
+const prebuildsDir = NodePath.join(nodeModulesDir, "node-pty", "prebuilds");
 if (NodeFS.existsSync(prebuildsDir)) {
   for (const entry of NodeFS.readdirSync(prebuildsDir)) {
     if (entry !== platformKey) {
       NodeFS.rmSync(NodePath.join(prebuildsDir, entry), { recursive: true, force: true });
+    }
+  }
+}
+
+const koffiBuildDir = NodePath.join(nodeModulesDir, "koffi", "build", "koffi");
+const koffiPlatformKey = `${platform}_${arch}`;
+if (NodeFS.existsSync(koffiBuildDir)) {
+  for (const entry of NodeFS.readdirSync(koffiBuildDir, { withFileTypes: true })) {
+    if (entry.isDirectory() && entry.name !== koffiPlatformKey) {
+      NodeFS.rmSync(NodePath.join(koffiBuildDir, entry.name), { recursive: true, force: true });
+    }
+  }
+}
+
+const transcribeCppDir = NodePath.join(nodeModulesDir, "@transcribe-cpp");
+if (NodeFS.existsSync(transcribeCppDir)) {
+  const platformPkgPattern = /(?:^|-)(darwin|win32|linux)-[^-]+$/;
+  for (const entry of NodeFS.readdirSync(transcribeCppDir, { withFileTypes: true })) {
+    if (
+      entry.isDirectory() &&
+      platformPkgPattern.test(entry.name) &&
+      entry.name !== platformKey &&
+      !entry.name.endsWith(`-${platformKey}`)
+    ) {
+      NodeFS.rmSync(NodePath.join(transcribeCppDir, entry.name), {
+        recursive: true,
+        force: true,
+      });
     }
   }
 }
@@ -188,6 +301,23 @@ for (const removePath of [
   NodePath.join("node_modules", ".bin"),
 ]) {
   NodeFS.rmSync(NodePath.join(serverResourcesDir, removePath), { recursive: true, force: true });
+}
+
+if (bundleNode) {
+  const nodeSrc = process.execPath;
+  if (!NodeFS.existsSync(nodeSrc)) {
+    throw new Error(`Cannot bundle Node runtime: process.execPath missing at ${nodeSrc}`);
+  }
+  if (platform === "win32" && !NodePath.basename(nodeSrc).toLowerCase().endsWith(".exe")) {
+    throw new Error(`Cannot bundle Node runtime on Windows: expected .exe binary, got ${nodeSrc}`);
+  }
+  const nodeDest = NodePath.join(serverResourcesDir, platform === "win32" ? "node.exe" : "node");
+  NodeFS.copyFileSync(nodeSrc, nodeDest);
+  if (platform !== "win32") {
+    NodeFS.chmodSync(nodeDest, 0o755);
+  }
+  const sizeMiB = (NodeFS.statSync(nodeDest).size / (1024 * 1024)).toFixed(1);
+  console.log(`Bundled Node runtime (${sizeMiB} MiB) into ${nodeDest}`);
 }
 
 console.log(`Staged Tauri server resources into ${serverResourcesDir}`);

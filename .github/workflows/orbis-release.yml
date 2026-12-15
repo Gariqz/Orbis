@@ -18,11 +18,12 @@ on:
         options:
           - "all"
           - "windows"
+          - "windows-lite"
           - "macos"
           - "linux"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   prepare:
@@ -36,6 +37,7 @@ jobs:
       run_electron_windows: ${{ steps.resolve.outputs.run_electron_windows }}
       tauri_matrix: ${{ steps.resolve.outputs.tauri_matrix }}
       has_tauri: ${{ steps.resolve.outputs.has_tauri }}
+      windows_tauri_bundles: ${{ steps.resolve.outputs.windows_tauri_bundles }}
     steps:
       - name: Resolve release parameters and build matrix
         id: resolve
@@ -79,10 +81,16 @@ jobs:
               items.append({"os": "macos-15", "target": "darwin-arm64", "rust_target": "aarch64-apple-darwin"})
           if p in ("all", "linux"):
               items.append({"os": "ubuntu-24.04", "target": "linux-x64", "rust_target": "x86_64-unknown-linux-gnu"})
-          if p in ("all", "windows"):
+          if p in ("all", "windows", "windows-lite"):
               items.append({"os": "windows-latest", "target": "windows-x64", "rust_target": "x86_64-pc-windows-msvc"})
           print(json.dumps({"include": items}, separators=(",", ":")), "true" if items else "false")
           ')
+
+          if [[ "$target_platform" == "windows-lite" ]]; then
+            windows_tauri_bundles="nsis"
+          else
+            windows_tauri_bundles="nsis,msi"
+          fi
 
           {
             echo "release_tag=$release_tag"
@@ -92,6 +100,7 @@ jobs:
             echo "run_electron_windows=$run_electron_windows"
             echo "tauri_matrix=$tauri_matrix"
             echo "has_tauri=$has_tauri"
+            echo "windows_tauri_bundles=$windows_tauri_bundles"
           } >> "$GITHUB_OUTPUT"
 
   build-electron-macos:
@@ -105,6 +114,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ needs.prepare.outputs.checkout_ref }}
+          submodules: false
           sparse-checkout: |
             /*
             !/.repos/
@@ -162,6 +172,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ needs.prepare.outputs.checkout_ref }}
+          submodules: false
           sparse-checkout: |
             /*
             !/.repos/
@@ -202,6 +213,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ needs.prepare.outputs.checkout_ref }}
+          submodules: false
           sparse-checkout: |
             /*
             !/.repos/
@@ -233,6 +245,17 @@ jobs:
 
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
+
+      - name: Normalize Vite+ PATH for Windows shells
+        if: matrix.target == 'windows-x64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          vp_bin_dir="$(cygpath -w "$HOME/.vite-plus/bin")"
+          echo "$vp_bin_dir" >> "$GITHUB_PATH"
+          if [[ -f "$HOME/.vite-plus/bin/vp.exe" ]]; then
+            echo "VP_BIN=$(cygpath -w "$HOME/.vite-plus/bin/vp.exe")" >> "$GITHUB_ENV"
+          fi
 
       - name: Build resource monitor
         shell: bash
@@ -266,9 +289,14 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
+          $vpCmd = if ($env:VP_BIN) { $env:VP_BIN } else { "vp" }
+          $bundles = "${{ needs.prepare.outputs.windows_tauri_bundles }}"
           Push-Location native/desktop-tauri
           try {
-            vp dlx @tauri-apps/cli@2 build --bundles nsis,msi
+            & $vpCmd dlx @tauri-apps/cli@2 build --bundles $bundles
+            if ($LASTEXITCODE -ne 0) {
+              throw "Tauri build failed with exit code $LASTEXITCODE"
+            }
           } finally {
             Pop-Location
           }
@@ -279,12 +307,17 @@ jobs:
           if (-not $nsisInstaller) {
             throw "Missing NSIS setup installer in native/desktop-tauri/target/release/bundle/nsis"
           }
-          Copy-Item -Path $nsisInstaller.FullName -Destination "release/Orbis-Rust-$version-x64-setup.exe" -Force
-          $msiInstaller = Get-ChildItem -Path "native/desktop-tauri/target/release/bundle/msi" -Filter "*.msi" | Select-Object -First 1
-          if (-not $msiInstaller) {
-            throw "Missing MSI installer in native/desktop-tauri/target/release/bundle/msi"
+          $nsisOut = "release/Orbis-Rust-$version-x64-setup.exe"
+          Copy-Item -Path $nsisInstaller.FullName -Destination $nsisOut -Force
+          $nsisSizeMiB = [math]::Round((Get-Item $nsisOut).Length / 1MB, 2)
+          Write-Host "Collected NSIS installer: $nsisOut ($nsisSizeMiB MiB)"
+          if ($bundles -match "(^|,)msi(,|$)") {
+            $msiInstaller = Get-ChildItem -Path "native/desktop-tauri/target/release/bundle/msi" -Filter "*.msi" | Select-Object -First 1
+            if (-not $msiInstaller) {
+              throw "Missing MSI installer in native/desktop-tauri/target/release/bundle/msi"
+            }
+            Copy-Item -Path $msiInstaller.FullName -Destination "release/Orbis-Rust-$version-x64.msi" -Force
           }
-          Copy-Item -Path $msiInstaller.FullName -Destination "release/Orbis-Rust-$version-x64.msi" -Force
 
       - name: Upload Tauri macOS artifacts
         if: matrix.target == 'darwin-arm64'
@@ -309,9 +342,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: orbis-tauri-${{ matrix.target }}
-          path: |
-            release/Orbis-Rust-*.exe
-            release/Orbis-Rust-*.msi
+          path: release/Orbis-Rust-*
           if-no-files-found: error
 
   publish-release:
@@ -323,6 +354,8 @@ jobs:
       - build-tauri-matrix
     if: always() && needs.prepare.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Download build artifacts
         uses: actions/download-artifact@v4

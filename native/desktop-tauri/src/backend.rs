@@ -14,8 +14,8 @@ use tokio::process::{Child, Command};
 use tokio::sync::{watch, Mutex};
 
 use crate::paths::{
-    augmented_gui_path, resolve_node_binary, resolve_resource_monitor, resolve_server_entry,
-    T3Paths,
+    augmented_gui_path_with_node, resolve_node_binary, resolve_resource_monitor,
+    resolve_server_entry, T3Paths,
 };
 
 type HmacSha256 = Hmac<Sha256>;
@@ -156,7 +156,7 @@ impl BackendManager {
         paths: &T3Paths,
         resource_dir: Option<PathBuf>,
     ) -> Result<Self, String> {
-        let node_bin = resolve_node_binary()?;
+        let node_bin = resolve_node_binary(resource_dir.as_deref())?;
         let (server_entry, server_cwd) = resolve_server_entry(resource_dir.as_deref())?;
         let resource_monitor = resolve_resource_monitor(resource_dir.as_deref());
         let port = pick_available_port()?;
@@ -192,7 +192,7 @@ impl BackendManager {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .env("PATH", augmented_gui_path())
+            .env("PATH", augmented_gui_path_with_node(Some(&node_bin)))
             .env_remove("T3CODE_PORT")
             .env_remove("T3CODE_HOST")
             .env_remove("T3CODE_MODE")
@@ -411,7 +411,14 @@ impl BackendManager {
                 .args(["-TERM", &raw_pid.to_string()])
                 .status();
         }
-        #[cfg(not(unix))]
+        #[cfg(target_os = "windows")]
+        {
+            if let Some(raw_pid) = pid {
+                kill_windows_process_tree(raw_pid);
+            }
+            let _ = child.start_kill();
+        }
+        #[cfg(not(any(unix, target_os = "windows")))]
         {
             let _ = pid;
             let _ = child.start_kill();
@@ -427,6 +434,18 @@ impl BackendManager {
     }
 }
 
+#[cfg(target_os = "windows")]
+fn kill_windows_process_tree(pid: u32) {
+    use std::os::windows::process::CommandExt;
+
+    let _ = std::process::Command::new("taskkill")
+        .args(["/PID", &pid.to_string(), "/T", "/F"])
+        .creation_flags(0x0800_0000)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
 impl Drop for BackendInner {
     fn drop(&mut self) {
         if let Ok(mut pid_guard) = self.child_pid.try_lock()
@@ -436,7 +455,9 @@ impl Drop for BackendInner {
             let _ = std::process::Command::new("/bin/kill")
                 .args(["-TERM", &raw_pid.to_string()])
                 .status();
-            #[cfg(not(unix))]
+            #[cfg(target_os = "windows")]
+            kill_windows_process_tree(raw_pid);
+            #[cfg(not(any(unix, target_os = "windows")))]
             let _ = raw_pid;
         }
     }

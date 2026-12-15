@@ -71,8 +71,16 @@ pub fn resource_monitor_binary_name(is_windows: bool) -> &'static str {
     }
 }
 
-pub fn resolve_node_binary() -> Result<PathBuf, String> {
-    if let Ok(explicit) = std::env::var("T3CODE_NODE_BIN") {
+pub fn resolve_node_binary(resource_dir: Option<&Path>) -> Result<PathBuf, String> {
+    let env_override = std::env::var("T3CODE_NODE_BIN").ok();
+    resolve_node_binary_with_override(resource_dir, env_override.as_deref())
+}
+
+fn resolve_node_binary_with_override(
+    resource_dir: Option<&Path>,
+    t3code_node_bin: Option<&str>,
+) -> Result<PathBuf, String> {
+    if let Some(explicit) = t3code_node_bin {
         let trimmed = explicit.trim();
         if !trimmed.is_empty() {
             let path = PathBuf::from(trimmed);
@@ -83,6 +91,15 @@ pub fn resolve_node_binary() -> Result<PathBuf, String> {
                 "T3CODE_NODE_BIN points to a missing file: {}",
                 path.display()
             ));
+        }
+    }
+
+    if let Some(res_dir) = resource_dir {
+        for bin_name in node_binary_names_for_os(cfg!(target_os = "windows")) {
+            let candidate = res_dir.join("server").join(bin_name);
+            if candidate.is_file() {
+                return Ok(candidate);
+            }
         }
     }
 
@@ -226,23 +243,47 @@ pub fn resolve_resource_monitor(resource_dir: Option<&Path>) -> Option<PathBuf> 
     repo_binary.is_file().then_some(repo_binary)
 }
 
+#[allow(dead_code)]
 pub fn augmented_gui_path() -> String {
+    augmented_gui_path_with_node(None)
+}
+
+pub fn augmented_gui_path_with_node(node_bin: Option<&Path>) -> String {
+    let existing = std::env::var("PATH").ok();
+    augmented_gui_path_with_node_and_existing(node_bin, existing.as_deref())
+}
+
+fn augmented_gui_path_with_node_and_existing(
+    node_bin: Option<&Path>,
+    existing_path: Option<&str>,
+) -> String {
+    let mut entries: Vec<PathBuf> = Vec::new();
+    let push_unique = |entries: &mut Vec<PathBuf>, candidate: PathBuf| {
+        if !candidate.as_os_str().is_empty() && !entries.contains(&candidate) {
+            entries.push(candidate);
+        }
+    };
+
+    if let Some(node_dir) = node_bin.and_then(Path::parent) {
+        push_unique(&mut entries, node_dir.to_path_buf());
+    }
+
     #[cfg(not(target_os = "windows"))]
     {
-        let mut entries: Vec<PathBuf> = vec![
+        for dir in [
             PathBuf::from("/opt/homebrew/bin"),
             PathBuf::from("/opt/homebrew/sbin"),
             PathBuf::from("/usr/local/bin"),
-        ];
-        if let Some(home) = dirs::home_dir() {
-            entries.push(home.join(".local/bin"));
-            entries.push(home.join(".cargo/bin"));
+        ] {
+            push_unique(&mut entries, dir);
         }
-        if let Ok(existing) = std::env::var("PATH") {
-            for p in std::env::split_paths(&existing) {
-                if !entries.contains(&p) {
-                    entries.push(p);
-                }
+        if let Some(home) = dirs::home_dir() {
+            push_unique(&mut entries, home.join(".local/bin"));
+            push_unique(&mut entries, home.join(".cargo/bin"));
+        }
+        if let Some(existing) = existing_path {
+            for p in std::env::split_paths(existing) {
+                push_unique(&mut entries, p);
             }
         }
         std::env::join_paths(entries)
@@ -252,27 +293,27 @@ pub fn augmented_gui_path() -> String {
 
     #[cfg(target_os = "windows")]
     {
-        let mut entries: Vec<PathBuf> = Vec::new();
         if let Some(program_files) = std::env::var_os("ProgramFiles") {
-            entries.push(PathBuf::from(program_files).join("nodejs"));
+            push_unique(&mut entries, PathBuf::from(program_files).join("nodejs"));
         }
         if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
-            entries.push(PathBuf::from(local_app_data).join("Programs").join("nodejs"));
+            push_unique(
+                &mut entries,
+                PathBuf::from(local_app_data).join("Programs").join("nodejs"),
+            );
         }
         if let Some(home) = dirs::home_dir() {
-            entries.push(home.join(".local").join("bin"));
-            entries.push(home.join(".cargo").join("bin"));
+            push_unique(&mut entries, home.join(".local").join("bin"));
+            push_unique(&mut entries, home.join(".cargo").join("bin"));
         }
-        if let Ok(existing) = std::env::var("PATH") {
-            for p in std::env::split_paths(&existing) {
-                if !entries.contains(&p) {
-                    entries.push(p);
-                }
+        if let Some(existing) = existing_path {
+            for p in std::env::split_paths(existing) {
+                push_unique(&mut entries, p);
             }
         }
         std::env::join_paths(entries)
             .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_else(|_| std::env::var("PATH").unwrap_or_default())
+            .unwrap_or_else(|_| existing_path.unwrap_or_default().to_string())
     }
 }
 
@@ -341,5 +382,68 @@ mod tests {
             expand_tilde(r"D:\workspace\t3code", home),
             PathBuf::from(r"D:\workspace\t3code")
         );
+    }
+
+    #[test]
+    fn resolve_node_binary_prefers_bundled_server_node_when_override_unset() {
+        let temp_root = std::env::temp_dir().join(format!(
+            "orbis-paths-test-{}",
+            std::process::id()
+        ));
+        let server_dir = temp_root.join("server");
+        std::fs::create_dir_all(&server_dir).expect("create temp server dir");
+        let bin_name = node_binary_names_for_os(cfg!(target_os = "windows"))[0];
+        let bundled_node = server_dir.join(bin_name);
+        std::fs::write(&bundled_node, b"stub").expect("write stub node binary");
+
+        let resolved = resolve_node_binary_with_override(Some(&temp_root), None)
+            .expect("resolve bundled node");
+        assert_eq!(resolved, bundled_node);
+
+        if std::env::var_os("T3CODE_NODE_BIN").is_none() {
+            let public_resolved =
+                resolve_node_binary(Some(&temp_root)).expect("resolve public bundled node");
+            assert_eq!(public_resolved, bundled_node);
+        }
+
+        let _ = std::fs::remove_dir_all(&temp_root);
+    }
+
+    #[test]
+    fn augmented_gui_path_with_node_prepends_without_duplicating() {
+        let node_dir = if cfg!(target_os = "windows") {
+            PathBuf::from(r"C:\Program Files\Orbis\resources\server")
+        } else {
+            PathBuf::from("/opt/homebrew/bin")
+        };
+        let node_bin = node_dir.join(node_binary_names_for_os(cfg!(target_os = "windows"))[0]);
+        let extra_dir = if cfg!(target_os = "windows") {
+            PathBuf::from(r"C:\Windows\System32")
+        } else {
+            PathBuf::from("/usr/bin")
+        };
+        let existing = std::env::join_paths([&node_dir, &extra_dir])
+            .expect("join test PATH")
+            .to_string_lossy()
+            .into_owned();
+
+        let augmented = augmented_gui_path_with_node_and_existing(Some(&node_bin), Some(&existing));
+        let parts: Vec<PathBuf> = std::env::split_paths(&augmented).collect();
+
+        assert_eq!(parts.first(), Some(&node_dir));
+        assert_eq!(parts.iter().filter(|p| *p == &node_dir).count(), 1);
+        assert!(parts.contains(&extra_dir));
+
+        let unique_dir = if cfg!(target_os = "windows") {
+            PathBuf::from(r"C:\Orbis\custom-node-dir")
+        } else {
+            PathBuf::from("/tmp/orbis-custom-node-dir")
+        };
+        let unique_node =
+            unique_dir.join(node_binary_names_for_os(cfg!(target_os = "windows"))[0]);
+        let public_augmented = augmented_gui_path_with_node(Some(&unique_node));
+        let public_parts: Vec<PathBuf> = std::env::split_paths(&public_augmented).collect();
+        assert_eq!(public_parts.first(), Some(&unique_dir));
+        assert_eq!(public_parts.iter().filter(|p| *p == &unique_dir).count(), 1);
     }
 }

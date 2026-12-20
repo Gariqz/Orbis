@@ -10,20 +10,31 @@ pub mod updater;
 mod vibrancy;
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use serde_json::json;
+use tauri::menu::{MenuBuilder, MenuItemBuilder};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
-    DragDropEvent, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+    AppHandle, DragDropEvent, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, WindowEvent,
 };
 #[cfg(target_os = "macos")]
 use tauri::TitleBarStyle;
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
-use crate::backend::BackendManager;
-use crate::commands::AppState;
+use crate::backend::{BackendExposureConfig, BackendManager};
+use crate::commands::{
+    apply_main_window_zoom, run_update_check, AppState, QuitShortcutTracker,
+    QUIT_DOUBLE_PRESS_MS, QUIT_HOLD_DURATION_MS,
+};
 use crate::paths::T3Paths;
 use crate::settings::{
-    extract_macos_backdrop_style, read_client_settings, read_local_environment_enabled,
+    clamp_window_bounds, extract_macos_backdrop_style, extract_quit_shortcut_mode,
+    read_client_settings, read_desktop_settings, update_desktop_settings, DisplayRect,
+    WindowBounds,
 };
 use crate::vibrancy::apply_macos_backdrop;
 
@@ -106,6 +117,469 @@ fn build_initialization_script(
     format!("window.__T3_TAURI_INIT__ = {init_payload};\n{TAURI_BRIDGE_SCRIPT}")
 }
 
+fn reveal_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+fn perform_explicit_quit(app: &AppHandle) {
+    if let Some(state) = app.try_state::<AppState>() {
+        state.explicit_quit.store(true, Ordering::Release);
+    }
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Some(state) = handle.try_state::<AppState>() {
+            state.backend.shutdown().await;
+        }
+        handle.exit(0);
+    });
+}
+
+fn emit_quit_shortcut_up(app: &AppHandle) {
+    let _ = app.emit("t3:quit-shortcut", json!({ "state": "up" }));
+}
+
+fn handle_quit_shortcut(app: &AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else {
+        app.exit(0);
+        return;
+    };
+
+    let desktop_settings = read_desktop_settings(&state.paths);
+    let client_settings = read_client_settings(&state.paths.client_settings_path)
+        .ok()
+        .flatten();
+    let mode = extract_quit_shortcut_mode(client_settings.as_ref(), &desktop_settings);
+
+    if mode == "instant" {
+        perform_explicit_quit(app);
+        return;
+    }
+
+    let now = Instant::now();
+    enum QuitAction {
+        QuitNow,
+        EmitDown {
+            overlay_mode: &'static str,
+            generation: u64,
+            timeout_ms: u64,
+            schedule_double_tap_check: bool,
+        },
+        ContinueHold {
+            generation: u64,
+            timeout_ms: u64,
+            schedule_double_tap_check: bool,
+        },
+    }
+
+    let action = {
+        let Ok(mut tracker) = state.quit_shortcut.lock() else {
+            perform_explicit_quit(app);
+            return;
+        };
+
+        let window_ms = if mode == "double-press" {
+            QUIT_DOUBLE_PRESS_MS
+        } else {
+            1_200
+        };
+        let is_active = tracker
+            .last_event_at
+            .is_some_and(|t| now.duration_since(t).as_millis() <= window_ms)
+            && tracker.active_mode.as_deref() == Some(mode);
+
+        if mode == "double-press" {
+            if is_active {
+                *tracker = QuitShortcutTracker::default();
+                QuitAction::QuitNow
+            } else {
+                tracker.generation = tracker.generation.wrapping_add(1);
+                tracker.active_since = Some(now);
+                tracker.last_event_at = Some(now);
+                tracker.event_count = 1;
+                tracker.hint_visible = true;
+                tracker.active_mode = Some(mode.to_string());
+                QuitAction::EmitDown {
+                    overlay_mode: "double-click",
+                    generation: tracker.generation,
+                    timeout_ms: QUIT_DOUBLE_PRESS_MS as u64,
+                    schedule_double_tap_check: false,
+                }
+            }
+        } else if is_active {
+            let started = tracker.active_since.unwrap_or(now);
+            let elapsed_ms = now.duration_since(started).as_millis();
+            if elapsed_ms >= QUIT_HOLD_DURATION_MS {
+                *tracker = QuitShortcutTracker::default();
+                QuitAction::QuitNow
+            } else {
+                tracker.generation = tracker.generation.wrapping_add(1);
+                tracker.last_event_at = Some(now);
+                tracker.event_count = tracker.event_count.saturating_add(1);
+                let schedule_double_tap_check = tracker.event_count == 2 && elapsed_ms >= 120;
+                QuitAction::ContinueHold {
+                    generation: tracker.generation,
+                    timeout_ms: 1_200,
+                    schedule_double_tap_check,
+                }
+            }
+        } else {
+            tracker.generation = tracker.generation.wrapping_add(1);
+            tracker.active_since = Some(now);
+            tracker.last_event_at = Some(now);
+            tracker.event_count = 1;
+            tracker.hint_visible = true;
+            tracker.active_mode = Some(mode.to_string());
+            QuitAction::EmitDown {
+                overlay_mode: "hold",
+                generation: tracker.generation,
+                timeout_ms: 1_200,
+                schedule_double_tap_check: false,
+            }
+        }
+    };
+
+    match action {
+        QuitAction::QuitNow => {
+            emit_quit_shortcut_up(app);
+            perform_explicit_quit(app);
+        }
+        QuitAction::EmitDown {
+            overlay_mode,
+            generation,
+            timeout_ms,
+            schedule_double_tap_check,
+        } => {
+            let _ = app.emit(
+                "t3:quit-shortcut",
+                json!({ "state": "down", "mode": overlay_mode }),
+            );
+            schedule_quit_watchdogs(app, generation, timeout_ms, schedule_double_tap_check);
+        }
+        QuitAction::ContinueHold {
+            generation,
+            timeout_ms,
+            schedule_double_tap_check,
+        } => {
+            schedule_quit_watchdogs(app, generation, timeout_ms, schedule_double_tap_check);
+        }
+    }
+}
+
+fn schedule_quit_watchdogs(
+    app: &AppHandle,
+    generation: u64,
+    timeout_ms: u64,
+    schedule_double_tap_check: bool,
+) {
+    if schedule_double_tap_check {
+        let app_for_tap = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(160)).await;
+            let should_quit = app_for_tap
+                .try_state::<AppState>()
+                .and_then(|state| {
+                    let mut tracker = state.quit_shortcut.lock().ok()?;
+                    if tracker.generation == generation && tracker.event_count == 2 {
+                        *tracker = QuitShortcutTracker::default();
+                        Some(true)
+                    } else {
+                        Some(false)
+                    }
+                })
+                .unwrap_or(false);
+            if should_quit {
+                emit_quit_shortcut_up(&app_for_tap);
+                perform_explicit_quit(&app_for_tap);
+            }
+        });
+    }
+
+    let app_for_idle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(timeout_ms)).await;
+        let should_hide = app_for_idle
+            .try_state::<AppState>()
+            .and_then(|state| {
+                let mut tracker = state.quit_shortcut.lock().ok()?;
+                if tracker.generation == generation && tracker.hint_visible {
+                    *tracker = QuitShortcutTracker::default();
+                    Some(true)
+                } else {
+                    Some(false)
+                }
+            })
+            .unwrap_or(false);
+        if should_hide {
+            emit_quit_shortcut_up(&app_for_idle);
+        }
+    });
+}
+
+fn toggle_devtools(window: &WebviewWindow) {
+    #[cfg(debug_assertions)]
+    {
+        if window.is_devtools_open() {
+            window.close_devtools();
+        } else {
+            window.open_devtools();
+        }
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        let _ = window;
+    }
+}
+
+fn handle_check_for_updates_menu(app: AppHandle) {
+    reveal_main_window(&app);
+    tauri::async_runtime::spawn(async move {
+        let Ok(state) = run_update_check(&app).await else {
+            return;
+        };
+        match state.status.as_str() {
+            "up-to-date" => {
+                app.dialog()
+                    .message(format!(
+                        "Orbis {} is currently the newest version available.",
+                        state.current_version
+                    ))
+                    .title("You're up to date!")
+                    .kind(MessageDialogKind::Info)
+                    .buttons(MessageDialogButtons::Ok)
+                    .show(|_| {});
+            }
+            "available" => {
+                let msg = match state.available_version.as_deref() {
+                    Some(ver) => format!(
+                        "Orbis {ver} is available. You're running Orbis {}.",
+                        state.current_version
+                    ),
+                    None => "A new version of Orbis is available.".to_string(),
+                };
+                app.dialog()
+                    .message(msg)
+                    .title("Update available")
+                    .kind(MessageDialogKind::Info)
+                    .buttons(MessageDialogButtons::Ok)
+                    .show(|_| {});
+            }
+            "error" => {
+                let detail = state
+                    .message
+                    .unwrap_or_else(|| "Could not check for updates.".to_string());
+                app.dialog()
+                    .message(detail)
+                    .title("Update check failed")
+                    .kind(MessageDialogKind::Warning)
+                    .buttons(MessageDialogButtons::Ok)
+                    .show(|_| {});
+            }
+            _ => {}
+        }
+    });
+}
+
+fn handle_menu_event(app_handle: &AppHandle, id: &str) {
+    match id {
+        "open-settings" => {
+            reveal_main_window(app_handle);
+            let _ = app_handle.emit(menu::MENU_ACTION_EVENT, id);
+        }
+        "sidebar.toggle" | "paste-as-text" => {
+            let _ = app_handle.emit(menu::MENU_ACTION_EVENT, id);
+        }
+        "view.reload" | "view.force-reload" => {
+            if let Some(window) = app_handle.get_webview_window("main") {
+                let _ = window.reload();
+            }
+        }
+        "view.toggle-devtools" => {
+            if let Some(window) = app_handle.get_webview_window("main") {
+                toggle_devtools(&window);
+            }
+        }
+        "view.zoom-in" | "view.zoom-out" | "view.zoom-reset" => {
+            if let Some(window) = app_handle.get_webview_window("main")
+                && let Some(state) = app_handle.try_state::<AppState>()
+            {
+                let current = state.zoom_factor.lock().map(|g| *g).unwrap_or(1.0);
+                let target = match id {
+                    "view.zoom-in" => current + 0.1,
+                    "view.zoom-out" => current - 0.1,
+                    _ => 1.0,
+                };
+                let _ = apply_main_window_zoom(app_handle, &window, target);
+            }
+        }
+        "check-for-updates" => {
+            handle_check_for_updates_menu(app_handle.clone());
+        }
+        "orbis-quit" => {
+            handle_quit_shortcut(app_handle);
+        }
+        "tray-show" => {
+            reveal_main_window(app_handle);
+        }
+        "tray-hide" => {
+            if let Some(window) = app_handle.get_webview_window("main") {
+                capture_and_save_window_bounds(app_handle, &window);
+                let _ = window.hide();
+            }
+        }
+        "tray-quit" => {
+            perform_explicit_quit(app_handle);
+        }
+        _ => {}
+    }
+}
+
+fn capture_and_save_window_bounds(app: &AppHandle, window: &WebviewWindow) {
+    if window.is_minimized().unwrap_or(false) || window.is_fullscreen().unwrap_or(false) {
+        return;
+    }
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+
+    let maximized = window.is_maximized().unwrap_or(false);
+    let scale = window
+        .scale_factor()
+        .ok()
+        .filter(|s| s.is_finite() && *s > 0.0)
+        .unwrap_or(1.0);
+
+    let next_bounds = if maximized {
+        if let Ok(guard) = state.saved_bounds.lock()
+            && let Some(prev) = guard.as_ref()
+        {
+            WindowBounds {
+                maximized: true,
+                ..prev.clone()
+            }
+        } else {
+            let Ok(pos) = window.outer_position() else {
+                return;
+            };
+            let Ok(size) = window.inner_size() else {
+                return;
+            };
+            WindowBounds {
+                x: (pos.x as f64 / scale).round() as i32,
+                y: (pos.y as f64 / scale).round() as i32,
+                width: (size.width as f64 / scale).round().max(0.0) as u32,
+                height: (size.height as f64 / scale).round().max(0.0) as u32,
+                maximized: true,
+            }
+        }
+    } else {
+        let Ok(pos) = window.outer_position() else {
+            return;
+        };
+        let Ok(size) = window.inner_size() else {
+            return;
+        };
+        let width = (size.width as f64 / scale).round().max(0.0) as u32;
+        let height = (size.height as f64 / scale).round().max(0.0) as u32;
+        if width < 100 || height < 100 {
+            return;
+        }
+        WindowBounds {
+            x: (pos.x as f64 / scale).round() as i32,
+            y: (pos.y as f64 / scale).round() as i32,
+            width,
+            height,
+            maximized: false,
+        }
+    };
+
+    let changed = {
+        let Ok(mut guard) = state.saved_bounds.lock() else {
+            return;
+        };
+        if guard.as_ref() == Some(&next_bounds) {
+            false
+        } else {
+            *guard = Some(next_bounds.clone());
+            true
+        }
+    };
+
+    if changed {
+        let _ = update_desktop_settings(&state.paths, |doc| {
+            doc.main_window_bounds = Some(next_bounds);
+        });
+    }
+}
+
+fn collect_display_rects(app: &tauri::App) -> Vec<DisplayRect> {
+    app.available_monitors()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|monitor| {
+            let scale = if monitor.scale_factor().is_finite() && monitor.scale_factor() > 0.0 {
+                monitor.scale_factor()
+            } else {
+                1.0
+            };
+            let pos = monitor.position();
+            let size = monitor.size();
+            DisplayRect {
+                x: (pos.x as f64 / scale).round() as i32,
+                y: (pos.y as f64 / scale).round() as i32,
+                width: (size.width as f64 / scale).round().max(1.0) as u32,
+                height: (size.height as f64 / scale).round().max(1.0) as u32,
+            }
+        })
+        .collect()
+}
+
+fn install_system_tray(app: &tauri::App) -> tauri::Result<()> {
+    let show_item = MenuItemBuilder::with_id("tray-show", "Show Orbis").build(app)?;
+    let hide_item = MenuItemBuilder::with_id("tray-hide", "Hide to Tray").build(app)?;
+    let check_updates_item =
+        MenuItemBuilder::with_id("check-for-updates", "Check for Updates…").build(app)?;
+    let quit_item = MenuItemBuilder::with_id("tray-quit", "Quit Orbis").build(app)?;
+
+    let tray_menu = MenuBuilder::new(app)
+        .item(&show_item)
+        .item(&hide_item)
+        .separator()
+        .item(&check_updates_item)
+        .separator()
+        .item(&quit_item)
+        .build()?;
+
+    let mut tray_builder = TrayIconBuilder::with_id("orbis-tray")
+        .menu(&tray_menu)
+        .tooltip("Orbis")
+        .show_menu_on_left_click(false)
+        .on_tray_icon_event(|tray, event| match event {
+            TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            }
+            | TrayIconEvent::DoubleClick {
+                button: MouseButton::Left,
+                ..
+            } => {
+                reveal_main_window(tray.app_handle());
+            }
+            _ => {}
+        });
+
+    if let Some(icon) = app.default_window_icon().cloned() {
+        tray_builder = tray_builder.icon(icon);
+    }
+
+    tray_builder.build(app)?;
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
@@ -114,14 +588,25 @@ pub fn run() {
         .setup(|app| {
             let paths = T3Paths::resolve().map_err(std::io::Error::other)?;
             let resource_dir = app.path().resource_dir().ok();
-            let local_enabled = read_local_environment_enabled(&paths);
+            let desktop_settings = read_desktop_settings(&paths);
+            let local_enabled = desktop_settings.local_environment_enabled;
 
             let client_settings = read_client_settings(&paths.client_settings_path).ok().flatten();
             let initial_backdrop = extract_macos_backdrop_style(client_settings.as_ref());
 
+            let exposure = BackendExposureConfig {
+                mode: desktop_settings.server_exposure_mode.clone(),
+                tailscale_serve_enabled: desktop_settings.tailscale_serve_enabled,
+                tailscale_serve_port: desktop_settings.tailscale_serve_port,
+            };
+
             let backend = if local_enabled {
-                tauri::async_runtime::block_on(BackendManager::spawn(&paths, resource_dir))
-                    .map_err(std::io::Error::other)?
+                tauri::async_runtime::block_on(BackendManager::spawn(
+                    &paths,
+                    resource_dir.clone(),
+                    &exposure,
+                ))
+                .map_err(std::io::Error::other)?
             } else {
                 BackendManager::disabled()
             };
@@ -144,8 +629,15 @@ pub fn run() {
                 }
             }
 
+            let displays = collect_display_rects(app);
+            let restored_bounds = desktop_settings
+                .main_window_bounds
+                .as_ref()
+                .and_then(|b| clamp_window_bounds(b, &displays));
+
             app.manage(AppState {
                 paths,
+                resource_dir,
                 backend: backend.clone(),
                 current_backdrop_style: Mutex::new(initial_backdrop.clone()),
                 http_client,
@@ -157,6 +649,9 @@ pub fn run() {
                     &app_version,
                     detect_arch(),
                 )),
+                explicit_quit: AtomicBool::new(false),
+                saved_bounds: Mutex::new(restored_bounds.clone()),
+                quit_shortcut: Mutex::new(QuitShortcutTracker::default()),
             });
 
             #[cfg(unix)]
@@ -170,6 +665,9 @@ pub fn run() {
                     if let Ok(mut sig) = tokio::signal::unix::signal(kind)
                         && sig.recv().await.is_some()
                     {
+                        if let Some(state) = handle_for_signal.try_state::<AppState>() {
+                            state.explicit_quit.store(true, Ordering::Release);
+                        }
                         backend_for_signal.shutdown().await;
                         handle_for_signal.exit(0);
                     }
@@ -177,13 +675,29 @@ pub fn run() {
             }
 
             menu::install_app_menu(app.handle())?;
+            install_system_tray(app)?;
+
+            let handle_for_menu = app.handle().clone();
+            app.on_menu_event(move |_app, event| {
+                handle_menu_event(&handle_for_menu, event.id().as_ref());
+            });
 
             let mut window_builder =
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                     .title(app_display_name(cfg!(debug_assertions)))
-                    .inner_size(1100.0, 780.0)
                     .min_inner_size(400.0, 360.0)
                     .initialization_script(&init_script);
+
+            if let Some(bounds) = restored_bounds.as_ref() {
+                window_builder = window_builder
+                    .inner_size(bounds.width as f64, bounds.height as f64)
+                    .position(bounds.x as f64, bounds.y as f64);
+                if bounds.maximized {
+                    window_builder = window_builder.maximized(true);
+                }
+            } else {
+                window_builder = window_builder.inner_size(1100.0, 780.0);
+            }
 
             #[cfg(target_os = "macos")]
             {
@@ -205,11 +719,30 @@ pub fn run() {
                 }
             });
 
+            let app_for_events = app.handle().clone();
             let window_for_events = window.clone();
             window.on_window_event(move |event| match event {
                 WindowEvent::Resized(_) => {
                     let is_fullscreen = window_for_events.is_fullscreen().unwrap_or(false);
                     let _ = window_for_events.emit("t3:fullscreen-changed", is_fullscreen);
+                    capture_and_save_window_bounds(&app_for_events, &window_for_events);
+                }
+                WindowEvent::Moved(_) => {
+                    capture_and_save_window_bounds(&app_for_events, &window_for_events);
+                }
+                WindowEvent::CloseRequested { api, .. } => {
+                    capture_and_save_window_bounds(&app_for_events, &window_for_events);
+                    if let Some(state) = app_for_events.try_state::<AppState>() {
+                        let explicit_quit = state.explicit_quit.load(Ordering::Acquire);
+                        let settings = read_desktop_settings(&state.paths);
+                        if !explicit_quit
+                            && settings.close_to_tray
+                            && settings.local_environment_enabled
+                        {
+                            api.prevent_close();
+                            let _ = window_for_events.hide();
+                        }
+                    }
                 }
                 WindowEvent::DragDrop(drag_event) => {
                     let scale = window_for_events.scale_factor().unwrap_or(1.0);
@@ -293,6 +826,7 @@ pub fn run() {
             commands::start_window_drag,
             commands::toggle_window_maximize,
             commands::set_notification_badge,
+            commands::request_quit,
             commands::web_links_set_ready,
             commands::send_native_notification,
             commands::reveal_in_folder,
@@ -311,6 +845,10 @@ pub fn run() {
             commands::check_for_update,
             commands::download_update,
             commands::install_update,
+            commands::get_server_exposure_state,
+            commands::set_server_exposure_mode,
+            commands::set_tailscale_serve_enabled,
+            commands::get_advertised_endpoints,
         ])
         .build(tauri::generate_context!())
         .expect("Failed to build Orbis Tauri application");
@@ -319,6 +857,15 @@ pub fn run() {
         RunEvent::ExitRequested { .. } | RunEvent::Exit => {
             let state = app_handle.state::<AppState>();
             tauri::async_runtime::block_on(state.backend.shutdown());
+        }
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen {
+            has_visible_windows,
+            ..
+        } => {
+            if !has_visible_windows {
+                reveal_main_window(app_handle);
+            }
         }
         RunEvent::WindowEvent {
             label,

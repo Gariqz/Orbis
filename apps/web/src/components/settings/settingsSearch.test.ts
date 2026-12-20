@@ -210,6 +210,27 @@ describe("searchSettings", () => {
     expect(searchSettings("update track")).toEqual([]);
   });
 
+  it("hides Electron-only update track and snap-shot controls in Tauri while keeping quit shortcut", async () => {
+    vi.resetModules();
+    vi.doMock("~/env", () => ({
+      isElectron: true,
+      isTauri: true,
+    }));
+    try {
+      const tauriSettingsSearch = await import("./settingsSearch");
+      const navPaths = tauriSettingsSearch.settingsNavGroups(false).flatMap((group) => group.paths);
+      expect(navPaths).not.toContain("/settings/snap-shot");
+      expect(tauriSettingsSearch.searchSettings("snapshot")).toEqual([]);
+      expect(tauriSettingsSearch.searchSettings("update track")).toEqual([]);
+      expect(tauriSettingsSearch.searchSettings("quit shortcut").map((item) => item.id)).toContain(
+        "quit-confirmation",
+      );
+    } finally {
+      vi.doUnmock("~/env");
+      vi.resetModules();
+    }
+  });
+
   it("hides settings whose controls are unavailable", () => {
     const available = filterAvailableSettingsSearchItems({
       hasCloudPublicConfig: false,

@@ -2,7 +2,7 @@ use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hmac::{Hmac, Mac};
@@ -127,6 +127,23 @@ pub struct LocalBootstrapEntry {
     pub bootstrap_token: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackendExposureConfig {
+    pub mode: String,
+    pub tailscale_serve_enabled: bool,
+    pub tailscale_serve_port: u16,
+}
+
+impl BackendExposureConfig {
+    pub fn bind_host(&self) -> &'static str {
+        if self.mode == "network-accessible" {
+            "0.0.0.0"
+        } else {
+            "127.0.0.1"
+        }
+    }
+}
+
 struct BackendInner {
     port: u16,
     http_base_url: String,
@@ -144,18 +161,65 @@ struct BackendInner {
 
 #[derive(Clone)]
 pub struct BackendManager {
-    inner: Option<Arc<BackendInner>>,
+    inner: Arc<RwLock<Option<Arc<BackendInner>>>>,
+    restart_lock: Arc<Mutex<()>>,
 }
 
 impl BackendManager {
     pub fn disabled() -> Self {
-        Self { inner: None }
+        Self {
+            inner: Arc::new(RwLock::new(None)),
+            restart_lock: Arc::new(Mutex::new(())),
+        }
+    }
+
+    fn current_inner(&self) -> Option<Arc<BackendInner>> {
+        self.inner.read().ok().and_then(|guard| guard.clone())
+    }
+
+    pub fn port(&self) -> Option<u16> {
+        self.current_inner().map(|inner| inner.port)
     }
 
     pub async fn spawn(
         paths: &T3Paths,
         resource_dir: Option<PathBuf>,
+        exposure: &BackendExposureConfig,
     ) -> Result<Self, String> {
+        let inner = Self::spawn_inner(paths, resource_dir, exposure).await?;
+        Ok(Self {
+            inner: Arc::new(RwLock::new(Some(inner))),
+            restart_lock: Arc::new(Mutex::new(())),
+        })
+    }
+
+    pub async fn restart(
+        &self,
+        paths: &T3Paths,
+        resource_dir: Option<PathBuf>,
+        exposure: &BackendExposureConfig,
+    ) -> Result<(), String> {
+        let _guard = self.restart_lock.lock().await;
+        let previous = self
+            .inner
+            .write()
+            .ok()
+            .and_then(|mut guard| guard.take());
+        if let Some(prev) = previous {
+            Self::shutdown_inner(&prev).await;
+        }
+        let next = Self::spawn_inner(paths, resource_dir, exposure).await?;
+        if let Ok(mut guard) = self.inner.write() {
+            *guard = Some(next);
+        }
+        Ok(())
+    }
+
+    async fn spawn_inner(
+        paths: &T3Paths,
+        resource_dir: Option<PathBuf>,
+        exposure: &BackendExposureConfig,
+    ) -> Result<Arc<BackendInner>, String> {
         let node_bin = resolve_node_binary(resource_dir.as_deref())?;
         let (server_entry, server_cwd) = resolve_server_entry(resource_dir.as_deref())?;
         let resource_monitor = resolve_resource_monitor(resource_dir.as_deref());
@@ -165,18 +229,24 @@ impl BackendManager {
         let readiness_secret = random_hex_32();
         let initial_token = derive_desktop_bootstrap_token(&bootstrap_secret, current_epoch_ms());
 
+        let tailscale_port = if exposure.tailscale_serve_port == 0 {
+            443
+        } else {
+            exposure.tailscale_serve_port
+        };
+
         let envelope = DesktopBackendBootstrapPayload {
             mode: "desktop",
             no_browser: true,
             port,
             t3_home: paths.base_dir.to_string_lossy().into_owned(),
-            host: "127.0.0.1",
+            host: exposure.bind_host(),
             desktop_bootstrap_token: initial_token,
             desktop_bootstrap_secret: bootstrap_secret.clone(),
             desktop_readiness_secret: readiness_secret.clone(),
             shell_environment_prepared: false,
-            tailscale_serve_enabled: false,
-            tailscale_serve_port: 443,
+            tailscale_serve_enabled: exposure.tailscale_serve_enabled,
+            tailscale_serve_port: tailscale_port,
             resource_monitor_path: resource_monitor
                 .map(|p| p.to_string_lossy().into_owned()),
         };
@@ -269,11 +339,11 @@ impl BackendManager {
             poll_until_ready(watcher).await;
         });
 
-        Ok(Self { inner: Some(inner) })
+        Ok(inner)
     }
 
     pub async fn wait_until_ready(&self) -> Result<(), String> {
-        let Some(inner) = &self.inner else {
+        let Some(inner) = self.current_inner() else {
             return Err("Local backend is disabled.".to_string());
         };
         if *inner.ready_rx.borrow() {
@@ -298,7 +368,7 @@ impl BackendManager {
     }
 
     pub fn bootstraps(&self) -> Vec<LocalBootstrapEntry> {
-        let Some(inner) = &self.inner else {
+        let Some(inner) = self.current_inner() else {
             return Vec::new();
         };
         let ready = *inner.ready_rx.borrow();
@@ -316,7 +386,7 @@ impl BackendManager {
     }
 
     pub async fn get_bearer_token(&self) -> Result<String, String> {
-        let Some(inner) = &self.inner else {
+        let Some(inner) = self.current_inner() else {
             return Err("Local backend is disabled.".to_string());
         };
         let mut guard = inner.bearer_token.lock().await;
@@ -393,10 +463,18 @@ impl BackendManager {
     }
 
     pub async fn shutdown(&self) {
-        let Some(inner) = &self.inner else {
+        let current = self
+            .inner
+            .write()
+            .ok()
+            .and_then(|mut guard| guard.take());
+        let Some(inner) = current else {
             return;
         };
+        Self::shutdown_inner(&inner).await;
+    }
 
+    async fn shutdown_inner(inner: &BackendInner) {
         let pid = inner.child_pid.lock().await.take();
         let mut child_guard = inner.child.lock().await;
         let Some(mut child) = child_guard.take() else {
@@ -528,5 +606,22 @@ mod tests {
             derive_desktop_readiness_proof(secret, "abc123"),
             "27845de1ee2ff84c2ac56a83e57a2b7a2efd2ddb3473ebc456254d6e0e2fbbae"
         );
+    }
+
+    #[test]
+    fn backend_exposure_config_selects_expected_bind_host() {
+        let local = BackendExposureConfig {
+            mode: "local-only".to_string(),
+            tailscale_serve_enabled: false,
+            tailscale_serve_port: 443,
+        };
+        assert_eq!(local.bind_host(), "127.0.0.1");
+
+        let lan = BackendExposureConfig {
+            mode: "network-accessible".to_string(),
+            tailscale_serve_enabled: true,
+            tailscale_serve_port: 8443,
+        };
+        assert_eq!(lan.bind_host(), "0.0.0.0");
     }
 }

@@ -7,12 +7,14 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 const GITHUB_LATEST_RELEASE_URL: &str = "https://api.github.com/repos/Gariqz/Orbis/releases/latest";
 const RELEASE_CHECK_TIMEOUT: Duration = Duration::from_secs(8);
 const RELEASE_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_RELEASE_NOTE_ITEMS: usize = 20;
 pub const MAX_UPDATE_DOWNLOAD_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_CHECKSUM_DOWNLOAD_BYTES: u64 = 1024 * 1024;
 const MAX_ASSET_FILENAME_CHARS: usize = 160;
 const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(200);
 
@@ -73,6 +75,8 @@ pub struct TauriUpdaterRuntime {
     pub state: TauriUpdateState,
     pub available_asset_url: Option<String>,
     pub available_asset_name: Option<String>,
+    pub available_checksum_url: Option<String>,
+    pub available_checksum_name: Option<String>,
     pub downloaded_path: Option<PathBuf>,
 }
 
@@ -82,6 +86,8 @@ impl TauriUpdaterRuntime {
             state: TauriUpdateState::initial(current_version, arch),
             available_asset_url: None,
             available_asset_name: None,
+            available_checksum_url: None,
+            available_checksum_name: None,
             downloaded_path: None,
         }
     }
@@ -97,6 +103,15 @@ impl TauriUpdaterRuntime {
         next_state: TauriUpdateState,
         asset: Option<ReleaseAssetInfo>,
     ) -> TauriUpdateState {
+        self.apply_check_result_with_assets(next_state, asset, None)
+    }
+
+    pub fn apply_check_result_with_assets(
+        &mut self,
+        next_state: TauriUpdateState,
+        asset: Option<ReleaseAssetInfo>,
+        checksum_asset: Option<ReleaseAssetInfo>,
+    ) -> TauriUpdateState {
         if next_state.status == "available" {
             let same_downloaded = self.state.status == "downloaded"
                 && self.state.downloaded_version.is_some()
@@ -109,6 +124,14 @@ impl TauriUpdaterRuntime {
             } else {
                 self.available_asset_url = None;
                 self.available_asset_name = None;
+            }
+
+            if let Some(checksum) = checksum_asset {
+                self.available_checksum_url = Some(checksum.browser_download_url);
+                self.available_checksum_name = Some(checksum.name);
+            } else {
+                self.available_checksum_url = None;
+                self.available_checksum_name = None;
             }
 
             if same_downloaded {
@@ -128,6 +151,8 @@ impl TauriUpdaterRuntime {
             if self.state.status != "error" {
                 self.available_asset_url = None;
                 self.available_asset_name = None;
+                self.available_checksum_url = None;
+                self.available_checksum_name = None;
                 self.downloaded_path = None;
             }
         }
@@ -135,7 +160,9 @@ impl TauriUpdaterRuntime {
         self.state.clone()
     }
 
-    pub fn begin_download(&mut self) -> Result<(String, String, String), TauriUpdateState> {
+    pub fn begin_download(
+        &mut self,
+    ) -> Result<(String, String, String, Option<String>), TauriUpdateState> {
         let can_download = self.state.status == "available"
             || (self.state.status == "error"
                 && self.state.error_context.as_deref() == Some("download")
@@ -159,6 +186,8 @@ impl TauriUpdaterRuntime {
             return Err(failed);
         };
 
+        let checksum_url = self.available_checksum_url.clone();
+
         self.state.status = "downloading".to_string();
         self.state.download_percent = Some(0.0);
         self.state.message = None;
@@ -166,7 +195,7 @@ impl TauriUpdaterRuntime {
         self.state.can_retry = false;
         self.downloaded_path = None;
 
-        Ok((version, url, name))
+        Ok((version, url, name, checksum_url))
     }
 
     pub fn update_download_progress(&mut self, percent: f64) -> TauriUpdateState {
@@ -426,6 +455,213 @@ pub fn select_release_asset(
     }
 }
 
+fn strip_installer_extension(name: &str) -> &str {
+    for suffix in ["-setup.exe", ".appimage", ".dmg", ".exe", ".msi", ".deb"] {
+        if name.len() > suffix.len()
+            && name[name.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
+        {
+            return &name[..name.len() - suffix.len()];
+        }
+    }
+    name
+}
+
+fn checksum_matches_os(lower: &str, os_norm: &str) -> Option<bool> {
+    let mentions_macos = lower.contains("macos") || lower.contains("darwin");
+    let mentions_linux = lower.contains("linux");
+    let mentions_windows = lower.contains("windows") || lower.contains("win32");
+    if !mentions_macos && !mentions_linux && !mentions_windows {
+        return None;
+    }
+    let matched = match os_norm {
+        "macos" | "darwin" => mentions_macos,
+        "linux" => mentions_linux,
+        "windows" | "win32" => mentions_windows,
+        _ => false,
+    };
+    Some(matched)
+}
+
+fn checksum_matches_arch(lower: &str, arch_norm: &str) -> Option<bool> {
+    let mentions_arm64 = lower.contains("arm64") || lower.contains("aarch64");
+    let mentions_x64 =
+        lower.contains("x64") || lower.contains("x86_64") || lower.contains("amd64");
+    if !mentions_arm64 && !mentions_x64 {
+        return None;
+    }
+    let matched = if matches!(arch_norm, "arm64" | "aarch64") {
+        mentions_arm64
+    } else if matches!(arch_norm, "x64" | "x86_64" | "amd64") {
+        mentions_x64
+    } else {
+        false
+    };
+    Some(matched)
+}
+
+pub fn select_checksum_asset(
+    assets: &[ReleaseAssetInfo],
+    os: &str,
+    arch: &str,
+    installer_name: Option<&str>,
+) -> Option<ReleaseAssetInfo> {
+    let candidates: Vec<&ReleaseAssetInfo> = assets
+        .iter()
+        .filter(|asset| {
+            let trimmed = asset.name.trim();
+            !trimmed.is_empty()
+                && !asset.browser_download_url.trim().is_empty()
+                && trimmed.to_ascii_lowercase().ends_with("sha256sums.txt")
+        })
+        .collect();
+
+    if candidates.is_empty() {
+        return None;
+    }
+
+    let os_norm = os.trim().to_ascii_lowercase();
+    let arch_norm = arch.trim().to_ascii_lowercase();
+
+    if let Some(inst_stem) = installer_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(strip_installer_extension)
+    {
+        let stem_lower = inst_stem.to_ascii_lowercase();
+        if let Some(matched) = candidates.iter().find(|asset| {
+            let lower = asset.name.trim().to_ascii_lowercase();
+            lower.starts_with(&stem_lower)
+        }) {
+            return Some((*matched).clone());
+        }
+    }
+
+    // Platform + arch specific `*SHA256SUMS.txt`
+    if let Some(matched) = candidates.iter().find(|asset| {
+        let lower = asset.name.trim().to_ascii_lowercase();
+        checksum_matches_os(&lower, &os_norm) == Some(true)
+            && checksum_matches_arch(&lower, &arch_norm) == Some(true)
+    }) {
+        return Some((*matched).clone());
+    }
+
+    // OS-specific `*SHA256SUMS.txt` (without conflicting arch)
+    if let Some(matched) = candidates.iter().find(|asset| {
+        let lower = asset.name.trim().to_ascii_lowercase();
+        checksum_matches_os(&lower, &os_norm) == Some(true)
+            && checksum_matches_arch(&lower, &arch_norm) != Some(false)
+    }) {
+        return Some((*matched).clone());
+    }
+
+    // Combined `SHA256SUMS.txt`
+    if let Some(matched) = candidates
+        .iter()
+        .find(|asset| asset.name.trim().eq_ignore_ascii_case("SHA256SUMS.txt"))
+    {
+        return Some((*matched).clone());
+    }
+
+    // Any remaining `*SHA256SUMS.txt` without conflicting OS or arch
+    candidates
+        .iter()
+        .find(|asset| {
+            let lower = asset.name.trim().to_ascii_lowercase();
+            checksum_matches_os(&lower, &os_norm) != Some(false)
+                && checksum_matches_arch(&lower, &arch_norm) != Some(false)
+        })
+        .map(|asset| (*asset).clone())
+}
+
+fn is_valid_sha256_hex(raw: &str) -> bool {
+    raw.len() == 64 && raw.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn checksum_entry_matches_asset(entry_name: &str, asset_name: &str) -> bool {
+    let cleaned_entry = entry_name
+        .trim()
+        .trim_start_matches('*')
+        .trim_start_matches("./")
+        .trim_start_matches(".\\");
+    if cleaned_entry == asset_name {
+        return true;
+    }
+    let basename = cleaned_entry
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(cleaned_entry);
+    basename == asset_name
+}
+
+pub fn parse_sha256_for_asset(sums_text: &str, asset_name: &str) -> Option<String> {
+    let target = asset_name.trim();
+    if target.is_empty() {
+        return None;
+    }
+
+    for raw_line in sums_text.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+
+        // BSD style: SHA256 (<filename>) = <64hex>
+        if let Some(rest) = line.strip_prefix("SHA256") {
+            let rest = rest.trim_start();
+            if let Some(after_open) = rest.strip_prefix('(')
+                && let Some((name_part, hash_part)) = after_open.split_once(")")
+            {
+                let hash = hash_part.trim().strip_prefix('=').map(str::trim).unwrap_or("");
+                if is_valid_sha256_hex(hash) && checksum_entry_matches_asset(name_part, target) {
+                    return Some(hash.to_ascii_lowercase());
+                }
+            }
+            continue;
+        }
+
+        // Standard style: <64hex>  <filename> or <64hex> *<filename>
+        let Some((hash, rest)) = line.split_once(char::is_whitespace) else {
+            continue;
+        };
+        if !is_valid_sha256_hex(hash) {
+            continue;
+        }
+        let file_part = rest.trim_start();
+        if file_part.is_empty() {
+            continue;
+        }
+        if checksum_entry_matches_asset(file_part, target) {
+            return Some(hash.to_ascii_lowercase());
+        }
+    }
+
+    None
+}
+
+pub fn verify_sha256_digest(expected_hex: &str, actual_hex: &str) -> Result<(), String> {
+    let expected = expected_hex.trim().to_ascii_lowercase();
+    let actual = actual_hex.trim().to_ascii_lowercase();
+    if !is_valid_sha256_hex(&expected) {
+        return Err("Expected SHA-256 digest is invalid".to_string());
+    }
+    if !is_valid_sha256_hex(&actual) {
+        return Err("Computed SHA-256 digest is invalid".to_string());
+    }
+    if expected != actual {
+        return Err(format!(
+            "Update checksum verification failed (expected {expected}, got {actual})"
+        ));
+    }
+    Ok(())
+}
+
+pub fn verify_bytes_sha256(bytes: &[u8], expected_hex: &str) -> Result<(), String> {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    let actual_hex = hex::encode(hasher.finalize());
+    verify_sha256_digest(expected_hex, &actual_hex)
+}
+
 fn summarize_release_notes(
     version: &str,
     body_text: &str,
@@ -522,6 +758,17 @@ pub fn parse_github_release_payload_with_asset(
     arch: &str,
     body: &Value,
 ) -> Result<(TauriUpdateState, Option<ReleaseAssetInfo>), String> {
+    let (state, installer, _checksum) =
+        parse_github_release_payload_with_assets(current_version, os, arch, body)?;
+    Ok((state, installer))
+}
+
+pub fn parse_github_release_payload_with_assets(
+    current_version: &str,
+    os: &str,
+    arch: &str,
+    body: &Value,
+) -> Result<(TauriUpdateState, Option<ReleaseAssetInfo>, Option<ReleaseAssetInfo>), String> {
     let raw_tag = body
         .get("tag_name")
         .and_then(|v| v.as_str())
@@ -538,6 +785,7 @@ pub fn parse_github_release_payload_with_asset(
     if !is_newer_version(current_version, &candidate_version) {
         return Ok((
             TauriUpdateState::up_to_date(current_version, arch, checked_at),
+            None,
             None,
         ));
     }
@@ -558,15 +806,21 @@ pub fn parse_github_release_payload_with_asset(
 
     let assets = extract_release_assets(body);
     let selected_asset = select_release_asset(&assets, os, arch);
+    let selected_checksum = select_checksum_asset(
+        &assets,
+        os,
+        arch,
+        selected_asset.as_ref().map(|a| a.name.as_str()),
+    );
 
-    Ok((state, selected_asset))
+    Ok((state, selected_asset, selected_checksum))
 }
 
 pub async fn check_github_release_update(
     client: &reqwest::Client,
     current_version: &str,
     arch: &str,
-) -> (TauriUpdateState, Option<ReleaseAssetInfo>) {
+) -> (TauriUpdateState, Option<ReleaseAssetInfo>, Option<ReleaseAssetInfo>) {
     let checked_at = Some(now_iso8601());
     let user_agent = format!("Orbis-Desktop/{}", normalize_version(current_version));
 
@@ -588,6 +842,7 @@ pub async fn check_github_release_update(
                     checked_at,
                 ),
                 None,
+                None,
             );
         }
     };
@@ -596,6 +851,7 @@ pub async fn check_github_release_update(
     if status == StatusCode::NOT_FOUND {
         return (
             TauriUpdateState::up_to_date(current_version, arch, checked_at),
+            None,
             None,
         );
     }
@@ -608,6 +864,7 @@ pub async fn check_github_release_update(
                 format!("Update check failed with HTTP {}", status.as_u16()),
                 checked_at,
             ),
+            None,
             None,
         );
     }
@@ -623,11 +880,12 @@ pub async fn check_github_release_update(
                     checked_at,
                 ),
                 None,
+                None,
             );
         }
     };
 
-    match parse_github_release_payload_with_asset(
+    match parse_github_release_payload_with_assets(
         current_version,
         std::env::consts::OS,
         arch,
@@ -637,14 +895,74 @@ pub async fn check_github_release_update(
         Err(err) => (
             TauriUpdateState::error(current_version, arch, err, checked_at),
             None,
+            None,
         ),
     }
+}
+
+async fn fetch_expected_sha256(
+    client: &reqwest::Client,
+    raw_checksum_url: Option<&str>,
+    asset_filename: &str,
+    user_agent: &str,
+) -> Result<String, String> {
+    let checksum_url_str = raw_checksum_url
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            "Release is missing a required SHA256SUMS.txt checksum asset".to_string()
+        })?;
+    let validated_checksum_url = validate_download_url(checksum_url_str)?;
+
+    let mut response = client
+        .get(validated_checksum_url)
+        .timeout(RELEASE_CHECK_TIMEOUT)
+        .header(reqwest::header::USER_AGENT, user_agent)
+        .header(reqwest::header::ACCEPT, "text/plain, application/octet-stream")
+        .send()
+        .await
+        .map_err(|err| format!("Failed to fetch SHA256SUMS.txt: {err}"))?;
+
+    if !response.status().is_success() {
+        return Err(format!(
+            "Failed to fetch SHA256SUMS.txt (HTTP {})",
+            response.status().as_u16()
+        ));
+    }
+
+    validate_download_url(response.url().as_str())?;
+
+    if let Some(len) = response.content_length()
+        && len > MAX_CHECKSUM_DOWNLOAD_BYTES
+    {
+        return Err("SHA256SUMS.txt exceeds maximum allowed size".to_string());
+    }
+
+    let mut buf = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|err| format!("Failed reading SHA256SUMS.txt: {err}"))?
+    {
+        if (buf.len() as u64).saturating_add(chunk.len() as u64) > MAX_CHECKSUM_DOWNLOAD_BYTES {
+            return Err("SHA256SUMS.txt exceeds maximum allowed size".to_string());
+        }
+        buf.extend_from_slice(&chunk);
+    }
+
+    let sums_text = String::from_utf8(buf)
+        .map_err(|err| format!("SHA256SUMS.txt is not valid UTF-8: {err}"))?;
+
+    parse_sha256_for_asset(&sums_text, asset_filename).ok_or_else(|| {
+        format!("Checksum for '{asset_filename}' was not found in SHA256SUMS.txt")
+    })
 }
 
 pub async fn download_release_asset<F>(
     client: &reqwest::Client,
     raw_url: &str,
     raw_filename: &str,
+    raw_checksum_url: Option<&str>,
     current_version: &str,
     updates_dir: &Path,
     mut on_progress: F,
@@ -656,6 +974,10 @@ where
     let safe_filename = sanitize_asset_filename(raw_filename)
         .ok_or_else(|| "Release asset filename failed validation".to_string())?;
 
+    let user_agent = format!("Orbis-Desktop/{}", normalize_version(current_version));
+    let expected_sha256 =
+        fetch_expected_sha256(client, raw_checksum_url, &safe_filename, &user_agent).await?;
+
     std::fs::create_dir_all(updates_dir)
         .map_err(|err| format!("Failed to create updates directory: {err}"))?;
 
@@ -663,7 +985,6 @@ where
     let temp_path = updates_dir.join(format!("{safe_filename}.part"));
     let _ = std::fs::remove_file(&temp_path);
 
-    let user_agent = format!("Orbis-Desktop/{}", normalize_version(current_version));
     let mut response = client
         .get(validated_url)
         .timeout(RELEASE_DOWNLOAD_TIMEOUT)
@@ -695,6 +1016,7 @@ where
     let mut file = File::create(&temp_path)
         .map_err(|err| format!("Failed to create temporary update file: {err}"))?;
 
+    let mut hasher = Sha256::new();
     let mut downloaded_bytes: u64 = 0;
     let mut last_emitted_percent: f64 = 0.0;
     let mut last_emit_at = Instant::now();
@@ -719,6 +1041,8 @@ where
                 MAX_UPDATE_DOWNLOAD_BYTES / (1024 * 1024)
             ));
         }
+
+        hasher.update(&chunk);
 
         if let Err(err) = file.write_all(&chunk) {
             drop(file);
@@ -745,6 +1069,12 @@ where
         return Err(format!("Failed to flush downloaded update: {err}"));
     }
     drop(file);
+
+    let actual_sha256 = hex::encode(hasher.finalize());
+    if let Err(err) = verify_sha256_digest(&expected_sha256, &actual_sha256) {
+        let _ = std::fs::remove_file(&temp_path);
+        return Err(err);
+    }
 
     if let Err(err) = std::fs::rename(&temp_path, &final_path) {
         let _ = std::fs::remove_file(&temp_path);
@@ -1143,12 +1473,13 @@ mod tests {
             Some("Orbis-Rust-0.1.14-arm64.dmg")
         );
 
-        let (version, url, name) = runtime
+        let (version, url, name, checksum_url) = runtime
             .begin_download()
             .expect("available state should start download");
         assert_eq!(version, "0.1.14");
         assert_eq!(name, "Orbis-Rust-0.1.14-arm64.dmg");
         assert!(url.contains("Orbis-Rust-0.1.14-arm64.dmg"));
+        assert!(checksum_url.is_none());
         assert_eq!(runtime.state.status, "downloading");
         assert_eq!(runtime.state.download_percent, Some(0.0));
 
@@ -1180,5 +1511,86 @@ mod tests {
     #[test]
     fn utc_timestamp_formats_epoch_correctly() {
         assert_eq!(utc_timestamp_iso8601(UNIX_EPOCH), "1970-01-01T00:00:00Z");
+    }
+
+    #[test]
+    fn parse_sha256_for_asset_supports_standard_and_bsd_formats() {
+        let hash_a = "A".repeat(64);
+        let hash_b = "0123456789abcdef".repeat(4);
+        let hash_c = "fedcba9876543210".repeat(4);
+        let sums = format!(
+            "# release checksums\r\n\
+             {hash_a}  Orbis-Rust-0.1.14-arm64.dmg\r\n\
+             {hash_b} *./Orbis-Rust-0.1.14-x64.dmg\r\n\
+             SHA256 (Orbis_0.1.14_amd64.AppImage) = {hash_c}\r\n\
+             short-hash  bad.dmg\r\n"
+        );
+
+        assert_eq!(
+            parse_sha256_for_asset(&sums, "Orbis-Rust-0.1.14-arm64.dmg"),
+            Some("a".repeat(64))
+        );
+        assert_eq!(
+            parse_sha256_for_asset(&sums, "Orbis-Rust-0.1.14-x64.dmg"),
+            Some(hash_b)
+        );
+        assert_eq!(
+            parse_sha256_for_asset(&sums, "Orbis_0.1.14_amd64.AppImage"),
+            Some(hash_c)
+        );
+        assert_eq!(parse_sha256_for_asset(&sums, "bad.dmg"), None);
+        assert_eq!(parse_sha256_for_asset(&sums, "missing.dmg"), None);
+        assert_eq!(parse_sha256_for_asset(&sums, ""), None);
+    }
+
+    #[test]
+    fn select_checksum_asset_prioritizes_platform_specific_then_combined() {
+        let assets = vec![
+            make_asset("SHA256SUMS.txt"),
+            make_asset("Orbis-Rust-0.1.14-arm64-SHA256SUMS.txt"),
+            make_asset("linux-x64-SHA256SUMS.txt"),
+            make_asset("Orbis-Rust-0.1.14-arm64.dmg"),
+        ];
+
+        assert_eq!(
+            select_checksum_asset(&assets, "macos", "arm64", Some("Orbis-Rust-0.1.14-arm64.dmg"))
+                .map(|a| a.name),
+            Some("Orbis-Rust-0.1.14-arm64-SHA256SUMS.txt".to_string())
+        );
+
+        // Falls back to combined SHA256SUMS.txt when no platform-specific one matches
+        assert_eq!(
+            select_checksum_asset(&assets, "windows", "x64", Some("Orbis-Rust-0.1.14-x64.exe"))
+                .map(|a| a.name),
+            Some("SHA256SUMS.txt".to_string())
+        );
+
+        // Does not pick linux checksum asset on macOS when combined is absent
+        let linux_only = vec![make_asset("linux-x64-SHA256SUMS.txt")];
+        assert_eq!(
+            select_checksum_asset(&linux_only, "macos", "arm64", Some("Orbis-Rust-0.1.14-arm64.dmg")),
+            None
+        );
+        assert_eq!(
+            select_checksum_asset(&linux_only, "linux", "x64", Some("Orbis.AppImage"))
+                .map(|a| a.name),
+            Some("linux-x64-SHA256SUMS.txt".to_string())
+        );
+    }
+
+    #[test]
+    fn verify_bytes_sha256_checks_exact_match_and_rejects_mismatch() {
+        let payload = b"orbis-installer-bytes";
+        let mut hasher = Sha256::new();
+        hasher.update(payload);
+        let expected = hex::encode(hasher.finalize());
+
+        assert!(verify_bytes_sha256(payload, &expected).is_ok());
+        assert!(verify_bytes_sha256(payload, &expected.to_ascii_uppercase()).is_ok());
+
+        let tampered = b"orbis-tampered-bytes";
+        let err = verify_bytes_sha256(tampered, &expected).unwrap_err();
+        assert!(err.contains("checksum verification failed"));
+        assert!(verify_sha256_digest("not-hex", &expected).is_err());
     }
 }

@@ -117,3 +117,46 @@ it("keeps descriptions closed when slash search results arrive after focus leave
   await expect.element(outside).toHaveFocus();
   expect(tooltipText()).toBeNull();
 });
+
+it("renders configured @role mention items and invokes onSelect", async () => {
+  const onSelect = vi.fn();
+  const roleItems: ComposerCommandItem[] = [
+    {
+      id: "role:architect",
+      type: "role",
+      roleId: "architect",
+      roleName: "Architect",
+      color: "warning",
+      label: "@architect",
+      description: "Architect · Map affected files and invariants",
+    },
+    {
+      id: "role:security",
+      type: "role",
+      roleId: "security",
+      roleName: "Security",
+      color: "error",
+      label: "@security",
+      description: "Security · Audit trust boundaries and input validation",
+    },
+  ];
+  await using screen = await render(
+    <div className="w-80">
+      <ComposerCommandMenu
+        listId="role-suggestions"
+        items={roleItems}
+        resolvedTheme="light"
+        isLoading={false}
+        triggerKind="path"
+        activeItemId="role:architect"
+        onHighlightedItemChange={() => {}}
+        onSelect={onSelect}
+      />
+    </div>,
+  );
+
+  await expect.element(screen.getByText("@architect", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("@security", { exact: true })).toBeVisible();
+  await userEvent.click(screen.getByText("@security", { exact: true }));
+  expect(onSelect).toHaveBeenCalledWith(roleItems[1]);
+});

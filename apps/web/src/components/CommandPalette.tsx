@@ -62,6 +62,12 @@ import {
 } from "@t3tools/contracts";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
+import { buildAiDiffAuditPrompt } from "./diffs/aiDiffAudit.logic";
+import { recordVerificationRun } from "./chat/verificationRunHistory";
+import {
+  buildVerificationGatePrompt,
+  getEnabledVerificationGates,
+} from "@t3tools/shared/verificationGates";
 import {
   ArrowLeftIcon,
   BugIcon,
@@ -79,6 +85,9 @@ import {
   PaletteIcon,
   RotateCcwIcon,
   SettingsIcon,
+  ShieldAlertIcon,
+  ShieldCheckIcon,
+  SlidersHorizontalIcon,
   MonitorIcon,
   PinIcon,
   PinOffIcon,
@@ -129,15 +138,16 @@ import { filesystemEnvironment, useFilesystemReadAccess } from "../state/filesys
 import { projectEnvironment } from "../state/projects";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
-import { threadEnvironment } from "../state/threads";
+import { environmentThreadDetails, threadEnvironment } from "../state/threads";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { sourceControlEnvironment } from "../state/sourceControl";
 import { useAtomCommand } from "../state/use-atom-command";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { useScratchProject } from "../hooks/useScratchProject";
-import { useWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds";
 import { useStartTriage } from "../hooks/useStartTriage";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { DEFAULT_RUNTIME_MODE } from "../types";
 import { pickTriageEnvironment } from "../lib/triageTarget";
 import { useNewProject } from "../hooks/useNewProject";
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
@@ -194,6 +204,7 @@ import {
   getLocalFileManagerName,
   isMacPlatform,
   isWindowsPlatform,
+  newMessageId,
   newProjectId,
 } from "../lib/utils";
 import { buildThreadRouteParams } from "../threadRoutes";
@@ -539,6 +550,12 @@ function OpenCommandPaletteDialog(props: {
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
+  const runServerVerificationGates = useAtomCommand(serverEnvironment.runVerificationGates, {
+    reportFailure: false,
+  });
+  const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
+    reportFailure: false,
+  });
   const desktopLocalBootstraps = useDesktopLocalBootstraps();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const settingsSearchItems = useCommandPaletteSettingsItems(deferredQuery.trim().length > 0);
@@ -555,8 +572,8 @@ function OpenCommandPaletteDialog(props: {
         ? scopeThreadRef(activeThread.environmentId, activeThread.id)
         : null;
   const openPanelPullRequestUrl = useOpenPanelPullRequestUrl(referenceThreadRef);
-  const workflowsReachable = useWorkflowEnvironmentIds().length > 0;
-  const activeThreadServerConfig = useServerConfigs().get(
+  const serverConfigs = useServerConfigs();
+  const activeThreadServerConfig = serverConfigs.get(
     activeThread?.environmentId ?? ("" as EnvironmentId),
   );
   const canShareActiveThreadWithGuest = useAtomValue(
@@ -1881,18 +1898,196 @@ function OpenCommandPaletteDialog(props: {
     },
   });
 
-  if (workflowsReachable) {
-    actionItems.push({
-      kind: "action",
-      value: "action:workflows",
-      searchTerms: ["workflows", "workflow", "runs", "automation", "definitions", "schedule"],
-      title: gt`Open workflows`,
-      icon: <WorkflowIcon className={ITEM_ICON_CLASS} />,
-      run: async () => {
-        await navigate({ to: "/workflows" });
-      },
-    });
-  }
+  const verificationEnvironmentId =
+    activeThread?.environmentId ?? contextualProjectRef?.environmentId ?? null;
+  const verificationProject = contextualProjectRef
+    ? projectByKey.get(`${contextualProjectRef.environmentId}:${contextualProjectRef.projectId}`)
+    : undefined;
+  const verificationCwd = activeThread?.worktreePath ?? verificationProject?.workspaceRoot ?? null;
+
+  actionItems.push({
+    kind: "action",
+    value: "action:run-verification-gates",
+    searchTerms: [
+      "run verification gates",
+      "verification",
+      "gates",
+      "verify",
+      "checks",
+      "tests",
+      "typecheck",
+      "lint",
+    ],
+    title: gt`Run verification gates`,
+    icon: <ShieldCheckIcon className={ITEM_ICON_CLASS} />,
+    disabled:
+      verificationEnvironmentId === null || (verificationCwd === null && activeThread === null),
+    run: async () => {
+      if (verificationEnvironmentId === null) return;
+      const gatesConfig = serverConfigs.get(verificationEnvironmentId)?.settings.verificationGates;
+      const enabledGates = gatesConfig ? getEnabledVerificationGates(gatesConfig.commands) : [];
+      if (!gatesConfig?.enabled || enabledGates.length === 0) {
+        toastManager.add({
+          type: "info",
+          title: gt`No verification gates enabled`,
+          description: gt`Enable verification gates in Settings -> Agent roles.`,
+        });
+        return;
+      }
+      const canRunServerGates =
+        verificationCwd !== null &&
+        appAtomRegistry.get(
+          serverEnvironment.runVerificationGates.permissionAtom(verificationEnvironmentId),
+        );
+      if (canRunServerGates && verificationCwd !== null) {
+        const result = await runServerVerificationGates({
+          environmentId: verificationEnvironmentId,
+          input: { cwd: verificationCwd, commands: enabledGates },
+        });
+        if (result._tag === "Failure") {
+          const error = squashAtomCommandFailure(result);
+          toastManager.add({
+            type: "error",
+            title: gt`Verification gates failed`,
+            description:
+              error instanceof Error
+                ? (thrownErrorMessage(error, messages) ?? error.message)
+                : gt`Failed to run verification gates.`,
+          });
+          return;
+        }
+        recordVerificationRun(result.value);
+        const passedCount = result.value.results.filter(
+          (entry) => entry.status === "passed",
+        ).length;
+        toastManager.add({
+          type: result.value.passed ? "success" : "error",
+          title: result.value.passed
+            ? gt`Verification gates passed`
+            : gt`Verification gates failed`,
+          description: gt`${{ passed: passedCount }}/${{ total: result.value.results.length }} checks passed.`,
+        });
+        return;
+      }
+      if (activeThread === null) return;
+      const verificationPrompt = buildVerificationGatePrompt({
+        gates: enabledGates,
+        maxRetries: gatesConfig.maxAutoFixRetries,
+      });
+      if (verificationPrompt.length === 0) return;
+      const turnResult = await startThreadTurn({
+        environmentId: activeThread.environmentId,
+        input: {
+          threadId: activeThread.id,
+          message: {
+            messageId: newMessageId(),
+            role: "user",
+            text: verificationPrompt,
+            attachments: [],
+          },
+          runtimeMode: activeThread.runtimeMode ?? DEFAULT_RUNTIME_MODE,
+          interactionMode: "default",
+          dispatchMode: "queue",
+        },
+      });
+      if (turnResult._tag === "Failure") {
+        const error = squashAtomCommandFailure(turnResult);
+        toastManager.add({
+          type: "error",
+          title: gt`Could not run verification gates`,
+          description:
+            error instanceof Error
+              ? (thrownErrorMessage(error, messages) ?? error.message)
+              : gt`Failed to start the thread turn.`,
+        });
+      }
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:run-ai-diff-audit",
+    searchTerms: ["run ai diff audit", "ai", "diff", "audit", "review", "security", "changes"],
+    title: gt`Run AI diff audit`,
+    icon: <ShieldAlertIcon className={ITEM_ICON_CLASS} />,
+    disabled: activeThread === null,
+    run: async () => {
+      if (activeThread === null) return;
+      const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
+      const summaries = appAtomRegistry.get(
+        environmentThreadDetails.checkpointSummariesAtom(threadRef),
+      );
+      const latestSummary = summaries.at(-1);
+      const files = latestSummary ? latestSummary.files.map((file) => file.path) : [];
+      const auditPrompt = buildAiDiffAuditPrompt({ files, focus: "full" });
+      const turnResult = await startThreadTurn({
+        environmentId: activeThread.environmentId,
+        input: {
+          threadId: activeThread.id,
+          message: {
+            messageId: newMessageId(),
+            role: "user",
+            text: auditPrompt,
+            attachments: [],
+          },
+          runtimeMode: activeThread.runtimeMode ?? DEFAULT_RUNTIME_MODE,
+          interactionMode: "default",
+          dispatchMode: "queue",
+        },
+      });
+      if (turnResult._tag === "Failure") {
+        const error = squashAtomCommandFailure(turnResult);
+        toastManager.add({
+          type: "error",
+          title: gt`Could not start AI diff audit`,
+          description:
+            error instanceof Error
+              ? (thrownErrorMessage(error, messages) ?? error.message)
+              : gt`Failed to start the thread turn.`,
+        });
+        return;
+      }
+      toastManager.add({
+        type: "success",
+        title: gt`AI diff audit started`,
+      });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:workflows",
+    searchTerms: ["workflows", "workflow", "runs", "automation", "definitions", "schedule"],
+    title: gt`Open Workflows`,
+    icon: <WorkflowIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/workflows" });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:harness-quick-setup",
+    searchTerms: [
+      "harness",
+      "quick setup",
+      "wizard",
+      "agent roles",
+      "verification",
+      "budget",
+      "onboarding",
+    ],
+    title: gt`Open Harness quick setup`,
+    icon: <SlidersHorizontalIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({
+        to: "/settings/agent-roles",
+        hash: "harness-setup-wizard",
+        replace: pathname === "/settings/agent-roles",
+        hashScrollIntoView: false,
+      });
+    },
+  });
 
   actionItems.push({
     kind: "action",

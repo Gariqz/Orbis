@@ -5,6 +5,7 @@ import {
   type ApprovalRiskLevel,
 } from "@t3tools/contracts";
 import {
+  classifyApprovalRisk,
   formatApprovalGatewayPayload,
   meetsApprovalRiskThreshold,
   validateApprovalGatewayUrl,
@@ -21,7 +22,9 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 
 const WEBHOOK_TIMEOUT_MS = 8_000;
@@ -93,6 +96,39 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const httpClient = yield* HttpClient.HttpClient;
   const milestoneHub = yield* MilestoneHub.MilestoneHub;
+  const threadsOpt = yield* Effect.serviceOption(ThreadManagementService.ThreadManagementService);
+  const envIdentityOpt = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironmentIdentity);
+
+  const buildThreadDeepLink = Effect.fnUntraced(function* (
+    threadId: string | null | undefined,
+  ): Effect.fn.Return<string | null> {
+    if (!threadId) return null;
+    const envId = Option.isSome(envIdentityOpt)
+      ? yield* envIdentityOpt.value.getEnvironmentId.pipe(Effect.orElseSucceed(() => "local"))
+      : "local";
+    return `t3code://threads/${encodeURIComponent(envId)}/${encodeURIComponent(threadId)}`;
+  });
+
+  const enrichPayloadWithDeepLink = (
+    format: ServerSettings.ServerSettingsService["Service"] extends never
+      ? never
+      : Parameters<typeof formatApprovalGatewayPayload>[0]["format"],
+    payload: ApprovalGatewayPayload,
+    deepLink: string | null,
+  ): ApprovalGatewayPayload => {
+    if (deepLink === null || format !== "generic-json") {
+      return payload;
+    }
+    try {
+      const parsed = JSON.parse(payload.body) as Record<string, unknown>;
+      return {
+        ...payload,
+        body: JSON.stringify({ ...parsed, deepLink }),
+      };
+    } catch {
+      return payload;
+    }
+  };
 
   const dispatchNotification: ApprovalGatewayService["Service"]["dispatchNotification"] = Effect.fn(
     "ApprovalGatewayService.dispatchNotification",
@@ -136,15 +172,19 @@ const make = Effect.gen(function* () {
     }
 
     const now = yield* DateTime.now;
-    const payload = formatApprovalGatewayPayload({
+    const deepLink = yield* buildThreadDeepLink(input.threadId);
+    const summaryWithDeepLink =
+      deepLink !== null ? `${input.summary}\nOpen: ${deepLink}` : input.summary;
+    const basePayload = formatApprovalGatewayPayload({
       format: config.webhookFormat,
       title: input.title,
-      summary: input.summary,
+      summary: summaryWithDeepLink,
       riskLevel: input.riskLevel,
       threadId: input.threadId,
       requestId: input.requestId,
       occurredAt: input.occurredAt ?? DateTime.formatIso(now),
     });
+    const payload = enrichPayloadWithDeepLink(config.webhookFormat, basePayload, deepLink);
 
     const outcome = yield* sendWebhook(httpClient, validation.url, payload);
     switch (outcome.kind) {
@@ -224,29 +264,103 @@ const make = Effect.gen(function* () {
     }
   });
 
+  const resolveMilestoneApprovalInfo = Effect.fnUntraced(function* (event: {
+    readonly threadId: import("@t3tools/contracts").ThreadId | null;
+    readonly requestId: import("@t3tools/contracts").RuntimeRequestId;
+    readonly actor: { readonly label?: string | undefined };
+  }) {
+    const baseTitle = event.actor.label
+      ? `Approval required (${event.actor.label})`
+      : "Approval required";
+    let command: string | null = null;
+    let detail: string | null = null;
+    let requestKind: string | null = null;
+    let pushHooks: unknown;
+
+    if (event.threadId !== null && Option.isSome(threadsOpt)) {
+      const records = yield* threadsOpt.value
+        .getThreadRecords(event.threadId, ["runtimeRequests", "turnItems"], {
+          turnItemTypes: ["approval_request", "command_execution", "file_change"],
+        })
+        .pipe(Effect.orElseSucceed(() => null));
+      if (records !== null) {
+        const approvalItem = records.turnItems.find(
+          (item) => item.type === "approval_request" && item.requestId === event.requestId,
+        );
+        const runtimeRequest = records.runtimeRequests.find((req) => req.id === event.requestId);
+        const relatedCommand = records.turnItems.findLast(
+          (item) =>
+            item.type === "command_execution" &&
+            (approvalItem === undefined || item.nodeId === approvalItem.nodeId),
+        );
+        const relatedFile = records.turnItems.findLast(
+          (item) =>
+            item.type === "file_change" &&
+            (approvalItem === undefined || item.nodeId === approvalItem.nodeId),
+        );
+        if (relatedCommand?.type === "command_execution") {
+          command = relatedCommand.input;
+        }
+        if (approvalItem?.type === "approval_request") {
+          requestKind = approvalItem.requestKind;
+          pushHooks = approvalItem.pushHooks;
+          detail =
+            approvalItem.prompt ??
+            approvalItem.reason ??
+            (relatedFile?.type === "file_change" ? relatedFile.fileName : null);
+        } else if (relatedFile?.type === "file_change") {
+          detail = relatedFile.fileName;
+        }
+        if (requestKind === null && runtimeRequest !== undefined) {
+          requestKind = runtimeRequest.kind;
+        }
+      }
+    }
+
+    const hasInspectableDetails =
+      (command !== null && command.trim().length > 0) ||
+      (detail !== null && detail.trim().length > 0) ||
+      Boolean(pushHooks);
+    const assessment = hasInspectableDetails
+      ? classifyApprovalRisk({ command, detail, requestKind, pushHooks })
+      : { level: "medium" as const, reasons: [] as ReadonlyArray<string> };
+
+    const detailLines = [
+      event.threadId
+        ? `Thread ${event.threadId} is waiting for approval (request ${event.requestId}).`
+        : `Agent is waiting for approval (request ${event.requestId}).`,
+      ...(command ? [`Command: ${command}`] : []),
+      ...(detail ? [`Detail: ${detail}`] : []),
+      ...(assessment.reasons.length > 0 ? [`Risk reasons: ${assessment.reasons.join("; ")}`] : []),
+    ];
+
+    return {
+      title: baseTitle,
+      summary: detailLines.join("\n"),
+      riskLevel: assessment.level,
+    };
+  });
+
   const startMilestoneSubscriber: ApprovalGatewayService["Service"]["startMilestoneSubscriber"] =
     Effect.gen(function* () {
       const events = yield* milestoneHub.subscribe({ types: ["thread.needs_input"] });
       yield* events.pipe(
-        Stream.runForEach((event) => {
-          if (event.type !== "thread.needs_input" || event.kind !== "approval") {
-            return Effect.void;
-          }
-          const title = event.actor.label
-            ? `Approval required (${event.actor.label})`
-            : "Approval required";
-          const summary = event.threadId
-            ? `Thread ${event.threadId} is waiting for approval (request ${event.requestId}).`
-            : `Agent is waiting for approval (request ${event.requestId}).`;
-          return dispatchNotification({
-            title,
-            summary,
-            riskLevel: "high",
-            threadId: event.threadId,
-            requestId: event.requestId,
-            occurredAt: event.occurredAt,
-          }).pipe(Effect.asVoid);
-        }),
+        Stream.runForEach((event) =>
+          Effect.gen(function* () {
+            if (event.type !== "thread.needs_input" || event.kind !== "approval") {
+              return;
+            }
+            const info = yield* resolveMilestoneApprovalInfo(event);
+            yield* dispatchNotification({
+              title: info.title,
+              summary: info.summary,
+              riskLevel: info.riskLevel,
+              threadId: event.threadId,
+              requestId: event.requestId,
+              occurredAt: event.occurredAt,
+            }).pipe(Effect.asVoid);
+          }),
+        ),
         Effect.forkScoped,
       );
     }).pipe(Effect.withSpan("ApprovalGatewayService.startMilestoneSubscriber"));

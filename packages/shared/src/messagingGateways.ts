@@ -12,6 +12,12 @@ export function normalizePhoneNumber(raw: string): string {
 export type GatewayIncomingCommand =
   | { readonly kind: "pair"; readonly code: string }
   | { readonly kind: "new_thread" }
+  | { readonly kind: "stop" }
+  | { readonly kind: "diff" }
+  | { readonly kind: "verify" }
+  | { readonly kind: "worktree"; readonly enabled: boolean | null; readonly invalid?: true }
+  | { readonly kind: "threads" }
+  | { readonly kind: "switch_thread"; readonly query: string }
   | { readonly kind: "list_projects" }
   | { readonly kind: "switch_project"; readonly query: string }
   | { readonly kind: "approve"; readonly requestId: string | null }
@@ -39,6 +45,31 @@ export function parseGatewayIncomingCommand(rawText: string): GatewayIncomingCom
       return { kind: "pair", code: arg };
     case "new":
       return { kind: "new_thread" };
+    case "stop":
+    case "cancel":
+    case "interrupt":
+      return { kind: "stop" };
+    case "diff":
+      return { kind: "diff" };
+    case "verify":
+      return { kind: "verify" };
+    case "worktree": {
+      if (arg.length === 0) {
+        return { kind: "worktree", enabled: null };
+      }
+      const normalized = arg.toLowerCase();
+      if (normalized === "on") {
+        return { kind: "worktree", enabled: true };
+      }
+      if (normalized === "off") {
+        return { kind: "worktree", enabled: false };
+      }
+      return { kind: "worktree", enabled: null, invalid: true };
+    }
+    case "threads":
+      return { kind: "threads" };
+    case "switch":
+      return { kind: "switch_thread", query: arg };
     case "projects":
       return { kind: "list_projects" };
     case "project":
@@ -217,4 +248,28 @@ export function formatGatewayApprovalPrompt(input: {
     lines.push(`Reply with /approve ${input.requestId} or /deny ${input.requestId}`);
   }
   return lines.join("\n");
+}
+
+function escapeXmlAttribute(value: string): string {
+  return value
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .trim();
+}
+
+export function frameRemoteChannelMessage(
+  channel: MessagingGatewayChannel | string,
+  sender: string,
+  text: string,
+): string {
+  const safeChannel = escapeXmlAttribute(channel) || "unknown";
+  const safeSender = escapeXmlAttribute(sender) || "unknown";
+  const escapedBody = text.replace(
+    /<\/remote_channel_message(\s*)>/gi,
+    "&lt;/remote_channel_message$1&gt;",
+  );
+  return `<remote_channel_message channel="${safeChannel}" sender="${safeSender}">\n${escapedBody}\n</remote_channel_message>`;
 }

@@ -384,4 +384,35 @@ describe("CommandPalette open intents", () => {
     await userEvent.keyboard("{Escape}");
     await expect.element(palette).not.toBeInTheDocument();
   });
+
+  it("surfaces verification gates, AI diff audit, Workflows, and Harness quick setup actions", async () => {
+    const project = makeProject("demo");
+    const activeThread = makeThreadFixture({
+      environmentId: project.environmentId,
+      projectId: project.id,
+      id: ThreadId.make("active-thread"),
+      title: "Active thread",
+    });
+    setup({ projects: [project], activeThread });
+    await using screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({ query: "Open Workflows" });
+    await expect.element(page.getByRole("option", { name: "Open Workflows" })).toBeVisible();
+
+    openCommandPalette({ query: "Open Harness quick setup" });
+    const harnessOption = page.getByRole("option", { name: "Open Harness quick setup" });
+    await expect.element(harnessOption).toBeVisible();
+    await userEvent.click(harnessOption);
+    await vi.waitFor(() => {
+      expect(screen.router?.state.location.pathname).toBe("/settings/agent-roles");
+    });
+
+    openCommandPalette({ query: "Run verification gates" });
+    await expect
+      .element(page.getByRole("option", { name: "Run verification gates" }))
+      .toBeVisible();
+
+    openCommandPalette({ query: "Run AI diff audit" });
+    await expect.element(page.getByRole("option", { name: "Run AI diff audit" })).toBeVisible();
+  });
 });

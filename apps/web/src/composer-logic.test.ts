@@ -24,6 +24,7 @@ import {
   formatAssistantCitationForComposer,
   isPathSuggestionCurrent,
   replaceTextRange,
+  type ComposerSlashCommand,
 } from "./composer-logic";
 import { slashCommandItemsForPromptPosition } from "./components/chat/composerSlashCommandSearch";
 import { carryDisplacedCustomAnswerIntoPrompt } from "./pendingUserInput";
@@ -623,5 +624,45 @@ describe("side chat slash commands", () => {
     expect(slashCommandItemsForPromptPosition(items, false).map((item) => item.id)).toEqual([
       "slash:model",
     ]);
+  });
+
+  it("detects /goal, /role, /pipeline and @role triggers", () => {
+    const supportedSlashCommands: ReadonlyArray<ComposerSlashCommand> = [
+      "model",
+      "side",
+      "btw",
+      "clear",
+      "goal",
+      "role",
+      "pipeline",
+    ];
+    expect(supportedSlashCommands).toContain("goal");
+    expect(supportedSlashCommands).toContain("role");
+    expect(supportedSlashCommands).toContain("pipeline");
+
+    expect(detectComposerTrigger("/goal", 5)).toEqual({
+      kind: "slash-command",
+      query: "goal",
+      rangeStart: 0,
+      rangeEnd: 5,
+    });
+    expect(detectComposerTrigger("/role", 5)).toEqual({
+      kind: "slash-command",
+      query: "role",
+      rangeStart: 0,
+      rangeEnd: 5,
+    });
+    expect(detectComposerTrigger("/pipeline", 9)).toEqual({
+      kind: "slash-command",
+      query: "pipeline",
+      rangeStart: 0,
+      rangeEnd: 9,
+    });
+    expect(detectComposerTrigger("Ask @arch", 9)).toEqual({
+      kind: "path",
+      query: "arch",
+      rangeStart: 4,
+      rangeEnd: 9,
+    });
   });
 });

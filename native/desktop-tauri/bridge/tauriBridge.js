@@ -197,28 +197,14 @@
     onSshPasswordPrompt: noopUnsubscribe,
     onSshPasswordPromptSettled: noopUnsubscribe,
     resolveSshPasswordPrompt: async () => {},
-    getServerExposureState: async () => ({
-      mode: "local-only",
-      endpointUrl: null,
-      advertisedHost: null,
-      tailscaleServeEnabled: false,
-      tailscaleServePort: 443,
-    }),
-    setServerExposureMode: async () => ({
-      mode: "local-only",
-      endpointUrl: null,
-      advertisedHost: null,
-      tailscaleServeEnabled: false,
-      tailscaleServePort: 443,
-    }),
-    setTailscaleServeEnabled: async () => ({
-      mode: "local-only",
-      endpointUrl: null,
-      advertisedHost: null,
-      tailscaleServeEnabled: false,
-      tailscaleServePort: 443,
-    }),
-    getAdvertisedEndpoints: async () => [],
+    getServerExposureState: () => invoke("get_server_exposure_state"),
+    setServerExposureMode: (mode) => invoke("set_server_exposure_mode", { mode }),
+    setTailscaleServeEnabled: (input) =>
+      invoke("set_tailscale_serve_enabled", {
+        enabled: Boolean(input?.enabled),
+        port: input?.port ?? null,
+      }),
+    getAdvertisedEndpoints: () => invoke("get_advertised_endpoints"),
     getWslState: async () => ({
       enabled: false,
       distro: null,
@@ -276,10 +262,39 @@
     openSystemSettings: (pane) => invoke("open_system_settings", { pane }),
     checkSystemPermission: async () => false,
     probeRemoteEditors: async () => [],
-    pasteAsText: async () => {},
+    pasteAsText: async () => {
+      try {
+        if (navigator.clipboard && typeof navigator.clipboard.readText === "function") {
+          const text = await navigator.clipboard.readText();
+          if (typeof text === "string" && text.length > 0) {
+            const target = document.activeElement || document.body;
+            const dt = typeof DataTransfer === "function" ? new DataTransfer() : null;
+            if (dt && typeof ClipboardEvent === "function") {
+              dt.setData("text/plain", text);
+              const pasteEvent = new ClipboardEvent("paste", {
+                clipboardData: dt,
+                bubbles: true,
+                cancelable: true,
+              });
+              if (!target.dispatchEvent(pasteEvent)) return;
+            }
+            if (typeof document.execCommand === "function") {
+              document.execCommand("insertText", false, text);
+            }
+            return;
+          }
+        }
+      } catch {}
+      try {
+        if (typeof document.execCommand === "function") {
+          document.execCommand("paste");
+        }
+      } catch {}
+    },
     onMenuAction: (listener) => listenEvent("t3:menu-action", listener),
     onSnapShotEvent: noopUnsubscribe,
-    onQuitShortcut: noopUnsubscribe,
+    onQuitShortcut: (listener) => listenEvent("t3:quit-shortcut", listener),
+    requestQuit: () => invoke("request_quit"),
     getWindowFullscreenState: () => windowFullscreen,
     onWindowFullscreenStateChange: (listener) => listenEvent("t3:fullscreen-changed", listener),
     getWindowZoomFactor: () => windowZoomFactor,

@@ -15,6 +15,7 @@ import {
   deleteSelectedThreadEntries,
   getFallbackThreadIdAfterDelete,
   hasUnseenCompletion,
+  isSidebarThreadNeedingAttention,
   orderItemsByPreferredIds,
   pinOrderKeyBetween,
   resolveSidebarSweepKeys,
@@ -1114,6 +1115,63 @@ describe("unseen completion with background work", () => {
     ).toBe(expected.receded);
     expect(isSidebarThreadWorking(thread)).toBe(expected.receded);
     expect(resolveThreadStatusPill({ thread })).toMatchObject({ label: expected.pill });
+  });
+
+  it("never recedes approval or input rows when already read", () => {
+    for (const status of ["approval", "input", "request"] as const) {
+      expect(
+        shouldRecedeSidebarThread({
+          status,
+          isUnread: false,
+          isWoke: false,
+          isActive: false,
+          isSelected: false,
+        }),
+      ).toBe(false);
+    }
+    expect(
+      shouldRecedeSidebarThread({
+        status: "ready",
+        isUnread: false,
+        isWoke: false,
+        isActive: false,
+        isSelected: false,
+      }),
+    ).toBe(true);
+  });
+
+  it("flags approval, input, request, and unseen failure states as needing attention", () => {
+    const base = presentThreadShell(localEnvironmentId, {
+      ...makeThreadFixture().source,
+      latestRunCompletedAt: DateTime.makeUnsafe("2026-06-20T01:00:00.000Z"),
+      lastVisitedAt: DateTime.makeUnsafe("2026-06-20T02:00:00.000Z"),
+    });
+    expect(isSidebarThreadNeedingAttention(base)).toBe(false);
+    expect(isSidebarThreadNeedingAttention({ ...base, hasPendingApprovals: true })).toBe(true);
+    expect(isSidebarThreadNeedingAttention({ ...base, hasPendingUserInput: true })).toBe(true);
+    expect(isSidebarThreadNeedingAttention({ ...base, pendingSubagentRequest: "approval" })).toBe(
+      true,
+    );
+    expect(isSidebarThreadNeedingAttention({ ...base, pendingGuestMessageCount: 1 })).toBe(true);
+    expect(
+      isSidebarThreadNeedingAttention({
+        ...base,
+        runtime: {
+          status: "failed",
+          activeRunId: null,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          providerName: "Codex",
+          lastError: "boom",
+          lastErrorClass: null,
+          updatedAt: "2026-06-20T03:00:00.000Z",
+        },
+        latestRun: {
+          ...base.latestRun!,
+          status: "failed",
+          completedAt: "2026-06-20T03:00:00.000Z",
+        },
+      }),
+    ).toBe(true);
   });
 });
 

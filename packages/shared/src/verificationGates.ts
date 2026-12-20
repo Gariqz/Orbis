@@ -282,7 +282,10 @@ export function buildVerificationGatePrompt(input: {
   return lines.join("\n");
 }
 
-export function buildBuildAutoVerifySuffix(config: VerificationGatesConfig): string | null {
+export function buildBuildAutoVerifySuffix(
+  config: VerificationGatesConfig,
+  serverLoopActive = false,
+): string | null {
   if (!config.enabled || !config.autoRunAfterBuild) {
     return null;
   }
@@ -293,6 +296,10 @@ export function buildBuildAutoVerifySuffix(config: VerificationGatesConfig): str
   }
 
   const commandList = enabledGates.map(formatGateSummaryItem).join(", ");
+  if (serverLoopActive) {
+    return `Server verification gates (${commandList}) will run automatically after this turn finishes.`;
+  }
+
   const retries = clampRetries(config.maxAutoFixRetries);
   const retryClause =
     retries > 0

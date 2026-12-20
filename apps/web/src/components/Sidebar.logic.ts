@@ -955,6 +955,7 @@ export function shouldRecedeSidebarThread(input: {
   if (
     input.isActive ||
     input.isSelected ||
+    input.status === "approval" ||
     input.status === "input" ||
     input.status === "request"
   ) {
@@ -963,7 +964,7 @@ export function shouldRecedeSidebarThread(input: {
   if (input.status === "preparing" || input.status === "working" || input.status === "waiting") {
     return true;
   }
-  if (input.status === "ready" || input.status === "approval") {
+  if (input.status === "ready") {
     return !input.isUnread && !input.isWoke;
   }
   return false;
@@ -1074,6 +1075,19 @@ export function resolveSidebarFolderDot(
   if (hasUnread) return "unread";
   if (statuses.has("working") || statuses.has("preparing")) return "working";
   return null;
+}
+
+export function isSidebarThreadNeedingAttention(
+  thread: ThreadStatusInput & SidebarThreadStatusInput,
+): boolean {
+  const status = resolveSidebarRowStatus(thread);
+  return (
+    status === "approval" ||
+    status === "input" ||
+    status === "request" ||
+    status === "failed" ||
+    status === "limited"
+  );
 }
 
 /**

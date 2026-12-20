@@ -19,6 +19,8 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type {
   GitStackedAction,
+  PullRequestMergeMethod,
+  ScopedProjectRef,
   SourceControlCloneProtocol,
   SourceControlProviderDiscoveryItem,
   SourceControlPublishRepositoryResult,
@@ -43,6 +45,7 @@ import {
   LockIcon,
   GlobeIcon,
 } from "lucide-react";
+import { PullRequestGlyph } from "./pullRequest/pullRequestIcons";
 import { Radio as RadioPrimitive } from "@base-ui/react/radio";
 import { RadioGroup } from "~/components/ui/radio-group";
 import { Spinner } from "~/components/ui/spinner";
@@ -69,6 +72,7 @@ import {
   resolveThreadBranchMetadataPatch,
   resolveQuickAction,
   resolveThreadBranchUpdate,
+  resolveWorktreeMergeAndCleanupPlan,
 } from "./GitActionsControl.logic";
 import { WizardPopup, WizardHeader, WizardSteps, WizardPanel, WizardFooter } from "./ui/wizard";
 import { StartTruncatedPath } from "./StartTruncatedPath";
@@ -84,7 +88,14 @@ import {
   DialogTitle,
 } from "~/components/ui/dialog";
 import { Input } from "~/components/ui/input";
-import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "~/components/ui/menu";
+import {
+  Menu,
+  MenuItem,
+  MenuItemLabel,
+  MenuPopup,
+  MenuSeparator,
+  MenuTrigger,
+} from "~/components/ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { Textarea } from "~/components/ui/textarea";
@@ -99,7 +110,8 @@ import {
   useVcsInitAction,
   useVcsPullAction,
 } from "../state/sourceControlActions";
-import { useQuietThreadProjection, useQuietThreadShell } from "~/state/entities";
+import { useProject, useQuietThreadProjection, useQuietThreadShell } from "~/state/entities";
+import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useProjectClone } from "~/state/projectClones";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useEnvironmentQuery } from "~/state/query";
@@ -117,11 +129,12 @@ import {
 import { useClientSettings } from "~/hooks/useSettings";
 import { serverEnvironment } from "~/state/server";
 import { sourceControlEnvironment } from "~/state/sourceControl";
-import { threadEnvironment } from "~/state/threads";
+import { environmentThreadShells, threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { vcsActionManager, vcsEnvironment, vcsStatusRevalidation } from "~/state/vcs";
 import { randomUUID } from "~/lib/utils";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import {
   THREAD_DETAILS_PANEL_CHEVRON_CLASS,
@@ -140,6 +153,9 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import { ChangeBreakdownGrid } from "./pullRequest/ChangeBreakdownGrid";
 import { useOpenLink } from "~/browser/useOpenLink";
+
+const EMPTY_PROJECT_REFS_FOR_GIT: ReadonlyArray<ScopedProjectRef> = [];
+const MergeGlyph = PullRequestGlyph.merged;
 
 /** The folder a Git actions control acts on: a thread's own folder or a tracked repository. */
 export interface GitActionsTarget {
@@ -1039,6 +1055,9 @@ function CheckoutGitActionsControl({
   } | null>(null);
   const [isEditingFiles, setIsEditingFiles] = useState(false);
   const [isPublishDialogOpen, setIsPublishDialogOpen] = useState(false);
+  const [isMergeCleanupDialogOpen, setIsMergeCleanupDialogOpen] = useState(false);
+  const [mergeCleanupMethod, setMergeCleanupMethod] = useState<PullRequestMergeMethod>("squash");
+  const [isMergeCleanupRunning, setIsMergeCleanupRunning] = useState(false);
   const [inlineSuccess, setInlineSuccess] = useState<InlineGitActionSuccess | null>(null);
   const [pendingDefaultBranchAction, setPendingDefaultBranchAction] =
     useState<PendingDefaultBranchAction | null>(null);
@@ -1129,19 +1148,72 @@ function CheckoutGitActionsControl({
   const allSelected = selectedFiles.length === allFiles.length;
   const noneSelected = selectedFiles.length === 0;
 
+  const activeThreadShell = useQuietThreadShell(activeThreadRef);
+  const activeProjectId = activeThreadShell?.projectId ?? owner?.projectId ?? null;
+  const activeProject = useProject(
+    activeEnvironmentId && activeProjectId
+      ? scopeProjectRef(activeEnvironmentId, activeProjectId)
+      : null,
+  );
+  const projectThreads = useAtomValue(
+    environmentThreadShells.threadShellsForProjectRefsAtom(
+      activeEnvironmentId && activeProjectId
+        ? [scopeProjectRef(activeEnvironmentId, activeProjectId)]
+        : EMPTY_PROJECT_REFS_FOR_GIT,
+    ),
+  );
+  const threadWorktreePath = activeThreadShell?.worktreePath ?? null;
+  const isThreadWorktree =
+    activeThreadShell !== null &&
+    threadWorktreePath !== null &&
+    threadWorktreePath.trim().length > 0 &&
+    gitCwd !== null &&
+    normalizeProjectPathForComparison(gitCwd) ===
+      normalizeProjectPathForComparison(threadWorktreePath);
+  const isSharedWorktree =
+    isThreadWorktree &&
+    threadWorktreePath !== null &&
+    projectThreads.some(
+      (candidate) =>
+        candidate.id !== activeThreadShell.id &&
+        candidate.archivedAt === null &&
+        candidate.worktreePath !== null &&
+        normalizeProjectPathForComparison(candidate.worktreePath) ===
+          normalizeProjectPathForComparison(threadWorktreePath),
+    );
+  const removeWorktree = useAtomCommand(vcsEnvironment.removeWorktree, {
+    reportFailure: false,
+  });
+  const vcsPull = useAtomCommand(vcsEnvironment.pull, {
+    reportFailure: false,
+  });
+  const pullRequestMergeAction = useAtomCommand(pullRequestEnvironment.runAction, {
+    reportFailure: false,
+  });
+  const updateWorktreeThreadMetadata = useAtomCommand(threadEnvironment.updateMetadata, {
+    reportFailure: false,
+  });
+
   const initAction = useVcsInitAction(sourceControlScope);
   const runImmediateGitAction = useGitStackedAction(sourceControlScope);
   const pullAction = useVcsPullAction(sourceControlScope);
-  const isGitActionRunning = useSourceControlActionRunning(
-    sourceControlScope,
-    RUNNING_SOURCE_CONTROL_ACTIONS,
-  );
+  const isGitActionRunning =
+    useSourceControlActionRunning(sourceControlScope, RUNNING_SOURCE_CONTROL_ACTIONS) ||
+    isMergeCleanupRunning;
   const isDefaultRef = gitStatusForActions?.isDefaultRef ?? false;
 
   const gitActionMenuItems = buildMenuItems(
     gitStatusForActions,
     isGitActionRunning,
     hasPrimaryRemote,
+    messages,
+  );
+  const mergeAndCleanupPlan = resolveWorktreeMergeAndCleanupPlan(
+    {
+      isWorktree: isThreadWorktree,
+      gitStatus: gitStatusForActions ?? null,
+      hasPrimaryRemote,
+    },
     messages,
   );
   const quickAction = resolveQuickAction(
@@ -1466,12 +1538,182 @@ function CheckoutGitActionsControl({
     !gitStatusForActions.hasWorkingTreeChanges &&
     gitStatusForActions.behindCount > 0 &&
     gitStatusForActions.aheadCount === 0;
-  const hasGitMenuContent = hasUsableGitMenuContent({
-    menuItems: gitActionMenuItems,
-    canWriteSourceControl,
-    canPublishRepository,
-    hasNotice: isDetachedHead || isCleanAndBehind || Boolean(gitStatusError),
-  });
+  const canShowMergeAndCleanupMenuItem =
+    canWriteSourceControl && isRepo && mergeAndCleanupPlan !== null;
+  const hasGitMenuContent =
+    hasUsableGitMenuContent({
+      menuItems: gitActionMenuItems,
+      canWriteSourceControl,
+      canPublishRepository,
+      hasNotice: isDetachedHead || isCleanAndBehind || Boolean(gitStatusError),
+    }) || canShowMergeAndCleanupMenuItem;
+
+  const confirmMergeAndCleanup = () => {
+    if (
+      activeEnvironmentId === null ||
+      !readEnvironmentScope(activeEnvironmentId, AuthSourceControlWriteScope) ||
+      !readEnvironmentScope(activeEnvironmentId, AuthOrchestrationOperateScope) ||
+      activeThreadShell === null ||
+      threadWorktreePath === null ||
+      mergeAndCleanupPlan === null ||
+      mergeAndCleanupPlan.kind === "blocked"
+    ) {
+      return;
+    }
+
+    const plan = mergeAndCleanupPlan;
+    const workspaceRoot = activeProject?.workspaceRoot ?? null;
+    const repository = sourceControlClients.repositorySelector(activeProject?.repositoryIdentity);
+
+    void (async () => {
+      setIsMergeCleanupRunning(true);
+
+      let resolvedPrNumber = plan.prNumber;
+      if (plan.kind === "merge_and_cleanup" && (plan.needsPrCreate || plan.needsPush)) {
+        const stackedResult = await runImmediateGitAction.run({
+          actionId: randomUUID(),
+          action: plan.needsPrCreate ? "create_pr" : "push",
+          expectedBranch: plan.currentBranch,
+          ...(owner?.threadId ? { threadId: owner.threadId } : {}),
+          ...(owner?.projectId ? { projectId: owner.projectId } : {}),
+        });
+        if (stackedResult._tag === "Failure") {
+          setIsMergeCleanupRunning(false);
+          if (!isAtomCommandInterrupted(stackedResult)) {
+            const error = squashAtomCommandFailure(stackedResult);
+            toastManager.add(
+              stackedThreadToast({
+                type: "error",
+                title: gt`Failed to push worktree branch`,
+                description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
+                ...(threadToastData !== undefined ? { data: threadToastData } : {}),
+              }),
+            );
+          }
+          return;
+        }
+        if (resolvedPrNumber === null) {
+          resolvedPrNumber = stackedResult.value.pr.number ?? null;
+        }
+      }
+
+      if (plan.needsPrMerge) {
+        if (!activeProjectId || !repository || resolvedPrNumber === null) {
+          setIsMergeCleanupRunning(false);
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: gt`Unable to merge pull request`,
+              description: gt`Repository or pull request reference is unavailable.`,
+              ...(threadToastData !== undefined ? { data: threadToastData } : {}),
+            }),
+          );
+          return;
+        }
+
+        const mergeResult = await pullRequestMergeAction({
+          environmentId: activeEnvironmentId,
+          input: {
+            projectId: activeProjectId,
+            repository,
+            number: resolvedPrNumber,
+            action: "merge",
+            mergeMethod: mergeCleanupMethod,
+          },
+        });
+        if (mergeResult._tag === "Failure") {
+          setIsMergeCleanupRunning(false);
+          if (!isAtomCommandInterrupted(mergeResult)) {
+            const error = squashAtomCommandFailure(mergeResult);
+            toastManager.add(
+              stackedThreadToast({
+                type: "error",
+                title: gt`Failed to merge #${{ number: resolvedPrNumber }}`,
+                description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
+                ...(threadToastData !== undefined ? { data: threadToastData } : {}),
+              }),
+            );
+          }
+          return;
+        }
+      }
+
+      if (!isSharedWorktree && workspaceRoot) {
+        const removeResult = await removeWorktree({
+          environmentId: activeEnvironmentId,
+          input: {
+            cwd: workspaceRoot,
+            path: threadWorktreePath,
+            force: false,
+          },
+        });
+        if (removeResult._tag === "Failure") {
+          setIsMergeCleanupRunning(false);
+          if (!isAtomCommandInterrupted(removeResult)) {
+            const error = squashAtomCommandFailure(removeResult);
+            toastManager.add(
+              stackedThreadToast({
+                type: "warning",
+                title: gt`Worktree cleanup stopped`,
+                description:
+                  thrownErrorMessage(error, m) ??
+                  gt`Worktree has unmerged or untracked files and was kept intact.`,
+                ...(threadToastData !== undefined ? { data: threadToastData } : {}),
+              }),
+            );
+          }
+          return;
+        }
+        await vcsPull({
+          environmentId: activeEnvironmentId,
+          input: { cwd: workspaceRoot },
+        });
+        await refreshVcsStatus({
+          environmentId: activeEnvironmentId,
+          input: { cwd: workspaceRoot },
+        });
+      }
+
+      const updateResult = await updateWorktreeThreadMetadata({
+        environmentId: activeEnvironmentId,
+        input: {
+          threadId: activeThreadShell.id,
+          worktreePath: null,
+          branch: plan.targetBranch,
+        },
+      });
+
+      setIsMergeCleanupRunning(false);
+      setIsMergeCleanupDialogOpen(false);
+
+      if (updateResult._tag === "Failure" && !isAtomCommandInterrupted(updateResult)) {
+        const error = squashAtomCommandFailure(updateResult);
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt`Worktree cleaned up, but thread metadata failed to update`,
+            description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
+            ...(threadToastData !== undefined ? { data: threadToastData } : {}),
+          }),
+        );
+        return;
+      }
+
+      toastManager.add(
+        stackedThreadToast({
+          type: "success",
+          title:
+            plan.kind === "merge_and_cleanup"
+              ? gt`Merged into ${{ branch: plan.targetBranch }} & cleaned up`
+              : gt`Worktree cleaned up`,
+          description: isSharedWorktree
+            ? gt`Thread detached from shared worktree; worktree files remain for sibling threads.`
+            : undefined,
+          ...(threadToastData !== undefined ? { data: threadToastData } : {}),
+        }),
+      );
+    })();
+  };
 
   // A disabled menu cannot refresh on open, and terminal edits or commits publish no status.
   const refreshStatusForEmptyMenu = () =>
@@ -1552,6 +1794,22 @@ function CheckoutGitActionsControl({
           </MenuItemLabel>
         </MenuItem>
       ) : null}
+      {canShowMergeAndCleanupMenuItem ? (
+        <>
+          <MenuSeparator />
+          <MenuItem
+            disabled={isGitActionRunning}
+            onClick={() => {
+              setIsMergeCleanupDialogOpen(true);
+            }}
+          >
+            <MergeGlyph />
+            <MenuItemLabel>
+              <T>Merge into default branch &amp; clean up...</T>
+            </MenuItemLabel>
+          </MenuItem>
+        </>
+      ) : null}
       {isDetachedHead && (
         <p className="px-2 py-1.5 text-xs text-warning">
           {gt`Detached HEAD: create and check out a branch to enable push and ${select(
@@ -1592,47 +1850,81 @@ function CheckoutGitActionsControl({
           </span>
         </ThreadDetailsControl>
       ) : quietEmptyDraft || (compact && !gitActionProgress && !visibleInlineSuccess) ? null : (
-        <div
-          role="group"
-          aria-label={target ? gt`Git actions for ${{ name: target.name }}` : gt`Git actions`}
-          ref={panelAnchorRef}
-          onPointerEnter={hasGitMenuContent ? undefined : refreshStatusForEmptyMenu}
-          onFocus={hasGitMenuContent ? undefined : refreshStatusForEmptyMenu}
-          className={cn(
-            "shrink-0",
-            THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS,
-            gitActionProgress && "bg-black/[0.035] dark:bg-white/[0.055]",
-          )}
-        >
-          {gitActionProgress ? (
-            <ThreadDetailsControl
-              aria-labelledby={progressLabelId}
-              part="primary"
-              panel
-              multiline
-              disabled
-              size="xs"
-              variant="ghost"
-            >
-              <GitActionProgressButtonContent id={progressLabelId} progress={gitActionProgress} />
-            </ThreadDetailsControl>
-          ) : visibleInlineSuccess ? (
-            <ThreadDetailsControl part="primary" multiline disabled size="xs" variant="ghost">
-              <GitActionSuccessButtonContent success={visibleInlineSuccess} />
-            </ThreadDetailsControl>
-          ) : quickActionDisabledReason ? (
-            <Popover>
-              <PopoverTrigger
-                openOnHover
+        <>
+          <div
+            role="group"
+            aria-label={target ? gt`Git actions for ${{ name: target.name }}` : gt`Git actions`}
+            ref={panelAnchorRef}
+            onPointerEnter={hasGitMenuContent ? undefined : refreshStatusForEmptyMenu}
+            onFocus={hasGitMenuContent ? undefined : refreshStatusForEmptyMenu}
+            className={cn(
+              "shrink-0",
+              THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS,
+              gitActionProgress && "bg-black/[0.035] dark:bg-white/[0.055]",
+            )}
+          >
+            {gitActionProgress ? (
+              <ThreadDetailsControl
+                aria-labelledby={progressLabelId}
+                part="primary"
+                panel
+                multiline
+                disabled
+                size="xs"
+                variant="ghost"
+              >
+                <GitActionProgressButtonContent id={progressLabelId} progress={gitActionProgress} />
+              </ThreadDetailsControl>
+            ) : visibleInlineSuccess ? (
+              <ThreadDetailsControl part="primary" multiline disabled size="xs" variant="ghost">
+                <GitActionSuccessButtonContent success={visibleInlineSuccess} />
+              </ThreadDetailsControl>
+            ) : quickActionDisabledReason ? (
+              <Popover>
+                <PopoverTrigger
+                  openOnHover
+                  render={
+                    <ThreadDetailsControl
+                      aria-disabled="true"
+                      part="primary"
+                      panel
+                      size="xs"
+                      variant="ghost"
+                    />
+                  }
+                >
+                  <GitQuickActionIcon
+                    quickAction={quickAction}
+                    SourceControlIcon={SourceControlIcon}
+                    className={THREAD_DETAILS_PANEL_ICON_CLASS}
+                  />
+                  <span
+                    className={cn(
+                      "sr-only @3xl/header-actions:not-sr-only @3xl/header-actions:ml-0.5",
+                      cn("not-sr-only ml-0 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS),
+                    )}
+                  >
+                    {quickAction.label}
+                  </span>
+                </PopoverTrigger>
+                <PopoverPopup tooltipStyle side="bottom" align="start">
+                  {quickActionDisabledReason}
+                </PopoverPopup>
+              </Popover>
+            ) : (
+              <SharedTooltipTrigger
                 render={
                   <ThreadDetailsControl
-                    aria-disabled="true"
+                    data-toolbar-control=""
+                    variant="ghost"
+                    size="xs"
                     part="primary"
                     panel
-                    size="xs"
-                    variant="ghost"
+                    disabled={!canWriteSourceControl || isGitActionRunning || quickAction.disabled}
+                    onClick={runQuickAction}
                   />
                 }
+                label={quickAction.label}
               >
                 <GitQuickActionIcon
                   quickAction={quickAction}
@@ -1647,85 +1939,78 @@ function CheckoutGitActionsControl({
                 >
                   {quickAction.label}
                 </span>
-              </PopoverTrigger>
-              <PopoverPopup tooltipStyle side="bottom" align="start">
-                {quickActionDisabledReason}
-              </PopoverPopup>
-            </Popover>
-          ) : (
+              </SharedTooltipTrigger>
+            )}
+            {!gitActionProgress ? (
+              <>
+                <span aria-hidden="true" className={THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS} />
+                <Menu
+                  onOpenChange={(open) => {
+                    if (open) {
+                      requestVcsStatusRefresh(refreshVcsStatus, activeEnvironmentId, gitCwd);
+                    }
+                  }}
+                >
+                  <SharedTooltipTrigger
+                    render={
+                      <MenuTrigger
+                        render={
+                          <ThreadDetailsControl
+                            aria-label={gt`Git action options`}
+                            data-toolbar-control=""
+                            size="sm"
+                            variant="ghost"
+                            part="secondary"
+                            panel
+                          />
+                        }
+                        disabled={isGitActionRunning || !hasGitMenuContent}
+                      />
+                    }
+                    label={
+                      <>
+                        <T>Git action options</T>
+                      </>
+                    }
+                  >
+                    <ChevronDownIcon
+                      aria-hidden="true"
+                      className={THREAD_DETAILS_PANEL_CHEVRON_CLASS}
+                    />
+                  </SharedTooltipTrigger>
+                  <MenuPopup align="end" anchor={panelAnchorRef} className="w-(--anchor-width)">
+                    {gitItems}
+                  </MenuPopup>
+                </Menu>
+              </>
+            ) : null}
+          </div>
+          {!compact &&
+          canWriteSourceControl &&
+          mergeAndCleanupPlan !== null &&
+          !gitActionProgress &&
+          !visibleInlineSuccess ? (
             <SharedTooltipTrigger
               render={
                 <ThreadDetailsControl
-                  data-toolbar-control=""
-                  variant="ghost"
+                  type="button"
                   size="xs"
-                  part="primary"
+                  variant="ghost"
+                  part="row"
                   panel
-                  disabled={!canWriteSourceControl || isGitActionRunning || quickAction.disabled}
-                  onClick={runQuickAction}
+                  disabled={isGitActionRunning}
+                  onClick={() => setIsMergeCleanupDialogOpen(true)}
                 />
               }
-              label={quickAction.label}
+              label={gt`Merge into default branch & clean up`}
             >
-              <GitQuickActionIcon
-                quickAction={quickAction}
-                SourceControlIcon={SourceControlIcon}
-                className={THREAD_DETAILS_PANEL_ICON_CLASS}
-              />
-              <span
-                className={cn(
-                  "sr-only @3xl/header-actions:not-sr-only @3xl/header-actions:ml-0.5",
-                  cn("not-sr-only ml-0 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS),
-                )}
-              >
-                {quickAction.label}
+              <MergeGlyph className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
+              <span className={THREAD_DETAILS_PANEL_LABEL_CLASS}>
+                <T>Merge &amp; clean up</T>
               </span>
             </SharedTooltipTrigger>
-          )}
-          {!gitActionProgress ? (
-            <>
-              <span aria-hidden="true" className={THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS} />
-              <Menu
-                onOpenChange={(open) => {
-                  if (open) {
-                    requestVcsStatusRefresh(refreshVcsStatus, activeEnvironmentId, gitCwd);
-                  }
-                }}
-              >
-                <SharedTooltipTrigger
-                  render={
-                    <MenuTrigger
-                      render={
-                        <ThreadDetailsControl
-                          aria-label={gt`Git action options`}
-                          data-toolbar-control=""
-                          size="sm"
-                          variant="ghost"
-                          part="secondary"
-                          panel
-                        />
-                      }
-                      disabled={isGitActionRunning || !hasGitMenuContent}
-                    />
-                  }
-                  label={
-                    <>
-                      <T>Git action options</T>
-                    </>
-                  }
-                >
-                  <ChevronDownIcon
-                    aria-hidden="true"
-                    className={THREAD_DETAILS_PANEL_CHEVRON_CLASS}
-                  />
-                </SharedTooltipTrigger>
-                <MenuPopup align="end" anchor={panelAnchorRef} className="w-(--anchor-width)">
-                  {gitItems}
-                </MenuPopup>
-              </Menu>
-            </>
           ) : null}
-        </div>
+        </>
       )}
 
       {showChanges && isRepo && !quietEmptyDraft ? (
@@ -2045,6 +2330,98 @@ function CheckoutGitActionsControl({
               disabled={!canCreateFeatureBranch || featureBranchUnavailableReason !== null}
             >
               <T>Check out feature branch & continue</T>
+            </Button>
+          </DialogFooter>
+        </DialogPopup>
+      </Dialog>
+
+      <Dialog
+        open={isMergeCleanupDialogOpen}
+        onOpenChange={(open) => {
+          if (isMergeCleanupRunning) return;
+          setIsMergeCleanupDialogOpen(open);
+        }}
+      >
+        <DialogPopup className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>
+              <T>Merge into default branch &amp; clean up</T>
+            </DialogTitle>
+            <DialogDescription>
+              {mergeAndCleanupPlan?.kind === "blocked"
+                ? mergeAndCleanupPlan.message
+                : (mergeAndCleanupPlan?.summary ??
+                  gt`Safely merge this worktree branch and clean up the worktree checkout.`)}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogPanel>
+            <div className="space-y-3">
+              {isSharedWorktree ? (
+                <div className="rounded-md border border-warning/35 bg-warning/10 px-3 py-2 text-xs text-foreground">
+                  <T>
+                    Another active thread shares this worktree path. Only this thread will be
+                    detached; worktree files on disk will stay intact.
+                  </T>
+                </div>
+              ) : null}
+              {mergeAndCleanupPlan?.kind === "merge_and_cleanup" ? (
+                <div className="space-y-1.5">
+                  <span className="text-xs font-medium text-foreground">
+                    <T>Merge method</T>
+                  </span>
+                  <ToggleGroup
+                    value={[mergeCleanupMethod]}
+                    onValueChange={(nextValues) => {
+                      const selected = nextValues[0];
+                      if (selected === "squash" || selected === "merge" || selected === "rebase") {
+                        setMergeCleanupMethod(selected);
+                      }
+                    }}
+                  >
+                    <Toggle value="squash" size="sm">
+                      <T>Squash</T>
+                    </Toggle>
+                    <Toggle value="merge" size="sm">
+                      <T>Merge commit</T>
+                    </Toggle>
+                    <Toggle value="rebase" size="sm">
+                      <T>Rebase</T>
+                    </Toggle>
+                  </ToggleGroup>
+                </div>
+              ) : null}
+            </div>
+          </DialogPanel>
+          <DialogFooter variant="bare">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={isMergeCleanupRunning}
+              onClick={() => setIsMergeCleanupDialogOpen(false)}
+            >
+              <T>Cancel</T>
+            </Button>
+            <Button
+              size="sm"
+              disabled={
+                isMergeCleanupRunning ||
+                !canWriteSourceControl ||
+                !canOperateThread ||
+                mergeAndCleanupPlan === null ||
+                mergeAndCleanupPlan.kind === "blocked"
+              }
+              onClick={confirmMergeAndCleanup}
+            >
+              {isMergeCleanupRunning ? (
+                <>
+                  <Spinner size="sm" aria-hidden />
+                  <T>Cleaning up...</T>
+                </>
+              ) : mergeAndCleanupPlan?.kind === "cleanup_only" ? (
+                <T>Clean up worktree</T>
+              ) : (
+                <T>Merge &amp; clean up</T>
+              )}
             </Button>
           </DialogFooter>
         </DialogPopup>

@@ -3,8 +3,17 @@ import * as Schema from "effect/Schema";
 import { NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { MessagingGatewayChannel, ProjectMemorySelfImproveMode } from "./settings.ts";
 
-export const MemoryProposalKind = Schema.Literals(["preference", "decision", "pitfall", "journal"]);
+export const MemoryProposalKind = Schema.Literals([
+  "preference",
+  "decision",
+  "pitfall",
+  "journal",
+  "skill",
+]);
 export type MemoryProposalKind = typeof MemoryProposalKind.Type;
+
+export const MemoryScope = Schema.Literals(["global", "project", "skill"]);
+export type MemoryScope = typeof MemoryScope.Type;
 
 export const MemoryProposalConfidence = Schema.Literals(["high", "medium", "low"]);
 export type MemoryProposalConfidence = typeof MemoryProposalConfidence.Type;
@@ -28,6 +37,8 @@ export const MemoryProposal = Schema.Struct({
   sourceThreadId: Schema.NullOr(Schema.String),
   createdAt: Schema.String,
   confidence: MemoryProposalConfidence,
+  scope: Schema.optional(MemoryScope),
+  supersedesId: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type MemoryProposal = typeof MemoryProposal.Type;
 

@@ -2,12 +2,15 @@ import {
   MemoryConsolidateInput,
   type MemoryConsolidateResult,
   MemoryProposal,
+  type MemoryProposalKind,
   MemoryProposalResolveInput,
   type MemoryProposalResolveResult,
   type MemoryProposalsListResult,
   MemoryRetrieveInput,
   type MemoryRetrieveResult,
+  type MemoryScope,
   MemoryServiceError,
+  type MemorySnippet,
   type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -21,19 +24,32 @@ import { sanitizeObsidianProjectFolderName } from "@t3tools/shared/projectMemory
 import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
 import {
   chunkMarkdownByHeadings,
+  computeMemoryUtilityScore,
   computeTokenJaccard,
   extractMemoryCandidatesFromTranscript,
   formatRetrievedMemoryContext,
+  hashMemoryContent,
+  inferMemoryScopeAndProjectKey,
+  isRemoteGatewayMessage,
+  redactMemorySecrets,
+  resolveTargetFileForMemoryProposal,
   scoreAndSelectMemorySnippets,
+  selectMemorySnippetsWithinBudget,
+  tokenizeMemoryQuery,
+  tokenizeMemoryWords,
+  truncateMemoryExcerpt,
   upsertMemoryMarkdownSection,
   type MemoryMarkdownChunk,
+  type MemoryRunEvidenceSummary,
   type TranscriptMemoryMessage,
 } from "@t3tools/shared/selfImprovingMemory";
 import * as ByteSize from "effect/ByteSize";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -41,6 +57,8 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
+import * as SqlClient from "effect/sql/SqlClient";
+import type * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
 
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
@@ -48,7 +66,12 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 
-const MAX_VAULT_FILES = 250;
+const MAX_SQLITE_VAULT_FILES = 5_000;
+const MAX_FALLBACK_VAULT_FILES = 1_000;
+const MAX_SKILL_CORPUS_FILES = 40;
+const MAX_SNIPPET_EXCERPT_CHARS = 600;
+const MAX_SNIPPETS_PER_RETRIEVAL = 5;
+const FTS_CANDIDATE_LIMIT = 64;
 const MAX_VAULT_FILE_BYTES = 256n * 1024n;
 const PROMPT_AUGMENT_TIMEOUT = "800 millis" as const;
 const CONSOLIDATION_COOLDOWN_MS = 60_000;
@@ -70,9 +93,66 @@ const encodeProposalsJson = Schema.encodeUnknownEffect(
 export interface TranscriptPayload {
   readonly projectName: string;
   readonly messages: ReadonlyArray<TranscriptMemoryMessage>;
+  readonly evidence?: MemoryRunEvidenceSummary | undefined;
+  readonly isGatewayThread?: boolean | undefined;
 }
 
 export type TranscriptReader = (threadId: ThreadId) => Effect.Effect<TranscriptPayload | null>;
+
+export type MemoryDistiller = (input: {
+  readonly projectName: string;
+  readonly threadId: ThreadId;
+  readonly dateIso: string;
+  readonly messages: ReadonlyArray<TranscriptMemoryMessage>;
+  readonly evidence?: MemoryRunEvidenceSummary | undefined;
+  readonly existingCorpus: ReadonlyArray<string>;
+}) => Effect.Effect<ReadonlyArray<MemoryProposal>, MemoryServiceError | Error>;
+
+export interface SelfImprovingMemoryServiceOptions {
+  readonly distillWithModel?: MemoryDistiller | undefined;
+}
+
+export interface MemorySaveInput {
+  readonly kind: MemoryProposalKind;
+  readonly title: string;
+  readonly content: string;
+  readonly projectName?: string | undefined;
+  readonly scope?: MemoryScope | undefined;
+  readonly supersedesId?: string | null | undefined;
+  readonly sourceThreadId?: ThreadId | null | undefined;
+}
+
+export interface MemorySaveResult {
+  readonly ok: boolean;
+  readonly queued: boolean;
+  readonly targetFile: string;
+  readonly id: string;
+}
+
+interface DiscoveredVaultFile {
+  readonly absPath: string;
+  readonly relativePath: string;
+  readonly mtimeMs: number;
+  readonly sizeBytes: number;
+  readonly updatedAt: string;
+}
+
+interface IndexedFileMeta {
+  readonly relativePath: string;
+  readonly mtimeMs: number;
+  readonly sizeBytes: number;
+}
+
+interface CachedFallbackFile {
+  readonly mtimeMs: number;
+  readonly sizeBytes: number;
+  readonly chunks: ReadonlyArray<MemoryMarkdownChunk>;
+}
+
+interface RecallStatsEntry {
+  readonly recallCount: number;
+  readonly lastRecalledAt: string;
+}
 
 export class SelfImprovingMemoryService extends Context.Service<
   SelfImprovingMemoryService,
@@ -89,6 +169,9 @@ export class SelfImprovingMemoryService extends Context.Service<
     readonly consolidateThread: (
       input: MemoryConsolidateInput,
     ) => Effect.Effect<MemoryConsolidateResult, MemoryServiceError>;
+    readonly saveMemory: (
+      input: MemorySaveInput,
+    ) => Effect.Effect<MemorySaveResult, MemoryServiceError>;
     readonly listProposals: () => Effect.Effect<MemoryProposalsListResult, MemoryServiceError>;
     readonly resolveProposal: (
       input: MemoryProposalResolveInput,
@@ -129,6 +212,27 @@ function renderProposalsMarkdown(proposals: ReadonlyArray<MemoryProposal>): stri
   return [...header, ...items].join("\n");
 }
 
+function isUserPreferencesPath(relativePath: string): boolean {
+  const lower = relativePath.replace(/\\/g, "/").toLowerCase();
+  return (
+    // oxlint-disable-next-line t3code/no-em-dash-copy -- Matches Obsidian vault filename convention.
+    lower === "user — preferences.md" || lower === "user - preferences.md"
+  );
+}
+
+function makeChunkId(
+  vaultRoot: string,
+  relativePath: string,
+  index: number,
+  sectionTitle: string,
+): string {
+  return `chk-${hashMemoryContent(`${vaultRoot}\0${relativePath}\0${index}\0${sectionTitle}`)}`;
+}
+
+function buildFtsMatchQuery(queryTokens: ReadonlyArray<string>): string {
+  return queryTokens.map((token) => `"${token.replaceAll('"', '""')}"`).join(" OR ");
+}
+
 const resolveInsideVault = Effect.fn("SelfImprovingMemoryService.resolveInsideVault")(function* (
   path: Path.Path,
   vaultRoot: string,
@@ -159,6 +263,7 @@ const resolveInsideVault = Effect.fn("SelfImprovingMemoryService.resolveInsideVa
 
 const make = Effect.fn("SelfImprovingMemoryService.make")(function* (
   customTranscriptReader?: TranscriptReader,
+  options?: SelfImprovingMemoryServiceOptions,
 ) {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const milestoneHub = yield* MilestoneHub.MilestoneHub;
@@ -168,15 +273,47 @@ const make = Effect.fn("SelfImprovingMemoryService.make")(function* (
     ThreadManagement.ThreadManagementService,
   );
   const maybeProjectStore = yield* Effect.serviceOption(ProjectStore.ProjectStoreV2);
+  const maybeSql = yield* Effect.serviceOption(SqlClient.SqlClient);
 
   const writeSemaphore = yield* Semaphore.make(1);
+  const syncSemaphore = yield* Semaphore.make(1);
   const lastConsolidatedByThread = new Map<string, number>();
+  const fallbackFileCache = new Map<string, Map<string, CachedFallbackFile>>();
+  const fallbackRecallStats = new Map<string, RecallStatsEntry>();
 
   const writeVaultFileAtomically = (filePath: string, contents: string) =>
     writeFileStringAtomically({ filePath, contents }).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
     );
+
+  const assertNotSymlink = Effect.fn("SelfImprovingMemoryService.assertNotSymlink")(function* (
+    absPath: string,
+    label: string,
+  ): Effect.fn.Return<void, MemoryServiceError> {
+    const info = yield* fs.lstat(absPath).pipe(Effect.orElseSucceed(() => null));
+    if (info !== null && info.type === "SymbolicLink") {
+      return yield* new MemoryServiceError({
+        message: `Memory path "${label}" cannot target a symbolic link.`,
+      });
+    }
+  });
+
+  const assertSafeWriteTarget = Effect.fn("SelfImprovingMemoryService.assertSafeWriteTarget")(
+    function* (
+      vaultRoot: string,
+      relativePath: string,
+    ): Effect.fn.Return<string, MemoryServiceError> {
+      const absPath = yield* resolveInsideVault(path, vaultRoot, relativePath);
+      const segments = relativePath.trim().replace(/\\/g, "/").split("/").filter(Boolean);
+      let current = path.resolve(vaultRoot);
+      for (const segment of segments) {
+        current = path.join(current, segment);
+        yield* assertNotSymlink(current, relativePath);
+      }
+      return absPath;
+    },
+  );
 
   const checkVaultDirectory = Effect.fn("SelfImprovingMemoryService.checkVaultDirectory")(
     function* (rawVaultPath: string): Effect.fn.Return<string | null> {
@@ -185,7 +322,7 @@ const make = Effect.fn("SelfImprovingMemoryService.make")(function* (
         return null;
       }
       const resolved = path.resolve(trimmed);
-      const info = yield* fs.stat(resolved).pipe(Effect.orElseSucceed(() => null));
+      const info = yield* fs.lstat(resolved).pipe(Effect.orElseSucceed(() => null));
       if (info === null || info.type !== "Directory") {
         return null;
       }
@@ -255,19 +392,86 @@ const make = Effect.fn("SelfImprovingMemoryService.make")(function* (
       return null;
     }
     const records = yield* maybeThreadManagement.value
-      .getThreadRecords(threadId, ["messages"])
+      .getThreadRecords(threadId, ["messages", "turnItems"])
       .pipe(Effect.orElseSucceed(() => null));
     if (records === null) {
       return null;
     }
     const projectName = yield* resolveProjectNameForThread(threadId);
     const messages: TranscriptMemoryMessage[] = [];
+    let isGatewayThread = false;
     for (const message of records.messages) {
       const text = message.text.trim();
       if (text.length === 0) continue;
-      messages.push({ role: message.role, text });
+      const entry: TranscriptMemoryMessage = {
+        role: message.role,
+        text,
+        id: message.id,
+      };
+      if (isRemoteGatewayMessage(entry)) {
+        isGatewayThread = true;
+      }
+      messages.push(entry);
     }
-    return { projectName, messages };
+
+    const failedByCommand = new Map<string, string>();
+    const recoveredCommands: Array<{ command: string; errorExcerpt?: string | undefined }> = [];
+    const passedSet = new Set<string>();
+    const filesByPath = new Map<
+      string,
+      { fileName: string; additions?: number | undefined; deletions?: number | undefined }
+    >();
+
+    for (const item of records.turnItems) {
+      if (item.type === "command_execution") {
+        const command = item.input.trim();
+        if (command.length === 0) continue;
+        const failed =
+          (item.exitCode !== undefined && item.exitCode !== 0) ||
+          item.outputIndicatesFailure === true;
+        const passed = item.exitCode === 0 && item.outputIndicatesFailure !== true;
+        if (failed) {
+          const excerpt = item.output ? truncateMemoryExcerpt(item.output, 160) : "";
+          failedByCommand.set(command, excerpt);
+        } else if (passed) {
+          passedSet.add(command);
+          if (failedByCommand.has(command)) {
+            const errorExcerpt = failedByCommand.get(command);
+            recoveredCommands.push({
+              command,
+              ...(errorExcerpt ? { errorExcerpt } : {}),
+            });
+            failedByCommand.delete(command);
+          }
+        }
+      } else if (item.type === "file_change") {
+        const existing = filesByPath.get(item.fileName);
+        filesByPath.set(item.fileName, {
+          fileName: item.fileName,
+          additions: (existing?.additions ?? 0) + (item.additions ?? 0),
+          deletions: (existing?.deletions ?? 0) + (item.deletions ?? 0),
+        });
+      }
+    }
+
+    const failedCommands = Array.from(failedByCommand.entries()).map(([command, errorExcerpt]) => ({
+      command,
+      ...(errorExcerpt ? { errorExcerpt } : {}),
+    }));
+    const evidence: MemoryRunEvidenceSummary | undefined =
+      recoveredCommands.length > 0 ||
+      failedCommands.length > 0 ||
+      passedSet.size > 0 ||
+      filesByPath.size > 0
+        ? {
+            recoveredCommands,
+            failedCommands,
+            passedCommands: Array.from(passedSet),
+            modifiedFiles: Array.from(filesByPath.values()),
+          }
+        : undefined;
+
+    return { projectName, messages, evidence, isGatewayThread };
   });
 
   const readFileIfExists = (filePath: string) =>
@@ -278,7 +482,7 @@ const make = Effect.fn("SelfImprovingMemoryService.make")(function* (
   )(function* (
     vaultRoot: string,
   ): Effect.fn.Return<ReadonlyArray<MemoryProposal>, MemoryServiceError> {
-    const jsonPath = yield* resolveInsideVault(path, vaultRoot, INBOX_JSON_REL_PATH);
+    const jsonPath = yield* assertSafeWriteTarget(vaultRoot, INBOX_JSON_REL_PATH);
     const raw = yield* readFileIfExists(jsonPath);
     if (raw === null || raw.trim().length === 0) {
       return [];
@@ -296,8 +500,8 @@ const make = Effect.fn("SelfImprovingMemoryService.make")(function* (
     vaultRoot: string,
     proposals: ReadonlyArray<MemoryProposal>,
   ): Effect.fn.Return<void, MemoryServiceError> {
-    const jsonPath = yield* resolveInsideVault(path, vaultRoot, INBOX_JSON_REL_PATH);
-    const mdPath = yield* resolveInsideVault(path, vaultRoot, INBOX_MD_REL_PATH);
+    const jsonPath = yield* assertSafeWriteTarget(vaultRoot, INBOX_JSON_REL_PATH);
+    const mdPath = yield* assertSafeWriteTarget(vaultRoot, INBOX_MD_REL_PATH);
     const encoded = yield* encodeProposalsJson(proposals).pipe(
       Effect.mapError((error) =>
         toMemoryServiceError("Failed to encode memory proposals JSON queue.", error),
@@ -318,64 +522,533 @@ const make = Effect.fn("SelfImprovingMemoryService.make")(function* (
     );
   });
 
-  const scanVaultChunks = Effect.fn("SelfImprovingMemoryService.scanVaultChunks")(function* (
-    vaultRoot: string,
-  ): Effect.fn.Return<ReadonlyArray<MemoryMarkdownChunk>> {
-    const chunks: MemoryMarkdownChunk[] = [];
-    const queue: Array<string> = [""];
-    let scannedFiles = 0;
+  const walkVaultMarkdownFiles = Effect.fn("SelfImprovingMemoryService.walkVaultMarkdownFiles")(
+    function* (
+      vaultRoot: string,
+      maxFiles: number,
+    ): Effect.fn.Return<{
+      readonly files: ReadonlyArray<DiscoveredVaultFile>;
+      readonly truncated: boolean;
+    }> {
+      const files: DiscoveredVaultFile[] = [];
+      const queue: Array<string> = [""];
+      let truncated = false;
 
-    while (queue.length > 0 && scannedFiles < MAX_VAULT_FILES) {
-      const relDir = queue.shift()!;
-      const absDir = relDir.length === 0 ? vaultRoot : path.join(vaultRoot, relDir);
-      const entries = yield* fs.readDirectory(absDir).pipe(Effect.orElseSucceed(() => null));
-      if (entries === null) {
-        continue;
-      }
-
-      const sortedEntries = [...entries].toSorted((a, b) => a.localeCompare(b));
-      for (const entryName of sortedEntries) {
-        if (scannedFiles >= MAX_VAULT_FILES) {
-          break;
-        }
-        const nextRel = relDir.length === 0 ? entryName : path.join(relDir, entryName);
-        const nextAbs = path.join(vaultRoot, nextRel);
-        const info = yield* fs.stat(nextAbs).pipe(Effect.orElseSucceed(() => null));
-        if (info === null) {
+      while (queue.length > 0 && files.length < maxFiles) {
+        const relDir = queue.shift()!;
+        const absDir = relDir.length === 0 ? vaultRoot : path.join(vaultRoot, relDir);
+        const entries = yield* fs.readDirectory(absDir).pipe(Effect.orElseSucceed(() => null));
+        if (entries === null) {
           continue;
         }
 
-        if (info.type === "Directory") {
-          if (!SKIPPED_VAULT_DIRS.has(entryName)) {
-            queue.push(nextRel);
+        const sortedEntries = [...entries].toSorted((a, b) => a.localeCompare(b));
+        for (const entryName of sortedEntries) {
+          if (files.length >= maxFiles) {
+            truncated = true;
+            break;
           }
-          continue;
-        }
+          const nextRel = relDir.length === 0 ? entryName : path.join(relDir, entryName);
+          const nextAbs = path.join(vaultRoot, nextRel);
+          // Strictly use lstat so symlinks (files or directories) are never followed.
+          const info = yield* fs.lstat(nextAbs).pipe(Effect.orElseSucceed(() => null));
+          if (info === null || info.type === "SymbolicLink") {
+            continue;
+          }
 
-        if (info.type !== "File" || !entryName.toLowerCase().endsWith(".md")) {
-          continue;
-        }
-        if (ByteSize.toBigInt(info.size) > MAX_VAULT_FILE_BYTES) {
-          continue;
-        }
+          if (info.type === "Directory") {
+            if (!SKIPPED_VAULT_DIRS.has(entryName)) {
+              queue.push(nextRel);
+            }
+            continue;
+          }
 
-        scannedFiles += 1;
-        const content = yield* readFileIfExists(nextAbs);
-        if (content === null) {
-          continue;
-        }
-        const updatedAt = Option.match(info.mtime, {
-          onNone: () => "",
-          onSome: (date) => date.toISOString(),
-        });
-        const relativePosix = nextRel.split(path.sep).join("/");
-        for (const chunk of chunkMarkdownByHeadings(nextAbs, relativePosix, content, updatedAt)) {
-          chunks.push(chunk);
+          if (info.type !== "File" || !entryName.toLowerCase().endsWith(".md")) {
+            continue;
+          }
+          const sizeBigInt = ByteSize.toBigInt(info.size);
+          if (sizeBigInt > MAX_VAULT_FILE_BYTES) {
+            continue;
+          }
+
+          const relativePosix = nextRel.split(path.sep).join("/");
+          const verifiedAbs = yield* resolveInsideVault(path, vaultRoot, relativePosix).pipe(
+            Effect.orElseSucceed(() => null),
+          );
+          if (verifiedAbs === null) {
+            continue;
+          }
+
+          const mtimeMs = Option.match(info.mtime, {
+            onNone: () => 0,
+            onSome: (date) => date.getTime(),
+          });
+          const updatedAt = Option.match(info.mtime, {
+            onNone: () => "",
+            onSome: (date) => date.toISOString(),
+          });
+          files.push({
+            absPath: verifiedAbs,
+            relativePath: relativePosix,
+            mtimeMs,
+            sizeBytes: Number(sizeBigInt),
+            updatedAt,
+          });
         }
       }
+
+      if (queue.length > 0 && files.length >= maxFiles) {
+        truncated = true;
+      }
+
+      return { files, truncated };
+    },
+  );
+
+  const inspectSqliteMemoryTables = Effect.fn(
+    "SelfImprovingMemoryService.inspectSqliteMemoryTables",
+  )(function* (
+    sql: SqlClient.SqlClient,
+  ): Effect.fn.Return<{ readonly hasChunks: boolean; readonly hasFts: boolean }> {
+    const rows = yield* sql<{ name: string }>`
+      SELECT name
+      FROM sqlite_master
+      WHERE type = 'table' AND name IN ('memory_chunks', 'memory_chunks_fts')
+    `.pipe(Effect.orElseSucceed(() => []));
+    const names = new Set(rows.map((row) => row.name));
+    return {
+      hasChunks: names.has("memory_chunks"),
+      hasFts: names.has("memory_chunks_fts"),
+    };
+  });
+
+  const syncVaultWithSqlite = Effect.fn("SelfImprovingMemoryService.syncVaultWithSqlite")(
+    function* (sql: SqlClient.SqlClient, vaultRoot: string, hasFts: boolean) {
+      return yield* syncSemaphore.withPermits(1)(
+        Effect.gen(function* () {
+          const { files, truncated } = yield* walkVaultMarkdownFiles(
+            vaultRoot,
+            MAX_SQLITE_VAULT_FILES,
+          );
+          const existingRows = yield* sql<IndexedFileMeta>`
+            SELECT
+              relative_path AS relativePath,
+              MAX(mtime_ms) AS mtimeMs,
+              MAX(size_bytes) AS sizeBytes
+            FROM memory_chunks
+            WHERE vault_path = ${vaultRoot}
+            GROUP BY relative_path
+          `;
+          const indexedByPath = new Map<string, IndexedFileMeta>();
+          for (const row of existingRows) {
+            indexedByPath.set(row.relativePath, row);
+          }
+
+          const seenPaths = new Set<string>();
+          const changedFiles: Array<{
+            readonly file: DiscoveredVaultFile;
+            readonly content: string;
+          }> = [];
+
+          for (const file of files) {
+            seenPaths.add(file.relativePath);
+            const cached = indexedByPath.get(file.relativePath);
+            if (
+              cached !== undefined &&
+              cached.mtimeMs === file.mtimeMs &&
+              cached.sizeBytes === file.sizeBytes
+            ) {
+              continue;
+            }
+            const content = yield* readFileIfExists(file.absPath);
+            if (content === null) {
+              continue;
+            }
+            changedFiles.push({ file, content });
+          }
+
+          const deletedPaths = truncated
+            ? []
+            : Array.from(indexedByPath.keys()).filter((relPath) => !seenPaths.has(relPath));
+
+          if (changedFiles.length === 0 && deletedPaths.length === 0) {
+            return;
+          }
+
+          yield* sql.withTransaction(
+            Effect.gen(function* () {
+              for (const relPath of deletedPaths) {
+                if (hasFts) {
+                  yield* sql`
+                    DELETE FROM memory_chunks_fts
+                    WHERE chunk_id IN (
+                      SELECT id FROM memory_chunks
+                      WHERE vault_path = ${vaultRoot} AND relative_path = ${relPath}
+                    )
+                  `;
+                }
+                yield* sql`
+                  DELETE FROM memory_chunks
+                  WHERE vault_path = ${vaultRoot} AND relative_path = ${relPath}
+                `;
+              }
+
+              for (const { file, content } of changedFiles) {
+                const priorRecallRows = yield* sql<{
+                  id: string;
+                  recallCount: number;
+                  lastRecalledAt: string | null;
+                }>`
+                  SELECT
+                    id,
+                    recall_count AS recallCount,
+                    last_recalled_at AS lastRecalledAt
+                  FROM memory_chunks
+                  WHERE vault_path = ${vaultRoot} AND relative_path = ${file.relativePath}
+                `;
+                const priorById = new Map(
+                  priorRecallRows.map((row) => [
+                    row.id,
+                    { recallCount: row.recallCount, lastRecalledAt: row.lastRecalledAt },
+                  ]),
+                );
+
+                if (hasFts) {
+                  yield* sql`
+                    DELETE FROM memory_chunks_fts
+                    WHERE chunk_id IN (
+                      SELECT id FROM memory_chunks
+                      WHERE vault_path = ${vaultRoot} AND relative_path = ${file.relativePath}
+                    )
+                  `;
+                }
+                yield* sql`
+                  DELETE FROM memory_chunks
+                  WHERE vault_path = ${vaultRoot} AND relative_path = ${file.relativePath}
+                `;
+
+                const { scope, projectKey } = inferMemoryScopeAndProjectKey(file.relativePath);
+                const chunks = chunkMarkdownByHeadings(
+                  file.absPath,
+                  file.relativePath,
+                  content,
+                  file.updatedAt,
+                );
+                for (let index = 0; index < chunks.length; index += 1) {
+                  const chunk = chunks[index]!;
+                  const chunkId = makeChunkId(
+                    vaultRoot,
+                    file.relativePath,
+                    index,
+                    chunk.sectionTitle,
+                  );
+                  const prior = priorById.get(chunkId);
+                  const contentHash = hashMemoryContent(chunk.text);
+                  yield* sql`
+                    INSERT INTO memory_chunks (
+                      id,
+                      vault_path,
+                      relative_path,
+                      scope,
+                      project_key,
+                      section_title,
+                      content,
+                      mtime_ms,
+                      size_bytes,
+                      content_hash,
+                      recall_count,
+                      last_recalled_at,
+                      updated_at
+                    ) VALUES (
+                      ${chunkId},
+                      ${vaultRoot},
+                      ${file.relativePath},
+                      ${scope},
+                      ${projectKey},
+                      ${chunk.sectionTitle},
+                      ${chunk.text},
+                      ${file.mtimeMs},
+                      ${file.sizeBytes},
+                      ${contentHash},
+                      ${prior?.recallCount ?? 0},
+                      ${prior?.lastRecalledAt ?? null},
+                      ${file.updatedAt}
+                    )
+                  `;
+                  if (hasFts) {
+                    yield* sql`
+                      INSERT INTO memory_chunks_fts (
+                        chunk_id,
+                        section_title,
+                        content,
+                        relative_path
+                      ) VALUES (
+                        ${chunkId},
+                        ${chunk.sectionTitle},
+                        ${chunk.text},
+                        ${file.relativePath}
+                      )
+                    `;
+                  }
+                }
+              }
+            }),
+          );
+        }),
+      );
+    },
+  );
+
+  const scanVaultChunksInMemory = Effect.fn("SelfImprovingMemoryService.scanVaultChunksInMemory")(
+    function* (vaultRoot: string): Effect.fn.Return<ReadonlyArray<MemoryMarkdownChunk>> {
+      return yield* syncSemaphore.withPermits(1)(
+        Effect.gen(function* () {
+          const { files, truncated } = yield* walkVaultMarkdownFiles(
+            vaultRoot,
+            MAX_FALLBACK_VAULT_FILES,
+          );
+          const cache = fallbackFileCache.get(vaultRoot) ?? new Map<string, CachedFallbackFile>();
+          fallbackFileCache.set(vaultRoot, cache);
+
+          const seenPaths = new Set<string>();
+          const chunks: MemoryMarkdownChunk[] = [];
+
+          for (const file of files) {
+            seenPaths.add(file.relativePath);
+            let cached = cache.get(file.relativePath);
+            if (
+              cached === undefined ||
+              cached.mtimeMs !== file.mtimeMs ||
+              cached.sizeBytes !== file.sizeBytes
+            ) {
+              const content = yield* readFileIfExists(file.absPath);
+              if (content === null) {
+                continue;
+              }
+              const parsedChunks = chunkMarkdownByHeadings(
+                file.absPath,
+                file.relativePath,
+                content,
+                file.updatedAt,
+              );
+              cached = {
+                mtimeMs: file.mtimeMs,
+                sizeBytes: file.sizeBytes,
+                chunks: parsedChunks,
+              };
+              cache.set(file.relativePath, cached);
+            }
+
+            const { scope } = inferMemoryScopeAndProjectKey(file.relativePath);
+            for (const chunk of cached.chunks) {
+              const recallKey = `${vaultRoot}\0${chunk.relativePath}\0${chunk.sectionTitle}`;
+              const recall = fallbackRecallStats.get(recallKey);
+              chunks.push({
+                ...chunk,
+                text: redactMemorySecrets(chunk.text),
+                scope,
+                ...(recall !== undefined
+                  ? { recallCount: recall.recallCount, lastRecalledAt: recall.lastRecalledAt }
+                  : {}),
+              });
+            }
+          }
+
+          if (!truncated) {
+            for (const cachedRelPath of cache.keys()) {
+              if (!seenPaths.has(cachedRelPath)) {
+                cache.delete(cachedRelPath);
+              }
+            }
+          }
+
+          return chunks;
+        }),
+      );
+    },
+  );
+
+  const retrieveViaSqlite = Effect.fn("SelfImprovingMemoryService.retrieveViaSqlite")(function* (
+    sql: SqlClient.SqlClient,
+    input: {
+      readonly vaultRoot: string;
+      readonly query: string;
+      readonly projectName: string;
+      readonly maxChars: number;
+      readonly nowMs: number;
+      readonly hasFts: boolean;
+    },
+  ): Effect.fn.Return<ReadonlyArray<MemorySnippet>, SqlError.SqlError> {
+    yield* syncVaultWithSqlite(sql, input.vaultRoot, input.hasFts);
+
+    const queryTokens = tokenizeMemoryQuery(input.query);
+    if (queryTokens.length === 0) {
+      return [];
     }
 
-    return chunks;
+    const sanitizedProject = input.projectName.trim()
+      ? sanitizeObsidianProjectFolderName(input.projectName).toLowerCase()
+      : null;
+
+    let selectedIds: string[] = [];
+    let selectedSnippets: ReadonlyArray<MemorySnippet> = [];
+
+    if (input.hasFts) {
+      const ftsMatch = buildFtsMatchQuery(queryTokens);
+      const rows = yield* sql<{
+        id: string;
+        relativePath: string;
+        scope: MemoryScope;
+        projectKey: string | null;
+        sectionTitle: string;
+        content: string;
+        recallCount: number;
+        lastRecalledAt: string | null;
+        updatedAt: string;
+        bm25Score: number;
+      }>`
+        SELECT
+          mc.id AS id,
+          mc.relative_path AS relativePath,
+          mc.scope AS scope,
+          mc.project_key AS projectKey,
+          mc.section_title AS sectionTitle,
+          mc.content AS content,
+          mc.recall_count AS recallCount,
+          mc.last_recalled_at AS lastRecalledAt,
+          mc.updated_at AS updatedAt,
+          bm25(memory_chunks_fts) AS bm25Score
+        FROM memory_chunks_fts
+        INNER JOIN memory_chunks AS mc ON mc.id = memory_chunks_fts.chunk_id
+        WHERE mc.vault_path = ${input.vaultRoot}
+          AND memory_chunks_fts MATCH ${ftsMatch}
+        ORDER BY bm25(memory_chunks_fts) ASC
+        LIMIT ${FTS_CANDIDATE_LIMIT}
+      `;
+
+      const scoredEntries: Array<{
+        readonly id: string;
+        readonly snippet: MemorySnippet;
+      }> = [];
+
+      for (const row of rows) {
+        const headingTokens = new Set(
+          tokenizeMemoryWords(`${row.sectionTitle} ${row.relativePath}`),
+        );
+        let headingMatches = 0;
+        for (const token of queryTokens) {
+          if (headingTokens.has(token)) {
+            headingMatches += 1;
+          }
+        }
+        const rawBm25 = Math.max(0, -Number(row.bm25Score || 0));
+        const bm25Norm = rawBm25 / (1 + rawBm25);
+        const headingBoost = 0.35 * (headingMatches / queryTokens.length);
+        const projectMatches =
+          sanitizedProject !== null &&
+          row.scope === "project" &&
+          row.projectKey === sanitizedProject;
+
+        const score = computeMemoryUtilityScore({
+          textRelevance: bm25Norm + headingBoost,
+          scope: row.scope,
+          projectMatches,
+          isUserPreferences: isUserPreferencesPath(row.relativePath),
+          updatedAt: row.updatedAt,
+          nowMs: input.nowMs,
+          recallCount: row.recallCount,
+          lastRecalledAt: row.lastRecalledAt,
+        });
+        if (score <= 0) {
+          continue;
+        }
+
+        const safeContent = redactMemorySecrets(row.content);
+        const absPath = path.join(input.vaultRoot, row.relativePath);
+        scoredEntries.push({
+          id: row.id,
+          snippet: {
+            filePath: absPath,
+            relativePath: row.relativePath,
+            sectionTitle: row.sectionTitle,
+            excerpt: truncateMemoryExcerpt(safeContent, MAX_SNIPPET_EXCERPT_CHARS),
+            score,
+            updatedAt: row.updatedAt,
+          },
+        });
+      }
+
+      selectedSnippets = selectMemorySnippetsWithinBudget(
+        scoredEntries.map((entry) => entry.snippet),
+        input.maxChars,
+        MAX_SNIPPETS_PER_RETRIEVAL,
+      );
+      const selectedKeys = new Set(
+        selectedSnippets.map((snippet) => `${snippet.relativePath}\0${snippet.sectionTitle}`),
+      );
+      selectedIds = scoredEntries
+        .filter((entry) =>
+          selectedKeys.has(`${entry.snippet.relativePath}\0${entry.snippet.sectionTitle}`),
+        )
+        .map((entry) => entry.id);
+    } else {
+      const rows = yield* sql<{
+        id: string;
+        relativePath: string;
+        scope: MemoryScope;
+        sectionTitle: string;
+        content: string;
+        recallCount: number;
+        lastRecalledAt: string | null;
+        updatedAt: string;
+      }>`
+        SELECT
+          id,
+          relative_path AS relativePath,
+          scope,
+          section_title AS sectionTitle,
+          content,
+          recall_count AS recallCount,
+          last_recalled_at AS lastRecalledAt,
+          updated_at AS updatedAt
+        FROM memory_chunks
+        WHERE vault_path = ${input.vaultRoot}
+      `;
+      const chunks: MemoryMarkdownChunk[] = rows.map((row) => ({
+        filePath: path.join(input.vaultRoot, row.relativePath),
+        relativePath: row.relativePath,
+        sectionTitle: row.sectionTitle,
+        text: redactMemorySecrets(row.content),
+        updatedAt: row.updatedAt,
+        scope: row.scope,
+        recallCount: row.recallCount,
+        lastRecalledAt: row.lastRecalledAt,
+      }));
+      selectedSnippets = scoreAndSelectMemorySnippets(chunks, {
+        query: input.query,
+        projectName: input.projectName,
+        maxChars: input.maxChars,
+        nowMs: input.nowMs,
+      });
+      const selectedKeys = new Set(
+        selectedSnippets.map((snippet) => `${snippet.relativePath}\0${snippet.sectionTitle}`),
+      );
+      selectedIds = rows
+        .filter((row) => selectedKeys.has(`${row.relativePath}\0${row.sectionTitle}`))
+        .map((row) => row.id);
+    }
+
+    if (selectedIds.length > 0) {
+      const recalledAtIso = DateTime.formatIso(DateTime.makeUnsafe(input.nowMs));
+      yield* sql`
+        UPDATE memory_chunks
+        SET recall_count = recall_count + 1,
+            last_recalled_at = ${recalledAtIso}
+        WHERE id IN ${sql.in(selectedIds)}
+      `;
+    }
+
+    return selectedSnippets;
   });
 
   const retrieveContext: SelfImprovingMemoryService["Service"]["retrieveContext"] = Effect.fn(
@@ -398,17 +1071,51 @@ const make = Effect.fn("SelfImprovingMemoryService.make")(function* (
     }
 
     const nowMs = yield* Clock.currentTimeMillis;
-    const chunks = yield* scanVaultChunks(vaultRoot);
     const maxChars =
       decoded.maxChars ??
       settings.projectMemory.maxRetrievedChars ??
       DEFAULT_PROJECT_MEMORY_MAX_RETRIEVED_CHARS;
-    const snippets = scoreAndSelectMemorySnippets(chunks, {
-      query: decoded.query,
-      projectName: decoded.projectName,
-      maxChars,
-      nowMs,
-    });
+
+    let snippets: ReadonlyArray<MemorySnippet> = [];
+    let usedSqlite = false;
+
+    if (Option.isSome(maybeSql)) {
+      const tables = yield* inspectSqliteMemoryTables(maybeSql.value);
+      if (tables.hasChunks) {
+        usedSqlite = true;
+        snippets = yield* retrieveViaSqlite(maybeSql.value, {
+          vaultRoot,
+          query: decoded.query,
+          projectName: decoded.projectName,
+          maxChars,
+          nowMs,
+          hasFts: tables.hasFts,
+        }).pipe(
+          Effect.mapError((error) =>
+            toMemoryServiceError("Failed to query indexed Obsidian memory.", error),
+          ),
+        );
+      }
+    }
+
+    if (!usedSqlite) {
+      const chunks = yield* scanVaultChunksInMemory(vaultRoot);
+      snippets = scoreAndSelectMemorySnippets(chunks, {
+        query: decoded.query,
+        projectName: decoded.projectName,
+        maxChars,
+        nowMs,
+      });
+      const recalledAtIso = DateTime.formatIso(DateTime.makeUnsafe(nowMs));
+      for (const snippet of snippets) {
+        const key = `${vaultRoot}\0${snippet.relativePath}\0${snippet.sectionTitle}`;
+        const prev = fallbackRecallStats.get(key);
+        fallbackRecallStats.set(key, {
+          recallCount: (prev?.recallCount ?? 0) + 1,
+          lastRecalledAt: recalledAtIso,
+        });
+      }
+    }
 
     return {
       vaultAvailable: true,
@@ -458,6 +1165,33 @@ const make = Effect.fn("SelfImprovingMemoryService.make")(function* (
       return `${maybeResult.value.formattedContext}\n\n${input.text}`;
     });
 
+  const readExistingSkillCorpusUnlocked = Effect.fn(
+    "SelfImprovingMemoryService.readExistingSkillCorpusUnlocked",
+  )(function* (vaultRoot: string): Effect.fn.Return<ReadonlyArray<string>> {
+    const skillsDir = path.join(vaultRoot, "Skills");
+    const dirInfo = yield* fs.lstat(skillsDir).pipe(Effect.orElseSucceed(() => null));
+    if (dirInfo === null || dirInfo.type !== "Directory") {
+      return [];
+    }
+    const entries = yield* fs.readDirectory(skillsDir).pipe(Effect.orElseSucceed(() => null));
+    if (entries === null) {
+      return [];
+    }
+    const corpus: string[] = [];
+    for (const entry of entries.slice(0, MAX_SKILL_CORPUS_FILES)) {
+      const relPath = `Skills/${entry}/SKILL.md`;
+      const absPath = yield* assertSafeWriteTarget(vaultRoot, relPath).pipe(
+        Effect.orElseSucceed(() => null),
+      );
+      if (absPath === null) continue;
+      const content = yield* readFileIfExists(absPath);
+      if (content !== null && content.trim().length > 0) {
+        corpus.push(content);
+      }
+    }
+    return corpus;
+  });
+
   const consolidateThread: SelfImprovingMemoryService["Service"]["consolidateThread"] = Effect.fn(
     "SelfImprovingMemoryService.consolidateThread",
   )(function* (input) {
@@ -469,21 +1203,21 @@ const make = Effect.fn("SelfImprovingMemoryService.make")(function* (
     );
 
     const pm = settings.projectMemory;
-    const mode =
+    const requestedMode =
       decoded.modeOverride ?? pm.selfImproveMode ?? DEFAULT_PROJECT_MEMORY_SELF_IMPROVE_MODE;
 
     if (!pm.enabled) {
       return {
-        mode,
+        mode: requestedMode,
         extractedCount: 0,
         writtenFiles: [],
         proposals: [],
         skippedReason: "Project memory is disabled.",
       };
     }
-    if (mode === "off") {
+    if (requestedMode === "off") {
       return {
-        mode,
+        mode: requestedMode,
         extractedCount: 0,
         writtenFiles: [],
         proposals: [],
@@ -492,7 +1226,7 @@ const make = Effect.fn("SelfImprovingMemoryService.make")(function* (
     }
     if (pm.obsidianVaultPath.trim().length === 0) {
       return {
-        mode,
+        mode: requestedMode,
         extractedCount: 0,
         writtenFiles: [],
         proposals: [],
@@ -503,7 +1237,7 @@ const make = Effect.fn("SelfImprovingMemoryService.make")(function* (
     const vaultRoot = yield* checkVaultDirectory(pm.obsidianVaultPath);
     if (vaultRoot === null) {
       return {
-        mode,
+        mode: requestedMode,
         extractedCount: 0,
         writtenFiles: [],
         proposals: [],
@@ -514,13 +1248,20 @@ const make = Effect.fn("SelfImprovingMemoryService.make")(function* (
     const transcript = yield* readTranscript(decoded.threadId);
     if (transcript === null || transcript.messages.length === 0) {
       return {
-        mode,
+        mode: requestedMode,
         extractedCount: 0,
         writtenFiles: [],
         proposals: [],
         skippedReason: "Thread transcript is unavailable or empty.",
       };
     }
+
+    const isGatewayThread =
+      transcript.isGatewayThread === true ||
+      transcript.messages.some((message) => isRemoteGatewayMessage(message));
+    // Remote gateway messages carry untrusted external inputs: never auto-apply directly to vault.
+    const mode =
+      isGatewayThread && requestedMode === "auto-apply" ? ("review-queue" as const) : requestedMode;
 
     const minTurns =
       pm.minTurnsBeforeConsolidate ?? DEFAULT_PROJECT_MEMORY_MIN_TURNS_BEFORE_CONSOLIDATE;
@@ -556,10 +1297,19 @@ const make = Effect.fn("SelfImprovingMemoryService.make")(function* (
         const existingCorpus: string[] = [];
         for (const relPath of candidateTargetRelPaths) {
           const absPath = yield* resolveInsideVault(path, vaultRoot, relPath);
+          const info = yield* fs.lstat(absPath).pipe(Effect.orElseSucceed(() => null));
+          if (info !== null && info.type === "SymbolicLink") {
+            continue;
+          }
           const content = yield* readFileIfExists(absPath);
           if (content !== null && content.trim().length > 0) {
             existingCorpus.push(content);
           }
+        }
+
+        if (pm.enableSkillCrystallization !== false) {
+          const skillCorpus = yield* readExistingSkillCorpusUnlocked(vaultRoot);
+          existingCorpus.push(...skillCorpus);
         }
 
         const existingQueue =
@@ -568,13 +1318,54 @@ const make = Effect.fn("SelfImprovingMemoryService.make")(function* (
           existingCorpus.push(queued.content);
         }
 
-        const candidates = extractMemoryCandidatesFromTranscript(transcript.messages, {
-          projectName,
-          threadId: decoded.threadId,
-          dateIso,
-          redactSecrets: pm.redactSecrets,
-          existingCorpus,
-        });
+        const shouldRedact = pm.redactSecrets !== false;
+        let candidates: ReadonlyArray<MemoryProposal> = [];
+
+        if (pm.enableLlmDistillation === true && options?.distillWithModel !== undefined) {
+          const distilledExit = yield* Effect.exit(
+            options.distillWithModel({
+              projectName,
+              threadId: decoded.threadId,
+              dateIso,
+              messages: transcript.messages,
+              evidence: transcript.evidence,
+              existingCorpus,
+            }),
+          );
+          if (Exit.isFailure(distilledExit) && Cause.hasInterrupts(distilledExit.cause)) {
+            return yield* Effect.interrupt;
+          }
+          const distilled = Exit.isSuccess(distilledExit) ? distilledExit.value : null;
+
+          if (distilled !== null && distilled.length > 0) {
+            candidates = distilled
+              .filter((item) => pm.enableSkillCrystallization !== false || item.kind !== "skill")
+              .map((item) => ({
+                ...item,
+                title: shouldRedact ? redactMemorySecrets(item.title) : item.title,
+                content: shouldRedact ? redactMemorySecrets(item.content) : item.content,
+              }))
+              .filter(
+                (item) =>
+                  !existingCorpus.some(
+                    (existing) =>
+                      computeTokenJaccard(item.content, existing) >= DEDUP_JACCARD_THRESHOLD,
+                  ),
+              );
+          }
+        }
+
+        if (candidates.length === 0) {
+          candidates = extractMemoryCandidatesFromTranscript(transcript.messages, {
+            projectName,
+            threadId: decoded.threadId,
+            dateIso,
+            redactSecrets: pm.redactSecrets,
+            existingCorpus,
+            evidence: transcript.evidence,
+            enableSkillCrystallization: pm.enableSkillCrystallization,
+          });
+        }
 
         if (candidates.length === 0) {
           return {
@@ -592,7 +1383,7 @@ const make = Effect.fn("SelfImprovingMemoryService.make")(function* (
           const writtenSet = new Set<string>();
 
           for (const proposal of candidates) {
-            const absPath = yield* resolveInsideVault(path, vaultRoot, proposal.targetFile);
+            const absPath = yield* assertSafeWriteTarget(vaultRoot, proposal.targetFile);
             let entry = fileContentCache.get(proposal.targetFile);
             if (entry === undefined) {
               const existing = (yield* readFileIfExists(absPath)) ?? "";
@@ -654,6 +1445,92 @@ const make = Effect.fn("SelfImprovingMemoryService.make")(function* (
     );
   });
 
+  const saveMemory: SelfImprovingMemoryService["Service"]["saveMemory"] = Effect.fn(
+    "SelfImprovingMemoryService.saveMemory",
+  )(function* (input) {
+    const settings = yield* serverSettings.getSettings.pipe(
+      Effect.mapError((error) => toMemoryServiceError("Could not read server settings.", error)),
+    );
+    const pm = settings.projectMemory;
+    const vaultRoot = yield* checkVaultDirectory(pm.obsidianVaultPath);
+    if (vaultRoot === null) {
+      return yield* new MemoryServiceError({
+        message: "Obsidian vault directory is not configured or does not exist.",
+      });
+    }
+    if (input.kind === "skill" && pm.enableSkillCrystallization === false) {
+      return yield* new MemoryServiceError({
+        message: "Skill crystallization is disabled in project memory settings.",
+      });
+    }
+
+    const now = yield* DateTime.now;
+    const dateIso = DateTime.formatIso(now);
+    const dateYmd = dateIso.slice(0, 10);
+    const shouldRedact = pm.redactSecrets !== false;
+    const cleanTitle = (shouldRedact ? redactMemorySecrets(input.title) : input.title).trim();
+    const cleanContent = (shouldRedact ? redactMemorySecrets(input.content) : input.content).trim();
+    if (cleanTitle.length === 0 || cleanContent.length === 0) {
+      return yield* new MemoryServiceError({
+        message: "Memory title and content must be non-empty.",
+      });
+    }
+
+    const projectName = input.projectName?.trim() || "Workspace";
+    const targetFile = resolveTargetFileForMemoryProposal({
+      kind: input.kind,
+      projectName,
+      dateYmd,
+      title: cleanTitle,
+    });
+    const scope: MemoryScope =
+      input.scope ??
+      (input.kind === "skill" ? "skill" : input.kind === "preference" ? "global" : "project");
+    const id = `mem-${hashMemoryContent(`${input.kind}:${targetFile}:${cleanTitle.toLowerCase()}:${cleanContent.toLowerCase()}`).slice(0, 8)}`;
+
+    const proposal: MemoryProposal = {
+      id,
+      kind: input.kind,
+      title: cleanTitle,
+      content: cleanContent,
+      targetFile,
+      sourceThreadId: input.sourceThreadId ?? null,
+      createdAt: dateIso,
+      confidence: "high",
+      scope,
+      ...(input.supersedesId ? { supersedesId: input.supersedesId } : {}),
+    };
+
+    const mode = pm.selfImproveMode ?? DEFAULT_PROJECT_MEMORY_SELF_IMPROVE_MODE;
+
+    return yield* writeSemaphore.withPermits(1)(
+      Effect.gen(function* () {
+        if (mode === "auto-apply") {
+          const absPath = yield* assertSafeWriteTarget(vaultRoot, targetFile);
+          const existing = (yield* readFileIfExists(absPath)) ?? "";
+          const updated = upsertMemoryMarkdownSection(existing, proposal, dateIso);
+          yield* writeVaultFileAtomically(absPath, updated).pipe(
+            Effect.mapError((error) =>
+              toMemoryServiceError("Failed to write saved memory note.", error),
+            ),
+          );
+          return { ok: true, queued: false, targetFile, id };
+        }
+
+        const existingQueue = yield* readProposalsQueueUnlocked(vaultRoot);
+        const alreadyQueued = existingQueue.some(
+          (queued) =>
+            queued.id === proposal.id ||
+            computeTokenJaccard(queued.content, proposal.content) >= DEDUP_JACCARD_THRESHOLD,
+        );
+        if (!alreadyQueued) {
+          yield* writeProposalsQueueUnlocked(vaultRoot, [...existingQueue, proposal]);
+        }
+        return { ok: true, queued: true, targetFile, id };
+      }),
+    );
+  });
+
   const listProposals: SelfImprovingMemoryService["Service"]["listProposals"] = Effect.fn(
     "SelfImprovingMemoryService.listProposals",
   )(function* () {
@@ -697,7 +1574,7 @@ const make = Effect.fn("SelfImprovingMemoryService.make")(function* (
         const remaining = existing.filter((item) => item.id !== decoded.proposalId);
 
         if (decoded.action === "approve") {
-          const targetPath = yield* resolveInsideVault(path, vaultRoot, proposal.targetFile);
+          const targetPath = yield* assertSafeWriteTarget(vaultRoot, proposal.targetFile);
           const existingContent = (yield* readFileIfExists(targetPath)) ?? "";
           const now = yield* DateTime.now;
           const dateIso = DateTime.formatIso(now);
@@ -754,6 +1631,7 @@ const make = Effect.fn("SelfImprovingMemoryService.make")(function* (
     retrieveContext,
     augmentPromptForThread,
     consolidateThread,
+    saveMemory,
     listProposals,
     resolveProposal,
     startMilestoneSubscriber,
@@ -762,6 +1640,7 @@ const make = Effect.fn("SelfImprovingMemoryService.make")(function* (
 
 export const makeLayerWithTranscriptReader = (
   transcriptReader?: TranscriptReader,
+  options?: SelfImprovingMemoryServiceOptions,
 ): Layer.Layer<
   SelfImprovingMemoryService,
   never,
@@ -769,6 +1648,6 @@ export const makeLayerWithTranscriptReader = (
   | MilestoneHub.MilestoneHub
   | FileSystem.FileSystem
   | Path.Path
-> => Layer.effect(SelfImprovingMemoryService, make(transcriptReader));
+> => Layer.effect(SelfImprovingMemoryService, make(transcriptReader, options));
 
 export const layer = makeLayerWithTranscriptReader();

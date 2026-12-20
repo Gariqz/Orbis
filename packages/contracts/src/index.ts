@@ -82,3 +82,5 @@ export * from "./clientRpcPermissions.ts";
 export * from "./verification.ts";
 export * from "./approvalGateway.ts";
 export * from "./memoryAndGateways.ts";
+export * from "./harnessExecution.ts";
+export * from "./taskQueue.ts";

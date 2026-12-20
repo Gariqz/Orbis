@@ -11,8 +11,9 @@ import { type EnvironmentId, type ModelSelection, type ServerProvider } from "@t
 import { normalizeAgentRoleId, STARTER_AGENT_ROLES } from "@t3tools/shared/agentRoles";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
+import { useLocation } from "@tanstack/react-router";
 import { BotIcon, MoreVerticalIcon, PlusIcon, UsersIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useRef, useState, useSyncExternalStore } from "react";
 
 import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
@@ -58,12 +59,18 @@ import {
 } from "./ProviderSettingsPanel.logic";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
-import { useSearchableSetting } from "./settingsSearch";
+import {
+  getLastRevealedSettingsSearchTarget,
+  subscribeSettingsSearchTargetReveal,
+  useSearchableSetting,
+} from "./settingsSearch";
 import { ApprovalGatewaySettings } from "./ApprovalGatewaySettings";
+import { AutonomyPolicySettings } from "./AutonomyPolicySettings";
 import { HarnessPackManager } from "./HarnessPackManager";
 import { HarnessSetupWizard } from "./HarnessSetupWizard";
 import { MessagingGatewaysSettings } from "./MessagingGatewaysSettings";
 import { ProjectMemorySettings } from "./ProjectMemorySettings";
+import { TaskBacklogPanel } from "./TaskBacklogPanel";
 import { VerificationGatesSettings } from "./VerificationGatesSettings";
 
 const ROLE_COLORS: ReadonlyArray<{
@@ -92,6 +99,51 @@ const ISOLATION_LABELS: Record<AgentRoleIsolation, Msg | string> = {
 type EditingRole =
   | { readonly kind: "new" }
   | { readonly kind: "edit"; readonly index: number; readonly role: AgentRoleConfig };
+
+type AgentRolesTabId = "roles" | "verification" | "gateways" | "memory" | "backlog";
+
+const AGENT_ROLES_HASH_TO_TAB: Readonly<Record<string, AgentRolesTabId>> = {
+  "agent-roles": "roles",
+  "harness-setup-wizard": "roles",
+  "harness-packs": "roles",
+  roles: "roles",
+  packs: "roles",
+  "verification-gates": "verification",
+  "autonomy-policy": "verification",
+  "autonomy-policy-enabled": "verification",
+  "autonomy-policy-deny-patterns": "verification",
+  "autonomy-policy-ask-patterns": "verification",
+  "autonomy-policy-restrict-writes": "verification",
+  "autonomy-policy-block-private-network": "verification",
+  verification: "verification",
+  guardrails: "verification",
+  autonomy: "verification",
+  "approval-gateway": "gateways",
+  "messaging-gateways": "gateways",
+  gateways: "gateways",
+  telegram: "gateways",
+  whatsapp: "gateways",
+  discord: "gateways",
+  slack: "gateways",
+  "project-memory": "memory",
+  obsidian: "memory",
+  memory: "memory",
+  "task-backlog": "backlog",
+  "task-backlog-enqueue": "backlog",
+  "task-backlog-items": "backlog",
+  "event-hooks": "backlog",
+  "event-hooks-list": "backlog",
+  backlog: "backlog",
+};
+
+function resolveAgentRolesTabForTarget(
+  rawTarget: string | null | undefined,
+): AgentRolesTabId | null {
+  if (!rawTarget) return null;
+  const normalized = rawTarget.replace(/^#/, "").trim().toLowerCase();
+  if (!normalized) return null;
+  return AGENT_ROLES_HASH_TO_TAB[normalized] ?? null;
+}
 
 function modelSelectionDisplayLabel(
   selection: ModelSelection | null,
@@ -180,6 +232,35 @@ function AgentRolesSettings({
 }) {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
+  const tabsId = useId();
+  const tabListRef = useRef<HTMLDivElement | null>(null);
+  const locationHash = useLocation({ select: (location) => location.hash });
+  const revealedTarget = useSyncExternalStore(
+    subscribeSettingsSearchTargetReveal,
+    getLastRevealedSettingsSearchTarget,
+  );
+  const hashTarget = locationHash.replace(/^#/, "");
+  const tabFromHash = resolveAgentRolesTabForTarget(hashTarget);
+  const tabFromReveal = resolveAgentRolesTabForTarget(revealedTarget.targetId);
+  const [selectedTab, setSelectedTab] = useState<AgentRolesTabId>(
+    () => tabFromHash ?? tabFromReveal ?? "roles",
+  );
+  const [seenHash, setSeenHash] = useState(hashTarget);
+  const [seenRevealSeq, setSeenRevealSeq] = useState(revealedTarget.seq);
+  if (hashTarget !== seenHash) {
+    setSeenHash(hashTarget);
+    if (tabFromHash !== null && tabFromHash !== selectedTab) {
+      setSelectedTab(tabFromHash);
+    }
+  }
+  if (revealedTarget.seq !== seenRevealSeq) {
+    setSeenRevealSeq(revealedTarget.seq);
+    if (tabFromReveal !== null && tabFromReveal !== selectedTab) {
+      setSelectedTab(tabFromReveal);
+    }
+  }
+  const activeTab = tabFromHash ?? selectedTab;
+
   const settings = useEnvironmentSettings(environmentId);
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
   const [editing, setEditing] = useState<EditingRole | null>(null);
@@ -187,6 +268,14 @@ function AgentRolesSettings({
 
   const roles = settings.agentRoles;
   const removingRole = removingIndex === null ? undefined : roles[removingIndex];
+
+  const tabs: ReadonlyArray<{ readonly id: AgentRolesTabId; readonly label: string }> = [
+    { id: "roles", label: gt`Roles & Packs` },
+    { id: "verification", label: gt`Verification & Guardrails` },
+    { id: "gateways", label: gt`Remote Gateways` },
+    { id: "memory", label: gt`Project Memory` },
+    { id: "backlog", label: gt`Task Backlog` },
+  ];
 
   const handleLoadStarterTeam = () => {
     const defaultModel = settings.defaultModelSelection;
@@ -209,135 +298,243 @@ function AgentRolesSettings({
     setEditing(null);
   };
 
+  const focusTabByIndex = (nextIndex: number) => {
+    const nextTab = tabs[nextIndex];
+    if (!nextTab) return;
+    setSelectedTab(nextTab.id);
+    const buttons = tabListRef.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+    buttons?.[nextIndex]?.focus();
+  };
+
   return (
     <>
-      <HarnessSetupWizard environmentId={environmentId} />
-
-      <SettingsSection
-        {...searchableSetting("agent-roles")}
-        headerAction={
-          !readOnly ? (
-            <div className="flex items-center gap-2">
-              {roles.length === 0 ? (
-                <Button size="xs" variant="ghost" onClick={handleLoadStarterTeam}>
-                  <BotIcon className="size-3" aria-hidden />
-                  <T>Load starter team</T>
-                </Button>
-              ) : null}
-              {roles.length < MAX_AGENT_ROLES ? (
-                <Button size="xs" variant="outline" onClick={() => setEditing({ kind: "new" })}>
-                  <PlusIcon className="size-3" aria-hidden />
-                  <T>Add role</T>
-                </Button>
-              ) : null}
-            </div>
-          ) : null
-        }
+      <div
+        ref={tabListRef}
+        role="tablist"
+        aria-label={gt`Agent and automation settings sections`}
+        className="mb-6 flex flex-wrap gap-1 rounded-xl border border-border bg-muted/40 p-1"
       >
-        {roles.length === 0 ? (
-          <SettingsRow
-            title={gt`No custom agent roles yet`}
-            description={gt`Assign specialist roles like Architect, Coder, Reviewer, or Researcher to dedicated models so orchestrators split complex tasks automatically.`}
-          />
-        ) : null}
-        {roles.map((role, index) => {
-          const modelInfo = modelSelectionDisplayLabel(
-            role.modelSelection,
-            providers,
-            gt`Inherit orchestrator model`,
-          );
+        {tabs.map((tab, index) => {
+          const isSelected = activeTab === tab.id;
           return (
-            <SettingsRow
-              key={role.id}
-              title={
-                <span className="inline-flex flex-wrap items-center gap-2">
-                  <AgentRoleBadge roleName={role.name} color={role.color} size="sm" />
-                  <span className="font-mono text-2xs text-muted-foreground">{role.id}</span>
-                  {role.interactionMode !== "inherit" ? (
-                    <Badge variant="outline" size="sm">
-                      {role.interactionMode === "plan" ? gt`Plan` : gt`Build`}
-                    </Badge>
-                  ) : null}
-                  {role.isolation === "worktree" ? (
-                    <Badge variant="outline" size="sm">
-                      <T>Worktree</T>
-                    </Badge>
-                  ) : null}
+            <button
+              key={tab.id}
+              id={`${tabsId}-tab-${tab.id}`}
+              type="button"
+              role="tab"
+              aria-selected={isSelected}
+              aria-controls={`${tabsId}-panel-${tab.id}`}
+              tabIndex={isSelected ? 0 : -1}
+              onClick={() => setSelectedTab(tab.id)}
+              onKeyDown={(event) => {
+                if (event.key === "ArrowRight") {
+                  event.preventDefault();
+                  focusTabByIndex((index + 1) % tabs.length);
+                } else if (event.key === "ArrowLeft") {
+                  event.preventDefault();
+                  focusTabByIndex((index - 1 + tabs.length) % tabs.length);
+                } else if (event.key === "Home") {
+                  event.preventDefault();
+                  focusTabByIndex(0);
+                } else if (event.key === "End") {
+                  event.preventDefault();
+                  focusTabByIndex(tabs.length - 1);
+                }
+              }}
+              className={cn(
+                "inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                isSelected
+                  ? "bg-background text-foreground shadow-xs"
+                  : "text-muted-foreground hover:bg-background/60 hover:text-foreground",
+              )}
+            >
+              <span>{tab.label}</span>
+              {tab.id === "roles" && roles.length > 0 ? (
+                <span className="rounded-full bg-muted px-1.5 py-px text-3xs tabular-nums text-muted-foreground">
+                  {roles.length}
                 </span>
-              }
-              description={
-                <span className="flex flex-col gap-1 pt-0.5">
-                  <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-                    {modelInfo.provider ? (
-                      <ProviderInstanceIcon
-                        driverKind={modelInfo.provider.driver}
-                        displayName={modelInfo.provider.displayName ?? modelInfo.provider.driver}
-                        showBadge={false}
-                        size="compact"
-                        iconClassName="size-3"
-                      />
-                    ) : (
-                      <UsersIcon className="size-3 shrink-0" aria-hidden />
-                    )}
-                    <span>{modelInfo.label}</span>
-                  </span>
-                  {role.description ? (
-                    <span className="text-xs text-muted-foreground/90">{role.description}</span>
-                  ) : null}
-                </span>
-              }
-              control={
-                readOnly ? null : (
-                  <div className="flex items-center gap-2">
-                    <Menu>
-                      <MenuTrigger
-                        render={
-                          <Button
-                            size="icon-sm"
-                            variant="ghost-muted"
-                            aria-label={gt`More actions for ${{ name: role.name }}`}
-                          />
-                        }
-                      >
-                        <MoreVerticalIcon />
-                      </MenuTrigger>
-                      <MenuPopup align="end">
-                        <MenuItem onClick={() => setEditing({ kind: "edit", index, role })}>
-                          <T>Edit</T>
-                        </MenuItem>
-                        <MenuItem variant="destructive" onClick={() => setRemovingIndex(index)}>
-                          <T>Remove</T>
-                        </MenuItem>
-                      </MenuPopup>
-                    </Menu>
-                    <Switch
-                      checked={role.enabled}
-                      onCheckedChange={(enabled) =>
-                        updateSettings({
-                          agentRoles: roles.map((item, candidateIndex) =>
-                            candidateIndex === index ? { ...item, enabled } : item,
-                          ),
-                        })
-                      }
-                      aria-label={gt`Enable ${{ name: role.name }}`}
-                    />
-                  </div>
-                )
-              }
-            />
+              ) : null}
+            </button>
           );
         })}
-      </SettingsSection>
+      </div>
 
-      <VerificationGatesSettings environmentId={environmentId} />
+      {activeTab === "roles" ? (
+        <div
+          id={`${tabsId}-panel-roles`}
+          role="tabpanel"
+          aria-labelledby={`${tabsId}-tab-roles`}
+          className="space-y-8"
+        >
+          <HarnessSetupWizard environmentId={environmentId} />
 
-      <ProjectMemorySettings environmentId={environmentId} />
+          <SettingsSection
+            {...searchableSetting("agent-roles")}
+            headerAction={
+              !readOnly ? (
+                <div className="flex items-center gap-2">
+                  {roles.length === 0 ? (
+                    <Button size="xs" variant="ghost" onClick={handleLoadStarterTeam}>
+                      <BotIcon className="size-3" aria-hidden />
+                      <T>Load starter team</T>
+                    </Button>
+                  ) : null}
+                  {roles.length < MAX_AGENT_ROLES ? (
+                    <Button size="xs" variant="outline" onClick={() => setEditing({ kind: "new" })}>
+                      <PlusIcon className="size-3" aria-hidden />
+                      <T>Add role</T>
+                    </Button>
+                  ) : null}
+                </div>
+              ) : null
+            }
+          >
+            {roles.length === 0 ? (
+              <SettingsRow
+                title={gt`No custom agent roles yet`}
+                description={gt`Assign specialist roles like Architect, Coder, Reviewer, or Researcher to dedicated models so orchestrators split complex tasks automatically.`}
+              />
+            ) : null}
+            {roles.map((role, index) => {
+              const modelInfo = modelSelectionDisplayLabel(
+                role.modelSelection,
+                providers,
+                gt`Inherit orchestrator model`,
+              );
+              return (
+                <SettingsRow
+                  key={role.id}
+                  title={
+                    <span className="inline-flex flex-wrap items-center gap-2">
+                      <AgentRoleBadge roleName={role.name} color={role.color} size="sm" />
+                      <span className="font-mono text-2xs text-muted-foreground">{role.id}</span>
+                      {role.interactionMode !== "inherit" ? (
+                        <Badge variant="outline" size="sm">
+                          {role.interactionMode === "plan" ? gt`Plan` : gt`Build`}
+                        </Badge>
+                      ) : null}
+                      {role.isolation === "worktree" ? (
+                        <Badge variant="outline" size="sm">
+                          <T>Worktree</T>
+                        </Badge>
+                      ) : null}
+                    </span>
+                  }
+                  description={
+                    <span className="flex flex-col gap-1 pt-0.5">
+                      <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                        {modelInfo.provider ? (
+                          <ProviderInstanceIcon
+                            driverKind={modelInfo.provider.driver}
+                            displayName={
+                              modelInfo.provider.displayName ?? modelInfo.provider.driver
+                            }
+                            showBadge={false}
+                            size="compact"
+                            iconClassName="size-3"
+                          />
+                        ) : (
+                          <UsersIcon className="size-3 shrink-0" aria-hidden />
+                        )}
+                        <span>{modelInfo.label}</span>
+                      </span>
+                      {role.description ? (
+                        <span className="text-xs text-muted-foreground/90">{role.description}</span>
+                      ) : null}
+                    </span>
+                  }
+                  control={
+                    readOnly ? null : (
+                      <div className="flex items-center gap-2">
+                        <Menu>
+                          <MenuTrigger
+                            render={
+                              <Button
+                                size="icon-sm"
+                                variant="ghost-muted"
+                                aria-label={gt`More actions for ${{ name: role.name }}`}
+                              />
+                            }
+                          >
+                            <MoreVerticalIcon />
+                          </MenuTrigger>
+                          <MenuPopup align="end">
+                            <MenuItem onClick={() => setEditing({ kind: "edit", index, role })}>
+                              <T>Edit</T>
+                            </MenuItem>
+                            <MenuItem variant="destructive" onClick={() => setRemovingIndex(index)}>
+                              <T>Remove</T>
+                            </MenuItem>
+                          </MenuPopup>
+                        </Menu>
+                        <Switch
+                          checked={role.enabled}
+                          onCheckedChange={(enabled) =>
+                            updateSettings({
+                              agentRoles: roles.map((item, candidateIndex) =>
+                                candidateIndex === index ? { ...item, enabled } : item,
+                              ),
+                            })
+                          }
+                          aria-label={gt`Enable ${{ name: role.name }}`}
+                        />
+                      </div>
+                    )
+                  }
+                />
+              );
+            })}
+          </SettingsSection>
 
-      <ApprovalGatewaySettings environmentId={environmentId} />
+          <HarnessPackManager environmentId={environmentId} />
+        </div>
+      ) : null}
 
-      <MessagingGatewaysSettings environmentId={environmentId} />
+      {activeTab === "verification" ? (
+        <div
+          id={`${tabsId}-panel-verification`}
+          role="tabpanel"
+          aria-labelledby={`${tabsId}-tab-verification`}
+          className="space-y-8"
+        >
+          <VerificationGatesSettings environmentId={environmentId} />
+          <AutonomyPolicySettings environmentId={environmentId} />
+        </div>
+      ) : null}
 
-      <HarnessPackManager environmentId={environmentId} />
+      {activeTab === "gateways" ? (
+        <div
+          id={`${tabsId}-panel-gateways`}
+          role="tabpanel"
+          aria-labelledby={`${tabsId}-tab-gateways`}
+          className="space-y-8"
+        >
+          <ApprovalGatewaySettings environmentId={environmentId} />
+          <MessagingGatewaysSettings environmentId={environmentId} />
+        </div>
+      ) : null}
+
+      {activeTab === "memory" ? (
+        <div
+          id={`${tabsId}-panel-memory`}
+          role="tabpanel"
+          aria-labelledby={`${tabsId}-tab-memory`}
+          className="space-y-8"
+        >
+          <ProjectMemorySettings environmentId={environmentId} />
+        </div>
+      ) : null}
+
+      {activeTab === "backlog" ? (
+        <div
+          id={`${tabsId}-panel-backlog`}
+          role="tabpanel"
+          aria-labelledby={`${tabsId}-tab-backlog`}
+          className="space-y-8"
+        >
+          <TaskBacklogPanel environmentId={environmentId} />
+        </div>
+      ) : null}
 
       {editing !== null ? (
         <AgentRoleDialog

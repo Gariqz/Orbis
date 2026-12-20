@@ -1192,6 +1192,81 @@ export const SETTINGS_SEARCH_ITEMS = [
     providerSettingsOnly: true,
   },
   {
+    id: "harness-setup-wizard",
+    title: msg("Agent setup wizard"),
+    to: "/settings/agent-roles",
+    searchTerms: [msg("harness setup wizard starter team onboarding preset packs")],
+    providerSettingsOnly: true,
+  },
+  {
+    id: "harness-packs",
+    title: msg("Harness packs"),
+    to: "/settings/agent-roles",
+    searchTerms: [msg("harness packs import export team bundle roles")],
+    providerSettingsOnly: true,
+  },
+  {
+    id: "verification-gates",
+    title: msg("Verification gates"),
+    to: "/settings/agent-roles",
+    searchTerms: [
+      msg("verification gates guardrails check commands tests lint http assertion visual diff"),
+    ],
+    providerSettingsOnly: true,
+  },
+  {
+    id: "autonomy-policy",
+    title: msg("Autonomy policy & guardrails"),
+    to: "/settings/agent-roles",
+    searchTerms: [
+      msg(
+        "autonomy policy guardrails deny command patterns ask patterns restrict workspace writes block private network http",
+      ),
+    ],
+    providerSettingsOnly: true,
+  },
+  {
+    id: "approval-gateway",
+    title: msg("Remote approval gateway"),
+    to: "/settings/agent-roles",
+    searchTerms: [msg("remote gateways approval webhook ntfy discord slack high risk permissions")],
+    providerSettingsOnly: true,
+  },
+  {
+    id: "messaging-gateways",
+    title: msg("Messaging gateways"),
+    to: "/settings/agent-roles",
+    searchTerms: [
+      msg("remote gateways telegram whatsapp discord slack bot messaging notifications"),
+    ],
+    providerSettingsOnly: true,
+  },
+  {
+    id: "project-memory",
+    title: msg("Project memory"),
+    to: "/settings/agent-roles",
+    searchTerms: [
+      msg("obsidian vault project memory instruction files recall self improve proposals"),
+    ],
+    providerSettingsOnly: true,
+  },
+  {
+    id: "task-backlog",
+    title: msg("Overnight task backlog"),
+    to: "/settings/agent-roles",
+    searchTerms: [msg("task backlog overnight queue priority worktree background tasks")],
+    providerSettingsOnly: true,
+  },
+  {
+    id: "event-hooks",
+    title: msg("Declarative event hooks"),
+    to: "/settings/agent-roles",
+    searchTerms: [
+      msg("task backlog event hooks ci failed review requested merged issue assigned trigger"),
+    ],
+    providerSettingsOnly: true,
+  },
+  {
     id: "provider-health-check-interval",
     title: msg("Health check interval"),
     to: "/settings/providers",
@@ -1857,6 +1932,23 @@ export function isAdvancedTypographyTarget(targetId: string): boolean {
   return ADVANCED_TYPOGRAPHY_TARGET_IDS.has(targetId);
 }
 
+let lastRevealedSearchTarget: { readonly targetId: string | null; readonly seq: number } = {
+  targetId: null,
+  seq: 0,
+};
+const searchTargetRevealListeners = new Set<() => void>();
+
+export function subscribeSettingsSearchTargetReveal(listener: () => void): () => void {
+  searchTargetRevealListeners.add(listener);
+  return () => {
+    searchTargetRevealListeners.delete(listener);
+  };
+}
+
+export function getLastRevealedSettingsSearchTarget() {
+  return lastRevealedSearchTarget;
+}
+
 /**
  * Opens the persisted section a search result lives in before jumping to it, so
  * its row is mounted to scroll to. The terminal reads the same flag, so it must
@@ -1865,5 +1957,9 @@ export function isAdvancedTypographyTarget(targetId: string): boolean {
 export function revealSettingsSearchTarget(targetId: string): void {
   if (isAdvancedTypographyTarget(targetId)) {
     writeLocalStorageValue(TYPOGRAPHY_ADVANCED_STORAGE_KEY, true, false, Schema.Boolean);
+  }
+  lastRevealedSearchTarget = { targetId, seq: lastRevealedSearchTarget.seq + 1 };
+  for (const listener of searchTargetRevealListeners) {
+    listener();
   }
 }

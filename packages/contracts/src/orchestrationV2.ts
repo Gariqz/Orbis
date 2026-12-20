@@ -3770,6 +3770,12 @@ export const OrchestrationV2Command = Schema.Union([
     deliveryIntent: Schema.optional(Schema.Literals(["auto", "steer", "restart"])),
     explicitQueue: Schema.optional(Schema.Literal(true)),
     overrideCostBudget: Schema.optional(Schema.Boolean),
+    verificationPolicy: Schema.optional(
+      Schema.Struct({
+        enabled: Schema.Boolean,
+        maxAutoFixRetries: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 5 })),
+      }),
+    ),
     delegatedCompletion: Schema.optional(
       Schema.Struct({
         parentRunId: RunId,
@@ -3910,6 +3916,7 @@ export const OrchestrationV2Command = Schema.Union([
     sourcePoint: OrchestrationV2ThreadForkSourcePoint,
     title: Schema.optional(TrimmedNonEmptyString),
     sideChat: Schema.optional(Schema.Boolean),
+    isolateWorktree: Schema.optional(Schema.Boolean),
     createdAt: Schema.optional(Schema.DateTimeUtc),
   }),
   Schema.Struct({

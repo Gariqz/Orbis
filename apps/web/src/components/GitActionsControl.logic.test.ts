@@ -12,6 +12,7 @@ import {
   resolveFeatureBranchUnavailableReason,
   resolveLiveThreadBranchUpdate,
   resolveQuickAction,
+  resolveWorktreeMergeAndCleanupPlan,
   getMenuActionDisabledReason,
 } from "./GitActionsControl.logic";
 
@@ -415,6 +416,114 @@ describe("resolveChangesTotals", () => {
         }),
       ),
       { insertions: 2, deletions: 0 },
+    );
+  });
+});
+
+describe("resolveWorktreeMergeAndCleanupPlan", () => {
+  it("returns null outside a worktree", () => {
+    assert.isNull(
+      resolveWorktreeMergeAndCleanupPlan({
+        isWorktree: false,
+        gitStatus: status(),
+        hasPrimaryRemote: true,
+      }),
+    );
+  });
+
+  it("blocks dirty worktrees and behind-upstream branches without force-deleting", () => {
+    assert.deepInclude(
+      resolveWorktreeMergeAndCleanupPlan({
+        isWorktree: true,
+        gitStatus: status({ hasWorkingTreeChanges: true }),
+        hasPrimaryRemote: true,
+      }),
+      { kind: "blocked", reason: "dirty_worktree" },
+    );
+    assert.deepInclude(
+      resolveWorktreeMergeAndCleanupPlan({
+        isWorktree: true,
+        gitStatus: status({ behindCount: 2 }),
+        hasPrimaryRemote: true,
+      }),
+      { kind: "blocked", reason: "behind_upstream" },
+    );
+  });
+
+  it("plans cleanup-only when PR is already merged or branch has zero unmerged delta", () => {
+    assert.deepInclude(
+      resolveWorktreeMergeAndCleanupPlan({
+        isWorktree: true,
+        gitStatus: status({
+          pr: {
+            number: 42,
+            title: "Ship",
+            url: "https://example.com/pr/42",
+            baseRef: "main",
+            headRef: "feature/test",
+            state: "merged",
+          },
+        }),
+        hasPrimaryRemote: true,
+      }),
+      {
+        kind: "cleanup_only",
+        needsPrMerge: false,
+        targetBranch: "main",
+        prNumber: 42,
+      },
+    );
+    assert.deepInclude(
+      resolveWorktreeMergeAndCleanupPlan({
+        isWorktree: true,
+        gitStatus: status({ hasUpstream: false, aheadCount: 0, aheadOfDefaultCount: 0 }),
+        hasPrimaryRemote: true,
+      }),
+      { kind: "cleanup_only", needsPrMerge: false, targetBranch: "main", prNumber: null },
+    );
+  });
+
+  it("plans PR merge and cleanup for clean feature branches with an open or pending PR", () => {
+    assert.deepInclude(
+      resolveWorktreeMergeAndCleanupPlan({
+        isWorktree: true,
+        gitStatus: status({
+          aheadCount: 1,
+          pr: {
+            number: 77,
+            title: "Feat",
+            url: "https://example.com/pr/77",
+            baseRef: "main",
+            headRef: "feature/test",
+            state: "open",
+          },
+        }),
+        hasPrimaryRemote: true,
+      }),
+      {
+        kind: "merge_and_cleanup",
+        needsPrMerge: true,
+        needsPrCreate: false,
+        needsPush: true,
+        prNumber: 77,
+        targetBranch: "main",
+      },
+    );
+
+    assert.deepInclude(
+      resolveWorktreeMergeAndCleanupPlan({
+        isWorktree: true,
+        gitStatus: status({ hasUpstream: false, aheadCount: 2, aheadOfDefaultCount: 2 }),
+        hasPrimaryRemote: true,
+      }),
+      {
+        kind: "merge_and_cleanup",
+        needsPrMerge: true,
+        needsPrCreate: true,
+        needsPush: true,
+        prNumber: null,
+        targetBranch: "main",
+      },
     );
   });
 });

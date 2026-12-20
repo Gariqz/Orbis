@@ -2,6 +2,10 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   DEFAULT_COST_BUDGET,
   DEFAULT_SERVER_SETTINGS,
+  MilestoneId,
+  ProjectId,
+  RunId,
+  ThreadId,
   USAGE_CONTRACT_VERSION,
   UsageReadError,
   type CostBudgetConfig,
@@ -17,6 +21,7 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as UsageService from "../usage/UsageService.ts";
 import * as CostBudgetGuard from "./CostBudgetGuard.ts";
@@ -259,36 +264,133 @@ describe("CostBudgetGuard", () => {
     },
   );
 
-  it.effect("fails open without caching when UsageService.readSummary fails", () => {
-    let shouldFail = true;
-    const { layer, recordedInputs } = makeTestHarness({
-      costBudget: {
-        enabled: true,
-        enforceHardLimit: true,
-        monthlyHardLimitUsd: 100,
-      },
-      readSummaryImpl: (input) =>
-        shouldFail
-          ? Effect.fail(
-              new UsageReadError({
-                reason: "scanFailed",
-                detail: "Transient transcript error",
-              }),
-            )
-          : Effect.succeed(makeSummary(input, [150])),
-    });
+  it.effect(
+    "fails closed without caching when enforceHardLimit is true and UsageService.readSummary fails",
+    () => {
+      let mode: "fail" | "under" | "over" = "fail";
+      const { layer, recordedInputs } = makeTestHarness({
+        costBudget: {
+          enabled: true,
+          enforceHardLimit: true,
+          monthlyHardLimitUsd: 100,
+        },
+        readSummaryImpl: (input) =>
+          mode === "fail"
+            ? Effect.fail(
+                new UsageReadError({
+                  reason: "scanFailed",
+                  detail: "Transient transcript error",
+                }),
+              )
+            : Effect.succeed(makeSummary(input, [mode === "under" ? 40 : 150])),
+      });
 
-    return Effect.gen(function* () {
-      yield* TestClock.setTime(Date.parse("2026-12-06T12:00:00.000Z"));
-      const guard = yield* CostBudgetGuard.CostBudgetGuard;
+      return Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-12-06T12:00:00.000Z"));
+        const guard = yield* CostBudgetGuard.CostBudgetGuard;
 
-      yield* guard.checkDispatch();
-      expect(recordedInputs).toHaveLength(1);
+        const firstExit = yield* Effect.exit(guard.checkDispatch());
+        expect(recordedInputs).toHaveLength(1);
+        expect(Exit.isFailure(firstExit)).toBe(true);
+        if (Exit.isFailure(firstExit)) {
+          const failure = firstExit.cause.reasons[0];
+          expect(failure?._tag).toBe("Fail");
+          if (failure?._tag === "Fail") {
+            expect(failure.error).toBeInstanceOf(CostBudgetGuard.CostBudgetExceededError);
+            expect(failure.error.hardLimitUsd).toBe(100);
+            expect(failure.error.message).toContain(`[${COST_BUDGET_EXCEEDED_CODE}]`);
+          }
+        }
 
-      shouldFail = false;
-      const secondExit = yield* Effect.exit(guard.checkDispatch());
-      expect(recordedInputs).toHaveLength(2);
-      expect(Exit.isFailure(secondExit)).toBe(true);
-    }).pipe(Effect.provide(layer));
-  });
+        // Failure was not cached, so recovery with spend under limit succeeds.
+        mode = "under";
+        yield* guard.checkDispatch();
+        expect(recordedInputs).toHaveLength(2);
+
+        // Once invalidated, over-limit spend blocks with actual spentUsd.
+        mode = "over";
+        yield* guard.invalidateCache;
+        const thirdExit = yield* Effect.exit(guard.checkDispatch());
+        expect(recordedInputs).toHaveLength(3);
+        expect(Exit.isFailure(thirdExit)).toBe(true);
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect(
+    "checkCostBudgetBeforeLaunch delegates to CostBudgetGuard when present and no-ops when absent",
+    () => {
+      const { layer } = makeTestHarness({
+        costBudget: {
+          enabled: true,
+          enforceHardLimit: true,
+          monthlyHardLimitUsd: 50,
+        },
+        readSummaryImpl: (input) => Effect.succeed(makeSummary(input, [75])),
+      });
+
+      return Effect.gen(function* () {
+        // Without CostBudgetGuard in context, helper succeeds cleanly.
+        yield* CostBudgetGuard.checkCostBudgetBeforeLaunch();
+
+        // With CostBudgetGuard in context, helper enforces the budget.
+        const blockedExit = yield* Effect.exit(
+          CostBudgetGuard.checkCostBudgetBeforeLaunch().pipe(Effect.provide(layer)),
+        );
+        expect(Exit.isFailure(blockedExit)).toBe(true);
+
+        // Override flag bypasses the hard limit.
+        yield* CostBudgetGuard.checkCostBudgetBeforeLaunch({ overrideCostBudget: true }).pipe(
+          Effect.provide(layer),
+        );
+      });
+    },
+  );
+
+  it.effect(
+    "invalidates cache automatically on thread.run_settled milestone when subscribed",
+    () => {
+      let spend = 20;
+      const { layer, recordedInputs } = makeTestHarness({
+        costBudget: {
+          enabled: true,
+          enforceHardLimit: true,
+          monthlyHardLimitUsd: 100,
+        },
+        readSummaryImpl: (input) => Effect.succeed(makeSummary(input, [spend])),
+      });
+      const fullLayer = layer.pipe(Layer.provideMerge(MilestoneHub.layer));
+
+      return Effect.scoped(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(Date.parse("2026-12-06T12:00:00.000Z"));
+          const guard = yield* CostBudgetGuard.CostBudgetGuard;
+          const hub = yield* MilestoneHub.MilestoneHub;
+          yield* guard.startMilestoneSubscriber;
+
+          yield* guard.checkDispatch();
+          expect(recordedInputs).toHaveLength(1);
+
+          spend = 150;
+          yield* hub.publish({
+            id: MilestoneId.make("m-cost-1"),
+            type: "thread.run_settled",
+            occurredAt: "2026-12-06T12:00:05.000Z",
+            projectId: ProjectId.make("proj-cost-1"),
+            threadId: ThreadId.make("thread-cost-1"),
+            parentThreadId: null,
+            actor: { type: "agent" },
+            isSubagentChild: false,
+            runId: RunId.make("run-cost-1"),
+            outcome: "completed",
+          });
+          yield* Effect.yieldNow;
+
+          const exit = yield* Effect.exit(guard.checkDispatch());
+          expect(recordedInputs).toHaveLength(2);
+          expect(Exit.isFailure(exit)).toBe(true);
+        }).pipe(Effect.provide(fullLayer)),
+      );
+    },
+  );
 });

@@ -1,8 +1,10 @@
 import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
 import * as Dialog from "../../components/ui/Dialog";
 import type {
+  AgentRoleConfig,
   EnvironmentId,
   ProjectId,
+  ServerConfig,
   ServerProvider,
   ThreadId,
   ThreadPullRequestLink,
@@ -19,6 +21,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 const EMPTY_THREAD_SHELLS: ReadonlyArray<EnvironmentThreadShell> = [];
 const EMPTY_ENVIRONMENTS: ReadonlyArray<ComposerEnvironmentCandidate> = [];
 const EMPTY_PROJECTS: ReadonlyArray<ComposerProjectCandidate> = [];
+const EMPTY_AGENT_ROLES: ReadonlyArray<AgentRoleConfig> = [];
 const NO_LINKED_ENVIRONMENTS: ReadonlyMap<EnvironmentId, string> = new Map();
 import { COMPOSER_CONTEXT_MAX_RECORDS } from "@t3tools/contracts";
 import {
@@ -57,13 +60,14 @@ import {
   formatComposerModelMention,
   rankComposerModelMentions,
 } from "@t3tools/client-runtime/composer-model-mentions";
-import { useAtomRefresh } from "@effect/atom-react";
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useEffect, useState } from "react";
 
 import type { ComposerEditorSelection } from "../../components/ComposerEditor";
 import { providerWorkspaceSnapshotRefresh } from "../../state/provider-workspace-snapshot-refresh";
+import { serverEnvironment } from "../../state/server";
 import {
   useComposerPathSearch,
   useComposerPullRequestSearch,
@@ -76,6 +80,10 @@ import { scoreSlashSkillQuery } from "./composerSlashSkillSearch";
 
 const idleWorkspaceSnapshotRefreshAtom: Atom.Atom<unknown> = Atom.make<void>(undefined).pipe(
   Atom.withLabel("mobile:provider-workspace-snapshot-refresh:idle"),
+);
+
+const EMPTY_SERVER_CONFIG_ATOM = Atom.make<ServerConfig | null>(null).pipe(
+  Atom.withLabel("mobile:composer-menu-server-config:empty"),
 );
 
 function composerSelectionAtEnd(draftMessage: string): ComposerEditorSelection {
@@ -144,6 +152,17 @@ export function buildComposerSlashCommandItems(
   // Providers expand commands only at the start of a message. T3 commands
   // change local state and do not have this restriction, except `/clear`.
   if (!input.atMessageStart) return items;
+  if ("goal".includes(query)) {
+    items.push({
+      id: "cmd:goal",
+      type: "slash-command",
+      command: "goal",
+      label: "/goal",
+      description: resolve(
+        msg("Run autonomous goal loop (--worktree, --max-retries=<n>, --dispatch=<envs>)"),
+      ),
+    });
+  }
   if (input.offersSideChat) {
     for (const [command, description] of [
       ["side", resolve(msg("Ask a side question in a new side chat"))],
@@ -236,6 +255,77 @@ export function buildComposerModelItems(
   }));
 }
 
+export function buildComposerRoleItems(
+  roles: ReadonlyArray<AgentRoleConfig>,
+  query: string,
+): ComposerCommandItem[] {
+  const enabledRoles = roles.filter((role) => role.enabled);
+  const toItem = (role: AgentRoleConfig): ComposerCommandItem => {
+    const description = role.description.trim();
+    return {
+      id: `role:${role.id}`,
+      type: "slash-command",
+      command: `@${role.id}`,
+      label: `@${role.id}`,
+      description: description.length > 0 ? `${role.name} · ${description}` : role.name,
+    };
+  };
+  const normalizedQuery = normalizeSearchQuery(query, { trimLeadingPattern: /^@+/ });
+  if (!normalizedQuery) {
+    return enabledRoles.map(toItem);
+  }
+
+  const ranked: Array<{
+    item: ComposerCommandItem;
+    score: number;
+    tieBreaker: string;
+  }> = [];
+
+  for (const role of enabledRoles) {
+    const scores = [
+      scoreQueryMatch({
+        value: role.id.toLowerCase(),
+        query: normalizedQuery,
+        exactBase: 0,
+        prefixBase: 2,
+        boundaryBase: 4,
+        includesBase: 6,
+        fuzzyBase: 100,
+        boundaryMarkers: ["-", "_"],
+      }),
+      scoreQueryMatch({
+        value: role.name.toLowerCase(),
+        query: normalizedQuery,
+        exactBase: 10,
+        prefixBase: 12,
+        boundaryBase: 14,
+        includesBase: 16,
+      }),
+      scoreQueryMatch({
+        value: role.description.toLowerCase(),
+        query: normalizedQuery,
+        exactBase: 30,
+        prefixBase: 32,
+        boundaryBase: 34,
+        includesBase: 36,
+      }),
+    ].filter((score): score is number => score !== null);
+
+    if (scores.length === 0) continue;
+    insertRankedSearchResult(
+      ranked,
+      {
+        item: toItem(role),
+        score: Math.min(...scores),
+        tieBreaker: role.id.toLowerCase(),
+      },
+      Number.POSITIVE_INFINITY,
+    );
+  }
+
+  return ranked.map((entry) => entry.item);
+}
+
 export function resolveComposerCommandSelection(input: {
   readonly draftMessage: string;
   readonly trigger: Pick<ComposerTrigger, "rangeStart" | "rangeEnd">;
@@ -248,7 +338,7 @@ export function resolveComposerCommandSelection(input: {
   } else if (item.type === "skill") {
     replacement = `$${item.skill.name} `;
   } else if (item.type === "slash-command") {
-    replacement = `/${item.command} `;
+    replacement = item.command.startsWith("@") ? `${item.command} ` : `/${item.command} `;
   } else if (item.type === "provider-slash-command") {
     replacement = `/${item.command.name} `;
   } else if (item.type === "model") {
@@ -280,6 +370,7 @@ export function useComposerCommandMenu({
   onOpenModelPicker,
   modelOptions,
   modelProviders,
+  agentRoles,
   onFreshSession,
   offersSideChat = false,
 }: {
@@ -307,12 +398,19 @@ export function useComposerCommandMenu({
   readonly onOpenModelPicker: () => void;
   readonly modelOptions?: ReadonlyArray<ModelOption>;
   readonly modelProviders?: ReadonlyArray<ServerProvider>;
+  readonly agentRoles?: ReadonlyArray<AgentRoleConfig>;
   /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
   readonly onFreshSession?: () => void;
   readonly offersSideChat?: boolean;
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const serverConfig = useAtomValue(
+    environmentId !== null && typeof serverEnvironment.configValueAtom === "function"
+      ? serverEnvironment.configValueAtom(environmentId)
+      : EMPTY_SERVER_CONFIG_ATOM,
+  );
+  const resolvedAgentRoles = agentRoles ?? serverConfig?.settings.agentRoles ?? EMPTY_AGENT_ROLES;
   const [localSelection, setLocalSelection] = useState(() => ({
     ownerKey,
     ...composerSelectionAtEnd(draftMessage),
@@ -552,6 +650,7 @@ export function useComposerCommandMenu({
             messages,
           )
         : [];
+      const roleItems = buildComposerRoleItems(resolvedAgentRoles, trigger.query);
       const modelItems =
         modelOptions && modelProviders
           ? buildComposerModelItems(modelOptions, trigger.query, modelProviders)
@@ -559,6 +658,7 @@ export function useComposerCommandMenu({
       return [
         ...threadItems,
         ...environmentItems,
+        ...roleItems,
         ...modelItems,
         ...(environmentId
           ? matchComposerProjectItems({ projects, environmentId, query: trigger.query }).map(

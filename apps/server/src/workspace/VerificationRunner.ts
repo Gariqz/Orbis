@@ -1,5 +1,7 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Spawns shell gate commands directly with bounded output and explicit SIGTERM/SIGKILL PID termination.
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Spawns shell gate commands directly with bounded output and explicit SIGTERM/SIGKILL process-tree termination.
 import * as NodeChildProcess from "node:child_process";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Uses native realpath/lstat ancestor canonicalization for symlink-safe workspace confinement.
+import * as NodeFS from "node:fs";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Resolves and confines visual diff PNG paths strictly inside the workspace cwd.
 import * as NodePath from "node:path";
 
@@ -12,6 +14,7 @@ import {
   type VerificationGateRunInput,
   type VerificationGateRunResult,
 } from "@t3tools/contracts";
+import { DEFAULT_AUTONOMY_POLICY, type AutonomyPolicyConfig } from "@t3tools/contracts/settings";
 import { getEnabledVerificationGates } from "@t3tools/shared/verificationGates";
 import {
   buildVisualDiffOverlayPng,
@@ -27,6 +30,14 @@ import * as Option from "effect/Option";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
+
+import {
+  evaluateAutonomyCommand,
+  isBlockedPrivateOrMetadataUrl,
+  isCloudMetadataUrl,
+  isResolvedPathInsideRoot,
+} from "../../../../packages/shared/src/autonomyPolicy.ts";
+import * as ServerSettings from "../serverSettings.ts";
 
 const DEFAULT_TIMEOUT_MS = 120_000;
 const MIN_TIMEOUT_MS = 1_000;
@@ -64,11 +75,13 @@ function killWindowsProcessTree(child: NodeChildProcess.ChildProcess): void {
   }
 }
 
-function terminateChildProcess(
+function signalChildProcess(
   child: NodeChildProcess.ChildProcess,
   platform: NodeJS.Platform,
+  signal: "SIGTERM" | "SIGKILL",
 ): void {
-  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) {
+  const pid = child.pid;
+  if (pid === undefined || child.exitCode !== null || child.signalCode !== null) {
     return;
   }
   if (platform === "win32") {
@@ -76,28 +89,30 @@ function terminateChildProcess(
     return;
   }
   try {
-    child.kill("SIGTERM");
-  } catch {
+    process.kill(-pid, signal);
     return;
+  } catch {
+    // Process group may already have exited or not be detached; fall back to child PID.
   }
+  try {
+    child.kill(signal);
+  } catch {
+    // Child already exited before fallback signal.
+  }
+}
+
+function terminateChildProcess(
+  child: NodeChildProcess.ChildProcess,
+  platform: NodeJS.Platform,
+): void {
+  signalChildProcess(child, platform, "SIGTERM");
 }
 
 function forceKillChildProcess(
   child: NodeChildProcess.ChildProcess,
   platform: NodeJS.Platform,
 ): void {
-  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) {
-    return;
-  }
-  if (platform === "win32") {
-    killWindowsProcessTree(child);
-    return;
-  }
-  try {
-    child.kill("SIGKILL");
-  } catch {
-    // Child already exited before the SIGKILL grace timer fired.
-  }
+  signalChildProcess(child, platform, "SIGKILL");
 }
 
 interface SpawnOutcome {
@@ -125,6 +140,7 @@ const runShellCommand = (
     const child = NodeChildProcess.spawn(command, {
       cwd,
       shell: true,
+      detached: platform !== "win32",
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });
@@ -261,10 +277,24 @@ const defaultCaptureVisualScreenshot: CaptureVisualScreenshotFn = Effect.fn(
   );
 });
 
+function isUrlBlockedByAutonomyPolicy(
+  rawUrl: string,
+  autonomyPolicy: AutonomyPolicyConfig,
+): boolean {
+  if (!autonomyPolicy.enabled) {
+    return false;
+  }
+  if (autonomyPolicy.blockPrivateNetworkHttp) {
+    return isBlockedPrivateOrMetadataUrl(rawUrl, true);
+  }
+  return isCloudMetadataUrl(rawUrl);
+}
+
 const runHttpAssertion = Effect.fn("VerificationRunner.runHttpAssertion")(function* (
   httpClient: HttpClient.HttpClient,
   gate: VerificationGateCommand,
   timeoutMs: number,
+  autonomyPolicy: AutonomyPolicyConfig,
 ): Effect.fn.Return<SpawnOutcome> {
   const rawUrl = gate.command.trim();
   const parsedUrl = parseHttpGateUrl(rawUrl);
@@ -285,6 +315,13 @@ const runHttpAssertion = Effect.fn("VerificationRunner.runHttpAssertion")(functi
   }
 
   const url = parsedUrl.toString();
+  if (isUrlBlockedByAutonomyPolicy(url, autonomyPolicy)) {
+    return {
+      status: "failed",
+      exitCode: null,
+      output: `Blocked HTTP gate URL by autonomy policy (private network or metadata endpoint): ${url}`,
+    };
+  }
   const responseOutcome = yield* Effect.gen(function* () {
     const response = yield* httpClient.execute(HttpClientRequest.get(url));
     const text = yield* response.text;
@@ -356,18 +393,65 @@ const runHttpAssertion = Effect.fn("VerificationRunner.runHttpAssertion")(functi
   };
 });
 
-function resolvePathInsideCwd(cwd: string, targetPath: string): string | null {
+async function canonicalizePathWithAncestors(targetPath: string): Promise<string | null> {
+  let candidate = NodePath.resolve(targetPath);
+  const missingSuffix: Array<string> = [];
+
+  while (true) {
+    try {
+      const real = await NodeFS.promises.realpath(candidate);
+      return NodePath.resolve(real, ...missingSuffix);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") {
+        return null;
+      }
+    }
+
+    // A dangling symlink reports ENOENT from realpath while lstat still succeeds; fail closed.
+    try {
+      await NodeFS.promises.lstat(candidate);
+      return null;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") {
+        return null;
+      }
+    }
+
+    const parent = NodePath.dirname(candidate);
+    if (parent === candidate) {
+      return null;
+    }
+    missingSuffix.unshift(NodePath.basename(candidate));
+    candidate = parent;
+  }
+}
+
+async function resolvePathInsideCwdReal(
+  cwd: string,
+  targetPath: string,
+): Promise<{ readonly canonicalPath: string; readonly relativePath: string } | null> {
   const trimmed = targetPath.trim();
   if (trimmed.length === 0) {
     return null;
   }
-  const resolvedCwd = NodePath.resolve(cwd);
-  const resolvedTarget = NodePath.resolve(resolvedCwd, trimmed);
-  const rel = NodePath.relative(resolvedCwd, resolvedTarget);
-  if (rel.length === 0 || NodePath.isAbsolute(rel) || rel.startsWith("..")) {
+  let canonicalRoot: string;
+  try {
+    canonicalRoot = await NodeFS.promises.realpath(NodePath.resolve(cwd));
+  } catch {
     return null;
   }
-  return resolvedTarget;
+  const lexicalTarget = NodePath.resolve(NodePath.resolve(cwd), trimmed);
+  const canonicalTarget = await canonicalizePathWithAncestors(lexicalTarget);
+  if (
+    canonicalTarget === null ||
+    !isResolvedPathInsideRoot(canonicalTarget, canonicalRoot, { allowEqual: false })
+  ) {
+    return null;
+  }
+  return {
+    canonicalPath: canonicalTarget,
+    relativePath: NodePath.relative(canonicalRoot, canonicalTarget).replaceAll("\\", "/"),
+  };
 }
 
 function tryVisualOp<A>(
@@ -406,6 +490,7 @@ const runVisualDiffGate = Effect.fn("VerificationRunner.runVisualDiffGate")(func
   gate: VerificationGateCommand,
   cwd: string,
   timeoutMs: number,
+  autonomyPolicy: AutonomyPolicyConfig,
 ): Effect.fn.Return<SpawnOutcome> {
   const actualPath = gate.command.trim();
   const baselinePath = gate.baselinePath?.trim() ?? "";
@@ -417,23 +502,29 @@ const runVisualDiffGate = Effect.fn("VerificationRunner.runVisualDiffGate")(func
     };
   }
 
-  const resolvedActual = resolvePathInsideCwd(cwd, actualPath);
-  if (resolvedActual === null) {
+  const resolvedActualEntry = yield* Effect.promise(() =>
+    resolvePathInsideCwdReal(cwd, actualPath),
+  );
+  if (resolvedActualEntry === null) {
     return {
       status: "failed",
       exitCode: null,
       output: `Visual actual path must stay inside workspace cwd: ${actualPath}`,
     };
   }
+  const resolvedActual = resolvedActualEntry.canonicalPath;
 
-  const resolvedBaseline = resolvePathInsideCwd(cwd, baselinePath);
-  if (resolvedBaseline === null) {
+  const resolvedBaselineEntry = yield* Effect.promise(() =>
+    resolvePathInsideCwdReal(cwd, baselinePath),
+  );
+  if (resolvedBaselineEntry === null) {
     return {
       status: "failed",
       exitCode: null,
       output: `Visual baseline path must stay inside workspace cwd: ${baselinePath}`,
     };
   }
+  const resolvedBaseline = resolvedBaselineEntry.canonicalPath;
 
   const rawCaptureUrl = gate.captureUrl?.trim();
   if (rawCaptureUrl !== undefined && rawCaptureUrl.length > 0) {
@@ -452,9 +543,17 @@ const runVisualDiffGate = Effect.fn("VerificationRunner.runVisualDiffGate")(func
         output: `Unsupported URL protocol "${parsedCaptureUrl.protocol}" for visual capture URL; expected http: or https:.`,
       };
     }
+    const captureUrl = parsedCaptureUrl.toString();
+    if (isUrlBlockedByAutonomyPolicy(captureUrl, autonomyPolicy)) {
+      return {
+        status: "failed",
+        exitCode: null,
+        output: `Blocked visual capture URL by autonomy policy (private network or metadata endpoint): ${captureUrl}`,
+      };
+    }
 
     const captureOutcome = yield* captureVisualScreenshot({
-      url: parsedCaptureUrl.toString(),
+      url: captureUrl,
       width: gate.viewportWidth ?? DEFAULT_VISUAL_VIEWPORT_WIDTH,
       height: gate.viewportHeight ?? DEFAULT_VISUAL_VIEWPORT_HEIGHT,
       timeoutMs,
@@ -655,20 +754,21 @@ const runVisualDiffGate = Effect.fn("VerificationRunner.runVisualDiffGate")(func
     if (overlayResult.ok && overlayResult.value !== null) {
       const overlayBytes = overlayResult.value;
       const diffRelCandidate = deriveDiffImageRelativePath(baselinePath);
-      const resolvedDiff = resolvePathInsideCwd(cwd, diffRelCandidate);
-      if (resolvedDiff !== null) {
+      const resolvedDiffEntry = yield* Effect.promise(() =>
+        resolvePathInsideCwdReal(cwd, diffRelCandidate),
+      );
+      if (resolvedDiffEntry !== null) {
         const writeOverlayOutcome = yield* Effect.gen(function* () {
-          yield* fileSystem.makeDirectory(NodePath.dirname(resolvedDiff), { recursive: true });
-          yield* fileSystem.writeFile(resolvedDiff, overlayBytes);
+          yield* fileSystem.makeDirectory(NodePath.dirname(resolvedDiffEntry.canonicalPath), {
+            recursive: true,
+          });
+          yield* fileSystem.writeFile(resolvedDiffEntry.canonicalPath, overlayBytes);
         }).pipe(
           Effect.as({ ok: true as const }),
           Effect.orElseSucceed(() => ({ ok: false as const })),
         );
         if (writeOverlayOutcome.ok) {
-          diffImagePath = NodePath.relative(NodePath.resolve(cwd), resolvedDiff).replaceAll(
-            "\\",
-            "/",
-          );
+          diffImagePath = resolvedDiffEntry.relativePath;
         }
       }
       if (overlayBytes.byteLength <= MAX_INLINE_DIFF_IMAGE_BYTES) {
@@ -699,7 +799,22 @@ function createVerificationRunner(
   fileSystem: FileSystem.FileSystem,
   httpClient: HttpClient.HttpClient,
   captureVisualScreenshot: CaptureVisualScreenshotFn,
+  serverSettingsOpt: Option.Option<ServerSettings.ServerSettingsService["Service"]> = Option.none(),
 ): VerificationRunner["Service"] {
+  const resolveAutonomyPolicy = Effect.fnUntraced(function* () {
+    const runtimeSettingsOpt = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+    const activeSettingsOpt = Option.isSome(runtimeSettingsOpt)
+      ? runtimeSettingsOpt
+      : serverSettingsOpt;
+    if (Option.isNone(activeSettingsOpt)) {
+      return DEFAULT_AUTONOMY_POLICY;
+    }
+    return yield* activeSettingsOpt.value.getSettings.pipe(
+      Effect.map((settings) => settings.autonomyPolicy),
+      Effect.orElseSucceed(() => DEFAULT_AUTONOMY_POLICY),
+    );
+  });
+
   const runGates: VerificationRunner["Service"]["runGates"] = Effect.fn(
     "VerificationRunner.runGates",
   )(function* (input: VerificationGateRunInput) {
@@ -725,6 +840,7 @@ function createVerificationRunner(
     }
 
     const platform = yield* HostProcess.Platform;
+    const autonomyPolicy = yield* resolveAutonomyPolicy();
     const timeoutMs = clampTimeoutMs(input.timeoutMs);
     const enabledGates = new Set(getEnabledVerificationGates(input.commands));
     const totalStartedAt = yield* Clock.currentTimeMillis;
@@ -745,12 +861,30 @@ function createVerificationRunner(
       }
 
       const commandStartedAt = yield* Clock.currentTimeMillis;
-      const outcome =
-        gate.kind === "http"
-          ? yield* runHttpAssertion(httpClient, gate, timeoutMs)
-          : gate.kind === "visual"
-            ? yield* runVisualDiffGate(fileSystem, captureVisualScreenshot, gate, cwd, timeoutMs)
-            : yield* runShellCommand(gate.command.trim(), cwd, timeoutMs, platform);
+      let outcome: SpawnOutcome;
+      if (gate.kind === "http") {
+        outcome = yield* runHttpAssertion(httpClient, gate, timeoutMs, autonomyPolicy);
+      } else if (gate.kind === "visual") {
+        outcome = yield* runVisualDiffGate(
+          fileSystem,
+          captureVisualScreenshot,
+          gate,
+          cwd,
+          timeoutMs,
+          autonomyPolicy,
+        );
+      } else {
+        const trimmedCommand = gate.command.trim();
+        const evaluation = evaluateAutonomyCommand(trimmedCommand, autonomyPolicy);
+        outcome =
+          evaluation.decision !== "allow"
+            ? {
+                status: "failed",
+                exitCode: null,
+                output: `Shell verification gate blocked by autonomy policy (${evaluation.decision}: ${evaluation.matchedPattern ?? "policy"})`,
+              }
+            : yield* runShellCommand(trimmedCommand, cwd, timeoutMs, platform);
+      }
       const commandFinishedAt = yield* Clock.currentTimeMillis;
       results.push({
         id: gate.id,
@@ -785,7 +919,13 @@ function createVerificationRunner(
 const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const httpClient = yield* HttpClient.HttpClient;
-  return createVerificationRunner(fileSystem, httpClient, defaultCaptureVisualScreenshot);
+  const serverSettingsOpt = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+  return createVerificationRunner(
+    fileSystem,
+    httpClient,
+    defaultCaptureVisualScreenshot,
+    serverSettingsOpt,
+  );
 });
 
 export const layerWithoutHttpClient = Layer.effect(VerificationRunner, make);
@@ -798,6 +938,7 @@ export const makeLayerWithVisualCapturer = (captureFn: CaptureVisualScreenshotFn
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const httpClient = yield* HttpClient.HttpClient;
-      return createVerificationRunner(fileSystem, httpClient, captureFn);
+      const serverSettingsOpt = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+      return createVerificationRunner(fileSystem, httpClient, captureFn, serverSettingsOpt);
     }),
   ).pipe(Layer.provide(FetchHttpClient.layer));

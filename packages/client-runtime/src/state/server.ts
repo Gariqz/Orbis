@@ -1663,6 +1663,47 @@ export function createServerEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) => `${environmentId}:${input.channel}`,
       },
     }),
+    taskBacklogList: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:task-backlog-list",
+      tag: WS_METHODS.serverTaskBacklogList,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) =>
+          `${environmentId}:${input.projectId ?? ""}:${input.status ?? ""}`,
+      },
+    }),
+    taskBacklogEnqueue: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:task-backlog-enqueue",
+      tag: WS_METHODS.serverTaskBacklogEnqueue,
+    }),
+    taskBacklogCancel: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:task-backlog-cancel",
+      tag: WS_METHODS.serverTaskBacklogCancel,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => `${environmentId}:${input.id}`,
+      },
+    }),
+    eventHooksList: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:event-hooks-list",
+      tag: WS_METHODS.serverEventHooksList,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => `${environmentId}:${input.projectId ?? ""}`,
+      },
+    }),
+    eventHooksUpsert: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:event-hooks-upsert",
+      tag: WS_METHODS.serverEventHooksUpsert,
+    }),
+    eventHooksDelete: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:event-hooks-delete",
+      tag: WS_METHODS.serverEventHooksDelete,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => `${environmentId}:${input.id}`,
+      },
+    }),
     prepareTriage: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:prepare-triage",
       tag: WS_METHODS.serverPrepareTriage,

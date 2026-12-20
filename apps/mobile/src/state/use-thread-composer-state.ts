@@ -154,6 +154,10 @@ import {
 import { useThreadSelection } from "./use-thread-selection";
 import { enqueueThreadOutboxMessage } from "./thread-outbox";
 import { dispatchingQueuedMessageIdsAtom, useThreadOutboxMessages } from "./use-thread-outbox";
+import {
+  linkedEnvironmentNames,
+  offersLinkedEnvironments,
+} from "@t3tools/client-runtime/link-request";
 import { threadEnvironment } from "./threads";
 import { useAtomCommand } from "./use-atom-command";
 
@@ -169,6 +173,25 @@ function setKeepFullHistory(threadKey: string, keep: boolean) {
   const { [threadKey]: kept, ...rest } = appAtomRegistry.get(fullHistoryThreadKeysAtom);
   if ((kept === true) === keep) return;
   appAtomRegistry.set(fullHistoryThreadKeysAtom, keep ? { ...rest, [threadKey]: true } : rest);
+}
+
+async function loadLinkedEnvironmentNames(
+  environmentId: EnvironmentId,
+): Promise<ReadonlyArray<string>> {
+  const [{ peerLinkEnvironment }, { environmentPresentations }] = await Promise.all([
+    import("./peerLinks"),
+    import("./presentation"),
+  ]);
+  const linksResult = appAtomRegistry.get(peerLinkEnvironment.names({ environmentId, input: {} }));
+  const presentations = appAtomRegistry.get(environmentPresentations.presentationsAtom);
+  const linkedEnvNamesMap = linkedEnvironmentNames({
+    links: AsyncResult.isSuccess(linksResult) ? linksResult.value.links : [],
+    environments: [...presentations.entries()].map(([id, presentation]) => ({
+      environmentId: id,
+      label: presentation.entry.target.label,
+    })),
+  });
+  return [...linkedEnvNamesMap.values()];
 }
 
 const EMPTY_THREAD_SEQUENCE_ATOM = Atom.make(0);
@@ -252,6 +275,7 @@ export function useThreadComposerState(input: {
     selectedThread: selectedThreadShell,
     selectedThreadCreation,
     selectedThreadDetailRef,
+    selectedThreadProject,
     selectedEnvironmentRuntime,
   } = useThreadSelection();
   const resolve = useMessages();
@@ -903,13 +927,20 @@ export function useThreadComposerState(input: {
     if (beforeDispatch === undefined && text.length > 0) {
       const goalDirective = parseGoalAutopilotDirective(text);
       if (goalDirective) {
+        const availableEnvironmentNames = offersLinkedEnvironments(serverConfig)
+          ? await loadLinkedEnvironmentNames(thread.environmentId)
+          : [];
         outboundText = buildGoalAutopilotPrompt({
           objective: goalDirective.objective,
           useWorktree: goalDirective.useWorktree,
           skipVerification: goalDirective.skipVerification,
           maxRetriesOverride: goalDirective.maxRetriesOverride,
+          distributed: goalDirective.distributed,
+          dispatchTargets: goalDirective.dispatchTargets,
+          availableEnvironmentNames,
           verificationGates: serverSettings.verificationGates,
           projectMemory: serverSettings.projectMemory,
+          projectName: selectedThreadProject?.title ?? null,
         });
         outboundInteractionMode = "default";
       } else {

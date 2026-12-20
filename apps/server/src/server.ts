@@ -12,6 +12,11 @@ import * as CostBudgetGuard from "./workspace/CostBudgetGuard.ts";
 import * as ApprovalGatewayService from "./workspace/ApprovalGatewayService.ts";
 import * as ChannelGatewayService from "./workspace/ChannelGatewayService.ts";
 import * as SelfImprovingMemoryService from "./workspace/SelfImprovingMemoryService.ts";
+import * as VerificationLoopService from "./orchestration-v2/VerificationLoopService.ts";
+import * as HarnessPipelineService from "./orchestration-v2/HarnessPipelineService.ts";
+import * as RepoMapService from "./workspace/RepoMapService.ts";
+import * as TaskBacklogService from "./scheduledTasks/TaskBacklogService.ts";
+import * as EventHookService from "./scheduledTasks/EventHookService.ts";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
 import * as PullRequestWatchReactor from "./orchestration-v2/PullRequestWatchReactor.ts";
 import * as DelegatedTaskQuestionReactor from "./orchestration-v2/DelegatedTaskQuestionReactor.ts";
@@ -770,6 +775,19 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provideMerge(ChannelGatewayService.layer),
     Layer.provideMerge(layerSelfImprovingMemory),
   ),
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      yield* (yield* VerificationLoopService.VerificationLoopService).startMilestoneSubscriber;
+    }),
+  ).pipe(Layer.provideMerge(VerificationLoopService.layer)),
+  HarnessPipelineService.layer,
+  RepoMapService.layer,
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      yield* (yield* TaskBacklogService.TaskBacklogService).startWorker();
+      yield* (yield* EventHookService.EventHookService).startMilestoneSubscriber();
+    }),
+  ).pipe(Layer.provideMerge(EventHookService.layer), Layer.provideMerge(TaskBacklogService.layer)),
   DatabaseStorage.layer.pipe(
     Layer.provide(ProjectionMaintenance.layer),
     Layer.provide(layerServerRestart),
@@ -906,7 +924,15 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
 const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
   Layer.provideMerge(layerUsage),
   Layer.provideMerge(
-    CostBudgetGuard.layer.pipe(Layer.provide(Layer.merge(layerUsage, layerServerSettings))),
+    Layer.effectDiscard(
+      Effect.gen(function* () {
+        yield* (yield* CostBudgetGuard.CostBudgetGuard).startMilestoneSubscriber;
+      }),
+    ).pipe(
+      Layer.provideMerge(
+        CostBudgetGuard.layer.pipe(Layer.provide(Layer.merge(layerUsage, layerServerSettings))),
+      ),
+    ),
   ),
   Layer.provideMerge(layerBackground),
   // The same layer the event sink uses; memoized, subscriptions and batch ranking share it.

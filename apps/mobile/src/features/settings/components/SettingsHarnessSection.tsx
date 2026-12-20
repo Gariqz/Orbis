@@ -1,13 +1,22 @@
+import { useNavigation } from "@react-navigation/native";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   DEFAULT_MESSAGING_GATEWAYS,
+  type EnvironmentId,
   type ServerSettings,
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
 import { detectHarnessSetupReadiness } from "@t3tools/shared/harnessOnboarding";
-import { T, useGT, Var } from "gt-react-native";
+import { T, useGT, useMessages, Var } from "gt-react-native";
+import { useState } from "react";
 import { View } from "react-native";
 
 import { AppText as Text } from "../../../components/ui/AppText";
+import * as Dialog from "../../../components/ui/Dialog";
+import { serverEnvironment } from "../../../state/server";
+import { useAtomCommand } from "../../../state/use-atom-command";
+import { useSettingsEnvironmentFilter } from "../settings-environment-filter";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 import { SettingsSwitchRow } from "./SettingsSwitchRow";
@@ -18,10 +27,12 @@ function formatUsdLimit(limit: number | null, fallback: string): string {
 }
 
 export function SettingsHarnessSection({
+  environmentId,
   settings,
   canWrite,
   onPatch,
 }: {
+  readonly environmentId?: EnvironmentId | null;
   readonly settings: Pick<
     ServerSettings,
     | "planBuildModelPair"
@@ -38,6 +49,14 @@ export function SettingsHarnessSection({
   readonly onPatch: (patch: ServerSettingsPatch) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
+  const navigation = useNavigation();
+  const { selectedTargets } = useSettingsEnvironmentFilter();
+  const targetEnvironmentId = environmentId ?? selectedTargets[0]?.environmentId ?? null;
+  const testApprovalGateway = useAtomCommand(serverEnvironment.testApprovalGateway, {
+    reportFailure: false,
+  });
+  const [testingPush, setTestingPush] = useState(false);
 
   const readiness = detectHarnessSetupReadiness({
     agentRoles: settings.agentRoles ?? [],
@@ -70,8 +89,18 @@ export function SettingsHarnessSection({
       : settings.approvalGateway.minRiskLevel === "medium"
         ? gt`Medium & high`
         : gt`All approvals`;
-  const approvalWebhookStatus =
-    settings.approvalGateway.webhookUrl.trim().length > 0 ? gt`Configured` : gt`Not configured`;
+  const approvalFormatLabel =
+    settings.approvalGateway.webhookFormat === "ntfy"
+      ? "ntfy"
+      : settings.approvalGateway.webhookFormat === "discord"
+        ? "Discord"
+        : settings.approvalGateway.webhookFormat === "slack"
+          ? "Slack"
+          : gt`Generic JSON`;
+  const hasApprovalWebhookUrl = settings.approvalGateway.webhookUrl.trim().length > 0;
+  const approvalWebhookStatus = hasApprovalWebhookUrl
+    ? gt`${{ format: approvalFormatLabel }} · Configured`
+    : gt`Not configured`;
   const selfImproveMode = settings.projectMemory.selfImproveMode ?? "off";
   const selfImproveLabel =
     selfImproveMode === "auto-apply"
@@ -86,6 +115,56 @@ export function SettingsHarnessSection({
     messagingGateways.slack.enabled,
     messagingGateways.whatsapp.enabled,
   ].filter(Boolean).length;
+
+  const openVerificationGates = () => {
+    if (targetEnvironmentId === null) return;
+    navigation.navigate("SettingsVerificationGates", { environmentId: targetEnvironmentId });
+  };
+
+  const openMemoryProposals = () => {
+    if (targetEnvironmentId === null) return;
+    navigation.navigate("SettingsMemoryProposals", { environmentId: targetEnvironmentId });
+  };
+
+  const openMessagingGateways = () => {
+    if (targetEnvironmentId === null) return;
+    navigation.navigate("SettingsMessagingGateways", { environmentId: targetEnvironmentId });
+  };
+
+  const openApprovalWebhookSettings = () => {
+    navigation.navigate("SettingsNotifications");
+  };
+
+  const handleTestApprovalPush = async () => {
+    const webhookUrl = settings.approvalGateway.webhookUrl.trim();
+    if (webhookUrl.length === 0) {
+      openApprovalWebhookSettings();
+      return;
+    }
+    if (targetEnvironmentId === null || !canWrite || testingPush) return;
+    setTestingPush(true);
+    const result = await testApprovalGateway({
+      environmentId: targetEnvironmentId,
+      input: {
+        webhookUrl,
+        webhookFormat: settings.approvalGateway.webhookFormat,
+      },
+    });
+    setTestingPush(false);
+    if (result._tag === "Success") {
+      Dialog.alert(
+        result.value.ok ? gt`Test push sent` : gt`Test push failed`,
+        result.value.message,
+      );
+      return;
+    }
+    const failure = squashAtomCommandFailure(result);
+    Dialog.alert(
+      gt`Test push failed`,
+      (failure instanceof Error ? (errorDisplayMessage(failure, m) ?? failure.message) : null) ??
+        gt`Failed to send test push notification.`,
+    );
+  };
 
   return (
     <View className="gap-6">
@@ -152,9 +231,11 @@ export function SettingsHarnessSection({
           }
         />
         <SettingsRow
-          icon="list.number"
-          label={gt`Enabled gates`}
+          icon="play"
+          label={gt`Run verification gates`}
           value={gt`${{ count: enabledGatesCount }} enabled`}
+          disabled={targetEnvironmentId === null}
+          onPress={openVerificationGates}
         />
       </SettingsSection>
 
@@ -233,6 +314,13 @@ export function SettingsHarnessSection({
           value={gt`${{ count: instructionFilesCount }} files`}
         />
         <SettingsRow icon="arrow.clockwise" label={gt`Self-improving`} value={selfImproveLabel} />
+        <SettingsRow
+          icon="brain"
+          label={gt`Pending memory proposals`}
+          value={gt`Review`}
+          disabled={targetEnvironmentId === null}
+          onPress={openMemoryProposals}
+        />
       </SettingsSection>
 
       <SettingsSection title={gt`Cost budget`}>
@@ -293,8 +381,23 @@ export function SettingsHarnessSection({
           icon="exclamationmark.triangle"
           label={gt`Risk threshold`}
           value={approvalRiskThresholdLabel}
+          onPress={openApprovalWebhookSettings}
         />
-        <SettingsRow icon="link" label={gt`Webhook`} value={approvalWebhookStatus} />
+        <SettingsRow
+          icon="link"
+          label={gt`Webhook`}
+          value={approvalWebhookStatus}
+          onPress={openApprovalWebhookSettings}
+        />
+        <SettingsRow
+          icon="bell.badge"
+          label={gt`Send test push`}
+          value={testingPush ? gt`Sending…` : hasApprovalWebhookUrl ? gt`Test` : gt`Configure URL`}
+          disabled={
+            targetEnvironmentId === null || (hasApprovalWebhookUrl && !canWrite) || testingPush
+          }
+          onPress={() => void handleTestApprovalPush()}
+        />
       </SettingsSection>
 
       <SettingsSection title={gt`Messaging gateways`}>
@@ -315,8 +418,10 @@ export function SettingsHarnessSection({
         />
         <SettingsRow
           icon="ellipsis.bubble"
-          label={gt`Active channels`}
+          label={gt`Manage channels`}
           value={gt`${{ count: activeGatewayChannelsCount }}/4 (Telegram / Discord / Slack / WhatsApp)`}
+          disabled={targetEnvironmentId === null}
+          onPress={openMessagingGateways}
         />
       </SettingsSection>
 

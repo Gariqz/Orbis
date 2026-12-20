@@ -224,7 +224,11 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
     const targetId = item.targetId ?? item.id;
     revealSettingsSearchTarget(targetId);
     if (pathname === item.to && currentHash.replace(/^#/, "") === targetId) {
-      scrollToSettingsTarget(targetId);
+      if (document.getElementById(targetId)) {
+        scrollToSettingsTarget(targetId);
+      } else {
+        requestAnimationFrame(() => scrollToSettingsTarget(targetId));
+      }
       return;
     }
     void navigate({

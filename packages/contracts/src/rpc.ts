@@ -178,6 +178,21 @@ import {
   OrchestrationGetTurnDiffError,
 } from "./checkpointDiff.ts";
 import {
+  EventHookDeleteInput,
+  EventHookDeleteResult,
+  EventHookUpsertInput,
+  EventHooksListInput,
+  EventHooksListResult,
+  TaskBacklogCancelInput,
+  TaskBacklogCancelResult,
+  TaskBacklogEnqueueInput,
+  TaskBacklogError,
+  TaskBacklogListInput,
+  TaskBacklogListResult,
+  TaskQueueItem,
+  EventHookConfig,
+} from "./taskQueue.ts";
+import {
   WorktreeSetupCancelInput,
   WorktreeSetupCancelResult,
   WorktreeSetupStreamEvent,
@@ -650,6 +665,12 @@ export const WS_METHODS = {
   serverGatewaysStatus: "server.gatewaysStatus",
   serverGatewaysAction: "server.gatewaysAction",
   serverGatewaysSendTest: "server.gatewaysSendTest",
+  serverTaskBacklogList: "server.taskBacklogList",
+  serverTaskBacklogEnqueue: "server.taskBacklogEnqueue",
+  serverTaskBacklogCancel: "server.taskBacklogCancel",
+  serverEventHooksList: "server.eventHooksList",
+  serverEventHooksUpsert: "server.eventHooksUpsert",
+  serverEventHooksDelete: "server.eventHooksDelete",
   serverGetStorageCleanupReport: "server.getStorageCleanupReport",
   serverGetDatabaseStorage: "server.getDatabaseStorage",
   serverReclaimDatabaseSpace: "server.reclaimDatabaseSpace",
@@ -1064,6 +1085,36 @@ const WsServerGatewaysSendTestRpc = Rpc.make(WS_METHODS.serverGatewaysSendTest, 
   payload: MessagingGatewayTestMessageInput,
   success: MessagingGatewayActionResult,
   error: Schema.Union([MessagingGatewayError, EnvironmentAuthorizationError]),
+});
+const WsServerTaskBacklogListRpc = Rpc.make(WS_METHODS.serverTaskBacklogList, {
+  payload: TaskBacklogListInput,
+  success: TaskBacklogListResult,
+  error: Schema.Union([TaskBacklogError, EnvironmentAuthorizationError]),
+});
+const WsServerTaskBacklogEnqueueRpc = Rpc.make(WS_METHODS.serverTaskBacklogEnqueue, {
+  payload: TaskBacklogEnqueueInput,
+  success: TaskQueueItem,
+  error: Schema.Union([TaskBacklogError, EnvironmentAuthorizationError]),
+});
+const WsServerTaskBacklogCancelRpc = Rpc.make(WS_METHODS.serverTaskBacklogCancel, {
+  payload: TaskBacklogCancelInput,
+  success: TaskBacklogCancelResult,
+  error: Schema.Union([TaskBacklogError, EnvironmentAuthorizationError]),
+});
+const WsServerEventHooksListRpc = Rpc.make(WS_METHODS.serverEventHooksList, {
+  payload: EventHooksListInput,
+  success: EventHooksListResult,
+  error: Schema.Union([TaskBacklogError, EnvironmentAuthorizationError]),
+});
+const WsServerEventHooksUpsertRpc = Rpc.make(WS_METHODS.serverEventHooksUpsert, {
+  payload: EventHookUpsertInput,
+  success: EventHookConfig,
+  error: Schema.Union([TaskBacklogError, EnvironmentAuthorizationError]),
+});
+const WsServerEventHooksDeleteRpc = Rpc.make(WS_METHODS.serverEventHooksDelete, {
+  payload: EventHookDeleteInput,
+  success: EventHookDeleteResult,
+  error: Schema.Union([TaskBacklogError, EnvironmentAuthorizationError]),
 });
 const WsServerGetStorageCleanupReportRpc = Rpc.make(WS_METHODS.serverGetStorageCleanupReport, {
   payload: Schema.Struct({}),
@@ -2802,6 +2853,12 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGatewaysStatusRpc,
   WsServerGatewaysActionRpc,
   WsServerGatewaysSendTestRpc,
+  WsServerTaskBacklogListRpc,
+  WsServerTaskBacklogEnqueueRpc,
+  WsServerTaskBacklogCancelRpc,
+  WsServerEventHooksListRpc,
+  WsServerEventHooksUpsertRpc,
+  WsServerEventHooksDeleteRpc,
   WsCloudGetRelayClientStatusRpc,
   WsCloudInstallRelayClientRpc,
   WsPullRequestsListRpc,

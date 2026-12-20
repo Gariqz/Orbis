@@ -1,5 +1,5 @@
 import { HOSTED_APP_CHANNEL } from "~/branding";
-import { isElectron } from "~/env";
+import { isElectron, isTauri } from "~/env";
 import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";
 import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand } from "@t3tools/contracts";
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -185,9 +185,14 @@ const SETTINGS_NAV_GROUPS_WITHOUT_SECRETS = ALL_SETTINGS_NAV_GROUPS.map((group) 
 
 /** Sidebar groups; Secrets shows only when some environment's server enables secret providers. */
 export function settingsNavGroups(hasSecretProvidersEnvironment: boolean) {
-  return hasSecretProvidersEnvironment
+  const groups = hasSecretProvidersEnvironment
     ? ALL_SETTINGS_NAV_GROUPS
     : SETTINGS_NAV_GROUPS_WITHOUT_SECRETS;
+  if (!isTauri) return groups;
+  return groups.map((group) => ({
+    ...group,
+    paths: group.paths.filter((path) => path !== "/settings/snap-shot"),
+  }));
 }
 
 export function keybindingSearchAnchorId<Command extends KeybindingCommand>(command: Command) {
@@ -1785,7 +1790,8 @@ export function settingsForThisPlatform(
   return items.filter(
     (item) =>
       (isElectron || item.desktopOnly !== true) &&
-      (!item.releaseChannelOnly || isElectron || HOSTED_APP_CHANNEL !== null) &&
+      (!item.releaseChannelOnly || (isElectron && !isTauri) || HOSTED_APP_CHANNEL !== null) &&
+      (!isTauri || item.to !== "/settings/snap-shot") &&
       (!item.macOnly || isMacPlatform(platform)) &&
       (!item.windowsOnly || isWindowsPlatform(platform)),
   );

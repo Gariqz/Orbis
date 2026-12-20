@@ -7,22 +7,108 @@ use serde_json::Value;
 
 use crate::paths::T3Paths;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+pub const MIN_WINDOW_WIDTH: u32 = 400;
+pub const MIN_WINDOW_HEIGHT: u32 = 360;
+pub const DEFAULT_TAILSCALE_SERVE_PORT: u16 = 443;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct DesktopSettingsDocument {
+pub struct WindowBounds {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    #[serde(default)]
+    pub maximized: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DisplayRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopSettingsDocument {
     #[serde(default = "default_true")]
-    local_environment_enabled: bool,
+    pub local_environment_enabled: bool,
+    #[serde(default)]
+    pub main_window_bounds: Option<WindowBounds>,
+    #[serde(default = "default_true")]
+    pub close_to_tray: bool,
+    #[serde(default = "default_server_exposure_mode")]
+    pub server_exposure_mode: String,
+    #[serde(default)]
+    pub tailscale_serve_enabled: bool,
+    #[serde(default = "default_tailscale_serve_port")]
+    pub tailscale_serve_port: u16,
+    #[serde(default = "default_quit_shortcut_mode")]
+    pub quit_shortcut_mode: String,
 }
 
 fn default_true() -> bool {
     true
 }
 
+fn default_server_exposure_mode() -> String {
+    "local-only".to_string()
+}
+
+fn default_tailscale_serve_port() -> u16 {
+    DEFAULT_TAILSCALE_SERVE_PORT
+}
+
+fn default_quit_shortcut_mode() -> String {
+    "hold".to_string()
+}
+
 impl Default for DesktopSettingsDocument {
     fn default() -> Self {
         Self {
             local_environment_enabled: true,
+            main_window_bounds: None,
+            close_to_tray: true,
+            server_exposure_mode: default_server_exposure_mode(),
+            tailscale_serve_enabled: false,
+            tailscale_serve_port: DEFAULT_TAILSCALE_SERVE_PORT,
+            quit_shortcut_mode: default_quit_shortcut_mode(),
         }
+    }
+}
+
+pub fn normalize_server_exposure_mode(raw: &str) -> &'static str {
+    match raw.trim() {
+        "network-accessible" => "network-accessible",
+        _ => "local-only",
+    }
+}
+
+pub fn normalize_quit_shortcut_mode(raw: &str) -> &'static str {
+    match raw.trim() {
+        "instant" | "direct" => "instant",
+        "double-press" | "double-click" => "double-press",
+        "hold" => "hold",
+        _ => "hold",
+    }
+}
+
+pub fn normalize_tailscale_serve_port(port: u16) -> u16 {
+    if port == 0 {
+        DEFAULT_TAILSCALE_SERVE_PORT
+    } else {
+        port
+    }
+}
+
+impl DesktopSettingsDocument {
+    pub fn normalized(mut self) -> Self {
+        self.server_exposure_mode = normalize_server_exposure_mode(&self.server_exposure_mode).to_string();
+        self.tailscale_serve_port = normalize_tailscale_serve_port(self.tailscale_serve_port);
+        self.quit_shortcut_mode = normalize_quit_shortcut_mode(&self.quit_shortcut_mode).to_string();
+        self
     }
 }
 
@@ -96,23 +182,131 @@ pub fn write_connection_catalog(path: &Path, catalog: &str) -> Result<(), String
     atomic_write_string(path, catalog)
 }
 
-pub fn read_local_environment_enabled(paths: &T3Paths) -> bool {
+pub fn read_desktop_settings(paths: &T3Paths) -> DesktopSettingsDocument {
     let raw = match fs::read_to_string(&paths.desktop_settings_path) {
         Ok(content) => content,
-        Err(_) => return true,
+        Err(_) => return DesktopSettingsDocument::default(),
     };
     serde_json::from_str::<DesktopSettingsDocument>(&raw)
-        .map(|doc| doc.local_environment_enabled)
-        .unwrap_or(true)
+        .map(DesktopSettingsDocument::normalized)
+        .unwrap_or_default()
+}
+
+pub fn write_desktop_settings(
+    paths: &T3Paths,
+    doc: &DesktopSettingsDocument,
+) -> Result<(), String> {
+    let normalized = doc.clone().normalized();
+    let serialized = serde_json::to_string_pretty(&normalized)
+        .map_err(|err| format!("Failed to serialize desktop settings: {err}"))?;
+    atomic_write_string(&paths.desktop_settings_path, &format!("{serialized}\n"))
+}
+
+pub fn update_desktop_settings<F>(
+    paths: &T3Paths,
+    mutate: F,
+) -> Result<DesktopSettingsDocument, String>
+where
+    F: FnOnce(&mut DesktopSettingsDocument),
+{
+    let mut doc = read_desktop_settings(paths);
+    mutate(&mut doc);
+    let normalized = doc.normalized();
+    write_desktop_settings(paths, &normalized)?;
+    Ok(normalized)
+}
+
+pub fn read_local_environment_enabled(paths: &T3Paths) -> bool {
+    read_desktop_settings(paths).local_environment_enabled
 }
 
 pub fn write_local_environment_enabled(paths: &T3Paths, enabled: bool) -> Result<(), String> {
-    let doc = DesktopSettingsDocument {
-        local_environment_enabled: enabled,
-    };
-    let serialized = serde_json::to_string_pretty(&doc)
-        .map_err(|err| format!("Failed to serialize desktop settings: {err}"))?;
-    atomic_write_string(&paths.desktop_settings_path, &format!("{serialized}\n"))
+    update_desktop_settings(paths, |doc| {
+        doc.local_environment_enabled = enabled;
+    })?;
+    Ok(())
+}
+
+pub fn extract_quit_shortcut_mode(
+    client_settings: Option<&Value>,
+    desktop_settings: &DesktopSettingsDocument,
+) -> &'static str {
+    if let Some(raw) = client_settings
+        .and_then(Value::as_object)
+        .and_then(|obj| obj.get("confirmQuit"))
+        .and_then(Value::as_str)
+    {
+        return normalize_quit_shortcut_mode(raw);
+    }
+    normalize_quit_shortcut_mode(&desktop_settings.quit_shortcut_mode)
+}
+
+pub fn clamp_window_bounds(
+    bounds: &WindowBounds,
+    displays: &[DisplayRect],
+) -> Option<WindowBounds> {
+    if bounds.width == 0 || bounds.height == 0 {
+        return None;
+    }
+
+    if displays.is_empty() {
+        return Some(WindowBounds {
+            x: bounds.x,
+            y: bounds.y,
+            width: bounds.width.max(MIN_WINDOW_WIDTH),
+            height: bounds.height.max(MIN_WINDOW_HEIGHT),
+            maximized: bounds.maximized,
+        });
+    }
+
+    let bounds_right = (bounds.x as i64).saturating_add(bounds.width as i64);
+    let bounds_bottom = (bounds.y as i64).saturating_add(bounds.height as i64);
+    let bounds_cx = (bounds.x as i64).saturating_add((bounds.width / 2) as i64);
+    let bounds_cy = (bounds.y as i64).saturating_add((bounds.height / 2) as i64);
+
+    let mut best_display = displays[0];
+    let mut best_overlap: i128 = -1;
+    let mut best_dist_sq: i128 = i128::MAX;
+
+    for &display in displays {
+        let disp_right = (display.x as i64).saturating_add(display.width as i64);
+        let disp_bottom = (display.y as i64).saturating_add(display.height as i64);
+        let overlap_w = (bounds_right.min(disp_right) - (bounds.x as i64).max(display.x as i64)).max(0) as i128;
+        let overlap_h = (bounds_bottom.min(disp_bottom) - (bounds.y as i64).max(display.y as i64)).max(0) as i128;
+        let overlap = overlap_w * overlap_h;
+
+        let disp_cx = (display.x as i64).saturating_add((display.width / 2) as i64);
+        let disp_cy = (display.y as i64).saturating_add((display.height / 2) as i64);
+        let dx = (bounds_cx - disp_cx) as i128;
+        let dy = (bounds_cy - disp_cy) as i128;
+        let dist_sq = dx * dx + dy * dy;
+
+        if overlap > best_overlap || (overlap == best_overlap && dist_sq < best_dist_sq) {
+            best_overlap = overlap;
+            best_dist_sq = dist_sq;
+            best_display = display;
+        }
+    }
+
+    let max_width = best_display.width.max(1);
+    let max_height = best_display.height.max(1);
+    let width = bounds.width.max(MIN_WINDOW_WIDTH.min(max_width)).min(max_width);
+    let height = bounds.height.max(MIN_WINDOW_HEIGHT.min(max_height)).min(max_height);
+
+    let max_x = best_display
+        .x
+        .saturating_add(best_display.width.saturating_sub(width) as i32);
+    let max_y = best_display
+        .y
+        .saturating_add(best_display.height.saturating_sub(height) as i32);
+
+    Some(WindowBounds {
+        x: bounds.x.clamp(best_display.x, max_x),
+        y: bounds.y.clamp(best_display.y, max_y),
+        width,
+        height,
+        maximized: bounds.maximized,
+    })
 }
 
 pub fn read_host_environment_id(paths: &T3Paths) -> Option<String> {
@@ -237,5 +431,136 @@ mod tests {
         assert_eq!(extract_macos_backdrop_style(Some(&ambient)), "ambient");
 
         assert_eq!(extract_macos_backdrop_style(None), "macos-glass");
+    }
+
+    #[test]
+    fn desktop_settings_backward_compatible_and_round_trip() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "t3-tauri-desktop-settings-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+
+        let paths = T3Paths {
+            home_dir: temp_dir.clone(),
+            base_dir: temp_dir.clone(),
+            client_settings_path: temp_dir.join("client-settings.json"),
+            desktop_settings_path: temp_dir.join("desktop-settings-tauri.json"),
+            connection_catalog_path: temp_dir.join("connection-catalog-tauri.json"),
+            environment_id_path: temp_dir.join("environment-id"),
+        };
+
+        // Missing file uses defaults
+        let defaults = read_desktop_settings(&paths);
+        assert!(defaults.local_environment_enabled);
+        assert!(defaults.close_to_tray);
+        assert_eq!(defaults.server_exposure_mode, "local-only");
+        assert!(!defaults.tailscale_serve_enabled);
+        assert_eq!(defaults.tailscale_serve_port, 443);
+        assert_eq!(defaults.quit_shortcut_mode, "hold");
+        assert!(defaults.main_window_bounds.is_none());
+
+        // Legacy file with only localEnvironmentEnabled still loads with defaults
+        fs::write(&paths.desktop_settings_path, r#"{"localEnvironmentEnabled":false}"#).unwrap();
+        let legacy = read_desktop_settings(&paths);
+        assert!(!legacy.local_environment_enabled);
+        assert!(legacy.close_to_tray);
+        assert_eq!(legacy.server_exposure_mode, "local-only");
+
+        // Read-modify-write preserves unrelated fields
+        update_desktop_settings(&paths, |doc| {
+            doc.main_window_bounds = Some(WindowBounds {
+                x: 100,
+                y: 50,
+                width: 1280,
+                height: 820,
+                maximized: false,
+            });
+            doc.server_exposure_mode = "network-accessible".to_string();
+            doc.tailscale_serve_enabled = true;
+            doc.tailscale_serve_port = 8443;
+            doc.quit_shortcut_mode = "double-press".to_string();
+            doc.close_to_tray = false;
+        })
+        .unwrap();
+
+        write_local_environment_enabled(&paths, true).unwrap();
+        let updated = read_desktop_settings(&paths);
+        assert!(updated.local_environment_enabled);
+        assert!(!updated.close_to_tray);
+        assert_eq!(updated.server_exposure_mode, "network-accessible");
+        assert!(updated.tailscale_serve_enabled);
+        assert_eq!(updated.tailscale_serve_port, 8443);
+        assert_eq!(updated.quit_shortcut_mode, "double-press");
+        assert_eq!(
+            updated.main_window_bounds,
+            Some(WindowBounds {
+                x: 100,
+                y: 50,
+                width: 1280,
+                height: 820,
+                maximized: false,
+            })
+        );
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn clamp_window_bounds_clamps_offscreen_and_oversized_bounds() {
+        let displays = [
+            DisplayRect {
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1080,
+            },
+            DisplayRect {
+                x: 1920,
+                y: 0,
+                width: 1440,
+                height: 900,
+            },
+        ];
+
+        // Valid bounds inside first monitor remain unchanged
+        let valid = WindowBounds {
+            x: 120,
+            y: 80,
+            width: 1100,
+            height: 780,
+            maximized: false,
+        };
+        assert_eq!(clamp_window_bounds(&valid, &displays), Some(valid));
+
+        // Disconnected / offscreen bounds clamp back onto nearest display
+        let offscreen = WindowBounds {
+            x: 5000,
+            y: 1200,
+            width: 1200,
+            height: 800,
+            maximized: true,
+        };
+        assert_eq!(
+            clamp_window_bounds(&offscreen, &displays),
+            Some(WindowBounds {
+                x: 1920 + (1440 - 1200),
+                y: 900 - 800,
+                width: 1200,
+                height: 800,
+                maximized: true,
+            })
+        );
+
+        // Zero-sized bounds are rejected
+        let zero = WindowBounds {
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 500,
+            maximized: false,
+        };
+        assert_eq!(clamp_window_bounds(&zero, &displays), None);
     }
 }

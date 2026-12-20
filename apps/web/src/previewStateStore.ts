@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
+import { isTauri } from "~/env";
 import { PREVIEW_RECENT_URL_LIMIT } from "./components/preview/previewConstants";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 
@@ -556,6 +557,53 @@ export function rememberPreviewUrl(ref: ScopedThreadRef, url: string): void {
     ...current,
     recentlySeenUrls: dedupeRecentUrls(current.recentlySeenUrls, url),
   }));
+}
+
+export interface TauriPreviewWindowEntry {
+  readonly tabId: string;
+  readonly label: string;
+  readonly url: string;
+}
+
+export interface TauriPreviewDiagnosticsSnapshot {
+  readonly consoleErrors: ReadonlyArray<string>;
+  readonly failedRequests: ReadonlyArray<string>;
+}
+
+export interface TauriPreviewBridge {
+  readonly open: (
+    tabId: string,
+    url: string,
+    title?: string | null,
+  ) => Promise<TauriPreviewWindowEntry>;
+  readonly navigate: (tabId: string, url: string) => Promise<TauriPreviewWindowEntry>;
+  readonly reload: (tabId: string) => Promise<void>;
+  readonly close: (tabId: string) => Promise<boolean>;
+  readonly list: () => Promise<ReadonlyArray<TauriPreviewWindowEntry>>;
+  readonly getDiagnostics: (tabId: string) => Promise<TauriPreviewDiagnosticsSnapshot>;
+  readonly clearDiagnostics: (tabId: string) => Promise<void>;
+}
+
+export function getTauriPreviewBridge(): TauriPreviewBridge | null {
+  if (typeof window === "undefined") return null;
+  const candidate = (
+    window as Window & { readonly __ORBIS_TAURI_PREVIEW__?: Partial<TauriPreviewBridge> }
+  ).__ORBIS_TAURI_PREVIEW__;
+  if (
+    !candidate ||
+    typeof candidate.open !== "function" ||
+    typeof candidate.reload !== "function" ||
+    typeof candidate.close !== "function" ||
+    typeof candidate.list !== "function" ||
+    typeof candidate.getDiagnostics !== "function"
+  ) {
+    return null;
+  }
+  return candidate as TauriPreviewBridge;
+}
+
+export function isTauriPreviewSupportedInRuntime(): boolean {
+  return isTauri && getTauriPreviewBridge() !== null;
 }
 
 export function isPreviewSupportedInRuntime(): boolean {

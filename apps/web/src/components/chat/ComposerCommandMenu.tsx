@@ -15,6 +15,7 @@ import {
   type ServerProviderSkill,
   type ServerProviderSlashCommand,
 } from "@t3tools/contracts";
+import type { AgentRoleAccentColor } from "@t3tools/contracts/settings";
 import {
   BlocksIcon,
   FolderIcon,
@@ -33,6 +34,7 @@ import { Badge } from "../ui/badge";
 import { Command, CommandGroup, CommandItem, CommandList } from "../ui/command";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
+import { agentRoleDotClassName } from "./AgentRoleBadge";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ComposerBanner } from "./ComposerBanner";
@@ -102,6 +104,15 @@ export type ComposerCommandItem =
       providerDisplayName: string;
       acpRegistryAgentId: string | undefined;
       acpRegistryIconUrl: string | undefined;
+      label: string;
+      description: string;
+    }
+  | {
+      id: string;
+      type: "role";
+      roleId: string;
+      roleName: string;
+      color: AgentRoleAccentColor;
       label: string;
       description: string;
     };
@@ -334,6 +345,12 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           acpRegistryIconUrl={props.item.acpRegistryIconUrl}
           className="size-4 shrink-0"
           iconClassName="size-4"
+        />
+      ) : null}
+      {props.item.type === "role" ? (
+        <span
+          aria-hidden="true"
+          className={cn("size-2.5 shrink-0 rounded-full", agentRoleDotClassName(props.item.color))}
         />
       ) : null}
       {pullRequestPresentation ? (

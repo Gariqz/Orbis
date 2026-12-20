@@ -8,8 +8,8 @@ import {
 import { Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "~/connection/catalog";
-import { isElectron } from "~/env";
-import { isPreviewSupportedInRuntime } from "~/previewStateStore";
+import { isElectron, isTauri } from "~/env";
+import { isPreviewSupportedInRuntime, isTauriPreviewSupportedInRuntime } from "~/previewStateStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import {
@@ -61,12 +61,21 @@ export function useDesktopLoadsLoopback(environmentId: EnvironmentId): boolean {
 }
 
 export function isPreviewAvailableFor(environmentId: EnvironmentId): boolean {
-  return isPreviewSupportedInRuntime() || readEnvironmentSupportsServerBrowser(environmentId);
+  return (
+    isPreviewSupportedInRuntime() ||
+    isTauriPreviewSupportedInRuntime() ||
+    readEnvironmentSupportsServerBrowser(environmentId)
+  );
 }
 
 export function usePreviewAvailable(environmentId: EnvironmentId | null): boolean {
   const serverBrowser = useEnvironmentSupportsServerBrowser(environmentId);
-  return isPreviewSupportedInRuntime() || serverBrowser;
+  return isPreviewSupportedInRuntime() || isTauriPreviewSupportedInRuntime() || serverBrowser;
+}
+
+export function useUsesTauriNativePreview(environmentId: EnvironmentId | null): boolean {
+  const serverBrowser = useEnvironmentSupportsServerBrowser(environmentId);
+  return !serverBrowser && isTauriPreviewSupportedInRuntime();
 }
 
 export function rendersServerTabNatively(
@@ -76,6 +85,7 @@ export function rendersServerTabNatively(
 ): boolean {
   return (
     isElectron &&
+    !isTauri &&
     snapshot?.runtime === "server" &&
     !snapshot.headless &&
     primaryEnvironmentId !== null &&

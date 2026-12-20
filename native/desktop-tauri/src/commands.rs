@@ -1,6 +1,10 @@
 use std::fs;
+use std::net::{Ipv4Addr, UdpSocket};
 use std::path::PathBuf;
+use std::process::Stdio;
+use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use reqwest::Url;
@@ -10,7 +14,7 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
-use crate::backend::{BackendManager, LocalBootstrapEntry};
+use crate::backend::{BackendExposureConfig, BackendManager, LocalBootstrapEntry};
 use crate::paths::{expand_tilde, T3Paths};
 use crate::preview::{
     build_preview_diagnostics_init_script, preview_window_label, validate_preview_url,
@@ -18,9 +22,11 @@ use crate::preview::{
     PreviewWindowRegistry,
 };
 use crate::settings::{
-    extract_macos_backdrop_style, read_client_settings, read_connection_catalog,
-    read_host_environment_id, read_local_environment_enabled, write_client_settings,
-    write_connection_catalog, write_local_environment_enabled,
+    extract_macos_backdrop_style, normalize_server_exposure_mode, normalize_tailscale_serve_port,
+    read_client_settings, read_connection_catalog, read_desktop_settings,
+    read_host_environment_id, read_local_environment_enabled, update_desktop_settings,
+    write_client_settings, write_connection_catalog, write_local_environment_enabled,
+    WindowBounds,
 };
 use crate::updater::{
     check_github_release_update, download_release_asset, install_downloaded_asset,
@@ -30,9 +36,24 @@ use crate::vibrancy::{apply_macos_backdrop, apply_window_theme};
 
 const READ_MEDIA_MAX_BYTES: usize = 256 * 1024 * 1024;
 const PICKED_THEME_FILE_MAX_BYTES: u64 = 256 * 1024;
+const TAILSCALE_STATUS_TIMEOUT: Duration = Duration::from_millis(3_500);
+const TAILSCALE_PROBE_TIMEOUT: Duration = Duration::from_millis(2_500);
+pub const QUIT_HOLD_DURATION_MS: u128 = 1_000;
+pub const QUIT_DOUBLE_PRESS_MS: u128 = 1_200;
+
+#[derive(Debug, Default)]
+pub struct QuitShortcutTracker {
+    pub active_since: Option<Instant>,
+    pub last_event_at: Option<Instant>,
+    pub event_count: u32,
+    pub generation: u64,
+    pub hint_visible: bool,
+    pub active_mode: Option<String>,
+}
 
 pub struct AppState {
     pub paths: T3Paths,
+    pub resource_dir: Option<PathBuf>,
     pub backend: BackendManager,
     pub current_backdrop_style: Mutex<String>,
     pub http_client: reqwest::Client,
@@ -41,6 +62,9 @@ pub struct AppState {
     pub preview_windows: PreviewWindowRegistry,
     pub preview_diagnostics: PreviewDiagnosticsRegistry,
     pub updater: Mutex<TauriUpdaterRuntime>,
+    pub explicit_quit: AtomicBool,
+    pub saved_bounds: Mutex<Option<WindowBounds>>,
+    pub quit_shortcut: Mutex<QuitShortcutTracker>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -450,13 +474,32 @@ pub fn toggle_window_maximize(window: WebviewWindow) {
 }
 
 #[tauri::command]
-pub fn set_notification_badge(window: WebviewWindow, count: u32) {
+pub fn set_notification_badge(app: AppHandle, window: WebviewWindow, count: u32) {
     let badge = if count == 0 {
         None
     } else {
         Some(count as i64)
     };
     let _ = window.set_badge_count(badge);
+
+    if let Some(tray) = app.tray_by_id("orbis-tray") {
+        let tooltip = if count > 0 {
+            format!("Orbis ({count} pending)")
+        } else {
+            "Orbis".to_string()
+        };
+        let _ = tray.set_tooltip(Some(&tooltip));
+    }
+}
+
+#[tauri::command]
+pub async fn request_quit(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    state
+        .explicit_quit
+        .store(true, std::sync::atomic::Ordering::Release);
+    state.backend.shutdown().await;
+    app.exit(0);
+    Ok(())
 }
 
 #[tauri::command]
@@ -554,6 +597,24 @@ pub async fn reveal_in_folder(path: String) -> Result<(), String> {
     .map_err(|err| err.to_string())?
 }
 
+pub fn apply_main_window_zoom(
+    app: &AppHandle,
+    window: &WebviewWindow,
+    target_factor: f64,
+) -> Result<f64, String> {
+    if !target_factor.is_finite() {
+        return Err("Zoom factor must be a finite number".to_string());
+    }
+    let clamped = (target_factor.clamp(0.5, 3.0) * 100.0).round() / 100.0;
+    window.set_zoom(clamped).map_err(|err| err.to_string())?;
+    let state = app.state::<AppState>();
+    if let Ok(mut guard) = state.zoom_factor.lock() {
+        *guard = clamped;
+    }
+    let _ = window.emit("t3:zoom-changed", clamped);
+    Ok(clamped)
+}
+
 #[tauri::command]
 pub fn get_window_zoom_factor(state: State<'_, AppState>) -> f64 {
     state.zoom_factor.lock().map(|guard| *guard).unwrap_or(1.0)
@@ -561,20 +622,11 @@ pub fn get_window_zoom_factor(state: State<'_, AppState>) -> f64 {
 
 #[tauri::command]
 pub fn set_window_zoom_factor(
-    state: State<'_, AppState>,
+    app: AppHandle,
     window: WebviewWindow,
     factor: f64,
 ) -> Result<f64, String> {
-    if !factor.is_finite() {
-        return Err("Zoom factor must be a finite number".to_string());
-    }
-    let clamped = factor.clamp(0.5, 3.0);
-    window.set_zoom(clamped).map_err(|err| err.to_string())?;
-    if let Ok(mut guard) = state.zoom_factor.lock() {
-        *guard = clamped;
-    }
-    let _ = window.emit("t3:zoom-changed", clamped);
-    Ok(clamped)
+    apply_main_window_zoom(&app, &window, factor)
 }
 
 #[tauri::command]
@@ -788,11 +840,8 @@ pub fn get_update_state(state: State<'_, AppState>) -> Result<TauriUpdateState, 
         .map_err(|_| "Update state mutex poisoned".to_string())
 }
 
-#[tauri::command]
-pub async fn check_for_update(
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<TauriUpdateState, String> {
+pub async fn run_update_check(app: &AppHandle) -> Result<TauriUpdateState, String> {
+    let state = app.state::<AppState>();
     let (current_version, arch, checking_state) = {
         let mut guard = state
             .updater
@@ -803,7 +852,7 @@ pub async fn check_for_update(
     };
     let _ = app.emit("orbis:update-state", &checking_state);
 
-    let (next_state, selected_asset) =
+    let (next_state, selected_asset, selected_checksum) =
         check_github_release_update(&state.http_client, &current_version, &arch).await;
 
     let final_state = {
@@ -811,7 +860,7 @@ pub async fn check_for_update(
             .updater
             .lock()
             .map_err(|_| "Update state mutex poisoned".to_string())?;
-        guard.apply_check_result(next_state, selected_asset)
+        guard.apply_check_result_with_assets(next_state, selected_asset, selected_checksum)
     };
     let _ = app.emit("orbis:update-state", &final_state);
 
@@ -819,20 +868,32 @@ pub async fn check_for_update(
 }
 
 #[tauri::command]
+pub async fn check_for_update(app: AppHandle) -> Result<TauriUpdateState, String> {
+    run_update_check(&app).await
+}
+
+#[tauri::command]
 pub async fn download_update(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<TauriUpdateActionResult, String> {
-    let (version, url, filename, current_version, downloading_state) = {
+    let (version, url, filename, checksum_url, current_version, downloading_state) = {
         let mut guard = state
             .updater
             .lock()
             .map_err(|_| "Update state mutex poisoned".to_string())?;
         match guard.begin_download() {
-            Ok((version, url, filename)) => {
+            Ok((version, url, filename, checksum_url)) => {
                 let current_version = guard.state.current_version.clone();
                 let downloading_state = guard.state.clone();
-                (version, url, filename, current_version, downloading_state)
+                (
+                    version,
+                    url,
+                    filename,
+                    checksum_url,
+                    current_version,
+                    downloading_state,
+                )
             }
             Err(current_state) => {
                 let was_missing_asset = current_state.status == "error"
@@ -873,6 +934,7 @@ pub async fn download_update(
         &state.http_client,
         &url,
         &filename,
+        checksum_url.as_deref(),
         &current_version,
         &updates_dir,
         |percent| {
@@ -1007,6 +1069,669 @@ pub async fn install_update(
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopServerExposureState {
+    pub mode: String,
+    pub endpoint_url: Option<String>,
+    pub advertised_host: Option<String>,
+    pub tailscale_serve_enabled: bool,
+    pub tailscale_serve_port: u16,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AdvertisedEndpointProvider {
+    pub id: String,
+    pub label: String,
+    pub kind: String,
+    pub is_addon: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AdvertisedEndpointCompatibility {
+    pub hosted_https_app: String,
+    pub desktop_app: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AdvertisedEndpoint {
+    pub id: String,
+    pub label: String,
+    pub provider: AdvertisedEndpointProvider,
+    pub http_base_url: String,
+    pub ws_base_url: String,
+    pub reachability: String,
+    pub compatibility: AdvertisedEndpointCompatibility,
+    pub source: String,
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_default: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TailscaleStatusInfo {
+    pub running: bool,
+    pub magic_dns_name: Option<String>,
+    pub tailnet_ipv4s: Vec<Ipv4Addr>,
+}
+
+pub fn is_tailscale_ipv4(ip: Ipv4Addr) -> bool {
+    let octets = ip.octets();
+    octets[0] == 100 && (64..=127).contains(&octets[1])
+}
+
+pub fn is_usable_lan_ipv4(ip: Ipv4Addr) -> bool {
+    !ip.is_loopback()
+        && !ip.is_link_local()
+        && !ip.is_unspecified()
+        && !ip.is_multicast()
+        && !is_tailscale_ipv4(ip)
+}
+
+fn is_virtual_interface_name(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    if let Some(rest) = lower.strip_prefix("bridge")
+        && rest.bytes().next().is_some_and(|b| b.is_ascii_digit())
+    {
+        return true;
+    }
+    [
+        "utun",
+        "ipsec",
+        "ppp",
+        "tun",
+        "tap",
+        "wg",
+        "docker",
+        "br-",
+        "veth",
+        "virbr",
+        "vmnet",
+        "vboxnet",
+        "virtualbox",
+        "vmware",
+        "tailscale",
+    ]
+    .iter()
+    .any(|prefix| lower.starts_with(prefix))
+}
+
+fn select_preferred_lan_ipv4(candidates: &[(String, Ipv4Addr)]) -> Option<Ipv4Addr> {
+    candidates
+        .iter()
+        .find(|(name, ip)| is_usable_lan_ipv4(*ip) && !is_virtual_interface_name(name))
+        .or_else(|| candidates.iter().find(|(_, ip)| is_usable_lan_ipv4(*ip)))
+        .map(|(_, ip)| *ip)
+}
+
+#[cfg_attr(not(any(target_os = "macos", target_os = "freebsd", test)), allow(dead_code))]
+pub fn parse_ifconfig_ipv4_candidates(output: &str) -> Vec<(String, Ipv4Addr)> {
+    let mut results = Vec::new();
+    let mut current_iface = String::new();
+    for line in output.lines() {
+        if !line.starts_with(char::is_whitespace)
+            && let Some((name, _)) = line.split_once(':')
+        {
+            current_iface = name.trim().to_string();
+            continue;
+        }
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("inet ")
+            && let Some(ip_str) = rest.split_whitespace().next()
+            && let Ok(ip) = ip_str.parse::<Ipv4Addr>()
+        {
+            results.push((current_iface.clone(), ip));
+        }
+    }
+    results
+}
+
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+pub fn parse_ip_addr_ipv4_candidates(output: &str) -> Vec<(String, Ipv4Addr)> {
+    let mut results = Vec::new();
+    for line in output.lines() {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if let Some(inet_pos) = parts.iter().position(|&p| p == "inet")
+            && inet_pos >= 1
+            && let Some(cidr) = parts.get(inet_pos + 1)
+        {
+            let iface = parts[1].trim_end_matches(':').to_string();
+            let ip_str = cidr.split('/').next().unwrap_or(cidr);
+            if let Ok(ip) = ip_str.parse::<Ipv4Addr>() {
+                results.push((iface, ip));
+            }
+        }
+    }
+    results
+}
+
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+pub fn parse_ipconfig_ipv4_candidates(output: &str) -> Vec<(String, Ipv4Addr)> {
+    let mut results = Vec::new();
+    let mut current_iface = String::new();
+    for line in output.lines() {
+        if !line.starts_with(char::is_whitespace) && line.trim_end().ends_with(':') {
+            current_iface = line.trim().trim_end_matches(':').to_string();
+            continue;
+        }
+        let trimmed = line.trim();
+        if trimmed.contains("IPv4")
+            && let Some((_, val)) = trimmed.split_once(':')
+        {
+            let ip_str = val.trim().split('(').next().unwrap_or("").trim();
+            if let Ok(ip) = ip_str.parse::<Ipv4Addr>() {
+                results.push((current_iface.clone(), ip));
+            }
+        }
+    }
+    results
+}
+
+fn detect_lan_ipv4() -> Option<Ipv4Addr> {
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(output) = std::process::Command::new("/sbin/ifconfig")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            && output.status.success()
+        {
+            let text = String::from_utf8_lossy(&output.stdout);
+            let candidates = parse_ifconfig_ipv4_candidates(&text);
+            if let Some(ip) = select_preferred_lan_ipv4(&candidates) {
+                return Some(ip);
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(output) = std::process::Command::new("ip")
+            .args(["-4", "-o", "addr", "show", "scope", "global"])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            && output.status.success()
+        {
+            let text = String::from_utf8_lossy(&output.stdout);
+            let candidates = parse_ip_addr_ipv4_candidates(&text);
+            if let Some(ip) = select_preferred_lan_ipv4(&candidates) {
+                return Some(ip);
+            }
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+
+        if let Ok(output) = std::process::Command::new("ipconfig")
+            .creation_flags(0x0800_0000)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            && output.status.success()
+        {
+            let text = String::from_utf8_lossy(&output.stdout);
+            let candidates = parse_ipconfig_ipv4_candidates(&text);
+            if let Some(ip) = select_preferred_lan_ipv4(&candidates) {
+                return Some(ip);
+            }
+        }
+    }
+
+    // Kernel routing-table fallback without transmitting packets
+    let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("192.0.2.1:80").ok()?;
+    match socket.local_addr().ok()?.ip() {
+        std::net::IpAddr::V4(ip) if is_usable_lan_ipv4(ip) => Some(ip),
+        _ => None,
+    }
+}
+
+pub fn parse_tailscale_status_json(raw: &str) -> Option<TailscaleStatusInfo> {
+    let parsed: Value = serde_json::from_str(raw).ok()?;
+    let running = parsed
+        .get("BackendState")
+        .and_then(Value::as_str)
+        .is_some_and(|s| s == "Running");
+
+    let self_obj = parsed.get("Self").and_then(Value::as_object);
+    let magic_dns_name = self_obj
+        .and_then(|obj| obj.get("DNSName"))
+        .and_then(Value::as_str)
+        .map(|s| s.trim().trim_end_matches('.').to_string())
+        .filter(|s| !s.is_empty());
+
+    let mut tailnet_ipv4s = Vec::new();
+    if let Some(ips) = self_obj
+        .and_then(|obj| obj.get("TailscaleIPs"))
+        .and_then(Value::as_array)
+    {
+        for item in ips {
+            if let Some(s) = item.as_str()
+                && let Ok(ip) = s.trim().parse::<Ipv4Addr>()
+                && is_tailscale_ipv4(ip)
+                && !tailnet_ipv4s.contains(&ip)
+            {
+                tailnet_ipv4s.push(ip);
+            }
+        }
+    }
+
+    Some(TailscaleStatusInfo {
+        running,
+        magic_dns_name,
+        tailnet_ipv4s,
+    })
+}
+
+fn resolve_tailscale_binary() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    let candidates: Vec<PathBuf> = {
+        let mut list = vec![PathBuf::from("tailscale.exe"), PathBuf::from("tailscale")];
+        if let Some(pf) = std::env::var_os("ProgramFiles") {
+            list.push(PathBuf::from(pf).join("Tailscale").join("tailscale.exe"));
+        }
+        list
+    };
+
+    #[cfg(target_os = "macos")]
+    let candidates: Vec<PathBuf> = vec![
+        PathBuf::from("/Applications/Tailscale.app/Contents/MacOS/Tailscale"),
+        PathBuf::from("/opt/homebrew/bin/tailscale"),
+        PathBuf::from("/usr/local/bin/tailscale"),
+        PathBuf::from("tailscale"),
+    ];
+
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    let candidates: Vec<PathBuf> = vec![
+        PathBuf::from("/usr/bin/tailscale"),
+        PathBuf::from("/usr/local/bin/tailscale"),
+        PathBuf::from("tailscale"),
+    ];
+
+    if let Some(found) = candidates.iter().find(|p| p.components().count() > 1 && p.is_file()) {
+        return Some(found.clone());
+    }
+    if let Ok(path_env) = std::env::var("PATH") {
+        let bin_name = if cfg!(target_os = "windows") {
+            "tailscale.exe"
+        } else {
+            "tailscale"
+        };
+        for dir in std::env::split_paths(&path_env) {
+            let full = dir.join(bin_name);
+            if full.is_file() {
+                return Some(full);
+            }
+        }
+    }
+    candidates.into_iter().last()
+}
+
+async fn read_tailscale_status() -> Option<TailscaleStatusInfo> {
+    let bin = resolve_tailscale_binary()?;
+    let mut cmd = tokio::process::Command::new(bin);
+    cmd.args(["status", "--json"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(0x0800_0000);
+
+    let output = tokio::time::timeout(TAILSCALE_STATUS_TIMEOUT, cmd.output())
+        .await
+        .ok()?
+        .ok()?;
+
+    if !output.status.success() {
+        return None;
+    }
+
+    let raw = String::from_utf8(output.stdout).ok()?;
+    parse_tailscale_status_json(&raw)
+}
+
+pub fn build_tailscale_https_base_url(magic_dns_name: &str, serve_port: u16) -> String {
+    let host = magic_dns_name.trim().trim_end_matches('.');
+    if serve_port == 443 || serve_port == 0 {
+        format!("https://{host}/")
+    } else {
+        format!("https://{host}:{serve_port}/")
+    }
+}
+
+async fn probe_tailscale_https(
+    client: &reqwest::Client,
+    https_base_url: &str,
+    expected_env_id: Option<&str>,
+) -> bool {
+    let probe_url = format!("{https_base_url}.well-known/t3/environment");
+    let Ok(resp) = client
+        .get(&probe_url)
+        .timeout(TAILSCALE_PROBE_TIMEOUT)
+        .send()
+        .await
+    else {
+        return false;
+    };
+    if !resp.status().is_success() {
+        return false;
+    }
+    let Ok(json) = resp.json::<Value>().await else {
+        return false;
+    };
+    let Some(found_id) = json.get("environmentId").and_then(Value::as_str) else {
+        return false;
+    };
+    match expected_env_id {
+        Some(expected) => found_id == expected,
+        None => !found_id.trim().is_empty(),
+    }
+}
+
+fn make_endpoint(
+    id: String,
+    label: &str,
+    provider: AdvertisedEndpointProvider,
+    http_base_url: String,
+    reachability: &str,
+    hosted_https_app: &str,
+    source: &str,
+    status: &str,
+    is_default: Option<bool>,
+    description: Option<&str>,
+) -> AdvertisedEndpoint {
+    let ws_base_url = if let Some(rest) = http_base_url.strip_prefix("https://") {
+        format!("wss://{rest}")
+    } else if let Some(rest) = http_base_url.strip_prefix("http://") {
+        format!("ws://{rest}")
+    } else {
+        http_base_url.clone()
+    };
+    AdvertisedEndpoint {
+        id,
+        label: label.to_string(),
+        provider,
+        http_base_url,
+        ws_base_url,
+        reachability: reachability.to_string(),
+        compatibility: AdvertisedEndpointCompatibility {
+            hosted_https_app: hosted_https_app.to_string(),
+            desktop_app: "compatible".to_string(),
+        },
+        source: source.to_string(),
+        status: status.to_string(),
+        is_default,
+        description: description.map(str::to_string),
+    }
+}
+
+fn desktop_core_provider() -> AdvertisedEndpointProvider {
+    AdvertisedEndpointProvider {
+        id: "desktop-core".to_string(),
+        label: "Desktop".to_string(),
+        kind: "core".to_string(),
+        is_addon: false,
+    }
+}
+
+fn tailscale_provider() -> AdvertisedEndpointProvider {
+    AdvertisedEndpointProvider {
+        id: "tailscale".to_string(),
+        label: "Tailscale".to_string(),
+        kind: "private-network".to_string(),
+        is_addon: true,
+    }
+}
+
+async fn build_exposure_state(
+    paths: &T3Paths,
+    backend: &BackendManager,
+) -> DesktopServerExposureState {
+    let settings = read_desktop_settings(paths);
+    let mode = normalize_server_exposure_mode(&settings.server_exposure_mode).to_string();
+    let port = backend.port().unwrap_or(0);
+    let tailscale_serve_port = normalize_tailscale_serve_port(settings.tailscale_serve_port);
+
+    if mode != "network-accessible" {
+        return DesktopServerExposureState {
+            mode,
+            endpoint_url: None,
+            advertised_host: None,
+            tailscale_serve_enabled: settings.tailscale_serve_enabled,
+            tailscale_serve_port,
+        };
+    }
+
+    let lan_ip = tokio::task::spawn_blocking(detect_lan_ipv4)
+        .await
+        .ok()
+        .flatten();
+    let advertised_host = lan_ip.map(|ip| ip.to_string());
+    let endpoint_url = advertised_host
+        .as_ref()
+        .filter(|_| port > 0)
+        .map(|host| format!("http://{host}:{port}"));
+
+    DesktopServerExposureState {
+        mode,
+        endpoint_url,
+        advertised_host,
+        tailscale_serve_enabled: settings.tailscale_serve_enabled,
+        tailscale_serve_port,
+    }
+}
+
+async fn restart_backend_if_enabled(app: &AppHandle, state: &AppState) -> Result<(), String> {
+    let settings = read_desktop_settings(&state.paths);
+    if !settings.local_environment_enabled {
+        return Ok(());
+    }
+    let exposure = BackendExposureConfig {
+        mode: settings.server_exposure_mode,
+        tailscale_serve_enabled: settings.tailscale_serve_enabled,
+        tailscale_serve_port: settings.tailscale_serve_port,
+    };
+    state
+        .backend
+        .restart(&state.paths, state.resource_dir.clone(), &exposure)
+        .await?;
+    state.backend.wait_until_ready().await?;
+    let updated = state.backend.bootstraps();
+    let _ = app.emit("t3:bootstraps-changed", updated);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn get_server_exposure_state(
+    state: State<'_, AppState>,
+) -> Result<DesktopServerExposureState, String> {
+    Ok(build_exposure_state(&state.paths, &state.backend).await)
+}
+
+#[tauri::command]
+pub async fn set_server_exposure_mode(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    mode: String,
+) -> Result<DesktopServerExposureState, String> {
+    let normalized_mode = match mode.trim() {
+        "local-only" => "local-only",
+        "network-accessible" => "network-accessible",
+        other => return Err(format!("Invalid server exposure mode '{other}'")),
+    };
+
+    if normalized_mode == "network-accessible" {
+        let lan_ip = tokio::task::spawn_blocking(detect_lan_ipv4)
+            .await
+            .ok()
+            .flatten();
+        if lan_ip.is_none() {
+            let has_tailscale = read_tailscale_status()
+                .await
+                .is_some_and(|s| s.running && !s.tailnet_ipv4s.is_empty());
+            if !has_tailscale {
+                let port = state.backend.port().unwrap_or(0);
+                return Err(format!(
+                    "No reachable network address is available for desktop network access on port {port}."
+                ));
+            }
+        }
+    }
+
+    let previous = read_desktop_settings(&state.paths);
+    let changed = previous.server_exposure_mode != normalized_mode;
+
+    update_desktop_settings(&state.paths, |doc| {
+        doc.server_exposure_mode = normalized_mode.to_string();
+    })?;
+
+    if changed {
+        restart_backend_if_enabled(&app, &state).await?;
+    }
+
+    Ok(build_exposure_state(&state.paths, &state.backend).await)
+}
+
+#[tauri::command]
+pub async fn set_tailscale_serve_enabled(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+    port: Option<u16>,
+) -> Result<DesktopServerExposureState, String> {
+    let previous = read_desktop_settings(&state.paths);
+    let updated = update_desktop_settings(&state.paths, |doc| {
+        doc.tailscale_serve_enabled = enabled;
+        if let Some(p) = port
+            && p > 0
+        {
+            doc.tailscale_serve_port = p;
+        }
+    })?;
+
+    let changed = previous.tailscale_serve_enabled != updated.tailscale_serve_enabled
+        || previous.tailscale_serve_port != updated.tailscale_serve_port;
+
+    if changed {
+        restart_backend_if_enabled(&app, &state).await?;
+    }
+
+    Ok(build_exposure_state(&state.paths, &state.backend).await)
+}
+
+#[tauri::command]
+pub async fn get_advertised_endpoints(
+    state: State<'_, AppState>,
+) -> Result<Vec<AdvertisedEndpoint>, String> {
+    let settings = read_desktop_settings(&state.paths);
+    let port = state.backend.port().unwrap_or(0);
+    let mode = normalize_server_exposure_mode(&settings.server_exposure_mode);
+    let tailscale_serve_port = normalize_tailscale_serve_port(settings.tailscale_serve_port);
+
+    let local_http_url = format!("http://127.0.0.1:{port}/");
+    let mut endpoints = vec![make_endpoint(
+        format!("desktop-loopback:{port}"),
+        "This machine",
+        desktop_core_provider(),
+        local_http_url,
+        "loopback",
+        "mixed-content-blocked",
+        "desktop-core",
+        "available",
+        None,
+        Some("Loopback endpoint for this desktop app."),
+    )];
+
+    if mode == "network-accessible"
+        && let Some(lan_ip) = tokio::task::spawn_blocking(detect_lan_ipv4)
+            .await
+            .ok()
+            .flatten()
+    {
+        let lan_url = format!("http://{lan_ip}:{port}/");
+        endpoints.push(make_endpoint(
+            format!("desktop-lan:http://{lan_ip}:{port}"),
+            "Local network",
+            desktop_core_provider(),
+            lan_url,
+            "lan",
+            "mixed-content-blocked",
+            "desktop-core",
+            "available",
+            Some(true),
+            Some("Reachable from devices on the same network."),
+        ));
+    }
+
+    // Avoid spawning Tailscale when exposure is disabled to prevent macOS TCC prompts.
+    if (mode == "network-accessible" || settings.tailscale_serve_enabled)
+        && let Some(ts) = read_tailscale_status().await
+        && ts.running
+    {
+        for ip in &ts.tailnet_ipv4s {
+            let ip_url = format!("http://{ip}:{port}/");
+            endpoints.push(make_endpoint(
+                format!("tailscale-ip:http://{ip}:{port}"),
+                "Tailscale IP",
+                tailscale_provider(),
+                ip_url,
+                "private-network",
+                "mixed-content-blocked",
+                "desktop-addon",
+                "available",
+                None,
+                Some("Reachable from devices on the same Tailnet."),
+            ));
+        }
+
+        if let Some(dns_name) = ts.magic_dns_name.as_deref() {
+            let https_url = build_tailscale_https_base_url(dns_name, tailscale_serve_port);
+            let reachable = if settings.tailscale_serve_enabled {
+                let env_id = read_host_environment_id(&state.paths);
+                probe_tailscale_https(&state.http_client, &https_url, env_id.as_deref()).await
+            } else {
+                false
+            };
+            endpoints.push(make_endpoint(
+                format!("tailscale-magicdns:{https_url}"),
+                "Tailscale HTTPS",
+                tailscale_provider(),
+                https_url,
+                "private-network",
+                if reachable {
+                    "compatible"
+                } else {
+                    "requires-configuration"
+                },
+                "desktop-addon",
+                if reachable {
+                    "available"
+                } else {
+                    "unavailable"
+                },
+                None,
+                Some(if reachable {
+                    "HTTPS endpoint served by Tailscale Serve."
+                } else {
+                    "MagicDNS hostname. Configure Tailscale Serve for HTTPS access."
+                }),
+            ));
+        }
+    }
+
+    Ok(endpoints)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1092,6 +1817,67 @@ mod tests {
         assert_eq!(
             resolve_initial_directory(&missing.to_string_lossy(), temp_root.as_path()),
             None
+        );
+    }
+
+    #[test]
+    fn parse_interface_outputs_and_select_preferred_lan_ipv4() {
+        let ifconfig_out = "\
+lo0: flags=8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 16384\n\
+\tinet 127.0.0.1 netmask 0xff000000\n\
+utun4: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1280\n\
+\tinet 100.88.12.4 --> 100.88.12.4 netmask 0xffffffff\n\
+bridge0: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500\n\
+\tinet 192.168.64.1 netmask 0xffffff00 broadcast 192.168.64.255\n\
+en0: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500\n\
+\tinet 192.168.1.42 netmask 0xffffff00 broadcast 192.168.1.255\n";
+        let mac_candidates = parse_ifconfig_ipv4_candidates(ifconfig_out);
+        assert_eq!(
+            select_preferred_lan_ipv4(&mac_candidates),
+            Some(Ipv4Addr::new(192, 168, 1, 42))
+        );
+
+        let ip_out = "\
+2: eth0    inet 10.0.0.15/24 brd 10.0.0.255 scope global dynamic eth0\n\
+3: docker0    inet 172.17.0.1/16 brd 172.17.255.255 scope global docker0\n";
+        let linux_candidates = parse_ip_addr_ipv4_candidates(ip_out);
+        assert_eq!(
+            select_preferred_lan_ipv4(&linux_candidates),
+            Some(Ipv4Addr::new(10, 0, 0, 15))
+        );
+
+        let ipconfig_out = "\
+Ethernet adapter vEthernet (Default Switch):\r\n\
+   IPv4 Address. . . . . . . . . . . : 172.28.144.1(Preferred)\r\n\
+Wireless LAN adapter Wi-Fi:\r\n\
+   IPv4 Address. . . . . . . . . . . : 192.168.1.77(Preferred)\r\n";
+        let win_candidates = parse_ipconfig_ipv4_candidates(ipconfig_out);
+        assert!(win_candidates.iter().any(|(_, ip)| *ip == Ipv4Addr::new(192, 168, 1, 77)));
+    }
+
+    #[test]
+    fn parse_tailscale_status_json_extracts_dns_and_ips() {
+        let json = r#"{
+            "BackendState": "Running",
+            "Self": {
+                "DNSName": "macbook-pro.tailnet-abc.ts.net.",
+                "TailscaleIPs": ["100.64.12.34", "fd7a:115c:a1e0::1", "192.168.1.10"]
+            }
+        }"#;
+        let parsed = parse_tailscale_status_json(json).expect("status json should parse");
+        assert!(parsed.running);
+        assert_eq!(
+            parsed.magic_dns_name.as_deref(),
+            Some("macbook-pro.tailnet-abc.ts.net")
+        );
+        assert_eq!(parsed.tailnet_ipv4s, vec![Ipv4Addr::new(100, 64, 12, 34)]);
+        assert_eq!(
+            build_tailscale_https_base_url("macbook-pro.tailnet-abc.ts.net", 443),
+            "https://macbook-pro.tailnet-abc.ts.net/"
+        );
+        assert_eq!(
+            build_tailscale_https_base_url("macbook-pro.tailnet-abc.ts.net", 8443),
+            "https://macbook-pro.tailnet-abc.ts.net:8443/"
         );
     }
 }

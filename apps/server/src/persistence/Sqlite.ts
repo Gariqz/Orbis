@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
@@ -9,6 +10,7 @@ import * as SqlError from "effect/sql/SqlError";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
 import { hasPendingMigrations, runMigrations } from "./Migrations.ts";
+import { createRollingSqliteBackup, runSqliteQuickCheck } from "./SqliteBackup.ts";
 import { initializeV2Database } from "./initializeV2Database.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
@@ -64,7 +66,7 @@ const runMigrationsAsOwner = Effect.fn("SqlitePersistence.runMigrationsAsOwner")
   yield* runMigrations();
 }, Effect.scoped);
 
-const makeLayerSetup = <E, R>(migrate: Effect.Effect<unknown, E, R>) =>
+const makeLayerSetup = <E, R>(migrate: Effect.Effect<unknown, E, R>, dbPath = ":memory:") =>
   Layer.effectDiscard(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -87,6 +89,23 @@ const makeLayerSetup = <E, R>(migrate: Effect.Effect<unknown, E, R>) =>
       yield* sql`PRAGMA temp_store = MEMORY;`;
       // PASSIVE checkpoints retain peak WAL size until the last connection closes.
       yield* sql.unsafe(`PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES};`);
+      const shouldBackupAndVerify = dbPath !== ":memory:" && (yield* hasPendingMigrations());
+      if (shouldBackupAndVerify) {
+        const fsOption = yield* Effect.serviceOption(FileSystem.FileSystem);
+        const pathOption = yield* Effect.serviceOption(Path.Path);
+        if (Option.isSome(fsOption) && Option.isSome(pathOption)) {
+          yield* createRollingSqliteBackup(dbPath).pipe(
+            Effect.provideService(FileSystem.FileSystem, fsOption.value),
+            Effect.provideService(Path.Path, pathOption.value),
+            Effect.catch((cause) =>
+              Effect.logWarning("Failed to create pre-migration SQLite backup", {
+                dbPath,
+                cause,
+              }),
+            ),
+          );
+        }
+      }
       yield* migrate;
       // Collecting stats scans every page, and stale small-table stats cause scans after growth; use indexes by default.
       // Connections cache stats; reload after deleting them.
@@ -94,6 +113,16 @@ const makeLayerSetup = <E, R>(migrate: Effect.Effect<unknown, E, R>) =>
       if (statTables.length > 0) {
         yield* sql`DELETE FROM sqlite_stat1;`;
         yield* sql`ANALYZE sqlite_schema;`;
+      }
+      if (shouldBackupAndVerify) {
+        yield* runSqliteQuickCheck().pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("SQLite quick_check failed after migrations", {
+              dbPath,
+              cause,
+            }),
+          ),
+        );
       }
     }).pipe(Effect.withSpan("Sqlite.setup")),
   );
@@ -107,7 +136,11 @@ const makeLayerFromPath = <E, R>(makeSetup: (dbPath: string) => Layer.Layer<neve
     yield* fs.makeDirectory(path.dirname(dbPath), { recursive: true });
 
     return Layer.provideMerge(
-      makeSetup(dbPath),
+      makeSetup(dbPath).pipe(
+        Layer.provide(
+          Layer.mergeAll(Layer.succeed(FileSystem.FileSystem, fs), Layer.succeed(Path.Path, path)),
+        ),
+      ),
       NodeSqliteClient.layer({
         filename: dbPath,
         readerWorker: true,
@@ -132,7 +165,7 @@ const makeLayerFromPath = <E, R>(makeSetup: (dbPath: string) => Layer.Layer<neve
     );
   }, Layer.unwrap);
 
-export const layerFromPath = makeLayerFromPath(() => layerSetup);
+export const layerFromPath = makeLayerFromPath((dbPath) => makeLayerSetup(runMigrations(), dbPath));
 
 export const layerMemory = Layer.provideMerge(
   layerSetup,
@@ -154,5 +187,5 @@ export const layerConfig = makeLayerConfig(layerFromPath);
 
 /** For CLI commands: pending migrations run only while no server owns the T3 home. */
 export const layerCliConfig = makeLayerConfig(
-  makeLayerFromPath(() => makeLayerSetup(runMigrationsAsOwner())),
+  makeLayerFromPath((dbPath) => makeLayerSetup(runMigrationsAsOwner(), dbPath)),
 );

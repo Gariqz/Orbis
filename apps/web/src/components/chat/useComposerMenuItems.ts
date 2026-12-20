@@ -20,15 +20,23 @@ import type {
   ThreadId,
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
+import type { AgentRoleConfig } from "@t3tools/contracts/settings";
+import { DEFAULT_ROLE_PIPELINES } from "@t3tools/shared/agentRolePipelines";
 import {
   composerPullRequestsFromLinks,
   filterComposerPullRequestMatches,
   withLinkedComposerPullRequestsFirst,
 } from "@t3tools/shared/composerPullRequestMatches";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
+import {
+  insertRankedSearchResult,
+  normalizeSearchQuery,
+  scoreQueryMatch,
+} from "@t3tools/shared/searchRanking";
 
 import type { ComposerTrigger } from "../../composer-logic";
 import type { DraftId } from "../../composerDraftStore";
+import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { basenameOfPath } from "../../pierre-icons";
 import {
   getProviderSkillsForSlashMenu,
@@ -62,6 +70,82 @@ const COMPOSER_PULL_REQUEST_LIST_LIMIT = 99;
 const COMPOSER_PULL_REQUEST_RESULT_LIMIT = 12;
 const EMPTY_PULL_REQUEST_LIST_TARGETS: ReadonlyArray<EnvironmentQueryTarget<PullRequestListInput>> =
   [];
+
+type ComposerRoleMenuItem = Extract<ComposerCommandItem, { type: "role" }>;
+
+function toComposerRoleMenuItem(role: AgentRoleConfig): ComposerRoleMenuItem {
+  const description = role.description.trim();
+  return {
+    id: `role:${role.id}`,
+    type: "role",
+    roleId: role.id,
+    roleName: role.name,
+    color: role.color,
+    label: `@${role.id}`,
+    description: description.length > 0 ? `${role.name} · ${description}` : role.name,
+  };
+}
+
+export function matchComposerRoleItems(
+  roles: ReadonlyArray<AgentRoleConfig>,
+  query: string,
+): ComposerRoleMenuItem[] {
+  const enabledRoles = roles.filter((role) => role.enabled);
+  const normalizedQuery = normalizeSearchQuery(query, { trimLeadingPattern: /^@+/ });
+  if (!normalizedQuery) {
+    return enabledRoles.map(toComposerRoleMenuItem);
+  }
+
+  const ranked: Array<{
+    item: ComposerRoleMenuItem;
+    score: number;
+    tieBreaker: string;
+  }> = [];
+
+  for (const role of enabledRoles) {
+    const scores = [
+      scoreQueryMatch({
+        value: role.id.toLowerCase(),
+        query: normalizedQuery,
+        exactBase: 0,
+        prefixBase: 2,
+        boundaryBase: 4,
+        includesBase: 6,
+        fuzzyBase: 100,
+        boundaryMarkers: ["-", "_"],
+      }),
+      scoreQueryMatch({
+        value: role.name.toLowerCase(),
+        query: normalizedQuery,
+        exactBase: 10,
+        prefixBase: 12,
+        boundaryBase: 14,
+        includesBase: 16,
+      }),
+      scoreQueryMatch({
+        value: role.description.toLowerCase(),
+        query: normalizedQuery,
+        exactBase: 30,
+        prefixBase: 32,
+        boundaryBase: 34,
+        includesBase: 36,
+      }),
+    ].filter((score): score is number => score !== null);
+
+    if (scores.length === 0) continue;
+    insertRankedSearchResult(
+      ranked,
+      {
+        item: toComposerRoleMenuItem(role),
+        score: Math.min(...scores),
+        tieBreaker: role.id.toLowerCase(),
+      },
+      Number.POSITIVE_INFINITY,
+    );
+  }
+
+  return ranked.map((entry) => entry.item);
+}
 
 /** Builds the @, /, $ and # suggestion lists, running the searches each trigger needs. */
 export function useComposerMenuItems({
@@ -110,6 +194,7 @@ export function useComposerMenuItems({
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const agentRoles = useEnvironmentSettings(environmentId, (settings) => settings.agentRoles);
   // Thread mentions rank by recency as of when the composer mounted.
   const [now] = useState(() => Date.now());
   const composerTriggerKind = composerTrigger?.kind ?? null;
@@ -237,6 +322,7 @@ export function useComposerMenuItems({
               messages,
             )
           : []),
+        ...matchComposerRoleItems(agentRoles, composerTrigger.query),
         ...matchComposerModelItems({
           instanceEntries: modelMentions.instanceEntries,
           modelOptionsByInstance: modelMentions.modelOptionsByInstance,
@@ -265,6 +351,13 @@ export function useComposerMenuItems({
       ];
     }
     if (composerTrigger.kind === "slash-command") {
+      const enabledRoles = agentRoles.filter((role) => role.enabled);
+      const roleExamples = enabledRoles
+        .slice(0, 4)
+        .map((role) => role.id)
+        .join(", ");
+      const pipelineIds = DEFAULT_ROLE_PIPELINES.map((pipeline) => pipeline.id).join("|");
+      const isAtPromptStart = composerTrigger.rangeStart === 0;
       const builtInSlashCommandItems = [
         {
           id: "slash:model",
@@ -273,6 +366,34 @@ export function useComposerMenuItems({
           label: "/model",
           description: gt`Switch response model for this thread`,
         },
+        ...(isAtPromptStart
+          ? ([
+              {
+                id: "slash:goal",
+                type: "slash-command",
+                command: "goal",
+                label: "/goal",
+                description: gt`Run autonomous goal loop (--worktree, --max-retries=<n>, --dispatch=<envs>)`,
+              },
+              {
+                id: "slash:role",
+                type: "slash-command",
+                command: "role",
+                label: "/role",
+                description:
+                  roleExamples.length > 0
+                    ? gt`Run with a specialist role (/role <id>: ${{ roles: roleExamples }})`
+                    : gt`Run with a configured specialist role (/role <id>)`,
+              },
+              {
+                id: "slash:pipeline",
+                type: "slash-command",
+                command: "pipeline",
+                label: "/pipeline",
+                description: gt`Orchestrate a multi-stage pipeline (${{ pipelines: pipelineIds }})`,
+              },
+            ] as const)
+          : []),
         ...(sideChatAvailable
           ? ([
               {

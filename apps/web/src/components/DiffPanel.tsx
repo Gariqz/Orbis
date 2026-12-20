@@ -7,10 +7,12 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { safeErrorLogAttributes } from "@t3tools/client-runtime/errors";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { useNavigate } from "@tanstack/react-router";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   CHECKPOINT_DIFF_TRUNCATED_MARKER,
   type ReviewBranchCommitsResult,
+  type ScopedProjectRef,
   type ScopedThreadRef,
   type RunId,
 } from "@t3tools/contracts";
@@ -20,6 +22,7 @@ import {
   ChevronDownIcon,
   Columns2Icon,
   FlaskConicalOffIcon,
+  FolderGit2Icon,
   FolderTreeIcon,
   PilcrowIcon,
   Rows3Icon,
@@ -123,7 +126,10 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { serverEnvironment } from "../state/server";
 import { reviewEnvironment } from "../state/review";
 import { filesystemEnvironment } from "../state/filesystem";
+import { environmentThreadShells } from "../state/threads";
 import { vcsEnvironment } from "../state/vcs";
+import { buildThreadRouteParams } from "../threadRoutes";
+import { formatWorktreePathForDisplay } from "../worktreeCleanup";
 import { buildBaseRefChoices, filterBaseRefChoices } from "../lib/baseRefChoices";
 import { createGitDiffFileContentsLoader } from "../lib/diffFileContents";
 
@@ -152,6 +158,7 @@ const NO_TURN_DIFF_SECTIONS: ReadonlyArray<TurnDiffSection> = [];
 const DIFF_FILE_TREE_STORAGE_KEY = "t3code.diffFileTreeOpen";
 
 const EMPTY_COLLAPSED_DIFF_FILE_KEYS: ReadonlySet<string> = new Set();
+const EMPTY_SCOPED_PROJECT_REFS: ReadonlyArray<ScopedProjectRef> = [];
 
 function DiffFileCollapseToggle({
   filePath,
@@ -275,6 +282,7 @@ export default function DiffPanel({
   const [openCommitMenu, setOpenCommitMenu] = useState<ReviewBranchCommitsResult | null>(null);
 
   const routeThreadRef = useThreadRouteRef();
+  const navigate = useNavigate();
   const activeThreadId = routeThreadRef?.threadId ?? null;
   const serverThread = useQuietThreadShell(routeThreadRef);
   // A new thread has no server thread yet; its draft names the checkout to diff.
@@ -299,6 +307,22 @@ export default function DiffPanel({
       : null,
   );
   const activeCwd = activeThread?.worktreePath ?? activeProject?.workspaceRoot;
+  const projectThreadShells = useAtomValue(
+    environmentThreadShells.threadShellsForProjectRefsAtom(
+      activeThread && activeProjectId
+        ? [scopeProjectRef(activeThread.environmentId, activeProjectId)]
+        : EMPTY_SCOPED_PROJECT_REFS,
+    ),
+  );
+  const activeWorktreeThreads = projectThreadShells.filter(
+    (thread) =>
+      thread.archivedAt === null &&
+      thread.worktreePath !== null &&
+      thread.worktreePath.trim().length > 0,
+  );
+  const canSwitchWorktrees =
+    activeWorktreeThreads.length > 1 ||
+    (activeWorktreeThreads.length === 1 && activeWorktreeThreads[0]?.id !== activeThreadId);
   const serverConfig = useAtomValue(
     serverEnvironment.configValueAtom(activeThread?.environmentId ?? null),
   );
@@ -1379,6 +1403,63 @@ export default function DiffPanel({
             </DropdownMenuContent>
           </DropdownMenu>
         )}
+        {canSwitchWorktrees ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={<Button size="xs" variant="ghost-muted" />}
+              className="min-w-0 max-w-44 shrink"
+              aria-label={gt`Switch active worktree`}
+            >
+              <FolderGit2Icon className="size-3.5 shrink-0 opacity-75" />
+              <span className="truncate">
+                {activeThread?.worktreePath
+                  ? (activeThread.branch ?? formatWorktreePathForDisplay(activeThread.worktreePath))
+                  : gt`Worktrees`}
+              </span>
+              <span className="shrink-0 text-3xs tabular-nums text-muted-foreground">
+                {activeWorktreeThreads.length}
+              </span>
+              <ChevronDownIcon className="size-3.5 shrink-0 opacity-70" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="max-h-72 max-w-72">
+              <DropdownMenuRadioGroup
+                value={activeThreadId ?? ""}
+                onValueChange={(nextThreadId) => {
+                  const targetThread = activeWorktreeThreads.find(
+                    (candidate) => candidate.id === nextThreadId,
+                  );
+                  if (!targetThread || targetThread.id === activeThreadId) return;
+                  void navigate({
+                    to: "/$environmentId/$threadId",
+                    params: buildThreadRouteParams(
+                      scopeThreadRef(targetThread.environmentId, targetThread.id),
+                    ),
+                  });
+                }}
+              >
+                {activeWorktreeThreads.map((worktreeThread) => {
+                  const worktreeLabel = formatWorktreePathForDisplay(worktreeThread.worktreePath!);
+                  return (
+                    <DropdownMenuRadioItem
+                      key={worktreeThread.id}
+                      value={worktreeThread.id}
+                      closeOnClick
+                    >
+                      <span className="flex min-w-0 flex-col">
+                        <span className="truncate font-medium">
+                          {worktreeThread.branch ?? worktreeLabel}
+                        </span>
+                        <span className="truncate text-2xs text-muted-foreground">
+                          {`${worktreeThread.title} · ${worktreeLabel}`}
+                        </span>
+                      </span>
+                    </DropdownMenuRadioItem>
+                  );
+                })}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : null}
         {canSelectBranchBase && (
           <div
             className="flex min-w-0 max-w-full items-center gap-2 overflow-hidden text-xs text-muted-foreground"

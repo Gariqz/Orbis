@@ -124,6 +124,7 @@ const decodeUnknownJsonOption = Schema.decodeUnknownOption(Schema.fromJsonString
 const encodeUnknownJson = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeUnknownJsonSync = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const encodeUnknownJsonPretty = Schema.encodeUnknownEffect(fromJsonStringPretty(Schema.Unknown));
+const isMessagingGatewayError = Schema.is(MessagingGatewayError);
 
 const CHANNEL_MAX_CHARS: Readonly<Record<MessagingGatewayChannel, number>> = {
   telegram: 4096,
@@ -581,7 +582,8 @@ function computeReconnectDelayMs(attempt: number): number {
     RECONNECT_MAX_DELAY_MS,
     RECONNECT_MIN_DELAY_MS * 2 ** Math.min(attempt, 10),
   );
-  const jitter = 0.8 + Math.random() * 0.4;
+  const hash = Math.imul((Math.trunc(attempt) + 1) | 0, 0x9e3779b1) >>> 0;
+  const jitter = 0.8 + (hash / 0x1_0000_0000) * 0.4;
   return Math.max(
     RECONNECT_MIN_DELAY_MS,
     Math.min(RECONNECT_MAX_DELAY_MS, Math.round(base * jitter)),
@@ -1778,7 +1780,7 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
         yield* Effect.tryPromise({
           try: () => socket.sendPresenceUpdate!("composing", targetJid),
           catch: () => undefined,
-        }).pipe(Effect.catchCause(() => Effect.void));
+        }).pipe(Effect.ignoreCause);
         return;
       }
       case "slack":
@@ -1843,7 +1845,7 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
       }).pipe(
         Effect.timeoutOption(MEDIA_DOWNLOAD_TIMEOUT_MS),
         Effect.mapError((cause) =>
-          cause instanceof MessagingGatewayError
+          isMessagingGatewayError(cause)
             ? cause
             : new MessagingGatewayError({
                 message: sanitizeGatewayError(errorMessage(cause), input.secrets),

@@ -220,6 +220,8 @@ import * as CostBudgetGuard from "./workspace/CostBudgetGuard.ts";
 import * as ApprovalGatewayService from "./workspace/ApprovalGatewayService.ts";
 import * as ChannelGatewayService from "./workspace/ChannelGatewayService.ts";
 import * as SelfImprovingMemoryService from "./workspace/SelfImprovingMemoryService.ts";
+import * as TaskBacklogService from "./scheduledTasks/TaskBacklogService.ts";
+import * as EventHookService from "./scheduledTasks/EventHookService.ts";
 import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtocol.ts";
 import { withSocketHeartbeat } from "./socketHeartbeat.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
@@ -1633,6 +1635,8 @@ export const layerWsRpc = (
       const approvalGateway = yield* ApprovalGatewayService.ApprovalGatewayService;
       const selfImprovingMemory = yield* SelfImprovingMemoryService.SelfImprovingMemoryService;
       const channelGateway = yield* ChannelGatewayService.ChannelGatewayService;
+      const taskBacklog = yield* TaskBacklogService.TaskBacklogService;
+      const eventHooks = yield* EventHookService.EventHookService;
       const costBudgetGuard = yield* Effect.serviceOption(CostBudgetGuard.CostBudgetGuard);
       const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -2354,6 +2358,11 @@ export const layerWsRpc = (
             "orchestration_v2.project_id": input.projectId,
           }).pipe(
             Effect.andThen(
+              CostBudgetGuard.checkCostBudgetBeforeLaunch({ overrideCostBudget: false }).pipe(
+                Effect.mapError((error) => error),
+              ),
+            ),
+            Effect.andThen(
               startup
                 .enqueueCommand(
                   threadLaunch.resolveClientWorkspaceStrategy(input).pipe(
@@ -2972,6 +2981,12 @@ export const layerWsRpc = (
         [WS_METHODS.serverGatewaysStatus]: (_input) => channelGateway.getStatus,
         [WS_METHODS.serverGatewaysAction]: (input) => channelGateway.performAction(input),
         [WS_METHODS.serverGatewaysSendTest]: (input) => channelGateway.sendTestMessage(input),
+        [WS_METHODS.serverTaskBacklogList]: (input) => taskBacklog.list(input),
+        [WS_METHODS.serverTaskBacklogEnqueue]: (input) => taskBacklog.enqueue(input),
+        [WS_METHODS.serverTaskBacklogCancel]: (input) => taskBacklog.cancel(input),
+        [WS_METHODS.serverEventHooksList]: (input) => eventHooks.list(input),
+        [WS_METHODS.serverEventHooksUpsert]: (input) => eventHooks.upsert(input),
+        [WS_METHODS.serverEventHooksDelete]: (input) => eventHooks.remove(input),
         [WS_METHODS.serverGetDatabaseStorage]: () => databaseStorage.status,
         [WS_METHODS.serverReclaimDatabaseSpace]: () => databaseStorage.requestReclaim,
         [WS_METHODS.peerLinksList]: (_input) =>

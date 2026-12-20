@@ -149,9 +149,12 @@ import { UsageRouteScreen } from "./features/usage/UsageRouteScreen";
 import { WorkflowRunRouteScreen } from "./features/workflows/WorkflowRunRouteScreen";
 import { WorkflowStepSheet } from "./features/workflows/WorkflowStepSheet";
 import { SettingsAboutRouteScreen } from "./features/settings/SettingsAboutRouteScreen";
+import { MemoryProposalsSheet } from "./features/settings/MemoryProposalsSheet";
+import { MessagingGatewaysSheet } from "./features/settings/MessagingGatewaysSheet";
 import { SettingsNotificationsRouteScreen } from "./features/settings/SettingsNotificationsRouteScreen";
 import { SettingsRouteScreen } from "./features/settings/SettingsRouteScreen";
 import { SettingsLabsRouteScreen } from "./features/settings/ThreadSettingsSections";
+import { VerificationGatesSheet } from "./features/settings/VerificationGatesSheet";
 import { SettingsEnvironmentFilterProvider } from "./features/settings/settings-environment-filter";
 import { openSettings, settingsOpenIn } from "./features/settings/settings-navigation";
 import { DEFAULT_SETTINGS_PAGE } from "./features/layout/workspace/workspace-tab-navigation";
@@ -187,6 +190,9 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsLabs: msg("Labs"),
   SettingsProviderAccounts: msg("Providers"),
   SettingsEnvironmentMaintenance: msg("Maintenance"),
+  SettingsMemoryProposals: msg("Memory proposals"),
+  SettingsMessagingGateways: msg("Messaging gateways"),
+  SettingsVerificationGates: msg("Verification gates"),
   SettingsNotifications: msg("Notifications"),
   SettingsThreads: msg("Threads"),
   SettingsAbout: msg("About"),
@@ -302,6 +308,18 @@ const SETTINGS_SCREENS = {
     screen: SettingsEnvironmentMaintenanceRouteScreen,
     linking: "settings/maintenance",
     options: settingsPage(),
+  }),
+  SettingsMemoryProposals: createNativeStackScreen({
+    screen: MemoryProposalsSheet,
+    options: sheetRoute({ detent: 0.65, androidMaxDetent: 0.92 }),
+  }),
+  SettingsMessagingGateways: createNativeStackScreen({
+    screen: MessagingGatewaysSheet,
+    options: sheetRoute({ detent: 0.72, androidMaxDetent: 0.94 }),
+  }),
+  SettingsVerificationGates: createNativeStackScreen({
+    screen: VerificationGatesSheet,
+    options: sheetRoute({ detent: 0.65, androidMaxDetent: 0.92 }),
   }),
   SettingsNotifications: createNativeStackScreen({
     screen: SettingsNotificationsRouteScreen,

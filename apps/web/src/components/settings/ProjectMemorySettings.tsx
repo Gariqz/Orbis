@@ -58,6 +58,8 @@ function proposalKindBadgeVariant(
       return "warning";
     case "journal":
       return "outline";
+    case "skill":
+      return "info";
   }
 }
 
@@ -154,6 +156,7 @@ function ProjectMemorySettingsContent({
     decision: gt`Decision`,
     pitfall: gt`Pitfall`,
     journal: gt`Journal`,
+    skill: gt`Skill`,
   };
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Fetches pending Obsidian memory proposals from the server on settings mount.

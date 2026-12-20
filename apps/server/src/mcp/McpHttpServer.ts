@@ -104,6 +104,12 @@ import {
 import * as WorktreeHandlers from "./toolkits/worktree/handlers.ts";
 import { WorktreeToolkit } from "./toolkits/worktree/tools.ts";
 import * as WorktreeMcpService from "./WorktreeMcpService.ts";
+import * as MemoryHandlers from "./toolkits/memory/handlers.ts";
+import { MemoryToolkit } from "./toolkits/memory/tools.ts";
+import * as BacklogHandlers from "./toolkits/backlog/handlers.ts";
+import { BacklogToolkit } from "./toolkits/backlog/tools.ts";
+import * as RepoMapHandlers from "./toolkits/repoMap/handlers.ts";
+import { RepoMapToolkit } from "./toolkits/repoMap/tools.ts";
 import * as PullRequestsHandlers from "./toolkits/pullRequests/handlers.ts";
 import * as ToolSearchHandlers from "./toolkits/toolSearch/handlers.ts";
 import { ToolSearchToolkit } from "./toolkits/toolSearch/tools.ts";
@@ -1568,6 +1574,12 @@ const layerThemeToolkit = toolkitRegistration(ThemeToolkit, ThemeHandlers.layer)
 
 export const layerProjectRegistration = toolkitRegistration(ProjectToolkit, ProjectHandlers.layer);
 
+const layerMemoryToolkit = toolkitRegistration(MemoryToolkit, MemoryHandlers.layer);
+
+const layerBacklogToolkit = toolkitRegistration(BacklogToolkit, BacklogHandlers.layer);
+
+const layerRepoMapToolkit = toolkitRegistration(RepoMapToolkit, RepoMapHandlers.layer);
+
 // Reports may name any tool this server advertises, read when a report arrives.
 const layerFeedbackToolkit = toolkitRegistration(FeedbackToolkit, FeedbackHandlers.layer).pipe(
   Layer.provide(
@@ -1653,6 +1665,9 @@ export const layerTools = Layer.mergeAll(
   layerDeviceToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
+  layerMemoryToolkit,
+  layerBacklogToolkit,
+  layerRepoMapToolkit,
 );
 
 const enabledWhenFallbackClient = {

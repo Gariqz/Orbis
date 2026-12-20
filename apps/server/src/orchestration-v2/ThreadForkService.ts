@@ -1,7 +1,10 @@
 import {
+  CheckpointId,
+  CheckpointRef,
   ContextTransferId,
   OrchestrationV2Actor,
   OrchestrationV2AppThread,
+  OrchestrationV2Checkpoint,
   OrchestrationV2ContextSourcePoint,
   OrchestrationV2ContextTransfer,
   OrchestrationV2CreationSource,
@@ -17,9 +20,18 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
+export interface ThreadForkIsolatedWorktreePlan {
+  readonly strategy: "worktree";
+  readonly sourceWorktreePath: string | null;
+  readonly sourceBranch: string | null;
+  readonly baseRef: CheckpointRef | string | null;
+  readonly checkpointId: CheckpointId | null;
+}
+
 export interface ThreadForkPlanV2 {
   readonly targetThread: OrchestrationV2AppThread;
   readonly transfer: OrchestrationV2ContextTransfer;
+  readonly isolatedWorktree?: ThreadForkIsolatedWorktreePlan | undefined;
 }
 
 export class ThreadForkPlanError extends Schema.TaggedError<ThreadForkPlanError>()(
@@ -50,7 +62,8 @@ export function forkableSourceRunStatusError(
 
 export interface ThreadForkServiceV2Shape {
   readonly plan: (input: {
-    readonly sourceProjection: Pick<OrchestrationV2ThreadProjection, "thread">;
+    readonly sourceProjection: Pick<OrchestrationV2ThreadProjection, "thread"> &
+      Partial<Pick<OrchestrationV2ThreadProjection, "checkpoints">>;
     /** Null only for a side chat whose parent has no stable run yet. */
     readonly sourceRun: OrchestrationV2Run | null;
     readonly sourceProviderThread: OrchestrationV2ProviderThread | undefined;
@@ -60,10 +73,55 @@ export interface ThreadForkServiceV2Shape {
     readonly targetThreadId: ThreadId;
     readonly title?: string;
     readonly sideChat?: boolean;
+    readonly isolateWorktree?: boolean;
+    readonly checkpointRef?: CheckpointRef | null | undefined;
+    readonly sourceCheckpoints?:
+      | ReadonlyArray<Pick<OrchestrationV2Checkpoint, "id" | "runId" | "ref" | "status">>
+      | undefined;
     readonly createdBy: OrchestrationV2Actor;
     readonly creationSource: OrchestrationV2CreationSource;
     readonly createdAt: DateTime.Utc;
   }) => Effect.Effect<ThreadForkPlanV2, ThreadForkPlanError>;
+}
+
+function resolveIsolatedWorktreePlan(input: {
+  readonly sourceThread: Pick<OrchestrationV2AppThread, "worktreePath" | "branch">;
+  readonly sourceRun: OrchestrationV2Run | null;
+  readonly canonicalSourcePoint: OrchestrationV2ContextSourcePoint;
+  readonly checkpointRef?: CheckpointRef | null | undefined;
+  readonly checkpoints: ReadonlyArray<
+    Pick<OrchestrationV2Checkpoint, "id" | "runId" | "ref" | "status">
+  >;
+}): ThreadForkIsolatedWorktreePlan {
+  const targetCheckpointId =
+    input.canonicalSourcePoint.checkpointId ?? input.sourceRun?.checkpointId;
+  const targetRunId = input.canonicalSourcePoint.runId ?? input.sourceRun?.id;
+
+  const matchedById =
+    targetCheckpointId === undefined
+      ? undefined
+      : input.checkpoints.find((checkpoint) => checkpoint.id === targetCheckpointId);
+  const matchedByRun =
+    matchedById ??
+    (targetRunId === undefined
+      ? undefined
+      : (input.checkpoints.findLast(
+          (checkpoint) => checkpoint.runId === targetRunId && checkpoint.status === "ready",
+        ) ?? input.checkpoints.findLast((checkpoint) => checkpoint.runId === targetRunId)));
+
+  const baseRef =
+    input.checkpointRef ??
+    (matchedByRun?.status === "ready" ? matchedByRun.ref : undefined) ??
+    input.sourceThread.branch ??
+    null;
+
+  return {
+    strategy: "worktree",
+    sourceWorktreePath: input.sourceThread.worktreePath,
+    sourceBranch: input.sourceThread.branch,
+    baseRef,
+    checkpointId: matchedByRun?.id ?? targetCheckpointId ?? null,
+  };
 }
 
 export class ThreadForkServiceV2 extends Context.Service<
@@ -92,6 +150,13 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
             : "A subagent cannot start a side chat.",
         });
       }
+      if (input.sideChat && input.isolateWorktree) {
+        return yield* new ThreadForkPlanError({
+          sourceThreadId: input.sourceProjection.thread.id,
+          targetThreadId: input.targetThreadId,
+          cause: "A side chat cannot use an isolated worktree.",
+        });
+      }
       if (sourceRun !== null && !isForkableSourceRunStatus(sourceRun.status)) {
         return yield* new ThreadForkPlanError({
           sourceThreadId: input.sourceProjection.thread.id,
@@ -106,8 +171,19 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         workflowRun: _workflowRun,
         ...inherited
       } = input.sourceProjection.thread;
+      const isolatedWorktree =
+        input.isolateWorktree === true
+          ? resolveIsolatedWorktreePlan({
+              sourceThread: inherited,
+              sourceRun,
+              canonicalSourcePoint: input.canonicalSourcePoint,
+              checkpointRef: input.checkpointRef,
+              checkpoints: input.sourceCheckpoints ?? input.sourceProjection.checkpoints ?? [],
+            })
+          : undefined;
       const targetThread: OrchestrationV2AppThread = {
         ...inherited,
+        ...(isolatedWorktree !== undefined ? { branch: null, worktreePath: null } : {}),
         // PR context follows the conversation; watching remains the source thread's responsibility.
         pullRequests: input.sourceProjection.thread.pullRequests?.map(
           ({ watch: _watch, ...link }) => link,
@@ -177,7 +253,11 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         updatedAt: input.createdAt,
         consumedAt: null,
       };
-      return { targetThread, transfer };
+      return {
+        targetThread,
+        transfer,
+        ...(isolatedWorktree === undefined ? {} : { isolatedWorktree }),
+      };
     }),
   }),
 );

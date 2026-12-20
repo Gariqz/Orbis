@@ -512,6 +512,15 @@ describe("source control host search items", () => {
       sourceControlHostSettingsSearchId("github"),
     );
   });
+
+  it("finds tabbed agent-roles sections for Telegram, WhatsApp, Obsidian, Autonomy, Guardrails, and Backlog", () => {
+    expect(searchSettings("Telegram").map((item) => item.id)).toContain("messaging-gateways");
+    expect(searchSettings("WhatsApp").map((item) => item.id)).toContain("messaging-gateways");
+    expect(searchSettings("Obsidian").map((item) => item.id)).toContain("project-memory");
+    expect(searchSettings("Autonomy").map((item) => item.id)).toContain("autonomy-policy");
+    expect(searchSettings("Guardrails").map((item) => item.id)).toContain("autonomy-policy");
+    expect(searchSettings("Backlog").map((item) => item.id)).toContain("task-backlog");
+  });
 });
 
 describe("movedSettingsPath", () => {

@@ -1,6 +1,7 @@
 import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages, plural, part as gtPart } from "gt-react";
+import { GaugeIcon } from "lucide-react";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
 import {
   draftRuntimeModeLimitsInstance,
@@ -3328,6 +3329,8 @@ export default function ChatView(props: ChatViewProps) {
     });
   };
   const dispatchHarnessPromptStable = useStableCallback(dispatchHarnessPrompt);
+  const autoFailoverActive =
+    settings.quotaFailover.enabled && settings.quotaFailover.autoResumeOnFailover;
   const quotaFallbackCandidate = resolveNextQuotaFallback({
     currentInstanceId: activeThread?.modelSelection?.instanceId ?? activeProviderInstanceId ?? null,
     currentModel: activeThread?.modelSelection?.model ?? activeUsageModel ?? null,
@@ -3359,8 +3362,8 @@ export default function ChatView(props: ChatViewProps) {
           recovery: activeThreadShell.limitRecovery ?? null,
           snoozedUntil: activeThreadShell.snoozedUntil,
           timestampFormat,
-          fallbackCandidate: quotaFallbackCandidate,
-          onSwitchToFallback: handleSwitchToQuotaFallbackStable,
+          fallbackCandidate: autoFailoverActive ? null : quotaFallbackCandidate,
+          onSwitchToFallback: autoFailoverActive ? undefined : handleSwitchToQuotaFallbackStable,
           onChange: async (limitRecovery) => {
             const result = await updateThreadMetadata({
               environmentId,
@@ -3440,6 +3443,22 @@ export default function ChatView(props: ChatViewProps) {
               messages,
             ),
           ];
+    const autoFailoverItems: ComposerBannerStackItem[] =
+      limitRecoveryRun !== null &&
+      activeThreadShell !== null &&
+      autoFailoverActive &&
+      quotaFallbackCandidate !== null
+        ? [
+            {
+              id: `quota-auto-failover:${limitRecoveryRun.runId}`,
+              variant: "info",
+              group: "environment",
+              icon: <GaugeIcon />,
+              title: gt`Auto-failover to ${{ provider: quotaFallbackCandidate.providerLabel }}`,
+              description: gt`Switching to ${{ model: quotaFallbackCandidate.model }} and resuming automatically.`,
+            },
+          ]
+        : [];
     const limitRecoveryItems = limitRecoveryBanner === null ? [] : [limitRecoveryBanner];
     const extensionStatusBanner = extensionStatusBannerItem(
       deriveProviderExtensionStatuses(serverProjection),
@@ -3465,6 +3484,7 @@ export default function ChatView(props: ChatViewProps) {
         ...costBudgetBlockedItems,
         ...feedbackBannerItems,
         ...fallbackItems,
+        ...autoFailoverItems,
         ...limitRecoveryItems,
         ...extensionStatusItems,
         ...usageLimitsItems,
@@ -3479,6 +3499,7 @@ export default function ChatView(props: ChatViewProps) {
       ...costBudgetBlockedItems,
       ...feedbackBannerItems,
       ...fallbackItems,
+      ...autoFailoverItems,
       ...limitRecoveryItems,
       ...extensionStatusItems,
       ...usageLimitsItems,

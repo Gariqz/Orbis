@@ -1,0 +1,463 @@
+import { describe, expect, it } from "@effect/vitest";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  DEFAULT_VERIFICATION_GATES,
+  MessageId,
+  MilestoneId,
+  type OrchestrationV2Command,
+  type OrchestrationV2DomainEvent,
+  ProjectId,
+  RunId,
+  type ServerSettings as ServerSettingsValue,
+  ThreadId,
+  TrimmedNonEmptyString,
+  type VerificationGateCommand,
+  type VerificationGateRunResult,
+} from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
+
+import * as MilestoneHub from "../milestones/MilestoneHub.ts";
+import {
+  buildVerificationFollowUpPrompt,
+  makeLayerForTest,
+  VerificationLoopService,
+  type VerificationLoopExhaustedEvent,
+  type VerificationLoopThreadContext,
+} from "./VerificationLoopService.ts";
+
+const PROJECT_ID = ProjectId.make("project-verify-1");
+const THREAD_ID = ThreadId.make("thread-verify-1");
+
+const TEST_GATES: ReadonlyArray<VerificationGateCommand> = [
+  { id: "test", label: "Unit Tests", command: "vp test run", enabled: true },
+  {
+    id: "visual",
+    label: "Visual Home",
+    command: ".orbis/actual/home.png",
+    baselinePath: ".orbis/baselines/home.png",
+    kind: "visual",
+    enabled: true,
+  },
+];
+
+function makeSettings(
+  overrides?: Partial<ServerSettingsValue["verificationGates"]>,
+): ServerSettingsValue {
+  return {
+    ...DEFAULT_SERVER_SETTINGS,
+    verificationGates: {
+      ...DEFAULT_VERIFICATION_GATES,
+      enabled: true,
+      autoRunAfterBuild: true,
+      maxAutoFixRetries: 2,
+      commands: [...TEST_GATES],
+      ...overrides,
+    },
+  };
+}
+
+function makeThreadContext(options?: {
+  readonly runId?: RunId;
+  readonly userMessageId?: MessageId;
+  readonly interactionMode?: "default" | "plan";
+  readonly parentThreadId?: ThreadId | null;
+  readonly relationshipToParent?: "fork" | "subagent" | null;
+  readonly sideChat?: boolean;
+  readonly threadPolicy?: { readonly enabled: boolean; readonly maxAutoFixRetries?: number };
+  readonly runPolicy?: { readonly enabled: boolean; readonly maxAutoFixRetries?: number };
+}): VerificationLoopThreadContext {
+  const runId = options?.runId ?? RunId.make("run-1");
+  const userMessageId = options?.userMessageId ?? MessageId.make("user-msg-1");
+  const parentThreadId = options?.parentThreadId ?? null;
+  const relationshipToParent = options?.relationshipToParent ?? null;
+  return {
+    thread: {
+      id: THREAD_ID,
+      projectId: PROJECT_ID,
+      interactionMode: options?.interactionMode ?? "default",
+      worktreePath: "/tmp/worktree-verify",
+      archivedAt: null,
+      deletedAt: null,
+      lineage: {
+        parentThreadId,
+        relationshipToParent,
+        rootThreadId: parentThreadId ?? THREAD_ID,
+        ...(options?.sideChat !== undefined ? { sideChat: options.sideChat } : {}),
+      },
+      delegatedFrom: undefined,
+      ...(options?.threadPolicy !== undefined ? { verificationPolicy: options.threadPolicy } : {}),
+    },
+    run: {
+      id: runId,
+      status: "completed",
+      userMessageId,
+      ...(options?.runPolicy !== undefined ? { verificationPolicy: options.runPolicy } : {}),
+    },
+    latestRun: {
+      id: runId,
+      status: "completed",
+      userMessageId,
+    },
+    cwd: "/tmp/worktree-verify",
+  };
+}
+
+function makeFailResult(
+  output = "FAIL src/app.test.ts > expected true",
+): VerificationGateRunResult {
+  return {
+    passed: false,
+    totalDurationMs: 25,
+    results: [
+      {
+        id: "test",
+        label: "Unit Tests",
+        command: "vp test run",
+        status: "failed",
+        exitCode: 1,
+        durationMs: 15,
+        output,
+      },
+      {
+        id: "visual",
+        label: "Visual Home",
+        command: ".orbis/actual/home.png",
+        status: "failed",
+        exitCode: 1,
+        durationMs: 10,
+        output: "Visual diff 12.40% exceeds max 1%",
+        diffImagePath: ".orbis/baselines/home.diff.png",
+      },
+    ],
+  };
+}
+
+function makePassResult(): VerificationGateRunResult {
+  return {
+    passed: true,
+    totalDurationMs: 10,
+    results: [
+      {
+        id: "test",
+        label: "Unit Tests",
+        command: "vp test run",
+        status: "passed",
+        exitCode: 0,
+        durationMs: 5,
+        output: "ok",
+      },
+      {
+        id: "visual",
+        label: "Visual Home",
+        command: ".orbis/actual/home.png",
+        status: "passed",
+        exitCode: 0,
+        durationMs: 5,
+        output: "0% diff",
+      },
+    ],
+  };
+}
+
+describe("VerificationLoopService", () => {
+  it("builds bounded follow-up prompts with failing stdout/stderr and visual diff path", () => {
+    const hugeOutput = `${"A".repeat(3_000)}TAIL_MARKER`;
+    const prompt = buildVerificationFollowUpPrompt({
+      results: makeFailResult(hugeOutput).results,
+      retryAttempt: 1,
+      maxRetries: 2,
+    });
+
+    expect(prompt).toContain("auto-fix attempt 1 of 2");
+    expect(prompt).toContain("Unit Tests [test]");
+    expect(prompt).toContain("...[truncated]...");
+    expect(prompt).toContain("TAIL_MARKER");
+    expect(prompt).toContain("Visual diff image: .orbis/baselines/home.diff.png");
+    expect(prompt.length).toBeLessThanOrEqual(12_000);
+  });
+
+  it.effect(
+    "auto-dispatches fixes up to maxAutoFixRetries, invokes onExhausted, and resets on pass or new user prompt",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          let currentContext = makeThreadContext({
+            runId: RunId.make("run-user-1"),
+            userMessageId: MessageId.make("msg-user-1"),
+          });
+          let nextGateResult: VerificationGateRunResult = makeFailResult();
+          const dispatched =
+            yield* Queue.unbounded<
+              Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>
+            >();
+          const exhaustedEvents = yield* Queue.unbounded<VerificationLoopExhaustedEvent>();
+          const domainEvents = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+
+          const layer = makeLayerForTest({
+            getSettings: () => Effect.succeed(makeSettings({ maxAutoFixRetries: 2 })),
+            getThreadContext: () => Effect.succeed(currentContext),
+            runGates: () => Effect.succeed(nextGateResult),
+            dispatch: (command) => Queue.offer(dispatched, command),
+            onExhausted: (event) => Queue.offer(exhaustedEvents, event),
+            domainEvents: Stream.fromQueue(domainEvents),
+          }).pipe(Layer.provideMerge(MilestoneHub.layer));
+
+          yield* Effect.gen(function* () {
+            const service = yield* VerificationLoopService;
+            const hub = yield* MilestoneHub.MilestoneHub;
+            yield* service.startMilestoneSubscriber;
+
+            // 1. Initial user turn fails gates -> dispatches retry 1/2.
+            yield* hub.publish({
+              id: MilestoneId.make("m-1"),
+              type: "thread.run_settled",
+              occurredAt: "2026-12-20T00:00:01.000Z",
+              projectId: PROJECT_ID,
+              threadId: THREAD_ID,
+              parentThreadId: null,
+              actor: { type: "agent" },
+              isSubagentChild: false,
+              runId: RunId.make("run-user-1"),
+              outcome: "completed",
+            });
+            const fix1 = yield* Queue.take(dispatched);
+            expect(fix1.text).toContain("auto-fix attempt 1 of 2");
+            expect(fix1.text).toContain("Visual diff image: .orbis/baselines/home.diff.png");
+            expect(fix1.createdBy).toBe("agent");
+            expect(fix1.creationSource).toBe("server");
+
+            // 2. Fix turn 1 settles and still fails -> dispatches retry 2/2.
+            currentContext = makeThreadContext({
+              runId: RunId.make("run-fix-1"),
+              userMessageId: fix1.messageId,
+            });
+            yield* hub.publish({
+              id: MilestoneId.make("m-2"),
+              type: "thread.run_settled",
+              occurredAt: "2026-12-20T00:00:02.000Z",
+              projectId: PROJECT_ID,
+              threadId: THREAD_ID,
+              parentThreadId: null,
+              actor: { type: "agent" },
+              isSubagentChild: false,
+              runId: RunId.make("run-fix-1"),
+              outcome: "completed",
+            });
+            const fix2 = yield* Queue.take(dispatched);
+            expect(fix2.text).toContain("auto-fix attempt 2 of 2");
+
+            // 3. Fix turn 2 settles and still fails -> retries exhausted -> notifies onExhausted.
+            currentContext = makeThreadContext({
+              runId: RunId.make("run-fix-2"),
+              userMessageId: fix2.messageId,
+            });
+            yield* hub.publish({
+              id: MilestoneId.make("m-3"),
+              type: "thread.run_settled",
+              occurredAt: "2026-12-20T00:00:03.000Z",
+              projectId: PROJECT_ID,
+              threadId: THREAD_ID,
+              parentThreadId: null,
+              actor: { type: "agent" },
+              isSubagentChild: false,
+              runId: RunId.make("run-fix-2"),
+              outcome: "completed",
+            });
+            const exhausted = yield* Queue.take(exhaustedEvents);
+            expect(exhausted.retriesUsed).toBe(2);
+            expect(exhausted.maxAutoFixRetries).toBe(2);
+            expect(exhausted.failingGates).toHaveLength(2);
+            expect(yield* Queue.size(dispatched)).toBe(0);
+
+            // 4. Brand-new user prompt resets retry counter and succeeds on retry after pass.
+            yield* Queue.offer(domainEvents, {
+              type: "run.created",
+              threadId: THREAD_ID,
+              payload: {
+                id: RunId.make("run-user-2"),
+                userMessageId: MessageId.make("msg-user-2"),
+              },
+            } as never);
+            currentContext = makeThreadContext({
+              runId: RunId.make("run-user-2"),
+              userMessageId: MessageId.make("msg-user-2"),
+            });
+            yield* hub.publish({
+              id: MilestoneId.make("m-4"),
+              type: "thread.run_settled",
+              occurredAt: "2026-12-20T00:00:04.000Z",
+              projectId: PROJECT_ID,
+              threadId: THREAD_ID,
+              parentThreadId: null,
+              actor: { type: "agent" },
+              isSubagentChild: false,
+              runId: RunId.make("run-user-2"),
+              outcome: "completed",
+            });
+            const fixAfterReset = yield* Queue.take(dispatched);
+            expect(fixAfterReset.text).toContain("auto-fix attempt 1 of 2");
+
+            // 5. Passing verification resets counter so another failure gets attempt 1 of 2 again.
+            nextGateResult = makePassResult();
+            currentContext = makeThreadContext({
+              runId: RunId.make("run-fix-pass"),
+              userMessageId: fixAfterReset.messageId,
+            });
+            const passOutcome = yield* service.evaluateSettledRun({
+              threadId: THREAD_ID,
+              runId: RunId.make("run-fix-pass"),
+              outcome: "completed",
+            });
+            expect(passOutcome.status).toBe("passed");
+
+            nextGateResult = makeFailResult();
+            currentContext = makeThreadContext({
+              runId: RunId.make("run-after-pass"),
+              userMessageId: MessageId.make("verification-loop:continued"),
+            });
+            const postPassOutcome = yield* service.evaluateSettledRun({
+              threadId: THREAD_ID,
+              runId: RunId.make("run-after-pass"),
+              outcome: "completed",
+            });
+            expect(postPassOutcome).toEqual({
+              status: "dispatched_fix",
+              retryAttempt: 1,
+              maxAutoFixRetries: 2,
+            });
+          }).pipe(Effect.provide(layer));
+        }),
+      ),
+  );
+
+  it.effect(
+    "enforces per-thread in-flight guard and skips non-root, plan-mode, and disabled runs",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const gateStarted = yield* Deferred.make<void>();
+          const releaseGate = yield* Deferred.make<void>();
+          let gateCalls = 0;
+
+          const layer = makeLayerForTest({
+            getSettings: () => Effect.succeed(makeSettings({ autoRunAfterBuild: false })),
+            getThreadContext: (_threadId, runId) => {
+              if (runId === RunId.make("run-plan")) {
+                return Effect.succeed(
+                  makeThreadContext({
+                    runId,
+                    interactionMode: "plan",
+                    runPolicy: { enabled: true, maxAutoFixRetries: 1 },
+                  }),
+                );
+              }
+              if (runId === RunId.make("run-side")) {
+                return Effect.succeed(
+                  makeThreadContext({
+                    runId,
+                    sideChat: true,
+                    runPolicy: { enabled: true, maxAutoFixRetries: 1 },
+                  }),
+                );
+              }
+              if (runId === RunId.make("run-disabled")) {
+                return Effect.succeed(makeThreadContext({ runId }));
+              }
+              return Effect.succeed(
+                makeThreadContext({
+                  runId,
+                  runPolicy: { enabled: true, maxAutoFixRetries: 9 },
+                }),
+              );
+            },
+            runGates: () =>
+              Effect.gen(function* () {
+                gateCalls += 1;
+                yield* Deferred.succeed(gateStarted, undefined);
+                yield* Deferred.await(releaseGate);
+                return makeFailResult();
+              }),
+            dispatch: () => Effect.void,
+          }).pipe(Layer.provideMerge(MilestoneHub.layer));
+
+          yield* Effect.gen(function* () {
+            const service = yield* VerificationLoopService;
+            const hub = yield* MilestoneHub.MilestoneHub;
+            yield* service.startMilestoneSubscriber;
+
+            expect(
+              (yield* service.evaluateSettledRun({
+                threadId: THREAD_ID,
+                runId: RunId.make("run-plan"),
+                outcome: "completed",
+              })).status,
+            ).toBe("skipped");
+
+            expect(
+              (yield* service.evaluateSettledRun({
+                threadId: THREAD_ID,
+                runId: RunId.make("run-side"),
+                outcome: "completed",
+              })).status,
+            ).toBe("skipped");
+
+            expect(
+              (yield* service.evaluateSettledRun({
+                threadId: THREAD_ID,
+                runId: RunId.make("run-disabled"),
+                outcome: "completed",
+              })).status,
+            ).toBe("skipped");
+            expect(gateCalls).toBe(0);
+
+            // Publish two back-to-back events on the same thread; second must skip via in-flight guard.
+            yield* hub.publish({
+              id: MilestoneId.make("m-inflight-1"),
+              type: "thread.run_settled",
+              occurredAt: "2026-12-20T00:00:05.000Z",
+              projectId: PROJECT_ID,
+              threadId: THREAD_ID,
+              parentThreadId: null,
+              actor: { type: "agent" },
+              isSubagentChild: false,
+              runId: RunId.make("run-policy-1"),
+              outcome: "completed",
+            });
+            yield* Deferred.await(gateStarted);
+
+            yield* hub.publish({
+              id: MilestoneId.make("m-inflight-2"),
+              type: "thread.run_settled",
+              occurredAt: "2026-12-20T00:00:06.000Z",
+              projectId: PROJECT_ID,
+              threadId: THREAD_ID,
+              parentThreadId: null,
+              actor: { type: "agent" },
+              isSubagentChild: false,
+              runId: RunId.make("run-policy-2"),
+              outcome: "completed",
+            });
+            expect(gateCalls).toBe(1);
+
+            yield* Deferred.succeed(releaseGate, undefined);
+
+            // Policy maxAutoFixRetries=9 is clamped to 5.
+            const directResult = yield* service.evaluateSettledRun({
+              threadId: ThreadId.make(TrimmedNonEmptyString.make("thread-verify-2")),
+              runId: RunId.make("run-policy-clamp"),
+              outcome: "completed",
+            });
+            expect(directResult).toEqual({
+              status: "dispatched_fix",
+              retryAttempt: 1,
+              maxAutoFixRetries: 5,
+            });
+          }).pipe(Effect.provide(layer));
+        }),
+      ),
+  );
+});

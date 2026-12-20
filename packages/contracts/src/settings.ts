@@ -1756,11 +1756,29 @@ export const ProjectMemoryConfig = Schema.Struct({
     Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 20 })),
   ),
   redactSecrets: Schema.optional(Schema.Boolean),
+  enableSkillCrystallization: Schema.optional(Schema.Boolean),
+  enableLlmDistillation: Schema.optional(Schema.Boolean),
 });
 export type ProjectMemoryConfig = typeof ProjectMemoryConfig.Type;
 export const DEFAULT_PROJECT_MEMORY: ProjectMemoryConfig = Schema.decodeSync(ProjectMemoryConfig)(
   {},
 );
+
+export const AutonomyPolicyConfig = Schema.Struct({
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  denyCommandPatterns: Schema.Array(TrimmedNonEmptyString)
+    .check(Schema.isMaxLength(64))
+    .pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  askCommandPatterns: Schema.Array(TrimmedNonEmptyString)
+    .check(Schema.isMaxLength(64))
+    .pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  restrictWritesToWorkspace: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  blockPrivateNetworkHttp: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+});
+export type AutonomyPolicyConfig = typeof AutonomyPolicyConfig.Type;
+export const DEFAULT_AUTONOMY_POLICY: AutonomyPolicyConfig = Schema.decodeSync(
+  AutonomyPolicyConfig,
+)({});
 
 export const CostBudgetConfig = Schema.Struct({
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
@@ -2140,6 +2158,9 @@ export const ServerSettings = Schema.Struct({
   ),
   projectMemory: ProjectMemoryConfig.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_PROJECT_MEMORY)),
+  ),
+  autonomyPolicy: AutonomyPolicyConfig.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_AUTONOMY_POLICY)),
   ),
   costBudget: CostBudgetConfig.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_COST_BUDGET)),
@@ -2554,6 +2575,7 @@ export const ServerSettingsPatch = Schema.Struct({
   verificationGates: Schema.optionalKey(VerificationGatesConfig),
   quotaFailover: Schema.optionalKey(QuotaFailoverConfig),
   projectMemory: Schema.optionalKey(ProjectMemoryConfig),
+  autonomyPolicy: Schema.optionalKey(AutonomyPolicyConfig),
   costBudget: Schema.optionalKey(CostBudgetConfig),
   approvalGateway: Schema.optionalKey(ApprovalGatewayConfig),
   messagingGateways: Schema.optionalKey(MessagingGatewaysConfig),

@@ -204,6 +204,8 @@ import * as ServerConfig from "../../config.ts";
 import { NativeTelemetryClient } from "../../resourceTelemetry/NativeTelemetryClient.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ProcessRunner from "../../processRunner.ts";
+import { DEFAULT_AUTONOMY_POLICY } from "@t3tools/contracts/settings";
+import { evaluateAutonomyCommand } from "../../../../../packages/shared/src/autonomyPolicy.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
@@ -13808,7 +13810,32 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             } satisfies PermissionResult;
           }
 
-          if (!requiresClaudeApproval(context)) {
+          const autonomyCommand =
+            toolName === "Bash" || providerRequestKindFromClaudeTool(toolName) === "command"
+              ? inputRecordValue(nativeToolInput, "command")
+              : undefined;
+          const autonomyPolicy =
+            typeof autonomyCommand === "string" &&
+            autonomyCommand.trim().length > 0 &&
+            Option.isSome(serverSettings)
+              ? yield* serverSettings.value.getSettings.pipe(
+                  Effect.map((settings) => settings.autonomyPolicy),
+                  Effect.orElseSucceed(() => DEFAULT_AUTONOMY_POLICY),
+                )
+              : DEFAULT_AUTONOMY_POLICY;
+          const autonomyEvaluation =
+            typeof autonomyCommand === "string" && autonomyCommand.trim().length > 0
+              ? evaluateAutonomyCommand(autonomyCommand, autonomyPolicy)
+              : { decision: "allow" as const, matchedPattern: null };
+          if (autonomyEvaluation.decision === "deny") {
+            return {
+              behavior: "deny",
+              message: `Command denied by autonomy policy (matched pattern: ${autonomyEvaluation.matchedPattern ?? "policy"}).`,
+              toolUseID: callbackOptions.toolUseID,
+            } satisfies PermissionResult;
+          }
+
+          if (!requiresClaudeApproval(context) && autonomyEvaluation.decision !== "ask") {
             return {
               behavior: "allow",
               updatedInput: toolInput,

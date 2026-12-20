@@ -6,6 +6,11 @@ import {
   type ProviderSendTurnInput,
   type RuntimeMode,
 } from "@t3tools/contracts";
+import type { AutonomyPolicyConfig } from "@t3tools/contracts/settings";
+import {
+  evaluateAutonomyCommand,
+  type AutonomyCommandEvaluation,
+} from "../../../../../packages/shared/src/autonomyPolicy.ts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -302,14 +307,38 @@ const isKnownSandboxTypeForPlanRead = (sandboxType: unknown): boolean =>
   sandboxType === "dangerFullAccess" ||
   sandboxType === "externalSandbox";
 
+export function evaluateAntigravityAutonomyPolicy(
+  command: string,
+  policy: AutonomyPolicyConfig,
+): AutonomyCommandEvaluation {
+  return evaluateAutonomyCommand(command, policy);
+}
+
 export function antigravityPermissionDisposition(
-  policy: AcpRuntimePolicy,
+  policy: AcpRuntimePolicy & { readonly autonomyPolicy?: AutonomyPolicyConfig | undefined },
   request: EffectAcpSchema.RequestPermissionRequest,
+  autonomyPolicy: AutonomyPolicyConfig | undefined = policy.autonomyPolicy,
 ) {
+  const commandLine =
+    autonomyPolicy?.enabled &&
+    (request.toolCall.kind === "execute" || request.toolCall.kind === undefined)
+      ? extractAcpPermissionCommandLine(request)
+      : undefined;
+  const autonomyEvaluation =
+    commandLine !== undefined && autonomyPolicy !== undefined
+      ? evaluateAntigravityAutonomyPolicy(commandLine, autonomyPolicy)
+      : undefined;
+  if (autonomyEvaluation?.decision === "deny") {
+    return "deny";
+  }
+
+  const applyAutonomyAsk = (result: "allow" | "ask" | "deny") =>
+    result === "deny" ? "deny" : autonomyEvaluation?.decision === "ask" ? "ask" : result;
+
   const disposition = acpPermissionDisposition(policy, request);
   if (policy.interactionMode === "plan") {
     const sandboxType = unknownRecord(policy.sandboxPolicy)?.type;
-    if (disposition === "allow") return "allow";
+    if (disposition === "allow") return applyAutonomyAsk("allow");
     if (
       request.toolCall.kind === "fetch" &&
       (policy.runtimeMode === "full-access" || policy.runtimeMode === "auto") &&
@@ -317,7 +346,7 @@ export function antigravityPermissionDisposition(
       sandboxType !== "readOnly" &&
       isKnownSandboxTypeForPlanRead(sandboxType)
     ) {
-      return "allow";
+      return applyAutonomyAsk("allow");
     }
     if (
       disposition === "deny" &&
@@ -327,17 +356,17 @@ export function antigravityPermissionDisposition(
         isAntigravityPlanReadOnlyDelegateRequest(request) ||
         isAntigravityPlanReadOnlySubagentRequest(request))
     ) {
-      return "allow";
+      return applyAutonomyAsk("allow");
     }
     if (
       request.toolCall.kind === "execute" &&
       sandboxType !== "readOnly" &&
       isKnownSandboxTypeForPlanRead(sandboxType)
     ) {
-      const commandLine = extractAcpPermissionCommandLine(request);
-      if (commandLine !== undefined && !isExplicitlyMutatingPlanCommand(commandLine)) {
+      const planCommandLine = extractAcpPermissionCommandLine(request);
+      if (planCommandLine !== undefined && !isExplicitlyMutatingPlanCommand(planCommandLine)) {
         if (policy.runtimeMode === "full-access" && policy.approvalPolicy === undefined) {
-          return "allow";
+          return applyAutonomyAsk("allow");
         }
         if (policy.approvalPolicy !== "never") {
           return "ask";
@@ -353,10 +382,10 @@ export function antigravityPermissionDisposition(
     (policy.approvalPolicy === undefined || policy.approvalPolicy === "never") &&
     isAntigravityT3McpRequest(request)
   ) {
-    return "allow";
+    return applyAutonomyAsk("allow");
   }
   // agy's Auto has already reviewed what it sends; the user decides unless the sandbox forbids it.
-  return policy.runtimeMode === "auto" ? "ask" : disposition;
+  return policy.runtimeMode === "auto" ? "ask" : applyAutonomyAsk(disposition);
 }
 
 /** The runtime mode an Antigravity session mode grants; the inverse of `antigravityPermissionMode`. */

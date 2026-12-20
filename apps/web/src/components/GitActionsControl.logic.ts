@@ -734,3 +734,180 @@ export function resolveChangesTotals(
         : null,
   };
 }
+
+export type WorktreeMergeAndCleanupBlockedReason =
+  | "dirty_worktree"
+  | "behind_upstream"
+  | "detached_head"
+  | "on_default_branch"
+  | "pr_closed"
+  | "no_remote_pr";
+
+export type WorktreeMergeAndCleanupPlan =
+  | {
+      readonly kind: "blocked";
+      readonly reason: WorktreeMergeAndCleanupBlockedReason;
+      readonly message: string;
+    }
+  | {
+      readonly kind: "cleanup_only";
+      readonly needsPrMerge: false;
+      readonly needsPrCreate: false;
+      readonly needsPush: false;
+      readonly currentBranch: string;
+      readonly targetBranch: string;
+      readonly prNumber: number | null;
+      readonly summary: string;
+    }
+  | {
+      readonly kind: "merge_and_cleanup";
+      readonly needsPrMerge: true;
+      readonly needsPrCreate: boolean;
+      readonly needsPush: boolean;
+      readonly currentBranch: string;
+      readonly targetBranch: string;
+      readonly prNumber: number | null;
+      readonly summary: string;
+    };
+
+export function resolveWorktreeMergeAndCleanupPlan(
+  input: {
+    readonly isWorktree: boolean;
+    readonly gitStatus: VcsStatusResult | null;
+    readonly hasPrimaryRemote: boolean;
+  },
+  resolve: MessageResolver = m,
+): WorktreeMergeAndCleanupPlan | null {
+  const { isWorktree, gitStatus, hasPrimaryRemote } = input;
+  if (!isWorktree || !gitStatus || !gitStatus.isRepo) {
+    return null;
+  }
+
+  if (gitStatus.refName === null) {
+    return {
+      kind: "blocked",
+      reason: "detached_head",
+      message: resolve(msg("Detached HEAD cannot be merged. Check out a named branch first.")),
+    };
+  }
+
+  if (gitStatus.isDefaultRef) {
+    return {
+      kind: "blocked",
+      reason: "on_default_branch",
+      message: resolve(msg("This worktree is already on the default branch.")),
+    };
+  }
+
+  if (gitStatus.hasWorkingTreeChanges) {
+    return {
+      kind: "blocked",
+      reason: "dirty_worktree",
+      message: resolve(
+        msg(
+          "Uncommitted changes exist in this worktree. Commit or discard them before merging and cleaning up.",
+        ),
+      ),
+    };
+  }
+
+  if (gitStatus.behindCount > 0) {
+    return {
+      kind: "blocked",
+      reason: "behind_upstream",
+      message: resolve(
+        msg("This branch is behind upstream. Pull or rebase before merging and cleaning up."),
+      ),
+    };
+  }
+
+  const currentBranch = gitStatus.refName;
+  const targetBranch = gitStatus.pr?.baseRef ?? gitStatus.branchChanges?.baseRef ?? "main";
+  const pr = gitStatus.pr;
+
+  if (pr?.state === "merged") {
+    return {
+      kind: "cleanup_only",
+      needsPrMerge: false,
+      needsPrCreate: false,
+      needsPush: false,
+      currentBranch,
+      targetBranch,
+      prNumber: pr.number,
+      summary: resolve(
+        msg`#${{ number: pr.number }} is already merged into ${{ targetBranch }}. Remove this worktree and switch back to ${{ targetBranch }}.`,
+      ),
+    };
+  }
+
+  if (pr?.state === "closed") {
+    return {
+      kind: "blocked",
+      reason: "pr_closed",
+      message: resolve(
+        msg`#${{ number: pr.number }} was closed without merging. Reopen it or open a new request before cleaning up.`,
+      ),
+    };
+  }
+
+  if (pr?.state === "open") {
+    const needsPush = !gitStatus.hasUpstream || gitStatus.aheadCount > 0;
+    return {
+      kind: "merge_and_cleanup",
+      needsPrMerge: true,
+      needsPrCreate: false,
+      needsPush,
+      currentBranch,
+      targetBranch,
+      prNumber: pr.number,
+      summary: needsPush
+        ? resolve(
+            msg`Push remaining commits to ${{ currentBranch }}, merge #${{ number: pr.number }} into ${{ targetBranch }}, and clean up this worktree.`,
+          )
+        : resolve(
+            msg`Merge #${{ number: pr.number }} into ${{ targetBranch }} and clean up this worktree.`,
+          ),
+    };
+  }
+
+  const aheadOfDefault = gitStatus.aheadOfDefaultCount ?? gitStatus.aheadCount;
+  if (aheadOfDefault === 0 && !gitStatus.hasUpstream) {
+    return {
+      kind: "cleanup_only",
+      needsPrMerge: false,
+      needsPrCreate: false,
+      needsPush: false,
+      currentBranch,
+      targetBranch,
+      prNumber: null,
+      summary: resolve(
+        msg`No unmerged commits on ${{ currentBranch }}. Remove this worktree and return the thread to ${{ targetBranch }}.`,
+      ),
+    };
+  }
+
+  if (!hasPrimaryRemote) {
+    return {
+      kind: "blocked",
+      reason: "no_remote_pr",
+      message: resolve(
+        msg(
+          "Connect a primary remote to create and merge a pull request before cleaning up this worktree.",
+        ),
+      ),
+    };
+  }
+
+  return {
+    kind: "merge_and_cleanup",
+    needsPrMerge: true,
+    needsPrCreate: true,
+    needsPush: !gitStatus.hasUpstream || gitStatus.aheadCount > 0,
+    currentBranch,
+    targetBranch,
+    prNumber: null,
+    summary: resolve(
+      msg`Push ${{ currentBranch }}, create & merge a pull request into ${{ targetBranch }}, and clean up this worktree.`,
+    ),
+  };
+}

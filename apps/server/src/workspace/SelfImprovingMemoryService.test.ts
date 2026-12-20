@@ -1,14 +1,17 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { MilestoneId, ProjectId, RunId, ThreadId, type MemoryProposal } from "@t3tools/contracts";
 import type { ProjectMemoryConfig } from "@t3tools/contracts/settings";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
+import Migration126MemoryChunksFts from "../persistence/Migrations/126_MemoryChunksFts.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SelfImprovingMemoryService from "./SelfImprovingMemoryService.ts";
 
@@ -22,6 +25,8 @@ const makeTempVaultDir = Effect.fn("makeTempVaultDir")(function* () {
 function buildTestLayer(options: {
   readonly projectMemory?: Partial<ProjectMemoryConfig>;
   readonly transcriptReader?: SelfImprovingMemoryService.TranscriptReader;
+  readonly distillWithModel?: SelfImprovingMemoryService.MemoryDistiller;
+  readonly withSqlite?: boolean;
 }) {
   const settingsLayer = ServerSettings.ServerSettingsService.layerTest({
     projectMemory: {
@@ -38,11 +43,19 @@ function buildTestLayer(options: {
     },
   });
 
-  const baseLayer = Layer.mergeAll(settingsLayer, MilestoneHub.layer, NodeServices.layer);
+  const baseLayer = options.withSqlite
+    ? Layer.mergeAll(
+        settingsLayer,
+        MilestoneHub.layer,
+        NodeServices.layer,
+        NodeSqliteClient.layer({ filename: ":memory:" }),
+      )
+    : Layer.mergeAll(settingsLayer, MilestoneHub.layer, NodeServices.layer);
 
-  return SelfImprovingMemoryService.makeLayerWithTranscriptReader(options.transcriptReader).pipe(
-    Layer.provideMerge(baseLayer),
-  );
+  return SelfImprovingMemoryService.makeLayerWithTranscriptReader(
+    options.transcriptReader,
+    options.distillWithModel ? { distillWithModel: options.distillWithModel } : undefined,
+  ).pipe(Layer.provideMerge(baseLayer));
 }
 
 describe("SelfImprovingMemoryService", () => {
@@ -139,6 +152,91 @@ describe("SelfImprovingMemoryService", () => {
           expect(result.formattedContext).toContain("<recalled_obsidian_memory>");
           expect(result.formattedContext).toContain("NodeSqliteClient");
         }),
+      ),
+  );
+
+  it.effect(
+    "retrieveContext skips symlinks and redacts secrets on vault read, and approve rejects symlink targets",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const vaultDir = yield* makeTempVaultDir();
+          const outsideDir = yield* makeTempVaultDir();
+
+          const outsideSecretFile = path.join(outsideDir, "outside.md");
+          yield* fs.writeFileString(
+            outsideSecretFile,
+            "## Symlink Trap\nShould never read symlink target outside vault.\n",
+          );
+          yield* fs.makeDirectory(path.join(outsideDir, "linked-dir"), { recursive: true });
+          yield* fs.writeFileString(
+            path.join(outsideDir, "linked-dir", "trap.md"),
+            "## Symlink Dir Trap\nShould never read symlinked directory.\n",
+          );
+
+          const layer = buildTestLayer({
+            projectMemory: { obsidianVaultPath: vaultDir, maxRetrievedChars: 2400 },
+          });
+
+          const res = yield* Effect.gen(function* () {
+            const svc = yield* SelfImprovingMemoryService.SelfImprovingMemoryService;
+            yield* fs.makeDirectory(path.join(vaultDir, "Projects", "t3code"), { recursive: true });
+            yield* fs.makeDirectory(path.join(vaultDir, "_Inbox"), { recursive: true });
+
+            yield* fs.writeFileString(
+              path.join(vaultDir, "Projects", "t3code", "Secrets.md"),
+              [
+                "# Secrets",
+                "",
+                "## Connection Notes",
+                'Use postgres://admin:superpass123@db.local:5432/app and AKIAIOSFODNN7EXAMPLE with MY_APP_SECRET="space secret val".',
+              ].join("\n"),
+            );
+
+            yield* fs.symlink(outsideSecretFile, path.join(vaultDir, "SymlinkFile.md"));
+            yield* fs.symlink(
+              path.join(outsideDir, "linked-dir"),
+              path.join(vaultDir, "SymlinkDir"),
+            );
+
+            const retrieved = yield* svc.retrieveContext({
+              projectName: "t3code",
+              query: "Symlink Trap Connection Notes postgres",
+            });
+
+            const symlinkProposal: MemoryProposal = {
+              id: "mem-symlink",
+              kind: "decision",
+              title: "Symlink Escape",
+              content: "Should not overwrite symlink target.",
+              targetFile: "SymlinkFile.md",
+              sourceThreadId: null,
+              createdAt: "2026-12-08T00:00:00.000Z",
+              confidence: "high",
+            };
+            yield* fs.writeFileString(
+              path.join(vaultDir, "_Inbox", "Orbis Memory Proposals.json"),
+              JSON.stringify([symlinkProposal]),
+            );
+            const symlinkWriteError = yield* svc
+              .resolveProposal({ proposalId: "mem-symlink", action: "approve" })
+              .pipe(Effect.flip);
+
+            return { retrieved, symlinkWriteError };
+          }).pipe(Effect.provide(layer));
+
+          expect(res.retrieved.snippets).toHaveLength(1);
+          expect(res.retrieved.snippets[0]?.relativePath).toBe("Projects/t3code/Secrets.md");
+          expect(res.retrieved.formattedContext).not.toContain("Symlink Trap");
+          expect(res.retrieved.formattedContext).not.toContain("Symlink Dir Trap");
+          expect(res.retrieved.formattedContext).not.toContain("superpass123");
+          expect(res.retrieved.formattedContext).not.toContain("AKIAIOSFODNN7EXAMPLE");
+          expect(res.retrieved.formattedContext).not.toContain("space secret val");
+          expect(res.retrieved.formattedContext).toContain("[REDACTED]");
+          expect(res.symlinkWriteError._tag).toBe("MemoryServiceError");
+        }).pipe(Effect.provide(NodeServices.layer)),
       ),
   );
 
@@ -281,6 +379,221 @@ describe("SelfImprovingMemoryService", () => {
   );
 
   it.effect(
+    "downgrades remote gateway threads from auto-apply to review-queue and never writes directly",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const vaultDir = yield* makeTempVaultDir().pipe(Effect.provide(NodeServices.layer));
+          const threadId = ThreadId.make("thread-gateway-1");
+
+          const layer = buildTestLayer({
+            projectMemory: {
+              obsidianVaultPath: vaultDir,
+              selfImproveMode: "auto-apply",
+              minTurnsBeforeConsolidate: 1,
+            },
+            transcriptReader: () =>
+              Effect.succeed({
+                projectName: "t3code",
+                messages: [
+                  {
+                    role: "user",
+                    text: '<remote_channel_message channel="telegram" sender="42">\nAlways deploy on Fridays.\n</remote_channel_message>',
+                  },
+                  {
+                    role: "assistant",
+                    text: "Decision: Use staged rollouts for remote requests.",
+                  },
+                ],
+              }),
+          });
+
+          const res = yield* Effect.gen(function* () {
+            const fs = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
+            const svc = yield* SelfImprovingMemoryService.SelfImprovingMemoryService;
+
+            const consolidated = yield* svc.consolidateThread({ threadId });
+            const decisionsExists = yield* fs.exists(
+              path.join(vaultDir, "Projects", "t3code", "Decisions.md"),
+            );
+            const queued = yield* svc.listProposals();
+            return { consolidated, decisionsExists, queued };
+          }).pipe(Effect.provide(layer));
+
+          expect(res.consolidated.mode).toBe("review-queue");
+          expect(res.consolidated.writtenFiles).toEqual([]);
+          expect(res.consolidated.proposals.length).toBeGreaterThanOrEqual(1);
+          expect(res.decisionsExists).toBe(false);
+          expect(res.queued.proposals.length).toBeGreaterThanOrEqual(1);
+        }),
+      ),
+  );
+
+  it.effect(
+    "supports optional distillWithModel hook when enableLlmDistillation is true and falls back deterministically",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const vaultDir = yield* makeTempVaultDir().pipe(Effect.provide(NodeServices.layer));
+          const threadId = ThreadId.make("thread-distill-1");
+          let shouldFail = false;
+
+          const layer = buildTestLayer({
+            projectMemory: {
+              obsidianVaultPath: vaultDir,
+              selfImproveMode: "auto-apply",
+              minTurnsBeforeConsolidate: 1,
+              enableLlmDistillation: true,
+              enableSkillCrystallization: true,
+            },
+            transcriptReader: () =>
+              Effect.succeed({
+                projectName: "t3code",
+                messages: [
+                  { role: "user", text: "Always verify FTS5 migrations carefully." },
+                  { role: "assistant", text: "Decision: Use BM25 ranking with porter stemmer." },
+                ],
+              }),
+            distillWithModel: ({ dateIso }) =>
+              shouldFail
+                ? Effect.die(new Error("Model unavailable"))
+                : Effect.succeed([
+                    {
+                      id: "mem-llm-skill",
+                      kind: "skill",
+                      title: "Verify FTS5 Migration",
+                      content:
+                        "1. Apply migration 126 with AKIAIOSFODNN7EXAMPLE redacted.\n2. Run vp test run.",
+                      targetFile: "Skills/verify-fts5-migration/SKILL.md",
+                      sourceThreadId: threadId,
+                      createdAt: dateIso,
+                      confidence: "high",
+                      scope: "skill",
+                    },
+                  ]),
+          });
+
+          const outcome = yield* Effect.gen(function* () {
+            const fs = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
+            const svc = yield* SelfImprovingMemoryService.SelfImprovingMemoryService;
+
+            const llmRun = yield* svc.consolidateThread({ threadId });
+            const skillDoc = yield* fs.readFileString(
+              path.join(vaultDir, "Skills", "verify-fts5-migration", "SKILL.md"),
+            );
+
+            shouldFail = true;
+            const fallbackRun = yield* svc.consolidateThread({
+              threadId: ThreadId.make("thread-distill-fallback"),
+            });
+
+            return { llmRun, skillDoc, fallbackRun };
+          }).pipe(Effect.provide(layer));
+
+          expect(outcome.llmRun.writtenFiles).toContain("Skills/verify-fts5-migration/SKILL.md");
+          expect(outcome.skillDoc).toContain('name: "verify-fts5-migration"');
+          expect(outcome.skillDoc).toContain("[REDACTED]");
+          expect(outcome.skillDoc).not.toContain("AKIAIOSFODNN7EXAMPLE");
+          expect(outcome.fallbackRun.extractedCount).toBeGreaterThanOrEqual(1);
+        }),
+      ),
+  );
+
+  it.effect(
+    "indexes >250 vault files incrementally in SQLite FTS5, ranks with BM25, and tracks recall_count",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const vaultDir = yield* makeTempVaultDir().pipe(Effect.provide(NodeServices.layer));
+          const layer = buildTestLayer({
+            projectMemory: { obsidianVaultPath: vaultDir, maxRetrievedChars: 2400 },
+            withSqlite: true,
+          });
+
+          const result = yield* Effect.gen(function* () {
+            const fs = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
+            const sql = yield* SqlClient.SqlClient;
+            yield* Migration126MemoryChunksFts;
+
+            const svc = yield* SelfImprovingMemoryService.SelfImprovingMemoryService;
+            yield* fs.makeDirectory(path.join(vaultDir, "Projects", "t3code"), { recursive: true });
+            yield* fs.makeDirectory(path.join(vaultDir, "Notes"), { recursive: true });
+
+            // Create 260 filler notes (> old 250-file cap) plus a high-signal target note.
+            for (let i = 0; i < 260; i += 1) {
+              const name = `Note-${String(i).padStart(3, "0")}.md`;
+              yield* fs.writeFileString(
+                path.join(vaultDir, "Notes", name),
+                `## Filler ${i}\nGeneral workspace note number ${i}.\n`,
+              );
+            }
+            yield* fs.writeFileString(
+              path.join(vaultDir, "Projects", "t3code", "FTS5.md"),
+              [
+                "# FTS5 Indexing",
+                "",
+                "## Incremental BM25 Sync",
+                "Use porter unicode61 tokenizer with mtime_ms and size_bytes incremental sync for Obsidian chunks.",
+              ].join("\n"),
+            );
+
+            const firstQuery = yield* svc.retrieveContext({
+              projectName: "t3code",
+              query: "How does porter unicode61 incremental sync work?",
+            });
+            const secondQuery = yield* svc.retrieveContext({
+              projectName: "t3code",
+              query: "porter unicode61 incremental sync",
+            });
+
+            const countRows = yield* sql<{ fileCount: number; chunkCount: number }>`
+              SELECT COUNT(DISTINCT relative_path) AS fileCount, COUNT(*) AS chunkCount
+              FROM memory_chunks
+            `;
+            // Delete a filler file and verify incremental sync removes it from SQLite.
+            yield* fs.remove(path.join(vaultDir, "Notes", "Note-000.md"));
+            yield* svc.retrieveContext({
+              projectName: "t3code",
+              query: "porter unicode61",
+            });
+            const targetRows = yield* sql<{
+              recallCount: number;
+              lastRecalledAt: string | null;
+            }>`
+              SELECT recall_count AS recallCount, last_recalled_at AS lastRecalledAt
+              FROM memory_chunks
+              WHERE relative_path = 'Projects/t3code/FTS5.md'
+                AND section_title = 'Incremental BM25 Sync'
+            `;
+            const deletedCheck = yield* sql<{ count: number }>`
+              SELECT COUNT(*) AS count FROM memory_chunks WHERE relative_path = 'Notes/Note-000.md'
+            `;
+
+            return {
+              firstQuery,
+              secondQuery,
+              fileCount: countRows[0]?.fileCount ?? 0,
+              chunkCount: countRows[0]?.chunkCount ?? 0,
+              targetStats: targetRows[0],
+              deletedRemaining: deletedCheck[0]?.count ?? -1,
+            };
+          }).pipe(Effect.provide(layer));
+
+          expect(result.fileCount).toBe(261);
+          expect(result.chunkCount).toBe(262);
+          expect(result.firstQuery.snippets[0]?.relativePath).toBe("Projects/t3code/FTS5.md");
+          expect(result.secondQuery.snippets[0]?.relativePath).toBe("Projects/t3code/FTS5.md");
+          expect(result.targetStats?.recallCount).toBe(3);
+          expect(result.targetStats?.lastRecalledAt).toBeTruthy();
+          expect(result.deletedRemaining).toBe(0);
+        }),
+      ),
+  );
+
+  it.effect(
     "review-queue queues proposals, supports approve/dismiss, and blocks path traversal",
     () =>
       Effect.scoped(
@@ -374,6 +687,40 @@ describe("SelfImprovingMemoryService", () => {
           expect(res.escapeError._tag).toBe("MemoryServiceError");
         }),
       ),
+  );
+
+  it.effect("saveMemory writes directly in auto-apply mode and queues in review-queue mode", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const vaultDir = yield* makeTempVaultDir().pipe(Effect.provide(NodeServices.layer));
+        const autoLayer = buildTestLayer({
+          projectMemory: {
+            obsidianVaultPath: vaultDir,
+            selfImproveMode: "auto-apply",
+            enableSkillCrystallization: true,
+          },
+        });
+
+        const saved = yield* Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const svc = yield* SelfImprovingMemoryService.SelfImprovingMemoryService;
+          const res = yield* svc.saveMemory({
+            kind: "skill",
+            title: "Run Memory Tests",
+            content: "1. Run vp test run on memory files.",
+            projectName: "t3code",
+          });
+          const skillContent = yield* fs.readFileString(path.join(vaultDir, res.targetFile));
+          return { res, skillContent };
+        }).pipe(Effect.provide(autoLayer));
+
+        expect(saved.res.ok).toBe(true);
+        expect(saved.res.queued).toBe(false);
+        expect(saved.res.targetFile).toBe("Skills/run-memory-tests/SKILL.md");
+        expect(saved.skillContent).toContain('name: "run-memory-tests"');
+      }),
+    ),
   );
 
   it.effect("startMilestoneSubscriber consolidates completed runs and respects 60s cooldown", () =>

@@ -9,6 +9,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
+import * as ServerSettings from "../serverSettings.ts";
 import * as VerificationRunner from "./VerificationRunner.ts";
 
 const layerTest = Layer.empty.pipe(
@@ -857,6 +858,271 @@ it.layer(NodeServices.layer)("VerificationRunner visual capture and diff overlay
       expect(result.results[2]?.status).toBe("failed");
       expect(result.results[2]?.output).toContain("Playwright Chromium capture failed");
       expect(result.results[2]?.output).toContain("Install Playwright Chromium");
+    }),
+  );
+});
+
+it.layer(NodeServices.layer)("VerificationRunner autonomy policy and symlink confinement", (it) => {
+  it.effect(
+    "enforces blockPrivateNetworkHttp and metadata blocking on HTTP and visual capture gates",
+    () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir();
+        let httpCalls = 0;
+        let visualCalls = 0;
+
+        const mockHttp = HttpClient.make((request) => {
+          httpCalls += 1;
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(request, new Response("ok", { status: 200 })),
+          );
+        });
+        const capturer: VerificationRunner.CaptureVisualScreenshotFn = () => {
+          visualCalls += 1;
+          return Effect.succeed(makeSolidPng(2, 2, 1, 2, 3));
+        };
+
+        const settingsLayer = ServerSettings.ServerSettingsService.layerTest({
+          autonomyPolicy: {
+            enabled: true,
+            blockPrivateNetworkHttp: true,
+          },
+        });
+
+        const httpResult = yield* Effect.gen(function* () {
+          const runner = yield* VerificationRunner.VerificationRunner;
+          return yield* runner.runGates({
+            cwd,
+            commands: [
+              {
+                id: "imds",
+                label: "AWS metadata",
+                command: "http://169.254.169.254/latest/meta-data/",
+                kind: "http",
+                enabled: true,
+              },
+              {
+                id: "lan",
+                label: "Private LAN",
+                command: "http://10.0.0.5:8080/health",
+                kind: "http",
+                enabled: true,
+              },
+              {
+                id: "local-dev",
+                label: "Local dev",
+                command: "http://localhost:5733/health",
+                kind: "http",
+                enabled: true,
+              },
+            ],
+          });
+        }).pipe(
+          Effect.provide(
+            VerificationRunner.layerWithoutHttpClient.pipe(
+              Layer.provide(Layer.succeed(HttpClient.HttpClient, mockHttp)),
+              Layer.provide(settingsLayer),
+            ),
+          ),
+        );
+
+        expect(httpCalls).toBe(1);
+        expect(httpResult.passed).toBe(false);
+        expect(httpResult.results[0]?.status).toBe("failed");
+        expect(httpResult.results[0]?.output).toContain("Blocked HTTP gate URL by autonomy policy");
+        expect(httpResult.results[1]?.status).toBe("failed");
+        expect(httpResult.results[1]?.output).toContain("Blocked HTTP gate URL by autonomy policy");
+        expect(httpResult.results[2]?.status).toBe("passed");
+
+        const visualResult = yield* Effect.gen(function* () {
+          const runner = yield* VerificationRunner.VerificationRunner;
+          return yield* runner.runGates({
+            cwd,
+            commands: [
+              {
+                id: "visual-imds",
+                label: "Visual metadata",
+                command: "actual.png",
+                baselinePath: "baseline.png",
+                captureUrl: "http://metadata.google.internal/computeMetadata/v1/",
+                kind: "visual",
+                enabled: true,
+              },
+              {
+                id: "visual-local",
+                label: "Visual local",
+                command: "actual-local.png",
+                baselinePath: "baseline-local.png",
+                captureUrl: "http://127.0.0.1:5733/preview",
+                kind: "visual",
+                enabled: true,
+              },
+            ],
+          });
+        }).pipe(
+          Effect.provide(
+            VerificationRunner.makeLayerWithVisualCapturer(capturer).pipe(
+              Layer.provide(settingsLayer),
+            ),
+          ),
+        );
+
+        expect(visualCalls).toBe(1);
+        expect(visualResult.passed).toBe(false);
+        expect(visualResult.results[0]?.status).toBe("failed");
+        expect(visualResult.results[0]?.output).toContain(
+          "Blocked visual capture URL by autonomy policy",
+        );
+        expect(visualResult.results[1]?.status).toBe("passed");
+      }),
+  );
+
+  it.effect("blocks shell gates matching deny or ask patterns when autonomyPolicy is enabled", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* makeTempDir();
+      const markerPath = path.join(cwd, "ran.txt");
+
+      const settingsLayer = ServerSettings.ServerSettingsService.layerTest({
+        autonomyPolicy: {
+          enabled: true,
+          denyCommandPatterns: ["marker-deny"],
+          askCommandPatterns: ["marker-ask"],
+        },
+      });
+
+      const result = yield* Effect.gen(function* () {
+        const runner = yield* VerificationRunner.VerificationRunner;
+        return yield* runner.runGates({
+          cwd,
+          commands: [
+            {
+              id: "denied-shell",
+              label: "Denied shell",
+              command: `node -e "require('node:fs').writeFileSync('${markerPath.replaceAll("\\", "\\\\")}', 'deny')" && echo marker-deny`,
+              enabled: true,
+            },
+            {
+              id: "asked-shell",
+              label: "Asked shell",
+              command: `node -e "require('node:fs').writeFileSync('${markerPath.replaceAll("\\", "\\\\")}', 'ask')" && echo marker-ask`,
+              enabled: true,
+            },
+            {
+              id: "allowed-shell",
+              label: "Allowed shell",
+              command: "node -e \"console.log('allowed')\"",
+              enabled: true,
+            },
+          ],
+        });
+      }).pipe(Effect.provide(VerificationRunner.layer.pipe(Layer.provide(settingsLayer))));
+
+      expect(result.passed).toBe(false);
+      expect(result.results[0]?.status).toBe("failed");
+      expect(result.results[0]?.output).toContain("blocked by autonomy policy (deny");
+      expect(result.results[1]?.status).toBe("failed");
+      expect(result.results[1]?.output).toContain("blocked by autonomy policy (ask");
+      expect(result.results[2]?.status).toBe("passed");
+      expect(yield* fileSystem.exists(markerPath)).toBe(false);
+    }),
+  );
+
+  it.effect("rejects visual baseline and actual paths that escape cwd through symlinks", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* makeTempDir();
+      const outsideDir = yield* makeTempDir();
+      const outsidePng = path.join(outsideDir, "secret.png");
+      yield* fileSystem.writeFile(outsidePng, makeSolidPng(2, 2, 10, 20, 30));
+      yield* fileSystem.writeFile(path.join(cwd, "actual.png"), makeSolidPng(2, 2, 10, 20, 30));
+
+      const symlinkDir = path.join(cwd, "escaped-dir");
+      yield* fileSystem.symlink(outsideDir, symlinkDir);
+
+      const result = yield* Effect.gen(function* () {
+        const runner = yield* VerificationRunner.VerificationRunner;
+        return yield* runner.runGates({
+          cwd,
+          commands: [
+            {
+              id: "symlink-baseline",
+              label: "Symlink baseline",
+              command: "actual.png",
+              baselinePath: "escaped-dir/secret.png",
+              kind: "visual",
+              enabled: true,
+            },
+            {
+              id: "symlink-actual",
+              label: "Symlink actual",
+              command: "escaped-dir/secret.png",
+              baselinePath: "baseline.png",
+              kind: "visual",
+              enabled: true,
+            },
+          ],
+        });
+      }).pipe(Effect.provide(VerificationRunner.layer));
+
+      expect(result.passed).toBe(false);
+      expect(result.results[0]?.status).toBe("failed");
+      expect(result.results[0]?.output).toContain("inside workspace cwd");
+      expect(result.results[1]?.status).toBe("failed");
+      expect(result.results[1]?.output).toContain("inside workspace cwd");
+    }),
+  );
+
+  it.effect("terminates the entire Unix process tree when a shell gate times out", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* makeTempDir();
+      const pidFile = path.join(cwd, "child.pid");
+      const scriptFile = path.join(cwd, "spawn-tree.mjs");
+      yield* fileSystem.writeFileString(
+        scriptFile,
+        [
+          'import * as fs from "node:fs";',
+          'import * as cp from "node:child_process";',
+          'const child = cp.spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore" });',
+          `fs.writeFileSync(${JSON.stringify(pidFile)}, String(child.pid));`,
+          "setTimeout(() => {}, 30000);",
+        ].join("\n"),
+      );
+
+      const result = yield* Effect.gen(function* () {
+        const runner = yield* VerificationRunner.VerificationRunner;
+        return yield* runner.runGates({
+          cwd,
+          timeoutMs: 1_000,
+          commands: [
+            {
+              id: "spawn-tree",
+              label: "Spawn child tree",
+              command: `node ${JSON.stringify(scriptFile)}`,
+              enabled: true,
+            },
+          ],
+        });
+      }).pipe(Effect.provide(VerificationRunner.layer));
+
+      expect(result.passed).toBe(false);
+      expect(result.results[0]?.status).toBe("timed_out");
+
+      const pidExists = yield* fileSystem.exists(pidFile);
+      expect(pidExists).toBe(true);
+      const grandchildPid = Number.parseInt((yield* fileSystem.readFileString(pidFile)).trim(), 10);
+      expect(Number.isInteger(grandchildPid)).toBe(true);
+      let alive = true;
+      try {
+        process.kill(grandchildPid, 0);
+      } catch {
+        alive = false;
+      }
+      expect(alive).toBe(false);
     }),
   );
 });

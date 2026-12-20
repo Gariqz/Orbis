@@ -1,11 +1,19 @@
 import { UsageDay } from "@t3tools/contracts";
-import { evaluateCostBudget, formatCostBudgetBlockMessage } from "@t3tools/shared/costBudgets";
+import {
+  COST_BUDGET_EXCEEDED_CODE,
+  evaluateCostBudget,
+  formatCostBudgetBlockMessage,
+} from "@t3tools/shared/costBudgets";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 
+import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as UsageService from "../usage/UsageService.ts";
 
@@ -61,19 +69,35 @@ export class CostBudgetExceededError extends Schema.TaggedError<CostBudgetExceed
   },
 ) {}
 
+export interface CostBudgetDispatchInput {
+  readonly overrideCostBudget?: boolean | undefined;
+}
+
 export class CostBudgetGuard extends Context.Service<
   CostBudgetGuard,
   {
-    readonly checkDispatch: (input?: {
-      readonly overrideCostBudget?: boolean | undefined;
-    }) => Effect.Effect<void, CostBudgetExceededError>;
+    readonly checkDispatch: (
+      input?: CostBudgetDispatchInput,
+    ) => Effect.Effect<void, CostBudgetExceededError>;
     readonly invalidateCache: Effect.Effect<void>;
+    readonly startMilestoneSubscriber: Effect.Effect<void, never, Scope.Scope>;
   }
 >()("t3/workspace/CostBudgetGuard") {}
+
+export const checkCostBudgetBeforeLaunch = Effect.fn("CostBudgetGuard.checkCostBudgetBeforeLaunch")(
+  function* (input?: CostBudgetDispatchInput): Effect.fn.Return<void, CostBudgetExceededError> {
+    const guard = yield* Effect.serviceOption(CostBudgetGuard);
+    if (Option.isNone(guard)) {
+      return;
+    }
+    yield* guard.value.checkDispatch(input);
+  },
+);
 
 const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const usageService = yield* UsageService.UsageService;
+  const milestoneHubOpt = yield* Effect.serviceOption(MilestoneHub.MilestoneHub);
 
   let cachedSpend: CachedMonthlySpend | null = null;
 
@@ -125,13 +149,17 @@ const make = Effect.gen(function* () {
         })
         .pipe(
           Effect.catchCause((cause) =>
-            Effect.logWarning("CostBudgetGuard failed to read usage summary; failing open", {
+            Effect.logWarning("CostBudgetGuard failed to read usage summary; failing closed", {
               cause,
             }).pipe(Effect.as(null)),
           ),
         );
       if (summary === null) {
-        return;
+        return yield* new CostBudgetExceededError({
+          message: `Monthly cost budget could not be verified against hard limit ($${costBudget.monthlyHardLimitUsd.toFixed(2)}). Dispatch blocked because enforceHardLimit is enabled; retry with override or disable hard limit enforcement. [${COST_BUDGET_EXCEEDED_CODE}]`,
+          spentUsd: 0,
+          hardLimitUsd: costBudget.monthlyHardLimitUsd,
+        });
       }
       spentUsd = summary.buckets.reduce((sum, bucket) => sum + bucket.costUsd, 0);
       cachedSpend = {
@@ -158,9 +186,22 @@ const make = Effect.gen(function* () {
     cachedSpend = null;
   });
 
+  const startMilestoneSubscriber: CostBudgetGuard["Service"]["startMilestoneSubscriber"] =
+    Effect.gen(function* () {
+      if (Option.isNone(milestoneHubOpt)) {
+        return;
+      }
+      const events = yield* milestoneHubOpt.value.subscribe({ types: ["thread.run_settled"] });
+      yield* events.pipe(
+        Stream.runForEach(() => invalidateCache),
+        Effect.forkScoped,
+      );
+    }).pipe(Effect.withSpan("CostBudgetGuard.startMilestoneSubscriber"));
+
   return CostBudgetGuard.of({
     checkDispatch,
     invalidateCache,
+    startMilestoneSubscriber,
   });
 });
 

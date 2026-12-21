@@ -8,6 +8,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -51,6 +52,9 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const statusRef = yield* SubscriptionRef.make<DatabaseStorageStatus | null>(null);
   const restart = yield* ServerRestart;
+  const statusWakeup = yield* Queue.sliding<void>(1);
+  const reclaimWakeup = yield* Queue.sliding<void>(1);
+  let subscriberCount = 0;
   const reclaimFiles = DatabaseMaintenance.reclaimFiles(path, config.dbPath);
   let reclaimFailure = Option.getOrUndefined(
     yield* fs.readFileString(reclaimFiles.failure).pipe(Effect.option),
@@ -160,11 +164,24 @@ const make = Effect.gen(function* () {
     ) {
       yield* Effect.logInfo("Compacted orchestration history", result);
     }
+    if (
+      result.deletedEventCount > 0 ||
+      result.deletedReceiptCount > 0 ||
+      result.purgedRowCount > 0 ||
+      result.reclaimableBytes > 0
+    ) {
+      yield* Queue.offer(reclaimWakeup, undefined);
+    }
   }).pipe(
     Effect.catch((cause) =>
       Effect.logWarning("Orchestration history compaction failed", { cause }),
     ),
   );
+  const hasFreePages = Effect.gen(function* () {
+    if (!(yield* readLayout).incrementalVacuum) return false;
+    const free = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
+    return (free[0]?.freelist_count ?? 0) > 0;
+  }).pipe(Effect.orElseSucceed(() => false));
   const lastCompactedAt = yield* fs.readFileString(compactedAtPath).pipe(
     Effect.map(Number),
     Effect.orElseSucceed(() => Number.NaN),
@@ -181,18 +198,38 @@ const make = Effect.gen(function* () {
     Effect.sleep(firstCompactionDelay).pipe(
       Effect.andThen(
         compact.pipe(
-          Effect.andThen(publishStatus),
+          Effect.andThen(Effect.suspend(() => (subscriberCount > 0 ? publishStatus : Effect.void))),
           Effect.repeat(Schedule.spaced(COMPACTION_INTERVAL)),
         ),
       ),
     ),
   );
   yield* forkParked(
-    publishStatus.pipe(
-      Effect.andThen(Effect.sleep("1 minute")),
-      Effect.andThen(
-        reclaim.pipe(Effect.andThen(publishStatus), Effect.repeat(Schedule.spaced("1 minute"))),
-      ),
+    Effect.forever(
+      Effect.gen(function* () {
+        yield* Queue.take(reclaimWakeup);
+        yield* Queue.clear(reclaimWakeup);
+        while (yield* hasFreePages) {
+          yield* reclaim;
+          if (subscriberCount > 0) yield* publishStatus;
+          if (!(yield* hasFreePages)) break;
+          yield* Effect.sleep("1 minute");
+        }
+      }),
+    ),
+  );
+  yield* forkParked(
+    Effect.forever(
+      Effect.gen(function* () {
+        if (subscriberCount === 0) {
+          yield* Queue.take(statusWakeup);
+          return;
+        }
+        const woken = yield* Queue.take(statusWakeup).pipe(Effect.timeoutOption("1 minute"));
+        if (Option.isNone(woken) && subscriberCount > 0) {
+          yield* publishStatus;
+        }
+      }),
     ),
   );
 
@@ -242,9 +279,33 @@ const make = Effect.gen(function* () {
     Effect.withSpan("DatabaseStorage.requestReclaim"),
   );
 
+  const status = Stream.unwrap(
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        subscriberCount += 1;
+        return subscriberCount === 1;
+      }).pipe(
+        Effect.tap(() => publishStatus),
+        Effect.tap((becameActive) =>
+          becameActive ? Queue.offer(statusWakeup, undefined) : Effect.void,
+        ),
+        Effect.as(SubscriptionRef.changes(statusRef)),
+      ),
+      () =>
+        Effect.sync(() => {
+          subscriberCount = Math.max(0, subscriberCount - 1);
+          return subscriberCount === 0;
+        }).pipe(
+          Effect.flatMap((becameIdle) =>
+            becameIdle ? Queue.offer(statusWakeup, undefined) : Effect.void,
+          ),
+        ),
+    ),
+  );
+
   return DatabaseStorage.of({
     reclaim,
-    status: SubscriptionRef.changes(statusRef),
+    status,
     requestReclaim,
   });
 });

@@ -1,7 +1,10 @@
 import {
+  AutomationDeliveryConfig,
   CommandId,
   MessageId,
+  MilestoneId,
   ProjectId,
+  type RunId,
   TaskBacklogCancelInput,
   type TaskBacklogCancelResult,
   TaskBacklogEnqueueInput,
@@ -19,12 +22,12 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
-import * as Duration from "effect/Duration";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Schedule from "effect/Schedule";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -35,13 +38,14 @@ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+import * as VerificationLoopService from "../orchestration-v2/VerificationLoopService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ApprovalGatewayService from "../workspace/ApprovalGatewayService.ts";
 import * as CostBudgetGuard from "../workspace/CostBudgetGuard.ts";
+import * as AutomationDeliveryService from "./AutomationDeliveryService.ts";
 
 const MAX_CONCURRENT_QUEUE_RUNS = 2;
 const DEFAULT_PRIORITY = 50;
-const DEFAULT_POLL_INTERVAL = Duration.seconds(5);
 
 const decodeListInput = Schema.decodeUnknownEffect(TaskBacklogListInput);
 const decodeEnqueueInput = Schema.decodeUnknownEffect(TaskBacklogEnqueueInput);
@@ -52,9 +56,16 @@ const decodeDependsOnJson = Schema.decodeUnknownEffect(
 const encodeDependsOnJson = Schema.encodeUnknownEffect(
   Schema.fromJsonString(Schema.Array(TrimmedNonEmptyString)),
 );
+const decodeDeliveryJson = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(AutomationDeliveryConfig),
+);
+const encodeDeliveryJson = Schema.encodeUnknownEffect(
+  Schema.fromJsonString(AutomationDeliveryConfig),
+);
 const decodeStatus = Schema.decodeUnknownEffect(TaskQueueStatus);
 const decodeTaskItem = Schema.decodeUnknownEffect(TaskQueueItem);
 const isTaskBacklogError = Schema.is(TaskBacklogError);
+const decodeThreadIdOption = Schema.decodeUnknownOption(ThreadId);
 
 interface TaskBacklogRow {
   readonly id: string;
@@ -68,6 +79,8 @@ interface TaskBacklogRow {
   readonly verification_required: number;
   readonly thread_id: string | null;
   readonly error: string | null;
+  readonly delivery_json: string | null;
+  readonly hook_chain_depth: number;
   readonly created_at: string;
   readonly updated_at: string;
 }
@@ -112,6 +125,10 @@ const decodeRow = Effect.fn("TaskBacklogService.decodeRow")(function* (row: Task
   const status = yield* decodeStatus(row.status).pipe(
     Effect.mapError((cause) => toBacklogError(`Invalid status on task ${row.id}`, cause)),
   );
+  const delivery =
+    row.delivery_json === null
+      ? undefined
+      : yield* decodeDeliveryJson(row.delivery_json).pipe(Effect.orElseSucceed(() => undefined));
   return yield* decodeTaskItem({
     id: row.id,
     projectId: row.project_id,
@@ -124,6 +141,8 @@ const decodeRow = Effect.fn("TaskBacklogService.decodeRow")(function* (row: Task
     verificationRequired: row.verification_required === 1,
     threadId: row.thread_id,
     error: row.error,
+    ...(delivery === undefined ? {} : { delivery }),
+    hookChainDepth: row.hook_chain_depth,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   }).pipe(Effect.mapError((cause) => toBacklogError(`Invalid task backlog row ${row.id}`, cause)));
@@ -161,13 +180,20 @@ const makeLayer = (
       const approvalGatewayOpt = yield* Effect.serviceOption(
         ApprovalGatewayService.ApprovalGatewayService,
       );
+      const verificationLoopOpt = yield* Effect.serviceOption(
+        VerificationLoopService.VerificationLoopService,
+      );
+      const automationDeliveryOpt = yield* Effect.serviceOption(
+        AutomationDeliveryService.AutomationDeliveryService,
+      );
 
       const maxConcurrentRuns = Math.max(
         1,
         options?.maxConcurrentRuns ?? MAX_CONCURRENT_QUEUE_RUNS,
       );
-      const pollInterval = options?.pollInterval ?? DEFAULT_POLL_INTERVAL;
       const drainSemaphore = yield* Semaphore.make(1);
+      const drainSignal = yield* Queue.sliding<void>(1);
+      const signalDrain = Queue.offer(drainSignal, undefined).pipe(Effect.asVoid);
 
       const currentIso = Effect.map(DateTime.now, DateTime.formatIso);
 
@@ -180,6 +206,32 @@ const makeLayer = (
             .pipe(
               Effect.catchCause((cause) =>
                 Effect.logWarning("TaskBacklogService test digest notifier failed", { cause }),
+              ),
+            );
+          return;
+        }
+        if (event.item.delivery !== undefined && Option.isSome(automationDeliveryOpt)) {
+          const parsedThreadId =
+            event.item.threadId !== null
+              ? decodeThreadIdOption(event.item.threadId)
+              : Option.none<ThreadId>();
+          yield* automationDeliveryOpt.value
+            .deliverRunOutcome({
+              backlogItemId: event.item.id,
+              projectId: event.item.projectId,
+              title: event.item.title,
+              status: event.outcome === "completed" ? "succeeded" : "failed",
+              summaryText:
+                event.outcome === "completed"
+                  ? `Completed queued task "${event.item.title}" (${event.item.id}).`
+                  : `Failed queued task "${event.item.title}" (${event.item.id}): ${event.item.error ?? "unknown error"}`,
+              ...(Option.isSome(parsedThreadId) ? { threadId: parsedThreadId.value } : {}),
+              delivery: event.item.delivery,
+              chainDepth: event.item.hookChainDepth ?? 0,
+            })
+            .pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("TaskBacklogService automation delivery failed", { cause }),
               ),
             );
           return;
@@ -352,6 +404,8 @@ const makeLayer = (
           verification_required,
           thread_id,
           error,
+          delivery_json,
+          hook_chain_depth,
           created_at,
           updated_at
         FROM task_backlog_items
@@ -382,6 +436,8 @@ const makeLayer = (
                   verification_required,
                   thread_id,
                   error,
+                  delivery_json,
+                  hook_chain_depth,
                   created_at,
                   updated_at
                 FROM task_backlog_items
@@ -402,6 +458,8 @@ const makeLayer = (
                     verification_required,
                     thread_id,
                     error,
+                    delivery_json,
+                    hook_chain_depth,
                     created_at,
                     updated_at
                   FROM task_backlog_items
@@ -422,6 +480,8 @@ const makeLayer = (
                       verification_required,
                       thread_id,
                       error,
+                      delivery_json,
+                      hook_chain_depth,
                       created_at,
                       updated_at
                     FROM task_backlog_items
@@ -441,6 +501,8 @@ const makeLayer = (
                       verification_required,
                       thread_id,
                       error,
+                      delivery_json,
+                      hook_chain_depth,
                       created_at,
                       updated_at
                     FROM task_backlog_items
@@ -468,6 +530,13 @@ const makeLayer = (
         const dependsOnJson = yield* encodeDependsOnJson(dependsOn).pipe(
           Effect.mapError((cause) => toBacklogError("Failed to encode dependsOn", cause)),
         );
+        const deliveryJson =
+          decoded.delivery === undefined
+            ? null
+            : yield* encodeDeliveryJson(decoded.delivery).pipe(
+                Effect.mapError((cause) => toBacklogError("Failed to encode delivery", cause)),
+              );
+        const hookChainDepth = decoded.hookChainDepth ?? 0;
         const useWorktree = decoded.useWorktree ?? true;
         const verificationRequired = decoded.verificationRequired ?? true;
 
@@ -484,6 +553,8 @@ const makeLayer = (
           verification_required,
           thread_id,
           error,
+          delivery_json,
+          hook_chain_depth,
           created_at,
           updated_at
         ) VALUES (
@@ -498,10 +569,14 @@ const makeLayer = (
           ${verificationRequired ? 1 : 0},
           ${null},
           ${null},
+          ${deliveryJson},
+          ${hookChainDepth},
           ${nowIso},
           ${nowIso}
         )
       `.pipe(Effect.mapError((cause) => toBacklogError("Failed to enqueue backlog task", cause)));
+
+        yield* signalDrain;
 
         return yield* decodeTaskItem({
           id,
@@ -515,6 +590,8 @@ const makeLayer = (
           verificationRequired,
           threadId: null,
           error: null,
+          ...(decoded.delivery === undefined ? {} : { delivery: decoded.delivery }),
+          hookChainDepth,
           createdAt: nowIso,
           updatedAt: nowIso,
         }).pipe(Effect.mapError((cause) => toBacklogError("Invalid enqueued task item", cause)));
@@ -543,6 +620,7 @@ const makeLayer = (
             toBacklogError(`Failed to cancel backlog task ${decoded.id}`, cause),
           ),
         );
+        yield* signalDrain;
         return {
           cancelled: true,
           item: {
@@ -598,6 +676,8 @@ const makeLayer = (
               verification_required,
               thread_id,
               error,
+              delivery_json,
+              hook_chain_depth,
               created_at,
               updated_at
             FROM task_backlog_items
@@ -726,6 +806,7 @@ const makeLayer = (
       const handleSettledThread = Effect.fnUntraced(function* (
         threadId: ThreadId,
         outcome: "completed" | "failed" | "interrupted" | "cancelled",
+        runId: RunId | null = null,
       ) {
         const rows = yield* sql<TaskBacklogRow>`
         SELECT
@@ -740,27 +821,97 @@ const makeLayer = (
           verification_required,
           thread_id,
           error,
+          delivery_json,
+          hook_chain_depth,
           created_at,
           updated_at
         FROM task_backlog_items
-        WHERE thread_id = ${threadId} AND status = 'running'
+        WHERE thread_id = ${threadId} AND status IN ('running', 'verifying')
       `.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<TaskBacklogRow>));
 
         if (rows.length === 0) return;
 
-        const terminalOutcome =
-          outcome === "completed" ? ("completed" as const) : ("failed" as const);
-        const terminalError = outcome === "completed" ? null : `Thread run ${outcome}.`;
         const nowIso = yield* currentIso;
+        let transitionedTerminal = false;
 
         for (const row of rows) {
           const decoded = yield* decodeRow(row).pipe(Effect.orElseSucceed(() => null));
           if (decoded === null) continue;
+
+          if (
+            outcome === "completed" &&
+            decoded.verificationRequired &&
+            runId !== null &&
+            Option.isSome(verificationLoopOpt)
+          ) {
+            const verification = yield* verificationLoopOpt.value
+              .evaluateSettledRun({ threadId, runId, outcome })
+              .pipe(Effect.catchCause(() => Effect.succeed({ status: "runner_error" as const })));
+            if (verification.status === "dispatched_fix") {
+              yield* sql`
+                UPDATE task_backlog_items
+                SET status = ${"verifying"}, error = ${null}, updated_at = ${nowIso}
+                WHERE id = ${decoded.id} AND status IN ('running', 'verifying')
+              `.pipe(Effect.ignore);
+              continue;
+            }
+            if (verification.status === "exhausted") {
+              if (Option.isSome(milestoneHubOpt)) {
+                yield* milestoneHubOpt.value
+                  .publish({
+                    id: MilestoneId.make(`verification-exhausted:${decoded.id}:${nowIso}`),
+                    type: "verification.exhausted",
+                    occurredAt: nowIso,
+                    projectId: decoded.projectId,
+                    threadId,
+                    parentThreadId: null,
+                    actor: { type: "system" },
+                    isSubagentChild: false,
+                    runId,
+                    taskId: decoded.id,
+                    attempts: Math.max(1, verification.retriesUsed),
+                    summary: `Verification retries exhausted (${verification.retriesUsed}/${verification.maxAutoFixRetries}) for "${decoded.title}".`,
+                  })
+                  .pipe(Effect.ignore);
+              }
+              const err = `Verification failed after ${verification.retriesUsed} auto-fix retries.`;
+              yield* sql`
+                UPDATE task_backlog_items
+                SET status = ${"failed"}, error = ${err}, updated_at = ${nowIso}
+                WHERE id = ${decoded.id} AND status IN ('running', 'verifying')
+              `.pipe(Effect.ignore);
+              transitionedTerminal = true;
+              yield* notifyCompletion({
+                item: { ...decoded, status: "failed", error: err, updatedAt: nowIso },
+                outcome: "failed",
+              });
+              continue;
+            }
+            if (verification.status === "runner_error") {
+              const err = "Verification runner failed.";
+              yield* sql`
+                UPDATE task_backlog_items
+                SET status = ${"failed"}, error = ${err}, updated_at = ${nowIso}
+                WHERE id = ${decoded.id} AND status IN ('running', 'verifying')
+              `.pipe(Effect.ignore);
+              transitionedTerminal = true;
+              yield* notifyCompletion({
+                item: { ...decoded, status: "failed", error: err, updatedAt: nowIso },
+                outcome: "failed",
+              });
+              continue;
+            }
+          }
+
+          const terminalOutcome =
+            outcome === "completed" ? ("completed" as const) : ("failed" as const);
+          const terminalError = outcome === "completed" ? null : `Thread run ${outcome}.`;
           yield* sql`
-          UPDATE task_backlog_items
-          SET status = ${terminalOutcome}, error = ${terminalError}, updated_at = ${nowIso}
-          WHERE id = ${decoded.id} AND status = 'running'
-        `.pipe(Effect.ignore);
+            UPDATE task_backlog_items
+            SET status = ${terminalOutcome}, error = ${terminalError}, updated_at = ${nowIso}
+            WHERE id = ${decoded.id} AND status IN ('running', 'verifying')
+          `.pipe(Effect.ignore);
+          transitionedTerminal = true;
           yield* notifyCompletion({
             item: {
               ...decoded,
@@ -772,7 +923,9 @@ const makeLayer = (
           });
         }
 
-        yield* drainOnce().pipe(Effect.ignore, Effect.forkScoped);
+        if (transitionedTerminal) {
+          yield* signalDrain;
+        }
       });
 
       const startWorker: TaskBacklogService["Service"]["startWorker"] = Effect.fn(
@@ -785,16 +938,15 @@ const makeLayer = (
               if (event.type !== "thread.run_settled" || event.threadId === null) {
                 return Effect.void;
               }
-              return handleSettledThread(event.threadId, event.outcome);
+              return handleSettledThread(event.threadId, event.outcome, event.runId);
             }),
             Effect.forkScoped,
           );
         }
 
-        yield* drainOnce().pipe(
-          Effect.ignore,
-          Effect.repeat(Schedule.spaced(pollInterval)),
-          Effect.asVoid,
+        yield* signalDrain;
+        yield* Stream.fromQueue(drainSignal).pipe(
+          Stream.runForEach(() => drainOnce().pipe(Effect.ignore)),
           Effect.forkScoped,
         );
       });

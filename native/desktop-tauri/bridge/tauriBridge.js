@@ -95,6 +95,10 @@
     document.documentElement.style.setProperty("--desktop-window-controls-inset", "90px");
   }
 
+  if (typeof init.initialRoute === "string" && init.initialRoute.startsWith("/")) {
+    window.location.hash = `#${init.initialRoute}`;
+  }
+
   function base64ToUint8Array(base64) {
     if (!base64) return new Uint8Array(0);
     const binary = atob(base64);
@@ -406,6 +410,22 @@
     clearDiagnostics: (tabId) =>
       invoke("clear_preview_diagnostics", {
         tabId: String(tabId ?? ""),
+      }),
+  };
+
+  window.__ORBIS_TAURI_POWER__ = {
+    getPowerSettings: () => invoke("get_desktop_power_settings"),
+    setTraySleepMode: (mode) =>
+      invoke("set_tray_sleep_mode", {
+        mode: String(mode ?? "pause"),
+      }),
+    setLaunchAtLogin: (enabled) =>
+      invoke("set_launch_at_login", {
+        enabled: Boolean(enabled),
+      }),
+    setTrayAutomationSummary: (label) =>
+      invoke("set_tray_automation_summary", {
+        label: String(label ?? ""),
       }),
   };
 

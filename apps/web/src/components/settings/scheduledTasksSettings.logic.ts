@@ -2,8 +2,16 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { isListedThreadLineage, isWebhookDedupeTemplate } from "@t3tools/contracts";
 import {
+  type AutomationDeliveryConfig,
+  type AutomationDeliveryTarget,
+  type AutomationMissedRunPolicy,
+  type AutomationPowerPolicy,
+  type AutomationPreCheckConfig,
+  type AutomationQuietHours,
   EnvironmentId,
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
+  MIN_SCHEDULED_TASK_INTERVAL_MS,
+  type MessagingGatewayChannel,
   type ProjectId,
   ScheduledTaskId,
   type ScheduledTask,
@@ -27,6 +35,8 @@ import {
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
+import { describeCronExpression, validateCronExpression } from "@t3tools/shared/cron";
+import type { AutomationRecipe } from "@t3tools/shared/harnessPacks";
 import { msg, type Msg } from "gt-react";
 
 import {
@@ -56,6 +66,37 @@ export function scheduleLabel(
   locale: string = getActiveLocale(),
 ): string {
   if (schedule.type === "webhook") return resolve(msg("On webhook"));
+  if (schedule.type === "cron") {
+    const summary = describeCronExpression(schedule.expression);
+    const zone = scheduleTimeZoneLabel(schedule.timeZone ?? timeZone, runAt);
+    return zone === undefined ? summary : `${summary} ${zone}`;
+  }
+  if (schedule.type === "url_watch") {
+    const minutes = Math.max(1, Math.round(schedule.everyMs / 60_000));
+    let host = schedule.url;
+    try {
+      host = new URL(schedule.url).host || schedule.url;
+    } catch {
+      // Keep raw string when URL cannot be parsed.
+    }
+    return resolve(msg`URL watch (${{ host }}) · every ${{ minutes }} min`);
+  }
+  if (schedule.type === "digest") {
+    const zone = scheduleTimeZoneLabel(schedule.timeZone ?? timeZone, runAt);
+    if (schedule.expression) {
+      const summary = describeCronExpression(schedule.expression);
+      return zone === undefined
+        ? resolve(msg`Digest · ${{ summary }}`)
+        : resolve(msg`Digest · ${{ summary }} ${{ zone }}`);
+    }
+    if (schedule.timeOfDay) {
+      const time = formatTimeOfDay(schedule.timeOfDay, timestampFormat);
+      return zone === undefined
+        ? resolve(msg`Digest · Daily at ${{ time }}`)
+        : resolve(msg`Digest · Daily at ${{ time }} ${{ zone }}`);
+    }
+    return resolve(msg("Digest"));
+  }
   if (schedule.type === "once") {
     return resolve(
       msg`Once, ${{ time: formatDateTimeTimestamp(schedule.runAt, timestampFormat) }}`,
@@ -121,8 +162,17 @@ export function validateScheduledTasksSearch(raw: Record<string, unknown>): {
   };
 }
 
-export type ScheduleMode = "fixed" | "once" | "interval" | "webhook";
+export type ScheduleMode =
+  | "fixed"
+  | "cron"
+  | "once"
+  | "interval"
+  | "url_watch"
+  | "digest"
+  | "webhook";
 export type WorkspaceMode = "root" | "worktree" | "existing_worktree";
+export type DeliveryTargetChoice = "in_app" | MessagingGatewayChannel | "obsidian_daily_log";
+export type PreCheckKindChoice = "none" | AutomationPreCheckConfig["kind"];
 
 export interface DraftState {
   readonly editingId: string | null;
@@ -132,6 +182,29 @@ export interface DraftState {
   readonly scheduleMode: ScheduleMode;
   readonly intervalMinutes: string;
   readonly timeOfDay: string;
+  readonly cronExpression: string;
+  readonly timeZone: string;
+  readonly urlWatchUrl: string;
+  readonly urlWatchIntervalMinutes: string;
+  readonly urlWatchExtractPath: string;
+  readonly urlWatchExtractRegex: string;
+  readonly urlWatchAlertOnStatusChange: boolean;
+  readonly digestExpression: string;
+  readonly digestIncludeProjects: "all" | "task_project";
+  readonly allProjects: boolean;
+  readonly quietHoursEnabled: boolean;
+  readonly quietHoursStart: string;
+  readonly quietHoursEnd: string;
+  readonly quietHoursMode: "skip" | "defer";
+  readonly powerPolicy: AutomationPowerPolicy;
+  readonly missedRunPolicy: AutomationMissedRunPolicy;
+  readonly preCheckKind: PreCheckKindChoice;
+  readonly preCheckCommand: string;
+  readonly deliveryTarget: DeliveryTargetChoice;
+  readonly deliveryNotifyOnlyOnAction: boolean;
+  readonly deliverySuppressIfUnchanged: boolean;
+  readonly deliveryFormat: "concise" | "full";
+  readonly savedDelivery: AutomationDeliveryConfig | undefined;
   /** Local date and time as a `datetime-local` input value, such as 2026-11-02T15:00. */
   readonly runAt: string;
   /** The stored ISO run time, sent back unchanged when the field was not edited. */
@@ -164,11 +237,126 @@ export interface DraftState {
   readonly savedFilters: ReadonlyArray<WebhookFilterDraft>;
 }
 
-export const WEBHOOK_SIGNATURE_DEFAULTS = {
+const WEBHOOK_SIGNATURE_DEFAULTS = {
   signatureHeader: "x-hub-signature-256",
   signatureEncoding: "hex",
   signaturePrefix: "sha256=",
 } as const;
+
+export function buildEmptyScheduledTaskDraft(overrides: Partial<DraftState> = {}): DraftState {
+  return {
+    editingId: null,
+    title: "",
+    prompt: "",
+    enabled: true,
+    scheduleMode: "cron",
+    intervalMinutes: "15",
+    timeOfDay: "09:00",
+    cronExpression: "0 9 * * 1-5",
+    timeZone: "",
+    urlWatchUrl: "https://example.com/health",
+    urlWatchIntervalMinutes: "15",
+    urlWatchExtractPath: "",
+    urlWatchExtractRegex: "",
+    urlWatchAlertOnStatusChange: true,
+    digestExpression: "0 8 * * *",
+    digestIncludeProjects: "all",
+    allProjects: false,
+    quietHoursEnabled: false,
+    quietHoursStart: "22:00",
+    quietHoursEnd: "07:00",
+    quietHoursMode: "skip",
+    powerPolicy: "always",
+    missedRunPolicy: "skip",
+    preCheckKind: "none",
+    preCheckCommand: "",
+    deliveryTarget: "in_app",
+    deliveryNotifyOnlyOnAction: false,
+    deliverySuppressIfUnchanged: false,
+    deliveryFormat: "concise",
+    savedDelivery: undefined,
+    runAt: "",
+    savedRunAt: "",
+    weekdays: new Set([1, 2, 3, 4, 5]),
+    projectId: "",
+    threadId: "",
+    savedThreadId: "",
+    threadMode: "new_thread",
+    workspaceMode: "worktree",
+    baseRef: "",
+    startFromOrigin: true,
+    existingWorktreePath: "",
+    modelSelection: null,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    signatureEnabled: false,
+    ...WEBHOOK_SIGNATURE_DEFAULTS,
+    signatureSecret: "",
+    maxDeliveryAgeMinutes: "",
+    replayKey: "",
+    coalesceKey: "",
+    coalesceWindowSeconds: "",
+    filters: [],
+    savedFilters: [],
+    ...overrides,
+  };
+}
+
+export function getBrowserTimeZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  } catch {
+    return "UTC";
+  }
+}
+
+export function isValidIanaTimeZone(rawTimeZone: string): boolean {
+  const trimmed = rawTimeZone.trim();
+  if (!trimmed) return true;
+  try {
+    const formatter = new Intl.DateTimeFormat("en-US", { timeZone: trimmed });
+    return formatter.resolvedOptions().timeZone.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+function isValidHttpUrl(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+const TIME_OF_DAY_PATTERN = /^([01]?\d|2[0-3]):([0-5]\d)$/;
+
+export function formatCronRunTimestamp(
+  utcMs: number,
+  timeZone: string | undefined,
+  timestampFormat: TimestampFormat,
+  locale: string = getActiveLocale(),
+): string {
+  const resolvedZone = timeZone?.trim() || undefined;
+  const hour12 =
+    timestampFormat === "12-hour" ? true : timestampFormat === "24-hour" ? false : undefined;
+  try {
+    return new Intl.DateTimeFormat(locale, {
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      ...(hour12 !== undefined ? { hour12 } : {}),
+      ...(resolvedZone ? { timeZone: resolvedZone } : {}),
+    }).format(new Date(utcMs));
+  } catch {
+    return new Date(utcMs).toLocaleString();
+  }
+}
 
 /** Formats a date as a `datetime-local` input value in the browser's time zone. */
 export function toDateTimeLocalValue(date: Date): string {
@@ -180,6 +368,81 @@ export function scheduleDraftErrors(draft: DraftState, resolve: MessageResolver 
   const invalidRunTime = (description: string) => [
     { title: resolve(msg("Invalid run time")), description },
   ];
+  if (draft.quietHoursEnabled) {
+    if (
+      !TIME_OF_DAY_PATTERN.test(draft.quietHoursStart.trim()) ||
+      !TIME_OF_DAY_PATTERN.test(draft.quietHoursEnd.trim())
+    ) {
+      return [
+        {
+          title: resolve(msg("Invalid quiet hours")),
+          description: resolve(msg("Enter valid start and end times (HH:MM).")),
+        },
+      ];
+    }
+  }
+  if (draft.preCheckKind === "command" && !draft.preCheckCommand.trim()) {
+    return [
+      {
+        title: resolve(msg("Invalid pre-check")),
+        description: resolve(msg("Enter a shell command for the pre-check.")),
+      },
+    ];
+  }
+  if (draft.scheduleMode === "cron") {
+    const cronError = validateCronExpression(draft.cronExpression);
+    if (cronError !== null) {
+      return [{ title: resolve(msg("Invalid cron expression")), description: cronError }];
+    }
+    if (!isValidIanaTimeZone(draft.timeZone)) {
+      return [
+        {
+          title: resolve(msg("Invalid time zone")),
+          description: resolve(
+            msg("Enter a valid IANA time zone, such as America/New_York or UTC."),
+          ),
+        },
+      ];
+    }
+    return [];
+  }
+  if (draft.scheduleMode === "digest") {
+    const cronError = validateCronExpression(draft.digestExpression);
+    if (cronError !== null) {
+      return [{ title: resolve(msg("Invalid digest schedule")), description: cronError }];
+    }
+    if (!isValidIanaTimeZone(draft.timeZone)) {
+      return [
+        {
+          title: resolve(msg("Invalid time zone")),
+          description: resolve(
+            msg("Enter a valid IANA time zone, such as America/New_York or UTC."),
+          ),
+        },
+      ];
+    }
+    return [];
+  }
+  if (draft.scheduleMode === "url_watch") {
+    if (!isValidHttpUrl(draft.urlWatchUrl)) {
+      return [
+        {
+          title: resolve(msg("Invalid watched URL")),
+          description: resolve(msg("Enter an http:// or https:// URL to watch.")),
+        },
+      ];
+    }
+    const everyMs = Math.round(Number(draft.urlWatchIntervalMinutes) * 60_000);
+    if (!Number.isSafeInteger(everyMs) || everyMs < MIN_SCHEDULED_TASK_INTERVAL_MS) {
+      return [
+        {
+          title: resolve(msg("Invalid poll interval")),
+          description: resolve(msg("Enter a check interval of at least 1 minute.")),
+        },
+      ];
+    }
+    return [];
+  }
   if (draft.scheduleMode === "once") {
     const runAt = new Date(draft.runAt);
     if (Number.isNaN(runAt.getTime())) return invalidRunTime(resolve(msg("Pick a date and time.")));
@@ -188,8 +451,20 @@ export function scheduleDraftErrors(draft: DraftState, resolve: MessageResolver 
       return invalidRunTime(resolve(msg("That time does not exist in your time zone.")));
     return [];
   }
-  if (draft.scheduleMode === "fixed" && !draft.timeOfDay)
-    return invalidRunTime(resolve(msg("Pick a time.")));
+  if (draft.scheduleMode === "fixed") {
+    if (!draft.timeOfDay) return invalidRunTime(resolve(msg("Pick a time.")));
+    if (!isValidIanaTimeZone(draft.timeZone)) {
+      return [
+        {
+          title: resolve(msg("Invalid time zone")),
+          description: resolve(
+            msg("Enter a valid IANA time zone, such as America/New_York or UTC."),
+          ),
+        },
+      ];
+    }
+    return [];
+  }
   if (draft.scheduleMode !== "webhook") return [];
   if (parseMaxDeliveryAge(draft.maxDeliveryAgeMinutes) === undefined)
     return [
@@ -304,16 +579,154 @@ export function scheduleFromDraft(draft: DraftState): ScheduledTaskUpsertSchedul
         : {}),
     };
   }
+  if (draft.scheduleMode === "cron") {
+    const timeZone = draft.timeZone.trim();
+    return {
+      type: "cron",
+      expression: draft.cronExpression.trim(),
+      ...(timeZone ? { timeZone } : {}),
+    };
+  }
+  if (draft.scheduleMode === "url_watch") {
+    const everyMs = Math.round(Number(draft.urlWatchIntervalMinutes) * 60_000);
+    const extractPath = draft.urlWatchExtractPath.trim();
+    const extractRegex = draft.urlWatchExtractRegex.trim();
+    return {
+      type: "url_watch",
+      url: draft.urlWatchUrl.trim(),
+      everyMs,
+      ...(extractPath ? { extractPath } : {}),
+      ...(extractRegex ? { extractRegex } : {}),
+      alertOnStatusChange: draft.urlWatchAlertOnStatusChange,
+    };
+  }
+  if (draft.scheduleMode === "digest") {
+    const timeZone = draft.timeZone.trim();
+    return {
+      type: "digest",
+      expression: draft.digestExpression.trim(),
+      ...(timeZone ? { timeZone } : {}),
+      includeProjects: draft.digestIncludeProjects,
+    };
+  }
   if (draft.scheduleMode === "interval") {
     const everyMs = Math.round(Number(draft.intervalMinutes) * 60_000);
     return { type: "interval", everyMs };
   }
+  const timeZone = draft.timeZone.trim();
   const selectedEveryDay = draft.weekdays.size === 0 || draft.weekdays.size === 7;
   return {
     type: "fixed_time",
     timeOfDay: draft.timeOfDay,
     ...(selectedEveryDay ? {} : { weekdays: [...draft.weekdays].toSorted() }),
+    ...(timeZone ? { timeZone } : {}),
   };
+}
+
+export function quietHoursFromDraft(draft: DraftState): AutomationQuietHours | undefined {
+  if (!draft.quietHoursEnabled) return undefined;
+  const timeZone = draft.timeZone.trim();
+  return {
+    start: draft.quietHoursStart.trim(),
+    end: draft.quietHoursEnd.trim(),
+    ...(timeZone ? { timeZone } : {}),
+    mode: draft.quietHoursMode,
+  };
+}
+
+export function preCheckFromDraft(draft: DraftState): AutomationPreCheckConfig | undefined {
+  if (draft.preCheckKind === "none") return undefined;
+  if (draft.preCheckKind === "command") {
+    return {
+      kind: "command",
+      command: draft.preCheckCommand.trim(),
+    };
+  }
+  return { kind: draft.preCheckKind };
+}
+
+export function deliveryFromDraft(draft: DraftState): AutomationDeliveryConfig | undefined {
+  const targets: AutomationDeliveryTarget[] = [];
+  if (draft.deliveryTarget === "in_app") {
+    targets.push({ kind: "in_app" });
+  } else if (draft.deliveryTarget === "obsidian_daily_log") {
+    targets.push({ kind: "obsidian_daily_log" });
+  } else {
+    const existingChannelTarget = draft.savedDelivery?.targets.find(
+      (target) => target.kind === "channel" && target.channel === draft.deliveryTarget,
+    );
+    targets.push({
+      kind: "channel",
+      channel: draft.deliveryTarget,
+      ...(existingChannelTarget?.kind === "channel" && existingChannelTarget.conversationId
+        ? { conversationId: existingChannelTarget.conversationId }
+        : {}),
+      format: draft.deliveryFormat,
+    });
+  }
+
+  // Preserve secondary non-primary targets (e.g. approval_gateway or secondary obsidian log) when editing.
+  for (const extra of draft.savedDelivery?.targets ?? []) {
+    if (extra.kind === "approval_gateway") {
+      targets.push(extra);
+    } else if (
+      extra.kind === "obsidian_daily_log" &&
+      draft.deliveryTarget !== "obsidian_daily_log" &&
+      draft.deliveryTarget !== "in_app"
+    ) {
+      targets.push(extra);
+    }
+  }
+
+  const isDefaultInApp =
+    draft.deliveryTarget === "in_app" &&
+    targets.length === 1 &&
+    !draft.deliveryNotifyOnlyOnAction &&
+    !draft.deliverySuppressIfUnchanged &&
+    draft.savedDelivery === undefined;
+  if (isDefaultInApp) return undefined;
+
+  return {
+    targets,
+    ...(draft.deliveryNotifyOnlyOnAction ? { notifyOnlyOnAction: true } : {}),
+    ...(draft.deliverySuppressIfUnchanged ? { suppressIfUnchanged: true } : {}),
+  };
+}
+
+function deliveryTargetFromConfig(
+  delivery: AutomationDeliveryConfig | undefined,
+): DeliveryTargetChoice {
+  if (!delivery) return "in_app";
+  const channelTarget = delivery.targets.find((target) => target.kind === "channel");
+  if (channelTarget?.kind === "channel") return channelTarget.channel;
+  if (delivery.targets.some((target) => target.kind === "obsidian_daily_log")) {
+    return "obsidian_daily_log";
+  }
+  return "in_app";
+}
+
+function deliveryFormatFromConfig(
+  delivery: AutomationDeliveryConfig | undefined,
+): "concise" | "full" {
+  const channelTarget = delivery?.targets.find((target) => target.kind === "channel");
+  return channelTarget?.kind === "channel" && channelTarget.format === "full" ? "full" : "concise";
+}
+
+function cronExpressionFromDigest(
+  schedule: Extract<ScheduledTaskSchedule, { type: "digest" }>,
+): string {
+  if (schedule.expression) return schedule.expression;
+  if (schedule.timeOfDay) {
+    const [hourStr, minStr] = schedule.timeOfDay.split(":");
+    const hour = Number(hourStr ?? "8");
+    const minute = Number(minStr ?? "0");
+    const dow =
+      schedule.weekdays && schedule.weekdays.length > 0 && schedule.weekdays.length < 7
+        ? [...schedule.weekdays].toSorted((a, b) => a - b).join(",")
+        : "*";
+    return `${minute} ${hour} * * ${dow}`;
+  }
+  return "0 8 * * *";
 }
 
 export function taskToDraft(task: ScheduledTask): DraftState {
@@ -323,6 +736,10 @@ export function taskToDraft(task: ScheduledTask): DraftState {
     schedule.type === "fixed_time" && schedule.weekdays && schedule.weekdays.length > 0
       ? new Set(schedule.weekdays)
       : new Set([0, 1, 2, 3, 4, 5, 6]);
+  const timeZone =
+    schedule.type === "cron" || schedule.type === "fixed_time" || schedule.type === "digest"
+      ? (schedule.timeZone ?? "")
+      : (task.quietHours?.timeZone ?? "");
   return {
     editingId: task.id,
     title: task.title,
@@ -333,6 +750,36 @@ export function taskToDraft(task: ScheduledTask): DraftState {
       schedule.type === "interval" ? String(Math.max(1, schedule.everyMs / 60_000)) : "15",
     // A time input shows nothing for an unpadded hour such as 9:05, which agents may save.
     timeOfDay: schedule.type === "fixed_time" ? schedule.timeOfDay.padStart(5, "0") : "09:00",
+    cronExpression: schedule.type === "cron" ? schedule.expression : "0 9 * * 1-5",
+    timeZone,
+    urlWatchUrl: schedule.type === "url_watch" ? schedule.url : "https://example.com/health",
+    urlWatchIntervalMinutes:
+      schedule.type === "url_watch" ? String(Math.max(1, schedule.everyMs / 60_000)) : "15",
+    urlWatchExtractPath: schedule.type === "url_watch" ? (schedule.extractPath ?? "") : "",
+    urlWatchExtractRegex: schedule.type === "url_watch" ? (schedule.extractRegex ?? "") : "",
+    urlWatchAlertOnStatusChange:
+      schedule.type === "url_watch" ? (schedule.alertOnStatusChange ?? true) : true,
+    digestExpression: schedule.type === "digest" ? cronExpressionFromDigest(schedule) : "0 8 * * *",
+    digestIncludeProjects:
+      schedule.type === "digest"
+        ? (schedule.includeProjects ?? (task.allProjects ? "all" : "task_project"))
+        : task.allProjects
+          ? "all"
+          : "task_project",
+    allProjects: task.allProjects ?? false,
+    quietHoursEnabled: task.quietHours !== undefined,
+    quietHoursStart: task.quietHours?.start.padStart(5, "0") ?? "22:00",
+    quietHoursEnd: task.quietHours?.end.padStart(5, "0") ?? "07:00",
+    quietHoursMode: task.quietHours?.mode ?? "skip",
+    powerPolicy: task.powerPolicy ?? "always",
+    missedRunPolicy: task.missedRunPolicy ?? "skip",
+    preCheckKind: task.preCheck?.kind ?? "none",
+    preCheckCommand: task.preCheck?.command ?? "",
+    deliveryTarget: deliveryTargetFromConfig(task.delivery),
+    deliveryNotifyOnlyOnAction: task.delivery?.notifyOnlyOnAction ?? false,
+    deliverySuppressIfUnchanged: task.delivery?.suppressIfUnchanged ?? false,
+    deliveryFormat: deliveryFormatFromConfig(task.delivery),
+    savedDelivery: task.delivery,
     runAt: schedule.type === "once" ? toDateTimeLocalValue(new Date(schedule.runAt)) : "",
     savedRunAt: schedule.type === "once" ? schedule.runAt : "",
     weekdays,
@@ -375,6 +822,105 @@ export function taskToDraft(task: ScheduledTask): DraftState {
     filters,
     savedFilters: filters,
   };
+}
+
+const PREFERRED_CHANNEL_ORDER: ReadonlyArray<MessagingGatewayChannel> = [
+  "whatsapp",
+  "telegram",
+  "discord",
+  "slack",
+];
+
+export function recipeToScheduledTaskDraft(
+  recipe: AutomationRecipe,
+  options: {
+    readonly projectId?: string;
+    readonly connectedChannels?: ReadonlyArray<MessagingGatewayChannel>;
+  } = {},
+): DraftState {
+  const connectedSet = new Set(options.connectedChannels ?? []);
+  const preferredChannel = PREFERRED_CHANNEL_ORDER.find((ch) => connectedSet.has(ch)) ?? "whatsapp";
+
+  const targetKinds = recipe.deliveryPolicy?.targetKinds ?? [];
+  const deliveryTarget: DeliveryTargetChoice = targetKinds.includes("channel")
+    ? preferredChannel
+    : targetKinds.includes("obsidian_daily_log")
+      ? "obsidian_daily_log"
+      : "in_app";
+
+  const extraTargets: AutomationDeliveryTarget[] = [];
+  if (targetKinds.includes("obsidian_daily_log") && deliveryTarget !== "obsidian_daily_log") {
+    extraTargets.push({ kind: "obsidian_daily_log" });
+  }
+
+  const schedule = recipe.schedule;
+  let scheduleOverrides: Partial<DraftState> = {
+    scheduleMode: "cron",
+    cronExpression: "0 9 * * 1-5",
+  };
+  if (schedule?.type === "cron") {
+    scheduleOverrides = {
+      scheduleMode: "cron",
+      cronExpression: schedule.expression,
+      timeZone: schedule.timeZone ?? "",
+    };
+  } else if (schedule?.type === "digest") {
+    scheduleOverrides = {
+      scheduleMode: "digest",
+      digestExpression: cronExpressionFromDigest(schedule),
+      timeZone: schedule.timeZone ?? "",
+      digestIncludeProjects:
+        schedule.includeProjects ?? (recipe.allProjects ? "all" : "task_project"),
+    };
+  } else if (schedule?.type === "url_watch") {
+    scheduleOverrides = {
+      scheduleMode: "url_watch",
+      urlWatchUrl: schedule.url,
+      urlWatchIntervalMinutes: String(Math.max(1, schedule.everyMs / 60_000)),
+      urlWatchExtractPath: schedule.extractPath ?? "",
+      urlWatchExtractRegex: schedule.extractRegex ?? "",
+      urlWatchAlertOnStatusChange: schedule.alertOnStatusChange ?? true,
+    };
+  } else if (schedule?.type === "interval") {
+    scheduleOverrides = {
+      scheduleMode: "interval",
+      intervalMinutes: String(Math.max(1, schedule.everyMs / 60_000)),
+    };
+  } else if (schedule?.type === "fixed_time") {
+    scheduleOverrides = {
+      scheduleMode: "fixed",
+      timeOfDay: schedule.timeOfDay.padStart(5, "0"),
+      weekdays:
+        schedule.weekdays && schedule.weekdays.length > 0
+          ? new Set(schedule.weekdays)
+          : new Set([0, 1, 2, 3, 4, 5, 6]),
+      timeZone: schedule.timeZone ?? "",
+    };
+  }
+
+  return buildEmptyScheduledTaskDraft({
+    title: recipe.name,
+    prompt: recipe.promptTemplate,
+    projectId: options.projectId ?? "",
+    allProjects: recipe.allProjects ?? false,
+    workspaceMode: recipe.useWorktree === false ? "root" : "worktree",
+    powerPolicy: recipe.powerPolicy ?? "always",
+    preCheckKind: recipe.preCheck?.kind ?? "none",
+    preCheckCommand: recipe.preCheck?.command ?? "",
+    deliveryTarget,
+    deliveryNotifyOnlyOnAction: recipe.deliveryPolicy?.notifyOnlyOnAction ?? false,
+    deliverySuppressIfUnchanged: recipe.deliveryPolicy?.suppressIfUnchanged ?? false,
+    deliveryFormat: recipe.deliveryPolicy?.format ?? "concise",
+    savedDelivery:
+      extraTargets.length > 0
+        ? {
+            targets: extraTargets,
+            ...(recipe.deliveryPolicy?.notifyOnlyOnAction ? { notifyOnlyOnAction: true } : {}),
+            ...(recipe.deliveryPolicy?.suppressIfUnchanged ? { suppressIfUnchanged: true } : {}),
+          }
+        : undefined,
+    ...scheduleOverrides,
+  });
 }
 
 export function moveDraftToThread(

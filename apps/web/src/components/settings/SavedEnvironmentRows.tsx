@@ -698,12 +698,61 @@ function ConfiguredCloudLinkRow({
     if (!cloudLinkState.isPending) cloudLinkState.refresh();
   });
   // The server rechecks reachability when the tunnel's 30 s readiness poll changes.
-  // Poll while mounted, so a failed read does not stop later ones.
+  // Poll while mounted and visible, pausing when hidden so tray sleep wakes nothing.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes the cloud link state on open and every 30 s while mounted
   useEffect(() => {
-    refreshOnOpen();
-    const interval = window.setInterval(() => refreshLinkState(), 30_000);
-    return () => window.clearInterval(interval);
+    let trayHidden = false;
+    let interval: number | null = null;
+    const isHidden = () => trayHidden || document.visibilityState === "hidden";
+
+    const stopPolling = () => {
+      if (interval !== null) {
+        window.clearInterval(interval);
+        interval = null;
+      }
+    };
+
+    const startPolling = () => {
+      if (isHidden() || interval !== null) return;
+      interval = window.setInterval(() => refreshLinkState(), 30_000);
+    };
+
+    const onVisibilityChange = () => {
+      if (isHidden()) {
+        stopPolling();
+      } else {
+        refreshLinkState();
+        startPolling();
+      }
+    };
+
+    const onWindowHidden = () => {
+      trayHidden = true;
+      stopPolling();
+    };
+
+    const onWindowShown = () => {
+      trayHidden = false;
+      if (!isHidden()) {
+        refreshLinkState();
+        startPolling();
+      }
+    };
+
+    if (!isHidden()) {
+      refreshOnOpen();
+      startPolling();
+    }
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("orbis:window-hidden", onWindowHidden);
+    window.addEventListener("orbis:window-shown", onWindowShown);
+
+    return () => {
+      stopPolling();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("orbis:window-hidden", onWindowHidden);
+      window.removeEventListener("orbis:window-shown", onWindowShown);
+    };
   }, []);
   const reachability = managedTunnelActive ? cloudLinkState.data?.reachability : undefined;
   const reachabilityStatus =

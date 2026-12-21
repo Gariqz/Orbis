@@ -14,8 +14,10 @@ import {
 } from "@t3tools/shared/backgroundActivitySettings";
 import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 
 import * as ServerSettings from "../serverSettings.ts";
@@ -198,6 +200,7 @@ export const make = Effect.fn("background.policy.make")(function* () {
   const hostPowerMonitor = yield* HostPowerMonitor.HostPowerMonitor;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const leasesRef = yield* Ref.make(new Map<string, ClientActivityLease>());
+  const reaperWakeup = yield* Queue.sliding<void>(1);
 
   const backgroundActivitySettings = serverSettings.getSettings.pipe(
     Effect.map(resolveServerBackgroundActivitySettings),
@@ -235,6 +238,7 @@ export const make = Effect.fn("background.policy.make")(function* () {
       expiresAt,
     };
     yield* Ref.update(leasesRef, (leases) => upsertClientActivityLease(leases, lease, now));
+    yield* Queue.offer(reaperWakeup, undefined);
   });
 
   const removeRpcClient: BackgroundPolicy["Service"]["removeRpcClient"] = (
@@ -249,7 +253,7 @@ export const make = Effect.fn("background.policy.make")(function* () {
         }
       }
       return next;
-    });
+    }).pipe(Effect.andThen(Queue.offer(reaperWakeup, undefined)), Effect.asVoid);
 
   const shouldRunScopeWork: BackgroundPolicy["Service"]["shouldRunScopeWork"] = Effect.fn(
     "BackgroundPolicy.shouldRunScopeWork",
@@ -274,22 +278,39 @@ export const make = Effect.fn("background.policy.make")(function* () {
   );
 
   yield* Effect.forever(
-    Effect.sleep("15 seconds").pipe(
-      Effect.andThen(
-        Effect.gen(function* () {
-          const now = yield* DateTime.now;
-          yield* Ref.update(leasesRef, (leases) => {
-            const next = new Map(leases);
-            for (const [key, lease] of next) {
-              if (!isLeaseActive(lease, now)) {
-                next.delete(key);
-              }
+    Effect.gen(function* () {
+      const leases = yield* Ref.get(leasesRef);
+      if (leases.size === 0) {
+        yield* Queue.take(reaperWakeup);
+        return;
+      }
+      const now = yield* DateTime.now;
+      const nowMs = DateTime.toEpochMillis(now);
+      let earliestExpiryMs = Number.POSITIVE_INFINITY;
+      let hasExpired = false;
+      for (const lease of leases.values()) {
+        const expiryMs = DateTime.toEpochMillis(lease.expiresAt);
+        if (expiryMs <= nowMs) {
+          hasExpired = true;
+        } else if (expiryMs < earliestExpiryMs) {
+          earliestExpiryMs = expiryMs;
+        }
+      }
+      if (hasExpired) {
+        yield* Ref.update(leasesRef, (current) => {
+          const next = new Map(current);
+          for (const [key, lease] of next) {
+            if (!isLeaseActive(lease, now)) {
+              next.delete(key);
             }
-            return next;
-          });
-        }),
-      ),
-    ),
+          }
+          return next;
+        });
+        return;
+      }
+      const sleepMs = Math.max(1, earliestExpiryMs - nowMs);
+      yield* Effect.raceFirst(Effect.sleep(Duration.millis(sleepMs)), Queue.take(reaperWakeup));
+    }),
   ).pipe(Effect.forkScoped);
 
   return BackgroundPolicy.of({

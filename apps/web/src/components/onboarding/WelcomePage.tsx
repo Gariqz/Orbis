@@ -1158,11 +1158,58 @@ function PhoneConnectLink({ environmentId }: { readonly environmentId: Environme
   const { openAuthPrompt } = useT3ConnectAuthPrompt();
   const linkState = useCloudLinkState(environmentId);
   const refreshLinkState = useEffectEvent(linkState.refresh);
-  // The server rechecks the tunnel every 30 s; read its latest result while this panel is open.
+  // The server rechecks the tunnel every 30 s; read its latest result while this panel is open and visible.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 30 s interval that refreshes the cloud link reachability while mounted
   useEffect(() => {
-    const interval = window.setInterval(() => refreshLinkState(), 30_000);
-    return () => window.clearInterval(interval);
+    let trayHidden = false;
+    let interval: number | null = null;
+    const isHidden = () => trayHidden || document.visibilityState === "hidden";
+
+    const stopPolling = () => {
+      if (interval !== null) {
+        window.clearInterval(interval);
+        interval = null;
+      }
+    };
+
+    const startPolling = () => {
+      if (isHidden() || interval !== null) return;
+      interval = window.setInterval(() => refreshLinkState(), 30_000);
+    };
+
+    const onVisibilityChange = () => {
+      if (isHidden()) {
+        stopPolling();
+      } else {
+        refreshLinkState();
+        startPolling();
+      }
+    };
+
+    const onWindowHidden = () => {
+      trayHidden = true;
+      stopPolling();
+    };
+
+    const onWindowShown = () => {
+      trayHidden = false;
+      if (!isHidden()) {
+        refreshLinkState();
+        startPolling();
+      }
+    };
+
+    startPolling();
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("orbis:window-hidden", onWindowHidden);
+    window.addEventListener("orbis:window-shown", onWindowShown);
+
+    return () => {
+      stopPolling();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("orbis:window-hidden", onWindowHidden);
+      window.removeEventListener("orbis:window-shown", onWindowShown);
+    };
   }, []);
   const link = linkState.data;
   // The phone reaches this computer through its tunnel; older servers leave that flag out.

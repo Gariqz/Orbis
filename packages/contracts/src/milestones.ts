@@ -7,6 +7,7 @@ import {
   ProjectId,
   RunId,
   RuntimeRequestId,
+  ScheduledTaskId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
@@ -141,6 +142,22 @@ export const MilestoneEvent = Schema.Union([
     outcome: Schema.Literals(["completed", "stopped", "skipped", "cancelled"]),
     detail: Schema.NullOr(Schema.String),
   }),
+  Schema.Struct({
+    ...MilestoneEnvelope.fields,
+    type: Schema.Literal("automation.run_settled"),
+    scheduledTaskId: ScheduledTaskId,
+    runId: Schema.NullOr(RunId),
+    outcome: Schema.Literals(["succeeded", "failed", "skipped"]),
+    summary: Schema.optional(Schema.String),
+  }),
+  Schema.Struct({
+    ...MilestoneEnvelope.fields,
+    type: Schema.Literal("verification.exhausted"),
+    runId: Schema.NullOr(RunId),
+    taskId: Schema.optional(TrimmedNonEmptyString),
+    attempts: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+    summary: Schema.optional(Schema.String),
+  }),
 ]);
 export type MilestoneEvent = typeof MilestoneEvent.Type;
 
@@ -157,6 +174,8 @@ export const MilestoneEventType = Schema.Literals([
   "workflow.run_paused",
   "workflow.run_resumed",
   "workflow.run_ended",
+  "automation.run_settled",
+  "verification.exhausted",
 ]);
 export type MilestoneEventType = typeof MilestoneEventType.Type;
 

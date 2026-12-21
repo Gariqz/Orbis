@@ -22,13 +22,8 @@ const makeTempVaultDir = Effect.fn("makeTempVaultDir")(function* () {
   });
 });
 
-function buildTestLayer(options: {
-  readonly projectMemory?: Partial<ProjectMemoryConfig>;
-  readonly transcriptReader?: SelfImprovingMemoryService.TranscriptReader;
-  readonly distillWithModel?: SelfImprovingMemoryService.MemoryDistiller;
-  readonly withSqlite?: boolean;
-}) {
-  const settingsLayer = ServerSettings.ServerSettingsService.layerTest({
+function makeSettingsLayer(projectMemory?: Partial<ProjectMemoryConfig>) {
+  return ServerSettings.ServerSettingsService.layerTest({
     projectMemory: {
       enabled: true,
       autoInjectOnNewThread: true,
@@ -39,23 +34,39 @@ function buildTestLayer(options: {
       maxRetrievedChars: 2400,
       minTurnsBeforeConsolidate: 2,
       redactSecrets: true,
-      ...options.projectMemory,
+      ...projectMemory,
     },
   });
+}
 
-  const baseLayer = options.withSqlite
-    ? Layer.mergeAll(
-        settingsLayer,
-        MilestoneHub.layer,
-        NodeServices.layer,
-        NodeSqliteClient.layer({ filename: ":memory:" }),
-      )
-    : Layer.mergeAll(settingsLayer, MilestoneHub.layer, NodeServices.layer);
+function buildTestLayer(options: {
+  readonly projectMemory?: Partial<ProjectMemoryConfig>;
+  readonly transcriptReader?: SelfImprovingMemoryService.TranscriptReader;
+  readonly distillWithModel?: SelfImprovingMemoryService.MemoryDistiller;
+}) {
+  const baseLayer = Layer.mergeAll(
+    makeSettingsLayer(options.projectMemory),
+    MilestoneHub.layer,
+    NodeServices.layer,
+  );
 
   return SelfImprovingMemoryService.makeLayerWithTranscriptReader(
     options.transcriptReader,
     options.distillWithModel ? { distillWithModel: options.distillWithModel } : undefined,
   ).pipe(Layer.provideMerge(baseLayer));
+}
+
+function buildTestLayerWithSqlite(projectMemory?: Partial<ProjectMemoryConfig>) {
+  const baseLayer = Layer.mergeAll(
+    makeSettingsLayer(projectMemory),
+    MilestoneHub.layer,
+    NodeServices.layer,
+    NodeSqliteClient.layer({ filename: ":memory:" }),
+  );
+
+  return SelfImprovingMemoryService.makeLayerWithTranscriptReader().pipe(
+    Layer.provideMerge(baseLayer),
+  );
 }
 
 describe("SelfImprovingMemoryService", () => {
@@ -507,9 +518,9 @@ describe("SelfImprovingMemoryService", () => {
       Effect.scoped(
         Effect.gen(function* () {
           const vaultDir = yield* makeTempVaultDir().pipe(Effect.provide(NodeServices.layer));
-          const layer = buildTestLayer({
-            projectMemory: { obsidianVaultPath: vaultDir, maxRetrievedChars: 2400 },
-            withSqlite: true,
+          const layer = buildTestLayerWithSqlite({
+            obsidianVaultPath: vaultDir,
+            maxRetrievedChars: 2400,
           });
 
           const result = yield* Effect.gen(function* () {

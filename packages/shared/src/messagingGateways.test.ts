@@ -1,4 +1,5 @@
 import { DEFAULT_MESSAGING_GATEWAYS, type MessagingGatewaysConfig } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -9,6 +10,7 @@ import {
   isSenderAllowed,
   normalizePhoneNumber,
   parseGatewayIncomingCommand,
+  parseReminderSpec,
 } from "./messagingGateways.ts";
 
 function makeConfig(overrides: Partial<MessagingGatewaysConfig> = {}): MessagingGatewaysConfig {
@@ -88,6 +90,68 @@ describe("parseGatewayIncomingCommand", () => {
       kind: "switch_thread",
       query: "thread-abc",
     });
+    expect(parseGatewayIncomingCommand("/cron")).toEqual({ kind: "cron_list" });
+    expect(parseGatewayIncomingCommand("/crons@OrbisBot")).toEqual({ kind: "cron_list" });
+    expect(parseGatewayIncomingCommand("/schedules")).toEqual({ kind: "cron_list" });
+    expect(parseGatewayIncomingCommand("/remind in 15m check CI")).toEqual({
+      kind: "remind",
+      when: "in 15m",
+      prompt: "check CI",
+    });
+    expect(parseGatewayIncomingCommand("/remind@MyBot daily 08:00 summarize PRs")).toEqual({
+      kind: "remind",
+      when: "daily 08:00",
+      prompt: "summarize PRs",
+    });
+    expect(parseGatewayIncomingCommand("/remind weekdays 09:00 triage issues")).toEqual({
+      kind: "remind",
+      when: "weekdays 09:00",
+      prompt: "triage issues",
+    });
+    expect(parseGatewayIncomingCommand("/run@MyBot 2")).toEqual({
+      kind: "cron_run",
+      target: "2",
+    });
+    expect(parseGatewayIncomingCommand("/pause all")).toEqual({
+      kind: "cron_pause",
+      target: "all",
+    });
+    expect(parseGatewayIncomingCommand("/resume@OrbisBot daily-digest")).toEqual({
+      kind: "cron_resume",
+      target: "daily-digest",
+    });
+    expect(parseGatewayIncomingCommand("/backlog")).toEqual({
+      kind: "backlog",
+      subcommand: "list",
+    });
+    expect(parseGatewayIncomingCommand("/backlog@MyBot list")).toEqual({
+      kind: "backlog",
+      subcommand: "list",
+    });
+    expect(parseGatewayIncomingCommand("/backlog add Fix flaky test")).toEqual({
+      kind: "backlog",
+      subcommand: "add",
+      arg: "Fix flaky test",
+    });
+    expect(parseGatewayIncomingCommand("/backlog cancel backlog:123")).toEqual({
+      kind: "backlog",
+      subcommand: "cancel",
+      arg: "backlog:123",
+    });
+    expect(parseGatewayIncomingCommand("/hooks")).toEqual({
+      kind: "hooks",
+      subcommand: "list",
+    });
+    expect(parseGatewayIncomingCommand("/hooks@Bot on hook-1")).toEqual({
+      kind: "hooks",
+      subcommand: "on",
+      target: "hook-1",
+    });
+    expect(parseGatewayIncomingCommand("/hooks off hook-2")).toEqual({
+      kind: "hooks",
+      subcommand: "off",
+      target: "hook-2",
+    });
   });
 
   it("treats plain text, file paths, and unknown slash commands as prompts", () => {
@@ -103,6 +167,95 @@ describe("parseGatewayIncomingCommand", () => {
       kind: "prompt",
       text: "/compact focus on auth",
     });
+  });
+});
+
+describe("parseReminderSpec", () => {
+  it("parses relative durations, fixed daily/weekday times, tomorrow, bare time, and invalid inputs", () => {
+    const morningLocal = DateTime.makeZonedUnsafe(
+      { year: 2026, month: 12, day: 20, hour: 6, minute: 30, second: 0, millisecond: 0 },
+      { timeZone: DateTime.zoneMakeLocal(), adjustForTimeZone: true },
+    );
+    const morningMs = DateTime.toEpochMillis(morningLocal);
+
+    expect(parseReminderSpec("in 15m check build", morningMs)).toEqual({
+      kind: "once",
+      runAtIso: DateTime.formatIso(DateTime.makeUnsafe(morningMs + 15 * 60_000)),
+      prompt: "check build",
+    });
+    expect(parseReminderSpec("45m deploy preview", morningMs)).toEqual({
+      kind: "once",
+      runAtIso: DateTime.formatIso(DateTime.makeUnsafe(morningMs + 45 * 60_000)),
+      prompt: "deploy preview",
+    });
+    expect(parseReminderSpec("2h review PR", morningMs)).toEqual({
+      kind: "once",
+      runAtIso: DateTime.formatIso(DateTime.makeUnsafe(morningMs + 2 * 3_600_000)),
+      prompt: "review PR",
+    });
+    expect(parseReminderSpec("1d archive logs", morningMs)).toEqual({
+      kind: "once",
+      runAtIso: DateTime.formatIso(DateTime.makeUnsafe(morningMs + 86_400_000)),
+      prompt: "archive logs",
+    });
+
+    // 08:00 when now is 06:30 local -> today 08:00 local
+    const today0800 = DateTime.makeZonedUnsafe(
+      { year: 2026, month: 12, day: 20, hour: 8, minute: 0, second: 0, millisecond: 0 },
+      { timeZone: DateTime.zoneMakeLocal(), adjustForTimeZone: true },
+    );
+    expect(parseReminderSpec("08:00 standup", morningMs)).toEqual({
+      kind: "once",
+      runAtIso: DateTime.formatIso(today0800),
+      prompt: "standup",
+    });
+
+    // 08:00 when now is 10:00 local -> tomorrow 08:00 local
+    const lateMorningMs = DateTime.toEpochMillis(
+      DateTime.makeZonedUnsafe(
+        { year: 2026, month: 12, day: 20, hour: 10, minute: 0, second: 0, millisecond: 0 },
+        { timeZone: DateTime.zoneMakeLocal(), adjustForTimeZone: true },
+      ),
+    );
+    const tomorrow0800 = DateTime.makeZonedUnsafe(
+      { year: 2026, month: 12, day: 21, hour: 8, minute: 0, second: 0, millisecond: 0 },
+      { timeZone: DateTime.zoneMakeLocal(), adjustForTimeZone: true },
+    );
+    expect(parseReminderSpec("08:00 standup", lateMorningMs)).toEqual({
+      kind: "once",
+      runAtIso: DateTime.formatIso(tomorrow0800),
+      prompt: "standup",
+    });
+
+    // tomorrow 09:00 -> next day 09:00 local
+    const tomorrow0900 = DateTime.makeZonedUnsafe(
+      { year: 2026, month: 12, day: 21, hour: 9, minute: 0, second: 0, millisecond: 0 },
+      { timeZone: DateTime.zoneMakeLocal(), adjustForTimeZone: true },
+    );
+    expect(parseReminderSpec("tomorrow 09:00 check deploy", morningMs)).toEqual({
+      kind: "once",
+      runAtIso: DateTime.formatIso(tomorrow0900),
+      prompt: "check deploy",
+    });
+
+    expect(parseReminderSpec("daily 08:00 morning digest", morningMs)).toEqual({
+      kind: "fixed_time",
+      timeOfDay: "08:00",
+      prompt: "morning digest",
+    });
+    expect(parseReminderSpec("weekdays 09:00 triage issues", morningMs)).toEqual({
+      kind: "fixed_time",
+      timeOfDay: "09:00",
+      weekdays: [1, 2, 3, 4, 5],
+      prompt: "triage issues",
+    });
+
+    expect(parseReminderSpec("", morningMs).kind).toBe("error");
+    expect(parseReminderSpec("in 15m", morningMs).kind).toBe("error");
+    expect(parseReminderSpec("in 0m check", morningMs).kind).toBe("error");
+    expect(parseReminderSpec("daily 25:00 bad time", morningMs).kind).toBe("error");
+    expect(parseReminderSpec("next friday check", morningMs).kind).toBe("error");
+    expect(parseReminderSpec("08:00", morningMs).kind).toBe("error");
   });
 });
 

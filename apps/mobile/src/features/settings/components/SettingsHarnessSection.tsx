@@ -419,7 +419,11 @@ export function SettingsHarnessSection({
         <SettingsRow
           icon="ellipsis.bubble"
           label={gt`Manage channels`}
-          value={gt`${{ count: activeGatewayChannelsCount }}/4 (Telegram / Discord / Slack / WhatsApp)`}
+          value={
+            messagingGateways.enabled
+              ? gt`${{ count: activeGatewayChannelsCount }}/4 active`
+              : gt`Off`
+          }
           disabled={targetEnvironmentId === null}
           onPress={openMessagingGateways}
         />

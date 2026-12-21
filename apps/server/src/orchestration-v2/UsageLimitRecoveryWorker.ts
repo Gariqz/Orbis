@@ -214,9 +214,7 @@ const makeSweep = Effect.fn("UsageLimitRecoveryWorker.makeSweep")(function* (
   // Runs inside UsageLimitRecoveryWorker.sweep's span.
   const attemptQuotaFailover = Effect.fnUntraced(function* (input: {
     readonly thread: ProjectionStore.ProjectionLimitRecoveryCandidate;
-    readonly preferences: ServerSettings.ServerSettingsService["Service"] extends never
-      ? never
-      : Awaited<Effect.Effect.Success<typeof settings.getSettings>>;
+    readonly preferences: Effect.Success<typeof settings.getSettings>;
     readonly loadProviders: Effect.Effect<ReadonlyArray<ServerProvider>>;
   }) {
     const { thread, preferences, loadProviders } = input;

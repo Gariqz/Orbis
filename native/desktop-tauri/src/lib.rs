@@ -1,3 +1,4 @@
+mod autostart;
 mod backend;
 mod commands;
 mod deeplink;
@@ -15,11 +16,11 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
-use tauri::menu::{MenuBuilder, MenuItemBuilder};
+use tauri::menu::{MenuBuilder, MenuItem, MenuItemBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
     AppHandle, DragDropEvent, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder, WindowEvent,
+    WebviewWindowBuilder, WindowEvent, Wry,
 };
 #[cfg(target_os = "macos")]
 use tauri::TitleBarStyle;
@@ -33,12 +34,14 @@ use crate::commands::{
 use crate::paths::T3Paths;
 use crate::settings::{
     clamp_window_bounds, extract_macos_backdrop_style, extract_quit_shortcut_mode,
-    read_client_settings, read_desktop_settings, update_desktop_settings, DisplayRect,
-    WindowBounds,
+    normalize_tray_sleep_mode, read_client_settings, read_desktop_settings,
+    update_desktop_settings, DisplayRect, WindowBounds,
 };
 use crate::vibrancy::apply_macos_backdrop;
 
 const TAURI_BRIDGE_SCRIPT: &str = include_str!("../bridge/tauriBridge.js");
+const WINDOW_HIDDEN_SCRIPT: &str = "window.dispatchEvent(new CustomEvent('orbis:window-hidden'))";
+const WINDOW_SHOWN_SCRIPT: &str = "window.dispatchEvent(new CustomEvent('orbis:window-shown'))";
 
 fn detect_client_platform() -> &'static str {
     if cfg!(target_os = "macos") {
@@ -95,6 +98,7 @@ fn build_initialization_script(
     app_version: &str,
     local_environment_enabled: bool,
     bootstraps: &[backend::LocalBootstrapEntry],
+    initial_route: Option<&str>,
 ) -> String {
     let stage_label = if cfg!(debug_assertions) { "Dev" } else { "Beta" };
     let display_name = app_display_name(cfg!(debug_assertions));
@@ -108,6 +112,7 @@ fn build_initialization_script(
         "windowFullscreen": false,
         "windowZoomFactor": 1.0,
         "bootstraps": bootstraps,
+        "initialRoute": initial_route,
         "appBranding": {
             "baseName": "Orbis",
             "stageLabel": stage_label,
@@ -117,12 +122,269 @@ fn build_initialization_script(
     format!("window.__T3_TAURI_INIT__ = {init_payload};\n{TAURI_BRIDGE_SCRIPT}")
 }
 
-fn reveal_main_window(app: &AppHandle) {
+fn emit_window_hidden(window: &WebviewWindow) {
+    let _ = window.eval(WINDOW_HIDDEN_SCRIPT);
+}
+
+fn emit_window_shown(window: &WebviewWindow) {
+    let _ = window.eval(WINDOW_SHOWN_SCRIPT);
+}
+
+fn navigate_webview_to_route(window: &WebviewWindow, route: &str) {
+    if let Ok(route_json) = serde_json::to_string(route) {
+        let script = format!(
+            "(() => {{ const r = {route_json}; if (window.location.hash.startsWith('#/') || window.desktopBridge) {{ window.location.hash = '#' + r; }} else {{ window.history.pushState({{}}, '', r); window.dispatchEvent(new PopStateEvent('popstate')); }} }})()"
+        );
+        let _ = window.eval(&script);
+    }
+}
+
+fn pause_automations_menu_label(paused: bool) -> &'static str {
+    if paused {
+        "Resume All Automations"
+    } else {
+        "Pause All Automations (Power Saver)"
+    }
+}
+
+fn attach_main_window_events(app: &AppHandle, window: &WebviewWindow) {
+    let app_for_events = app.clone();
+    let window_for_events = window.clone();
+    window.on_window_event(move |event| match event {
+        WindowEvent::Resized(_) => {
+            let is_fullscreen = window_for_events.is_fullscreen().unwrap_or(false);
+            let _ = window_for_events.emit("t3:fullscreen-changed", is_fullscreen);
+            capture_and_save_window_bounds(&app_for_events, &window_for_events);
+        }
+        WindowEvent::Moved(_) => {
+            capture_and_save_window_bounds(&app_for_events, &window_for_events);
+        }
+        WindowEvent::CloseRequested { api, .. } => {
+            capture_and_save_window_bounds(&app_for_events, &window_for_events);
+            if let Some(state) = app_for_events.try_state::<AppState>() {
+                let explicit_quit = state.explicit_quit.load(Ordering::Acquire);
+                let settings = read_desktop_settings(&state.paths);
+                if !explicit_quit
+                    && settings.close_to_tray
+                    && settings.local_environment_enabled
+                {
+                    emit_window_hidden(&window_for_events);
+                    if normalize_tray_sleep_mode(&settings.tray_sleep_mode) == "unload-webview" {
+                        state
+                            .suppress_next_exit_for_tray_unload
+                            .store(true, Ordering::Release);
+                        api.prevent_close();
+                        let win = window_for_events.clone();
+                        let _ = app_for_events.run_on_main_thread(move || {
+                            let _ = win.destroy();
+                        });
+                    } else {
+                        api.prevent_close();
+                        let _ = window_for_events.hide();
+                    }
+                }
+            }
+        }
+        WindowEvent::DragDrop(drag_event) => {
+            let scale = window_for_events.scale_factor().unwrap_or(1.0);
+            match drag_event {
+                DragDropEvent::Enter { paths, position } => {
+                    let (dirs, files) = classify_dropped_paths(paths);
+                    let (x, y) = physical_to_logical(position.x, position.y, scale);
+                    let _ = window_for_events.emit(
+                        "orbis:native-drag-drop",
+                        json!({
+                            "kind": "enter",
+                            "directories": dirs,
+                            "files": files,
+                            "x": x,
+                            "y": y,
+                        }),
+                    );
+                }
+                DragDropEvent::Over { position } => {
+                    let (x, y) = physical_to_logical(position.x, position.y, scale);
+                    let _ = window_for_events.emit(
+                        "orbis:native-drag-drop",
+                        json!({
+                            "kind": "over",
+                            "x": x,
+                            "y": y,
+                        }),
+                    );
+                }
+                DragDropEvent::Drop { paths, position } => {
+                    let (dirs, files) = classify_dropped_paths(paths);
+                    let (x, y) = physical_to_logical(position.x, position.y, scale);
+                    let _ = window_for_events.emit(
+                        "orbis:native-drag-drop",
+                        json!({
+                            "kind": "drop",
+                            "directories": dirs,
+                            "files": files,
+                            "x": x,
+                            "y": y,
+                        }),
+                    );
+                }
+                DragDropEvent::Leave => {
+                    let _ = window_for_events.emit(
+                        "orbis:native-drag-drop",
+                        json!({
+                            "kind": "leave",
+                        }),
+                    );
+                }
+                _ => {}
+            }
+        }
+        _ => {}
+    });
+}
+
+fn build_main_window(
+    app: &AppHandle,
+    visible: bool,
+    initial_route: Option<&str>,
+) -> tauri::Result<WebviewWindow> {
+    let state = app.state::<AppState>();
+    let desktop_settings = read_desktop_settings(&state.paths);
+    let client_settings = read_client_settings(&state.paths.client_settings_path)
+        .ok()
+        .flatten();
+    let backdrop = extract_macos_backdrop_style(client_settings.as_ref());
+    if let Ok(mut guard) = state.current_backdrop_style.lock() {
+        *guard = backdrop.clone();
+    }
+
+    let app_version = app.package_info().version.to_string();
+    let bootstraps = state.backend.bootstraps();
+    let init_script = build_initialization_script(
+        &app_version,
+        desktop_settings.local_environment_enabled,
+        &bootstraps,
+        initial_route,
+    );
+
+    let displays = collect_display_rects(app);
+    let saved = state
+        .saved_bounds
+        .lock()
+        .ok()
+        .and_then(|guard| guard.clone())
+        .or(desktop_settings.main_window_bounds);
+    let restored_bounds = saved
+        .as_ref()
+        .and_then(|bounds| clamp_window_bounds(bounds, &displays));
+
+    let mut window_builder =
+        WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+            .title(app_display_name(cfg!(debug_assertions)))
+            .min_inner_size(400.0, 360.0)
+            .visible(visible)
+            .initialization_script(&init_script);
+
+    if let Some(bounds) = restored_bounds.as_ref() {
+        window_builder = window_builder
+            .inner_size(bounds.width as f64, bounds.height as f64)
+            .position(bounds.x as f64, bounds.y as f64);
+        if bounds.maximized {
+            window_builder = window_builder.maximized(true);
+        }
+    } else {
+        window_builder = window_builder.inner_size(1100.0, 780.0);
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        window_builder = window_builder
+            .title_bar_style(TitleBarStyle::Overlay)
+            .hidden_title(true)
+            .transparent(true);
+    }
+
+    let window = window_builder.build()?;
+    apply_macos_backdrop(&window, &backdrop);
+
+    if let Ok(guard) = state.zoom_factor.lock()
+        && (*guard - 1.0).abs() > f64::EPSILON
+    {
+        let _ = window.set_zoom(*guard);
+    }
+
+    attach_main_window_events(app, &window);
+    if visible {
+        let _ = window.set_focus();
+    }
+    Ok(window)
+}
+
+pub fn reveal_main_window(app: &AppHandle) {
+    reveal_main_window_to(app, None);
+}
+
+fn reveal_main_window_to(app: &AppHandle, route: Option<&str>) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+        emit_window_shown(&window);
+        if let Some(target_route) = route {
+            navigate_webview_to_route(&window, target_route);
+        }
+    } else if let Ok(window) = build_main_window(app, true, route) {
+        let _ = window.set_focus();
+        emit_window_shown(&window);
     }
+}
+
+fn handle_tray_pause_automations(app: &AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let Ok(updated) = update_desktop_settings(&state.paths, |doc| {
+        doc.automations_paused = !doc.automations_paused;
+    }) else {
+        return;
+    };
+    let next_paused = updated.automations_paused;
+
+    if let Ok(guard) = state.tray_pause_automations.lock()
+        && let Some(item) = guard.as_ref()
+    {
+        let _ = item.set_text(pause_automations_menu_label(next_paused));
+    }
+
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let Some(state) = handle.try_state::<AppState>() else {
+            return;
+        };
+        let mut notified_backend = false;
+        if let Some(port) = state.backend.port()
+            && let Ok(token) = state.backend.get_bearer_token().await
+        {
+            let url = format!("http://127.0.0.1:{port}/api/internal/automations/pause");
+            if let Ok(resp) = state
+                .http_client
+                .post(&url)
+                .bearer_auth(&token)
+                .json(&json!({ "enabled": !next_paused }))
+                .send()
+                .await
+                && resp.status().is_success()
+            {
+                notified_backend = true;
+            }
+        }
+        if !notified_backend && let Some(window) = handle.get_webview_window("main") {
+            let js = format!(
+                "window.dispatchEvent(new CustomEvent('orbis:toggle-automations-pause', {{ detail: {{ paused: {} }} }}))",
+                if next_paused { "true" } else { "false" }
+            );
+            let _ = window.eval(&js);
+        }
+    });
 }
 
 fn perform_explicit_quit(app: &AppHandle) {
@@ -427,8 +689,31 @@ fn handle_menu_event(app_handle: &AppHandle, id: &str) {
         "tray-hide" => {
             if let Some(window) = app_handle.get_webview_window("main") {
                 capture_and_save_window_bounds(app_handle, &window);
-                let _ = window.hide();
+                emit_window_hidden(&window);
+                let should_unload = app_handle.try_state::<AppState>().is_some_and(|state| {
+                    let settings = read_desktop_settings(&state.paths);
+                    normalize_tray_sleep_mode(&settings.tray_sleep_mode) == "unload-webview"
+                });
+                if should_unload {
+                    if let Some(state) = app_handle.try_state::<AppState>() {
+                        state
+                            .suppress_next_exit_for_tray_unload
+                            .store(true, Ordering::Release);
+                    }
+                    let win = window.clone();
+                    let _ = app_handle.run_on_main_thread(move || {
+                        let _ = win.destroy();
+                    });
+                } else {
+                    let _ = window.hide();
+                }
             }
+        }
+        "tray-open-automations" => {
+            reveal_main_window_to(app_handle, Some("/automations"));
+        }
+        "tray-pause-automations" => {
+            handle_tray_pause_automations(app_handle);
         }
         "tray-quit" => {
             perform_explicit_quit(app_handle);
@@ -515,7 +800,7 @@ fn capture_and_save_window_bounds(app: &AppHandle, window: &WebviewWindow) {
     }
 }
 
-fn collect_display_rects(app: &tauri::App) -> Vec<DisplayRect> {
+fn collect_display_rects(app: &AppHandle) -> Vec<DisplayRect> {
     app.available_monitors()
         .unwrap_or_default()
         .into_iter()
@@ -537,9 +822,23 @@ fn collect_display_rects(app: &tauri::App) -> Vec<DisplayRect> {
         .collect()
 }
 
-fn install_system_tray(app: &tauri::App) -> tauri::Result<()> {
+fn install_system_tray(
+    app: &AppHandle,
+    automations_paused: bool,
+) -> tauri::Result<(MenuItem<Wry>, MenuItem<Wry>)> {
     let show_item = MenuItemBuilder::with_id("tray-show", "Show Orbis").build(app)?;
     let hide_item = MenuItemBuilder::with_id("tray-hide", "Hide to Tray").build(app)?;
+    let next_automation_item =
+        MenuItemBuilder::with_id("tray-next-automation", "Next: No scheduled runs")
+            .enabled(false)
+            .build(app)?;
+    let open_automations_item =
+        MenuItemBuilder::with_id("tray-open-automations", "Open Automations…").build(app)?;
+    let pause_automations_item = MenuItemBuilder::with_id(
+        "tray-pause-automations",
+        pause_automations_menu_label(automations_paused),
+    )
+    .build(app)?;
     let check_updates_item =
         MenuItemBuilder::with_id("check-for-updates", "Check for Updates…").build(app)?;
     let quit_item = MenuItemBuilder::with_id("tray-quit", "Quit Orbis").build(app)?;
@@ -547,6 +846,10 @@ fn install_system_tray(app: &tauri::App) -> tauri::Result<()> {
     let tray_menu = MenuBuilder::new(app)
         .item(&show_item)
         .item(&hide_item)
+        .separator()
+        .item(&next_automation_item)
+        .item(&open_automations_item)
+        .item(&pause_automations_item)
         .separator()
         .item(&check_updates_item)
         .separator()
@@ -577,7 +880,7 @@ fn install_system_tray(app: &tauri::App) -> tauri::Result<()> {
     }
 
     tray_builder.build(app)?;
-    Ok(())
+    Ok((next_automation_item, pause_automations_item))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -612,9 +915,6 @@ pub fn run() {
             };
 
             let app_version = app.package_info().version.to_string();
-            let bootstraps = backend.bootstraps();
-            let init_script =
-                build_initialization_script(&app_version, local_enabled, &bootstraps);
 
             let http_client = reqwest::Client::builder()
                 .timeout(std::time::Duration::from_secs(30))
@@ -623,17 +923,24 @@ pub fn run() {
                 .map_err(std::io::Error::other)?;
 
             let deep_links = deeplink::DeepLinkQueue::default();
+            let mut start_minimized_to_tray = false;
             for arg in std::env::args().skip(1) {
-                if let Some(normalized) = deeplink::normalize_deep_link_url(&arg) {
+                if arg == autostart::MINIMIZED_TO_TRAY_ARG {
+                    start_minimized_to_tray = true;
+                } else if let Some(normalized) = deeplink::normalize_deep_link_url(&arg) {
                     let _ = deep_links.enqueue(&normalized);
                 }
             }
 
-            let displays = collect_display_rects(app);
+            let displays = collect_display_rects(app.handle());
             let restored_bounds = desktop_settings
                 .main_window_bounds
                 .as_ref()
                 .and_then(|b| clamp_window_bounds(b, &displays));
+
+            menu::install_app_menu(app.handle())?;
+            let (next_automation_item, pause_automations_item) =
+                install_system_tray(app.handle(), desktop_settings.automations_paused)?;
 
             app.manage(AppState {
                 paths,
@@ -650,8 +957,11 @@ pub fn run() {
                     detect_arch(),
                 )),
                 explicit_quit: AtomicBool::new(false),
+                suppress_next_exit_for_tray_unload: AtomicBool::new(false),
                 saved_bounds: Mutex::new(restored_bounds.clone()),
                 quit_shortcut: Mutex::new(QuitShortcutTracker::default()),
+                tray_next_automation: Mutex::new(Some(next_automation_item)),
+                tray_pause_automations: Mutex::new(Some(pause_automations_item)),
             });
 
             #[cfg(unix)]
@@ -674,41 +984,18 @@ pub fn run() {
                 });
             }
 
-            menu::install_app_menu(app.handle())?;
-            install_system_tray(app)?;
-
             let handle_for_menu = app.handle().clone();
             app.on_menu_event(move |_app, event| {
                 handle_menu_event(&handle_for_menu, event.id().as_ref());
             });
 
-            let mut window_builder =
-                WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                    .title(app_display_name(cfg!(debug_assertions)))
-                    .min_inner_size(400.0, 360.0)
-                    .initialization_script(&init_script);
-
-            if let Some(bounds) = restored_bounds.as_ref() {
-                window_builder = window_builder
-                    .inner_size(bounds.width as f64, bounds.height as f64)
-                    .position(bounds.x as f64, bounds.y as f64);
-                if bounds.maximized {
-                    window_builder = window_builder.maximized(true);
-                }
-            } else {
-                window_builder = window_builder.inner_size(1100.0, 780.0);
-            }
-
-            #[cfg(target_os = "macos")]
+            if !start_minimized_to_tray {
+                build_main_window(app.handle(), true, None)?;
+            } else if normalize_tray_sleep_mode(&desktop_settings.tray_sleep_mode)
+                != "unload-webview"
             {
-                window_builder = window_builder
-                    .title_bar_style(TitleBarStyle::Overlay)
-                    .hidden_title(true)
-                    .transparent(true);
+                build_main_window(app.handle(), false, None)?;
             }
-
-            let window = window_builder.build()?;
-            apply_macos_backdrop(&window, &initial_backdrop);
 
             let handle_for_ready = app.handle().clone();
             let backend_for_ready = backend.clone();
@@ -717,87 +1004,6 @@ pub fn run() {
                     let updated = backend_for_ready.bootstraps();
                     let _ = handle_for_ready.emit("t3:bootstraps-changed", updated);
                 }
-            });
-
-            let app_for_events = app.handle().clone();
-            let window_for_events = window.clone();
-            window.on_window_event(move |event| match event {
-                WindowEvent::Resized(_) => {
-                    let is_fullscreen = window_for_events.is_fullscreen().unwrap_or(false);
-                    let _ = window_for_events.emit("t3:fullscreen-changed", is_fullscreen);
-                    capture_and_save_window_bounds(&app_for_events, &window_for_events);
-                }
-                WindowEvent::Moved(_) => {
-                    capture_and_save_window_bounds(&app_for_events, &window_for_events);
-                }
-                WindowEvent::CloseRequested { api, .. } => {
-                    capture_and_save_window_bounds(&app_for_events, &window_for_events);
-                    if let Some(state) = app_for_events.try_state::<AppState>() {
-                        let explicit_quit = state.explicit_quit.load(Ordering::Acquire);
-                        let settings = read_desktop_settings(&state.paths);
-                        if !explicit_quit
-                            && settings.close_to_tray
-                            && settings.local_environment_enabled
-                        {
-                            api.prevent_close();
-                            let _ = window_for_events.hide();
-                        }
-                    }
-                }
-                WindowEvent::DragDrop(drag_event) => {
-                    let scale = window_for_events.scale_factor().unwrap_or(1.0);
-                    match drag_event {
-                        DragDropEvent::Enter { paths, position } => {
-                            let (dirs, files) = classify_dropped_paths(paths);
-                            let (x, y) = physical_to_logical(position.x, position.y, scale);
-                            let _ = window_for_events.emit(
-                                "orbis:native-drag-drop",
-                                json!({
-                                    "kind": "enter",
-                                    "directories": dirs,
-                                    "files": files,
-                                    "x": x,
-                                    "y": y,
-                                }),
-                            );
-                        }
-                        DragDropEvent::Over { position } => {
-                            let (x, y) = physical_to_logical(position.x, position.y, scale);
-                            let _ = window_for_events.emit(
-                                "orbis:native-drag-drop",
-                                json!({
-                                    "kind": "over",
-                                    "x": x,
-                                    "y": y,
-                                }),
-                            );
-                        }
-                        DragDropEvent::Drop { paths, position } => {
-                            let (dirs, files) = classify_dropped_paths(paths);
-                            let (x, y) = physical_to_logical(position.x, position.y, scale);
-                            let _ = window_for_events.emit(
-                                "orbis:native-drag-drop",
-                                json!({
-                                    "kind": "drop",
-                                    "directories": dirs,
-                                    "files": files,
-                                    "x": x,
-                                    "y": y,
-                                }),
-                            );
-                        }
-                        DragDropEvent::Leave => {
-                            let _ = window_for_events.emit(
-                                "orbis:native-drag-drop",
-                                json!({
-                                    "kind": "leave",
-                                }),
-                            );
-                        }
-                        _ => {}
-                    }
-                }
-                _ => {}
             });
 
             Ok(())
@@ -849,14 +1055,33 @@ pub fn run() {
             commands::set_server_exposure_mode,
             commands::set_tailscale_serve_enabled,
             commands::get_advertised_endpoints,
+            commands::get_desktop_power_settings,
+            commands::set_tray_sleep_mode,
+            commands::set_launch_at_login,
+            commands::set_tray_automation_summary,
         ])
         .build(tauri::generate_context!())
         .expect("Failed to build Orbis Tauri application");
 
     app.run(|app_handle, event| match event {
-        RunEvent::ExitRequested { .. } | RunEvent::Exit => {
-            let state = app_handle.state::<AppState>();
-            tauri::async_runtime::block_on(state.backend.shutdown());
+        RunEvent::ExitRequested { api, .. } => {
+            if let Some(state) = app_handle.try_state::<AppState>() {
+                let explicit_quit = state.explicit_quit.load(Ordering::Acquire);
+                if !explicit_quit
+                    && state
+                        .suppress_next_exit_for_tray_unload
+                        .swap(false, Ordering::AcqRel)
+                {
+                    api.prevent_exit();
+                    return;
+                }
+                tauri::async_runtime::block_on(state.backend.shutdown());
+            }
+        }
+        RunEvent::Exit => {
+            if let Some(state) = app_handle.try_state::<AppState>() {
+                tauri::async_runtime::block_on(state.backend.shutdown());
+            }
         }
         #[cfg(target_os = "macos")]
         RunEvent::Reopen {
@@ -903,7 +1128,7 @@ mod tests {
 
     #[test]
     fn initialization_script_injects_orbis_branding() {
-        let script = build_initialization_script("0.1.13", true, &[]);
+        let script = build_initialization_script("0.1.13", true, &[], None);
         assert!(script.contains(r#""baseName":"Orbis""#));
         assert!(!script.contains("T3 Code Rust"));
     }

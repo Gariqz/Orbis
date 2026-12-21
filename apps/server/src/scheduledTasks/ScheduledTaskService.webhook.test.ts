@@ -210,6 +210,7 @@ const withService = <A, E>(
       options.workers === undefined
         ? Scheduler.layer
         : Layer.succeed(Scheduler.Scheduler, {
+            notify: Effect.void,
             register: <E, R>(name: string, work: Effect.Effect<void, E, R>) =>
               Effect.gen(function* () {
                 const context = yield* Effect.context<R>();

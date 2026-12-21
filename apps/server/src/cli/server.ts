@@ -1,12 +1,16 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { Command, GlobalFlag } from "effect/cli";
+import { Command, Flag, GlobalFlag } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 
-import { awaitServiceLauncherStop } from "../cloud/serviceLauncherClient.ts";
+import {
+  awaitServiceLauncherStop,
+  resolveServiceLauncherMode,
+} from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
 import { stopOnLauncherLoss } from "../launcherWatch.ts";
 import * as DatabaseMaintenance from "../persistence/DatabaseMaintenance.ts";
@@ -18,6 +22,7 @@ import {
   resolveServerConfig,
   sharedServerCommandFlags,
 } from "./config.ts";
+import { resolveHostCliHint } from "./invocation.ts";
 
 const encodeCommand = Schema.encodeEffect(Schema.fromJsonString(Schema.String));
 
@@ -35,6 +40,18 @@ const runServerCommand = Effect.fnUntraced(function* (
   const logLevel = yield* GlobalFlag.LogLevel;
   const selectAutomaticPort = yield* AutomaticPort.make.pipe(Effect.provide(ProcessRunner.layer));
   const config = yield* resolveServerConfig(flags, logLevel, { ...options, selectAutomaticPort });
+  if (options?.startupPresentation === "headless") {
+    const { managed } = yield* resolveServiceLauncherMode().pipe(
+      Effect.orElseSucceed(() => ({ managed: false })),
+    );
+    if (!managed) {
+      const installHint = yield* resolveHostCliHint("service install", flags.baseDir);
+      const statusHint = yield* resolveHostCliHint("service status", flags.baseDir);
+      yield* Console.log(
+        `Starting headless server (${config.baseDir}). Run \`${installHint}\` to install as a background service, or \`${statusHint}\` to check status.`,
+      );
+    }
+  }
   const run = Effect.raceFirst(
     runServer.pipe(Effect.provideService(ServerConfig.ServerConfig, config)),
     awaitServiceLauncherStop().pipe(Effect.andThen(Effect.interrupt)),
@@ -78,12 +95,21 @@ export const startCommand = Command.make("start", { ...sharedServerCommandFlags 
 );
 
 // Serve never bootstraps a project, so it does not offer the flag that asks for one.
-const { autoBootstrapProjectFromCwd: _, ...serveCommandFlags } = sharedServerCommandFlags;
+const {
+  autoBootstrapProjectFromCwd: _,
+  baseDir: serveBaseDirFlag,
+  ...restServeCommandFlags
+} = sharedServerCommandFlags;
+
+const serveCommandFlags = {
+  ...restServeCommandFlags,
+  baseDir: serveBaseDirFlag.pipe(Flag.withAlias("state-dir")),
+};
 
 export const serveCommand = Command.make("serve", serveCommandFlags).pipe(
   Command.withShortDescription("Run T3 Code in this terminal, with no browser."),
   Command.withDescription(
-    "Run T3 Code in this terminal without opening a browser, and print pairing details. The background service runs this too, without printing them: pair with `t3 pair`. To set up access from your other devices, run `t3 up`.",
+    "Run T3 Code in this terminal without opening a browser (accepts --port, --host, and --base-dir / --state-dir), and print pairing details. The background service runs this too, without printing them: manage it with `t3 service install` / `t3 service status`, pair with `t3 pair`, and set up remote access with `t3 up`.",
   ),
   Command.withHandler((flags) =>
     runServerCommand(

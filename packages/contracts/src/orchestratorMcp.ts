@@ -22,6 +22,9 @@ import {
   TurnItemId,
 } from "./baseSchemas.ts";
 import {
+  AutomationDeliveryTarget,
+  AutomationMissedRunPolicy,
+  AutomationQuietHours,
   ScheduledTaskRunStatus,
   ScheduledTaskSchedule,
   ScheduledTaskUpsertSchedule,
@@ -71,8 +74,15 @@ const OrchestratorMcpSchedule = Schema.Union([
   OrchestratorMcpScheduleFromJsonString,
 ]).annotate({
   description:
-    "Trigger: {type:'interval',everyMs}, {type:'fixed_time',timeOfDay,weekdays?}, {type:'once',runAt}, or {type:'webhook'}.",
+    "Trigger: {type:'interval',everyMs}, {type:'fixed_time',timeOfDay,weekdays?,timeZone?}, {type:'cron',expression,timeZone?}, {type:'url_watch',url,everyMs,...}, {type:'digest',...}, {type:'once',runAt}, or {type:'webhook'}.",
 });
+
+export const OrchestratorMcpDeliverTo = Schema.Union([
+  Schema.Literal("current_chat"),
+  Schema.Literal("none"),
+  AutomationDeliveryTarget,
+]);
+export type OrchestratorMcpDeliverTo = typeof OrchestratorMcpDeliverTo.Type;
 
 const OrchestratorMcpTargetOptionsFromRecord = Schema.Record(
   Schema.String,
@@ -860,6 +870,11 @@ export const OrchestratorMcpScheduleTaskInput = Schema.Struct({
         "Runs share one thread but each starts a fresh session. Unbound: the first run makes the thread.",
     }),
   ),
+  deliverTo: Schema.optional(OrchestratorMcpDeliverTo),
+  quietHours: Schema.optional(AutomationQuietHours),
+  missedRunPolicy: Schema.optional(AutomationMissedRunPolicy),
+  notifyOnlyOnAction: Schema.optional(Schema.Boolean),
+  suppressIfUnchanged: Schema.optional(Schema.Boolean),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
 });
 export type OrchestratorMcpScheduleTaskInput = typeof OrchestratorMcpScheduleTaskInput.Type;
@@ -926,6 +941,11 @@ export const OrchestratorMcpUpdateScheduledTaskInput = Schema.Struct({
   enabled: Schema.optional(Schema.Boolean),
   bindToCurrentThread: Schema.optional(Schema.Boolean),
   freshSession: Schema.optional(Schema.Boolean),
+  deliverTo: Schema.optional(OrchestratorMcpDeliverTo),
+  quietHours: Schema.optional(AutomationQuietHours),
+  missedRunPolicy: Schema.optional(AutomationMissedRunPolicy),
+  notifyOnlyOnAction: Schema.optional(Schema.Boolean),
+  suppressIfUnchanged: Schema.optional(Schema.Boolean),
 });
 export type OrchestratorMcpUpdateScheduledTaskInput =
   typeof OrchestratorMcpUpdateScheduledTaskInput.Type;

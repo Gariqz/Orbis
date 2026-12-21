@@ -40,6 +40,8 @@ const EVENT_HOOK_KINDS: ReadonlyArray<EventHookKind> = [
   "pr.merged",
   "issue.assigned",
   "run.settled",
+  "verification.exhausted",
+  "automation.run_settled",
 ];
 
 function taskStatusBadgeVariant(
@@ -68,10 +70,21 @@ function clampPriority(raw: string): number {
   return Math.min(100, Math.max(0, Math.round(parsed)));
 }
 
+export interface EventHookPrefill {
+  readonly signal: number;
+  readonly kind: EventHookKind;
+  readonly promptTemplate: string;
+  readonly useWorktree: boolean;
+}
+
 export function TaskBacklogPanel({
   environmentId,
+  section = "all",
+  prefillHook = null,
 }: {
   readonly environmentId?: EnvironmentId | null | undefined;
+  readonly section?: "all" | "backlog" | "hooks" | undefined;
+  readonly prefillHook?: EventHookPrefill | null | undefined;
 }) {
   const gt = useGT();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -81,12 +94,18 @@ export function TaskBacklogPanel({
     return (
       <div className="space-y-8">
         <SettingsSection
-          id="task-backlog"
-          title={gt`Overnight task backlog`}
-          icon={<ListTodoIcon className="size-4" aria-hidden />}
+          id={section === "hooks" ? "event-hooks" : "task-backlog"}
+          title={section === "hooks" ? gt`Declarative event hooks` : gt`Overnight task backlog`}
+          icon={
+            section === "hooks" ? (
+              <WebhookIcon className="size-4" aria-hidden />
+            ) : (
+              <ListTodoIcon className="size-4" aria-hidden />
+            )
+          }
         >
           <SettingsRow
-            title={gt`Task backlog unavailable`}
+            title={section === "hooks" ? gt`Event hooks unavailable` : gt`Task backlog unavailable`}
             description={gt`Connect an environment to queue overnight tasks and configure event hooks.`}
           />
         </SettingsSection>
@@ -94,10 +113,24 @@ export function TaskBacklogPanel({
     );
   }
 
-  return <TaskBacklogPanelContent environmentId={resolvedEnvironmentId} />;
+  return (
+    <TaskBacklogPanelContent
+      environmentId={resolvedEnvironmentId}
+      section={section}
+      prefillHook={prefillHook}
+    />
+  );
 }
 
-function TaskBacklogPanelContent({ environmentId }: { readonly environmentId: EnvironmentId }) {
+function TaskBacklogPanelContent({
+  environmentId,
+  section,
+  prefillHook,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly section: "all" | "backlog" | "hooks";
+  readonly prefillHook: EventHookPrefill | null;
+}) {
   const gt = useGT();
   const formId = useId();
   const allProjects = useProjects();
@@ -155,11 +188,19 @@ function TaskBacklogPanelContent({ environmentId }: { readonly environmentId: En
   const [enqueueing, setEnqueueing] = useState(false);
   const [cancellingTaskId, setCancellingTaskId] = useState<string | null>(null);
 
-  const [hookKind, setHookKind] = useState<EventHookKind>("pr.ci_failed");
+  const [hookKind, setHookKind] = useState<EventHookKind>(prefillHook?.kind ?? "pr.ci_failed");
   const [hookPromptTemplate, setHookPromptTemplate] = useState(
-    "Investigate the CI failure on {{pr.title}} and push a minimal fix.",
+    prefillHook?.promptTemplate ??
+      "Investigate the CI failure on {{pr.title}} and push a minimal fix.",
   );
-  const [hookUseWorktree, setHookUseWorktree] = useState(true);
+  const [hookUseWorktree, setHookUseWorktree] = useState(prefillHook?.useWorktree ?? true);
+  const [seenPrefillSignal, setSeenPrefillSignal] = useState(prefillHook?.signal ?? 0);
+  if (prefillHook !== null && prefillHook.signal > 0 && prefillHook.signal !== seenPrefillSignal) {
+    setSeenPrefillSignal(prefillHook.signal);
+    setHookKind(prefillHook.kind);
+    setHookPromptTemplate(prefillHook.promptTemplate);
+    setHookUseWorktree(prefillHook.useWorktree);
+  }
   const [savingHook, setSavingHook] = useState(false);
   const [mutatingHookId, setMutatingHookId] = useState<string | null>(null);
 
@@ -169,6 +210,8 @@ function TaskBacklogPanelContent({ environmentId }: { readonly environmentId: En
     "pr.merged": gt`PR merged (pr.merged)`,
     "issue.assigned": gt`Issue assigned (issue.assigned)`,
     "run.settled": gt`Run settled (run.settled)`,
+    "verification.exhausted": gt`Verification exhausted (verification.exhausted)`,
+    "automation.run_settled": gt`Automation run settled (automation.run_settled)`,
   };
 
   const taskStatusLabels: Readonly<Record<TaskQueueStatus, string>> = {
@@ -405,369 +448,389 @@ function TaskBacklogPanelContent({ environmentId }: { readonly environmentId: En
 
   return (
     <div className="space-y-8">
-      <SettingsSection
-        id="task-backlog"
-        title={gt`Overnight task backlog`}
-        icon={<ListTodoIcon className="size-4" aria-hidden />}
-        headerAction={
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            disabled={loading}
-            onClick={() => void handleRefresh()}
-          >
-            <RefreshCwIcon className="size-3.5" aria-hidden />
-            <T>Refresh</T>
-          </Button>
-        }
-      >
-        <SettingsRow
-          id="task-backlog-enqueue"
-          title={gt`Enqueue task`}
-          description={gt`Queue background engineering tasks with priority ordering, isolated worktrees, and post-run verification gates.`}
-          serverScoped
+      {section === "all" || section === "backlog" ? (
+        <SettingsSection
+          id="task-backlog"
+          title={gt`Overnight task backlog`}
+          icon={<ListTodoIcon className="size-4" aria-hidden />}
+          headerAction={
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              disabled={loading}
+              onClick={() => void handleRefresh()}
+            >
+              <RefreshCwIcon className="size-3.5" aria-hidden />
+              <T>Refresh</T>
+            </Button>
+          }
         >
-          <div className="pb-3">
-            {environmentProjects.length === 0 ? (
-              <p className="text-xs text-muted-foreground">
-                <T>Add a project first before enqueueing backlog tasks.</T>
-              </p>
-            ) : (
-              <div className="space-y-3 rounded-lg border border-border bg-muted/20 p-3">
-                <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_8rem]">
-                  <div className="space-y-1">
-                    <Label htmlFor={`${formId}-project`}>
-                      <T>Project</T>
-                    </Label>
-                    <Select
-                      value={resolvedProjectId ?? ""}
-                      onValueChange={(nextValue) => {
-                        if (nextValue) setSelectedProjectId(nextValue as ProjectId);
-                      }}
-                    >
-                      <SelectTrigger id={`${formId}-project`} size="sm">
-                        <SelectValue>{resolvedProjectName}</SelectValue>
-                      </SelectTrigger>
-                      <SelectPopup>
-                        {environmentProjects.map((project) => (
-                          <SelectItem key={project.id} value={project.id}>
-                            {project.title}
-                          </SelectItem>
-                        ))}
-                      </SelectPopup>
-                    </Select>
+          <SettingsRow
+            id="task-backlog-enqueue"
+            title={gt`Enqueue task`}
+            description={gt`Queue background engineering tasks with priority ordering, isolated worktrees, and post-run verification gates.`}
+            serverScoped
+          >
+            <div className="pb-3">
+              {environmentProjects.length === 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  <T>Add a project first before enqueueing backlog tasks.</T>
+                </p>
+              ) : (
+                <div className="space-y-3 rounded-lg border border-border bg-muted/20 p-3">
+                  <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_8rem]">
+                    <div className="space-y-1">
+                      <Label htmlFor={`${formId}-project`}>
+                        <T>Project</T>
+                      </Label>
+                      <Select
+                        value={resolvedProjectId ?? ""}
+                        onValueChange={(nextValue) => {
+                          if (nextValue) setSelectedProjectId(nextValue as ProjectId);
+                        }}
+                      >
+                        <SelectTrigger id={`${formId}-project`} size="sm">
+                          <SelectValue>{resolvedProjectName}</SelectValue>
+                        </SelectTrigger>
+                        <SelectPopup>
+                          {environmentProjects.map((project) => (
+                            <SelectItem key={project.id} value={project.id}>
+                              {project.title}
+                            </SelectItem>
+                          ))}
+                        </SelectPopup>
+                      </Select>
+                    </div>
+
+                    <div className="space-y-1">
+                      <Label htmlFor={`${formId}-priority`}>
+                        <T>Priority (0–100)</T>
+                      </Label>
+                      <Input
+                        id={`${formId}-priority`}
+                        size="sm"
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={taskPriority}
+                        onChange={(event) => setTaskPriority(event.target.value)}
+                      />
+                    </div>
                   </div>
 
                   <div className="space-y-1">
-                    <Label htmlFor={`${formId}-priority`}>
-                      <T>Priority (0–100)</T>
+                    <Label htmlFor={`${formId}-title`}>
+                      <T>Task title</T>
                     </Label>
                     <Input
-                      id={`${formId}-priority`}
+                      id={`${formId}-title`}
                       size="sm"
-                      type="number"
-                      min={0}
-                      max={100}
-                      value={taskPriority}
-                      onChange={(event) => setTaskPriority(event.target.value)}
+                      value={taskTitle}
+                      placeholder={gt`Refactor API client retries`}
+                      onChange={(event) => setTaskTitle(event.target.value)}
                     />
                   </div>
-                </div>
 
-                <div className="space-y-1">
-                  <Label htmlFor={`${formId}-title`}>
-                    <T>Task title</T>
-                  </Label>
-                  <Input
-                    id={`${formId}-title`}
-                    size="sm"
-                    value={taskTitle}
-                    placeholder={gt`Refactor API client retries`}
-                    onChange={(event) => setTaskTitle(event.target.value)}
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <Label htmlFor={`${formId}-prompt`}>
-                    <T>Prompt instructions</T>
-                  </Label>
-                  <Textarea
-                    id={`${formId}-prompt`}
-                    rows={3}
-                    value={taskPrompt}
-                    placeholder={gt`Describe scope, acceptance checks, and target files...`}
-                    onChange={(event) => setTaskPrompt(event.target.value)}
-                  />
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                  <div className="flex flex-wrap items-center gap-4">
-                    <label className="inline-flex items-center gap-2 text-xs text-foreground">
-                      <Switch
-                        checked={taskUseWorktree}
-                        onCheckedChange={setTaskUseWorktree}
-                        aria-label={gt`Run in isolated worktree`}
-                      />
-                      <T>Isolated worktree</T>
-                    </label>
-                    <label className="inline-flex items-center gap-2 text-xs text-foreground">
-                      <Switch
-                        checked={taskVerificationRequired}
-                        onCheckedChange={setTaskVerificationRequired}
-                        aria-label={gt`Require verification gates`}
-                      />
-                      <T>Verification required</T>
-                    </label>
+                  <div className="space-y-1">
+                    <Label htmlFor={`${formId}-prompt`}>
+                      <T>Prompt instructions</T>
+                    </Label>
+                    <Textarea
+                      id={`${formId}-prompt`}
+                      rows={3}
+                      value={taskPrompt}
+                      placeholder={gt`Describe scope, acceptance checks, and target files...`}
+                      onChange={(event) => setTaskPrompt(event.target.value)}
+                    />
                   </div>
 
-                  <Button
-                    type="button"
-                    size="sm"
-                    disabled={
-                      !canEnqueueBacklog ||
-                      !resolvedProjectId ||
-                      taskTitle.trim().length === 0 ||
-                      taskPrompt.trim().length === 0 ||
-                      enqueueing
-                    }
-                    onClick={() => void handleEnqueue()}
-                  >
-                    <PlusIcon className="size-3.5" aria-hidden />
-                    {enqueueing ? <T>Queueing...</T> : <T>Enqueue task</T>}
-                  </Button>
-                </div>
-              </div>
-            )}
-          </div>
-        </SettingsRow>
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                    <div className="flex flex-wrap items-center gap-4">
+                      <label className="inline-flex items-center gap-2 text-xs text-foreground">
+                        <Switch
+                          checked={taskUseWorktree}
+                          onCheckedChange={setTaskUseWorktree}
+                          aria-label={gt`Run in isolated worktree`}
+                        />
+                        <T>Isolated worktree</T>
+                      </label>
+                      <label className="inline-flex items-center gap-2 text-xs text-foreground">
+                        <Switch
+                          checked={taskVerificationRequired}
+                          onCheckedChange={setTaskVerificationRequired}
+                          aria-label={gt`Require verification gates`}
+                        />
+                        <T>Verification required</T>
+                      </label>
+                    </div>
 
-        <SettingsRow
-          id="task-backlog-items"
-          title={gt`Queued & recent tasks`}
-          description={gt`Inspect task priority order, worktree isolation, and cancel queued items before execution.`}
-          serverScoped
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={
+                        !canEnqueueBacklog ||
+                        !resolvedProjectId ||
+                        taskTitle.trim().length === 0 ||
+                        taskPrompt.trim().length === 0 ||
+                        enqueueing
+                      }
+                      onClick={() => void handleEnqueue()}
+                    >
+                      <PlusIcon className="size-3.5" aria-hidden />
+                      {enqueueing ? <T>Queueing...</T> : <T>Enqueue task</T>}
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </SettingsRow>
+
+          <SettingsRow
+            id="task-backlog-items"
+            title={gt`Queued & recent tasks`}
+            description={gt`Inspect task priority order, worktree isolation, and cancel queued items before execution.`}
+            serverScoped
+          >
+            <div className="pb-3">
+              {backlogError ? (
+                <p className="mb-2 text-xs text-destructive" role="alert">
+                  {backlogError}
+                </p>
+              ) : null}
+              {items.length === 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  <T>No queued or recent backlog tasks.</T>
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {items.map((item) => {
+                    const canCancel =
+                      canCancelBacklog &&
+                      (item.status === "queued" ||
+                        item.status === "blocked" ||
+                        item.status === "running" ||
+                        item.status === "verifying");
+                    return (
+                      <div
+                        key={item.id}
+                        className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-border px-3 py-2.5"
+                      >
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="truncate text-xs font-medium text-foreground">
+                              {item.title}
+                            </span>
+                            <Badge variant={taskStatusBadgeVariant(item.status)}>
+                              {taskStatusLabels[item.status]}
+                            </Badge>
+                            <Badge variant="outline">
+                              <T>
+                                P<Var>{item.priority}</Var>
+                              </T>
+                            </Badge>
+                            {item.useWorktree ? (
+                              <Badge variant="outline">
+                                <T>Worktree</T>
+                              </Badge>
+                            ) : null}
+                            {item.verificationRequired ? (
+                              <Badge variant="outline">
+                                <T>Verify</T>
+                              </Badge>
+                            ) : null}
+                          </div>
+                          <p className="line-clamp-2 text-xs text-muted-foreground">
+                            {item.prompt}
+                          </p>
+                          <div className="flex flex-wrap items-center gap-2 text-2xs text-muted-foreground">
+                            <span>{projectNameById.get(item.projectId) ?? item.projectId}</span>
+                            {item.error ? (
+                              <span className="text-destructive">{item.error}</span>
+                            ) : null}
+                          </div>
+                        </div>
+
+                        {canCancel ? (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            disabled={cancellingTaskId === item.id}
+                            onClick={() => void handleCancelTask(item.id)}
+                          >
+                            <XIcon className="size-3" aria-hidden />
+                            <T>Cancel</T>
+                          </Button>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </SettingsRow>
+        </SettingsSection>
+      ) : null}
+
+      {section === "all" || section === "hooks" ? (
+        <SettingsSection
+          id="event-hooks"
+          title={gt`Declarative event hooks`}
+          icon={<WebhookIcon className="size-4" aria-hidden />}
+          headerAction={
+            section === "hooks" ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                disabled={loading}
+                onClick={() => void handleRefresh()}
+              >
+                <RefreshCwIcon className="size-3.5" aria-hidden />
+                <T>Refresh</T>
+              </Button>
+            ) : undefined
+          }
         >
-          <div className="pb-3">
-            {backlogError ? (
-              <p className="mb-2 text-xs text-destructive" role="alert">
-                {backlogError}
-              </p>
-            ) : null}
-            {items.length === 0 ? (
-              <p className="text-xs text-muted-foreground">
-                <T>No queued or recent backlog tasks.</T>
-              </p>
-            ) : (
-              <div className="space-y-2">
-                {items.map((item) => {
-                  const canCancel =
-                    canCancelBacklog &&
-                    (item.status === "queued" ||
-                      item.status === "blocked" ||
-                      item.status === "running" ||
-                      item.status === "verifying");
-                  return (
+          <SettingsRow
+            id="event-hooks-list"
+            title={gt`Trigger hooks on repository events`}
+            description={gt`Automatically dispatch follow-up runs when pull requests fail CI, receive review requests, merge, or issues are assigned.`}
+            serverScoped
+          >
+            <div className="pb-3">
+              {hooksError ? (
+                <p className="mb-2 text-xs text-destructive" role="alert">
+                  {hooksError}
+                </p>
+              ) : null}
+              {hooks.length === 0 ? (
+                <p className="mb-3 text-xs text-muted-foreground">
+                  <T>No declarative event hooks configured yet.</T>
+                </p>
+              ) : (
+                <div className="mb-3 space-y-2">
+                  {hooks.map((hook) => (
                     <div
-                      key={item.id}
+                      key={hook.id}
                       className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-border px-3 py-2.5"
                     >
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="truncate text-xs font-medium text-foreground">
-                            {item.title}
+                          <Badge variant="outline" size="sm">
+                            <span className="font-mono">{hook.kind}</span>
+                          </Badge>
+                          <span className="text-xs font-medium text-foreground">
+                            {projectNameById.get(hook.projectId) ?? hook.projectId}
                           </span>
-                          <Badge variant={taskStatusBadgeVariant(item.status)}>
-                            {taskStatusLabels[item.status]}
-                          </Badge>
-                          <Badge variant="outline">
-                            <T>
-                              P<Var>{item.priority}</Var>
-                            </T>
-                          </Badge>
-                          {item.useWorktree ? (
+                          {hook.useWorktree ? (
                             <Badge variant="outline">
                               <T>Worktree</T>
                             </Badge>
                           ) : null}
-                          {item.verificationRequired ? (
-                            <Badge variant="outline">
-                              <T>Verify</T>
-                            </Badge>
-                          ) : null}
                         </div>
-                        <p className="line-clamp-2 text-xs text-muted-foreground">{item.prompt}</p>
-                        <div className="flex flex-wrap items-center gap-2 text-2xs text-muted-foreground">
-                          <span>{projectNameById.get(item.projectId) ?? item.projectId}</span>
-                          {item.error ? (
-                            <span className="text-destructive">{item.error}</span>
-                          ) : null}
-                        </div>
+                        <p className="text-xs text-muted-foreground">{hook.promptTemplate}</p>
                       </div>
 
-                      {canCancel ? (
+                      <div className="flex items-center gap-2">
+                        <Switch
+                          checked={hook.enabled}
+                          disabled={!canUpsertHook || mutatingHookId === hook.id}
+                          aria-label={gt`Enable hook ${{ kind: hook.kind }}`}
+                          onCheckedChange={(checked) => void handleToggleHook(hook, checked)}
+                        />
                         <Button
                           type="button"
-                          size="xs"
-                          variant="outline"
-                          disabled={cancellingTaskId === item.id}
-                          onClick={() => void handleCancelTask(item.id)}
+                          size="icon-sm"
+                          variant="ghost"
+                          disabled={!canDeleteHook || mutatingHookId === hook.id}
+                          aria-label={gt`Delete hook ${{ kind: hook.kind }}`}
+                          onClick={() => void handleDeleteHook(hook.id)}
                         >
-                          <XIcon className="size-3" aria-hidden />
-                          <T>Cancel</T>
+                          <Trash2Icon className="size-3.5" aria-hidden />
                         </Button>
-                      ) : null}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </SettingsRow>
-      </SettingsSection>
-
-      <SettingsSection
-        id="event-hooks"
-        title={gt`Declarative event hooks`}
-        icon={<WebhookIcon className="size-4" aria-hidden />}
-      >
-        <SettingsRow
-          id="event-hooks-list"
-          title={gt`Trigger hooks on repository events`}
-          description={gt`Automatically dispatch follow-up runs when pull requests fail CI, receive review requests, merge, or issues are assigned.`}
-          serverScoped
-        >
-          <div className="pb-3">
-            {hooksError ? (
-              <p className="mb-2 text-xs text-destructive" role="alert">
-                {hooksError}
-              </p>
-            ) : null}
-            {hooks.length === 0 ? (
-              <p className="mb-3 text-xs text-muted-foreground">
-                <T>No declarative event hooks configured yet.</T>
-              </p>
-            ) : (
-              <div className="mb-3 space-y-2">
-                {hooks.map((hook) => (
-                  <div
-                    key={hook.id}
-                    className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-border px-3 py-2.5"
-                  >
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Badge variant="outline" size="sm">
-                          <span className="font-mono">{hook.kind}</span>
-                        </Badge>
-                        <span className="text-xs font-medium text-foreground">
-                          {projectNameById.get(hook.projectId) ?? hook.projectId}
-                        </span>
-                        {hook.useWorktree ? (
-                          <Badge variant="outline">
-                            <T>Worktree</T>
-                          </Badge>
-                        ) : null}
                       </div>
-                      <p className="text-xs text-muted-foreground">{hook.promptTemplate}</p>
                     </div>
+                  ))}
+                </div>
+              )}
 
-                    <div className="flex items-center gap-2">
-                      <Switch
-                        checked={hook.enabled}
-                        disabled={!canUpsertHook || mutatingHookId === hook.id}
-                        aria-label={gt`Enable hook ${{ kind: hook.kind }}`}
-                        onCheckedChange={(checked) => void handleToggleHook(hook, checked)}
-                      />
-                      <Button
-                        type="button"
-                        size="icon-sm"
-                        variant="ghost"
-                        disabled={!canDeleteHook || mutatingHookId === hook.id}
-                        aria-label={gt`Delete hook ${{ kind: hook.kind }}`}
-                        onClick={() => void handleDeleteHook(hook.id)}
+              {environmentProjects.length > 0 ? (
+                <div className="space-y-3 rounded-lg border border-border bg-muted/20 p-3">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="space-y-1">
+                      <Label htmlFor={`${formId}-hook-kind`}>
+                        <T>Event trigger</T>
+                      </Label>
+                      <Select
+                        value={hookKind}
+                        onValueChange={(nextKind) => {
+                          if (nextKind && EVENT_HOOK_KINDS.includes(nextKind as EventHookKind)) {
+                            setHookKind(nextKind as EventHookKind);
+                          }
+                        }}
                       >
-                        <Trash2Icon className="size-3.5" aria-hidden />
-                      </Button>
+                        <SelectTrigger id={`${formId}-hook-kind`} size="sm">
+                          <SelectValue>{eventHookLabels[hookKind]}</SelectValue>
+                        </SelectTrigger>
+                        <SelectPopup>
+                          {EVENT_HOOK_KINDS.map((kind) => (
+                            <SelectItem key={kind} value={kind}>
+                              {eventHookLabels[kind]}
+                            </SelectItem>
+                          ))}
+                        </SelectPopup>
+                      </Select>
+                    </div>
+
+                    <div className="flex items-end">
+                      <label className="inline-flex h-8 items-center gap-2 text-xs text-foreground">
+                        <Switch
+                          checked={hookUseWorktree}
+                          onCheckedChange={setHookUseWorktree}
+                          aria-label={gt`Run hook in worktree`}
+                        />
+                        <T>Run in isolated worktree</T>
+                      </label>
                     </div>
                   </div>
-                ))}
-              </div>
-            )}
 
-            {environmentProjects.length > 0 ? (
-              <div className="space-y-3 rounded-lg border border-border bg-muted/20 p-3">
-                <div className="grid gap-3 sm:grid-cols-2">
                   <div className="space-y-1">
-                    <Label htmlFor={`${formId}-hook-kind`}>
-                      <T>Event trigger</T>
+                    <Label htmlFor={`${formId}-hook-template`}>
+                      <T>Prompt template</T>
                     </Label>
-                    <Select
-                      value={hookKind}
-                      onValueChange={(nextKind) => {
-                        if (nextKind && EVENT_HOOK_KINDS.includes(nextKind as EventHookKind)) {
-                          setHookKind(nextKind as EventHookKind);
-                        }
-                      }}
+                    <Textarea
+                      id={`${formId}-hook-template`}
+                      rows={2}
+                      value={hookPromptTemplate}
+                      onChange={(event) => setHookPromptTemplate(event.target.value)}
+                    />
+                  </div>
+
+                  <div className="flex justify-end">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={
+                        !canUpsertHook ||
+                        !resolvedProjectId ||
+                        hookPromptTemplate.trim().length === 0 ||
+                        savingHook
+                      }
+                      onClick={() => void handleAddHook()}
                     >
-                      <SelectTrigger id={`${formId}-hook-kind`} size="sm">
-                        <SelectValue>{eventHookLabels[hookKind]}</SelectValue>
-                      </SelectTrigger>
-                      <SelectPopup>
-                        {EVENT_HOOK_KINDS.map((kind) => (
-                          <SelectItem key={kind} value={kind}>
-                            {eventHookLabels[kind]}
-                          </SelectItem>
-                        ))}
-                      </SelectPopup>
-                    </Select>
-                  </div>
-
-                  <div className="flex items-end">
-                    <label className="inline-flex h-8 items-center gap-2 text-xs text-foreground">
-                      <Switch
-                        checked={hookUseWorktree}
-                        onCheckedChange={setHookUseWorktree}
-                        aria-label={gt`Run hook in worktree`}
-                      />
-                      <T>Run in isolated worktree</T>
-                    </label>
+                      <PlusIcon className="size-3.5" aria-hidden />
+                      {savingHook ? <T>Saving...</T> : <T>Add event hook</T>}
+                    </Button>
                   </div>
                 </div>
-
-                <div className="space-y-1">
-                  <Label htmlFor={`${formId}-hook-template`}>
-                    <T>Prompt template</T>
-                  </Label>
-                  <Textarea
-                    id={`${formId}-hook-template`}
-                    rows={2}
-                    value={hookPromptTemplate}
-                    onChange={(event) => setHookPromptTemplate(event.target.value)}
-                  />
-                </div>
-
-                <div className="flex justify-end">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={
-                      !canUpsertHook ||
-                      !resolvedProjectId ||
-                      hookPromptTemplate.trim().length === 0 ||
-                      savingHook
-                    }
-                    onClick={() => void handleAddHook()}
-                  >
-                    <PlusIcon className="size-3.5" aria-hidden />
-                    {savingHook ? <T>Saving...</T> : <T>Add event hook</T>}
-                  </Button>
-                </div>
-              </div>
-            ) : null}
-          </div>
-        </SettingsRow>
-      </SettingsSection>
+              ) : null}
+            </div>
+          </SettingsRow>
+        </SettingsSection>
+      ) : null}
     </div>
   );
 }

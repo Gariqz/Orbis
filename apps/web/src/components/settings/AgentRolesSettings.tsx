@@ -11,8 +11,15 @@ import { type EnvironmentId, type ModelSelection, type ServerProvider } from "@t
 import { normalizeAgentRoleId, STARTER_AGENT_ROLES } from "@t3tools/shared/agentRoles";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
-import { useLocation } from "@tanstack/react-router";
-import { BotIcon, MoreVerticalIcon, PlusIcon, UsersIcon } from "lucide-react";
+import { Link, useLocation } from "@tanstack/react-router";
+import {
+  ArrowRightIcon,
+  BotIcon,
+  CalendarClockIcon,
+  MoreVerticalIcon,
+  PlusIcon,
+  UsersIcon,
+} from "lucide-react";
 import { useId, useRef, useState, useSyncExternalStore } from "react";
 
 import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
@@ -70,7 +77,6 @@ import { HarnessPackManager } from "./HarnessPackManager";
 import { HarnessSetupWizard } from "./HarnessSetupWizard";
 import { MessagingGatewaysSettings } from "./MessagingGatewaysSettings";
 import { ProjectMemorySettings } from "./ProjectMemorySettings";
-import { TaskBacklogPanel } from "./TaskBacklogPanel";
 import { VerificationGatesSettings } from "./VerificationGatesSettings";
 
 const ROLE_COLORS: ReadonlyArray<{
@@ -274,7 +280,6 @@ function AgentRolesSettings({
     { id: "verification", label: gt`Verification & Guardrails` },
     { id: "gateways", label: gt`Remote Gateways` },
     { id: "memory", label: gt`Project Memory` },
-    { id: "backlog", label: gt`Task Backlog` },
   ];
 
   const handleLoadStarterTeam = () => {
@@ -530,11 +535,46 @@ function AgentRolesSettings({
           id={`${tabsId}-panel-backlog`}
           role="tabpanel"
           aria-labelledby={`${tabsId}-tab-backlog`}
-          className="space-y-8"
+          className="space-y-4"
         >
-          <TaskBacklogPanel environmentId={environmentId} />
+          <SettingsSection
+            id="task-backlog"
+            title={gt`Automations & Backlog`}
+            icon={<CalendarClockIcon className="size-4" aria-hidden />}
+          >
+            <SettingsRow
+              id="task-backlog-enqueue"
+              title={gt`Moved to Automations`}
+              description={gt`Schedules, declarative event hooks, and the overnight task backlog are now managed in the unified Automations hub.`}
+              control={
+                <Button
+                  size="sm"
+                  variant="outline"
+                  render={<Link to="/automations" search={{ tab: "backlog" }} />}
+                >
+                  <T>Open Automations</T>
+                  <ArrowRightIcon className="size-3.5" aria-hidden />
+                </Button>
+              }
+            />
+          </SettingsSection>
         </div>
       ) : null}
+
+      <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/20 px-4 py-3">
+        <div className="min-w-0 space-y-0.5">
+          <p className="text-xs font-medium text-foreground">
+            <T>Schedules, Event Hooks & Backlog Queue</T>
+          </p>
+          <p className="text-xs text-muted-foreground">
+            <T>Launch 1-click recipes, cron schedules, and overnight task queues in Automations.</T>
+          </p>
+        </div>
+        <Button size="xs" variant="outline" render={<Link to="/automations" />}>
+          <CalendarClockIcon className="size-3.5" aria-hidden />
+          <T>Open Automations</T>
+        </Button>
+      </div>
 
       {editing !== null ? (
         <AgentRoleDialog

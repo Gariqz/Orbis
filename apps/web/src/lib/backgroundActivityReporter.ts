@@ -15,7 +15,6 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
-import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
@@ -84,11 +83,17 @@ function wasRecentlyInteracted(lastInteractionAtMs: number, observedAtMs: number
   );
 }
 
+function isWebViewHidden(trayHidden: boolean): boolean {
+  return document.visibilityState === "hidden" || trayHidden;
+}
+
 function createActivityReport(
   environmentId: EnvironmentId,
   lastInteractionAtMs: number,
   observedAtMs: number,
+  trayHidden: boolean,
 ): ClientActivityReportInput {
+  const visible = !isWebViewHidden(trayHidden);
   const scopes = [...BASELINE_SCOPES];
   for (const entry of retainedScopes.values()) {
     if (entry.environmentId === environmentId) {
@@ -99,10 +104,10 @@ function createActivityReport(
     environmentId,
     clientId: getClientId(),
     clientKind: resolveClientKind(),
-    visible: document.visibilityState === "visible",
+    visible: document.visibilityState === "visible" && !trayHidden,
     focused: document.hasFocus(),
     recentlyInteracted: wasRecentlyInteracted(lastInteractionAtMs, observedAtMs),
-    appState: document.visibilityState === "visible" ? "active" : "background",
+    appState: visible ? "active" : "background",
     scopes,
     ttlMs: LEASE_TTL_MS,
     observedAt: DateTime.makeUnsafe(observedAtMs),
@@ -182,6 +187,8 @@ export const layer = Layer.effectDiscard(
     const clock = yield* Clock.Clock;
     const reportRequests = yield* Queue.sliding<void>(1);
     const requestReport = () => Queue.offerUnsafe(reportRequests, undefined);
+    const visibilityChanges = yield* Queue.unbounded<boolean>();
+    let trayHidden = false;
     let lastInteractionAtMs = clock.currentTimeMillisUnsafe();
     const recordInteraction = () => {
       const observedAtMs = clock.currentTimeMillisUnsafe();
@@ -192,6 +199,26 @@ export const layer = Layer.effectDiscard(
       }
     };
     const passiveListenerOptions = { passive: true } as const;
+
+    const syncVisibilityAndTimer = (refreshOnShow: boolean) => {
+      const hidden = isWebViewHidden(trayHidden);
+      Queue.offerUnsafe(visibilityChanges, hidden);
+      if (hidden || refreshOnShow) {
+        requestReport();
+      }
+    };
+
+    const onVisibilityChange = () => {
+      syncVisibilityAndTimer(document.visibilityState !== "hidden" && !trayHidden);
+    };
+    const onWindowHidden = () => {
+      trayHidden = true;
+      syncVisibilityAndTimer(false);
+    };
+    const onWindowShown = () => {
+      trayHidden = false;
+      syncVisibilityAndTimer(document.visibilityState !== "hidden");
+    };
 
     const report = Effect.gen(function* () {
       const observedAtMs = yield* Clock.currentTimeMillis;
@@ -204,7 +231,7 @@ export const layer = Layer.effectDiscard(
               environmentId,
               request(
                 WS_METHODS.serverReportClientActivity,
-                createActivityReport(environmentId, lastInteractionAtMs, observedAtMs),
+                createActivityReport(environmentId, lastInteractionAtMs, observedAtMs, trayHidden),
               ),
             )
             // Not `ignore`: tearing down an environment mid-request interrupts its report,
@@ -218,7 +245,9 @@ export const layer = Layer.effectDiscard(
     yield* Effect.acquireRelease(
       Effect.sync(() => {
         retainedScopeListeners.add(requestReport);
-        document.addEventListener("visibilitychange", requestReport);
+        document.addEventListener("visibilitychange", onVisibilityChange);
+        window.addEventListener("orbis:window-hidden", onWindowHidden);
+        window.addEventListener("orbis:window-shown", onWindowShown);
         window.addEventListener("focus", requestReport);
         window.addEventListener("blur", requestReport);
         window.addEventListener("online", requestReport);
@@ -226,11 +255,14 @@ export const layer = Layer.effectDiscard(
         window.addEventListener("keydown", recordInteraction);
         window.addEventListener("wheel", recordInteraction, passiveListenerOptions);
         window.addEventListener("touchstart", recordInteraction, passiveListenerOptions);
+        syncVisibilityAndTimer(true);
       }),
       () =>
         Effect.sync(() => {
           retainedScopeListeners.delete(requestReport);
-          document.removeEventListener("visibilitychange", requestReport);
+          document.removeEventListener("visibilitychange", onVisibilityChange);
+          window.removeEventListener("orbis:window-hidden", onWindowHidden);
+          window.removeEventListener("orbis:window-shown", onWindowShown);
           window.removeEventListener("focus", requestReport);
           window.removeEventListener("blur", requestReport);
           window.removeEventListener("online", requestReport);
@@ -250,8 +282,19 @@ export const layer = Layer.effectDiscard(
       Stream.runForEach(() => report),
       Effect.forkScoped,
     );
-    yield* Effect.sync(requestReport).pipe(
-      Effect.repeat(Schedule.spaced(`${REPORT_INTERVAL_MS} millis`)),
+    yield* Stream.fromQueue(visibilityChanges).pipe(
+      Stream.changes,
+      Stream.switchMap((hidden) =>
+        hidden
+          ? Stream.empty
+          : Stream.fromEffect(
+              Effect.sleep(`${REPORT_INTERVAL_MS} millis`).pipe(
+                Effect.andThen(Effect.sync(requestReport)),
+                Effect.forever,
+              ),
+            ),
+      ),
+      Stream.runDrain,
       Effect.forkScoped,
     );
   }),

@@ -23,10 +23,10 @@ use crate::preview::{
 };
 use crate::settings::{
     extract_macos_backdrop_style, normalize_server_exposure_mode, normalize_tailscale_serve_port,
-    read_client_settings, read_connection_catalog, read_desktop_settings,
-    read_host_environment_id, read_local_environment_enabled, update_desktop_settings,
-    write_client_settings, write_connection_catalog, write_local_environment_enabled,
-    WindowBounds,
+    normalize_tray_sleep_mode, read_client_settings, read_connection_catalog,
+    read_desktop_settings, read_host_environment_id, read_local_environment_enabled,
+    update_desktop_settings, write_client_settings, write_connection_catalog,
+    write_local_environment_enabled, WindowBounds,
 };
 use crate::updater::{
     check_github_release_update, download_release_asset, install_downloaded_asset,
@@ -63,8 +63,11 @@ pub struct AppState {
     pub preview_diagnostics: PreviewDiagnosticsRegistry,
     pub updater: Mutex<TauriUpdaterRuntime>,
     pub explicit_quit: AtomicBool,
+    pub suppress_next_exit_for_tray_unload: AtomicBool,
     pub saved_bounds: Mutex<Option<WindowBounds>>,
     pub quit_shortcut: Mutex<QuitShortcutTracker>,
+    pub tray_next_automation: Mutex<Option<tauri::menu::MenuItem<tauri::Wry>>>,
+    pub tray_pause_automations: Mutex<Option<tauri::menu::MenuItem<tauri::Wry>>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -378,17 +381,40 @@ pub fn open_system_settings(app: AppHandle, pane: String) -> bool {
     app.opener().open_url(settings_url, None::<&str>).is_ok()
 }
 
+fn is_allowed_local_media_url(url: &str, backend_port: Option<u16>) -> bool {
+    let Some(expected_port) = backend_port.filter(|&port| port > 0) else {
+        return false;
+    };
+    let Ok(parsed) = Url::parse(url) else {
+        return false;
+    };
+    if parsed.scheme() != "http" {
+        return false;
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return false;
+    }
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    let normalized_host = host.trim_end_matches('.').to_ascii_lowercase();
+    if normalized_host != "127.0.0.1" && normalized_host != "localhost" {
+        return false;
+    }
+    parsed.port_or_known_default() == Some(expected_port)
+}
+
 #[tauri::command]
 pub async fn read_media(
     state: State<'_, AppState>,
     url: String,
 ) -> Result<Option<DesktopMediaReadResponse>, String> {
+    if !is_allowed_local_media_url(&url, state.backend.port()) {
+        return Ok(None);
+    }
     let Ok(parsed) = Url::parse(&url) else {
         return Ok(None);
     };
-    if parsed.scheme() != "http" && parsed.scheme() != "https" {
-        return Ok(None);
-    }
 
     let Ok(response) = state.http_client.get(parsed).send().await else {
         return Ok(None);
@@ -441,11 +467,7 @@ pub async fn read_media(
 
 #[tauri::command]
 pub fn reveal_window(app: AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
-    }
+    crate::reveal_main_window(&app);
 }
 
 #[tauri::command]
@@ -1732,6 +1754,77 @@ pub async fn get_advertised_endpoints(
     Ok(endpoints)
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopPowerSettingsState {
+    pub tray_sleep_mode: String,
+    pub launch_at_login: bool,
+    pub automations_paused: bool,
+}
+
+fn build_power_settings_state(paths: &T3Paths) -> DesktopPowerSettingsState {
+    let settings = read_desktop_settings(paths);
+    DesktopPowerSettingsState {
+        tray_sleep_mode: normalize_tray_sleep_mode(&settings.tray_sleep_mode).to_string(),
+        launch_at_login: crate::autostart::is_enabled(),
+        automations_paused: settings.automations_paused,
+    }
+}
+
+#[tauri::command]
+pub fn get_desktop_power_settings(state: State<'_, AppState>) -> DesktopPowerSettingsState {
+    build_power_settings_state(&state.paths)
+}
+
+#[tauri::command]
+pub fn set_tray_sleep_mode(
+    state: State<'_, AppState>,
+    mode: String,
+) -> Result<DesktopPowerSettingsState, String> {
+    let normalized = match mode.trim() {
+        "pause" => "pause",
+        "unload-webview" => "unload-webview",
+        other => return Err(format!("Invalid tray sleep mode '{other}'")),
+    };
+    update_desktop_settings(&state.paths, |doc| {
+        doc.tray_sleep_mode = normalized.to_string();
+    })?;
+    Ok(build_power_settings_state(&state.paths))
+}
+
+#[tauri::command]
+pub fn set_launch_at_login(
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<DesktopPowerSettingsState, String> {
+    let exe_path = std::env::current_exe()
+        .map_err(|err| format!("Failed to resolve executable path: {err}"))?;
+    crate::autostart::set_enabled(enabled, &exe_path)?;
+    update_desktop_settings(&state.paths, |doc| {
+        doc.launch_at_login = enabled;
+    })?;
+    Ok(build_power_settings_state(&state.paths))
+}
+
+#[tauri::command]
+pub fn set_tray_automation_summary(
+    state: State<'_, AppState>,
+    label: String,
+) -> Result<(), String> {
+    let cleaned = label.replace(['\r', '\n'], " ").trim().to_string();
+    let next_text = if cleaned.is_empty() {
+        "Next: No scheduled runs"
+    } else {
+        cleaned.as_str()
+    };
+    if let Ok(guard) = state.tray_next_automation.lock()
+        && let Some(item) = guard.as_ref()
+    {
+        item.set_text(next_text).map_err(|err| err.to_string())?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1879,5 +1972,57 @@ Wireless LAN adapter Wi-Fi:\r\n\
             build_tailscale_https_base_url("macbook-pro.tailnet-abc.ts.net", 8443),
             "https://macbook-pro.tailnet-abc.ts.net:8443/"
         );
+    }
+
+    #[test]
+    fn is_allowed_local_media_url_enforces_loopback_and_backend_port() {
+        assert!(is_allowed_local_media_url(
+            "http://127.0.0.1:3773/api/attachments/foo.png",
+            Some(3773)
+        ));
+        assert!(is_allowed_local_media_url(
+            "http://localhost:3773/api/attachments/foo.png",
+            Some(3773)
+        ));
+
+        // Mismatched port, missing backend port, or non-http schemes must be rejected.
+        assert!(!is_allowed_local_media_url(
+            "http://127.0.0.1:9999/api/attachments/foo.png",
+            Some(3773)
+        ));
+        assert!(!is_allowed_local_media_url(
+            "http://127.0.0.1:3773/api/attachments/foo.png",
+            None
+        ));
+        assert!(!is_allowed_local_media_url(
+            "https://127.0.0.1:3773/api/attachments/foo.png",
+            Some(3773)
+        ));
+        assert!(!is_allowed_local_media_url(
+            "file:///etc/passwd",
+            Some(3773)
+        ));
+        assert!(!is_allowed_local_media_url(
+            "javascript:alert(1)",
+            Some(3773)
+        ));
+
+        // Cloud metadata, LAN, and external URLs must be rejected.
+        assert!(!is_allowed_local_media_url(
+            "http://169.254.169.254/latest/meta-data/",
+            Some(80)
+        ));
+        assert!(!is_allowed_local_media_url(
+            "http://192.168.1.10:3773/media.png",
+            Some(3773)
+        ));
+        assert!(!is_allowed_local_media_url(
+            "https://evil.example/payload.png",
+            Some(3773)
+        ));
+        assert!(!is_allowed_local_media_url(
+            "http://user:pass@127.0.0.1:3773/api/attachments/foo.png",
+            Some(3773)
+        ));
     }
 }

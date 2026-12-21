@@ -362,7 +362,10 @@ function MessagingGatewaysSettingsContent({
   useEffect(() => {
     if (!shouldPollStatus) return;
     let cancelled = false;
-    const timer = window.setInterval(() => {
+    let trayHidden = false;
+    let timer: number | null = null;
+
+    const pollOnce = () => {
       void (async () => {
         const result = await fetchGatewaysStatus({ environmentId, input: {} });
         if (cancelled) return;
@@ -371,10 +374,55 @@ function MessagingGatewaysSettingsContent({
           setStatusError(null);
         }
       })();
-    }, 3_000);
+    };
+
+    const isHidden = () => trayHidden || document.visibilityState === "hidden";
+
+    const stopPolling = () => {
+      if (timer !== null) {
+        window.clearInterval(timer);
+        timer = null;
+      }
+    };
+
+    const startPolling = () => {
+      if (isHidden() || timer !== null) return;
+      timer = window.setInterval(pollOnce, 3_000);
+    };
+
+    const onVisibilityChange = () => {
+      if (isHidden()) {
+        stopPolling();
+      } else {
+        pollOnce();
+        startPolling();
+      }
+    };
+
+    const onWindowHidden = () => {
+      trayHidden = true;
+      stopPolling();
+    };
+
+    const onWindowShown = () => {
+      trayHidden = false;
+      if (!isHidden()) {
+        pollOnce();
+        startPolling();
+      }
+    };
+
+    startPolling();
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("orbis:window-hidden", onWindowHidden);
+    window.addEventListener("orbis:window-shown", onWindowShown);
+
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      stopPolling();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("orbis:window-hidden", onWindowHidden);
+      window.removeEventListener("orbis:window-shown", onWindowShown);
     };
   }, [environmentId, fetchGatewaysStatus, shouldPollStatus]);
 

@@ -1,5 +1,3 @@
-import * as NodeFSP from "node:fs/promises";
-
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -8,6 +6,8 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
 import * as RepoMapService from "./RepoMapService.ts";
+
+const FUTURE_MTIME_MS = Date.parse("2030-01-01T00:00:00.000Z");
 
 const makeTempWorkspaceDir = Effect.fn("makeTempWorkspaceDir")(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -133,8 +133,7 @@ describe("RepoMapService", () => {
             alphaPath,
             "export function alphaOne() {}\nexport class AlphaTwo {}\n",
           );
-          const futureTime = new Date("2030-01-01T00:00:00.000Z");
-          yield* Effect.promise(() => NodeFSP.utimes(alphaPath, futureTime, futureTime));
+          yield* fs.utimes(alphaPath, FUTURE_MTIME_MS, FUTURE_MTIME_MS);
 
           const third = yield* svc.getRepoMap({ workspaceRoot: repoDir });
           const readsAfterThird = readCalls.length;

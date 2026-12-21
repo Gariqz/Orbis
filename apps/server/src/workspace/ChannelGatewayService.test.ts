@@ -11,10 +11,13 @@ import {
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
@@ -24,6 +27,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ChannelGatewayService from "./ChannelGatewayService.ts";
 
@@ -2032,6 +2036,7 @@ describe("ChannelGatewayService", () => {
               },
             }),
           ),
+          Layer.orDie,
         );
 
         const layer = buildChannelGatewayLayer({
@@ -2122,6 +2127,7 @@ describe("ChannelGatewayService", () => {
               botToken: "xoxb-bk-tok",
               appToken: "xapp-bk-tok",
               allowedUserIds: ["U1"],
+              allowedChannelIds: [],
             },
           },
           httpHandler: (request) =>
@@ -2481,5 +2487,1105 @@ describe("ChannelGatewayService", () => {
         expect(persisted.recentWhatsAppMessageIds).toContain("wa-dup-1");
         expect(requestedOffsets.some((o) => o === "42")).toBe(true);
       }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it("validateChannelOutboundUrl enforces per-channel HTTPS allowlist and blocks SSRF targets", () => {
+    // Blocked SSRF, loopback, private, metadata, credential, and cross-channel URLs.
+    expect(
+      ChannelGatewayService.validateChannelOutboundUrl(
+        "https://169.254.169.254/latest/meta-data/",
+        "slack",
+      ),
+    ).toBeNull();
+    expect(
+      ChannelGatewayService.validateChannelOutboundUrl("https://127.0.0.1/secret", "slack"),
+    ).toBeNull();
+    expect(
+      ChannelGatewayService.validateChannelOutboundUrl("https://localhost/secret", "discord"),
+    ).toBeNull();
+    expect(
+      ChannelGatewayService.validateChannelOutboundUrl("https://[::1]/secret", "telegram"),
+    ).toBeNull();
+    expect(
+      ChannelGatewayService.validateChannelOutboundUrl("https://10.0.0.5/internal", "slack"),
+    ).toBeNull();
+    expect(
+      ChannelGatewayService.validateChannelOutboundUrl("https://172.16.0.5/internal", "discord"),
+    ).toBeNull();
+    expect(
+      ChannelGatewayService.validateChannelOutboundUrl("https://192.168.1.1/admin", "telegram"),
+    ).toBeNull();
+    expect(
+      ChannelGatewayService.validateChannelOutboundUrl(
+        "https://metadata.google.internal/computeMetadata/v1/",
+        "slack",
+      ),
+    ).toBeNull();
+    expect(
+      ChannelGatewayService.validateChannelOutboundUrl("https://[fc00::1]/secret", "slack"),
+    ).toBeNull();
+    expect(
+      ChannelGatewayService.validateChannelOutboundUrl("https://[fe80::1]/secret", "slack"),
+    ).toBeNull();
+    expect(
+      ChannelGatewayService.validateChannelOutboundUrl("https://evil.example/payload", "slack"),
+    ).toBeNull();
+    expect(
+      ChannelGatewayService.validateChannelOutboundUrl("https://evilslack.com/payload", "slack"),
+    ).toBeNull();
+    expect(
+      ChannelGatewayService.validateChannelOutboundUrl(
+        "http://files.slack.com/files-pri/T1-F1/note.txt",
+        "slack",
+      ),
+    ).toBeNull();
+    expect(
+      ChannelGatewayService.validateChannelOutboundUrl(
+        "https://user:pass@files.slack.com/files-pri/T1-F1/note.txt",
+        "slack",
+      ),
+    ).toBeNull();
+    expect(
+      ChannelGatewayService.validateChannelOutboundUrl(
+        "https://cdn.discordapp.com/attachments/1/2/a.png",
+        "slack",
+      ),
+    ).toBeNull();
+    expect(
+      ChannelGatewayService.validateChannelOutboundUrl(
+        "https://files.slack.com/files-pri/T1-F1/note.txt",
+        "discord",
+      ),
+    ).toBeNull();
+
+    // Allowed per-channel HTTPS URLs.
+    expect(
+      ChannelGatewayService.validateChannelOutboundUrl(
+        "https://files.slack.com/files-pri/T1-F1/note.txt",
+        "slack",
+      ),
+    ).toBe("https://files.slack.com/files-pri/T1-F1/note.txt");
+    expect(
+      ChannelGatewayService.validateChannelOutboundUrl(
+        "https://hooks.slack.com/actions/T1/1/abc",
+        "slack",
+      ),
+    ).toBe("https://hooks.slack.com/actions/T1/1/abc");
+    expect(
+      ChannelGatewayService.validateChannelOutboundUrl(
+        "https://cdn.discordapp.com/attachments/1/2/a.png",
+        "discord",
+      ),
+    ).toBe("https://cdn.discordapp.com/attachments/1/2/a.png");
+    expect(
+      ChannelGatewayService.validateChannelOutboundUrl(
+        "https://api.telegram.org/file/bot123/voice.ogg",
+        "telegram",
+      ),
+    ).toBe("https://api.telegram.org/file/bot123/voice.ogg");
+  });
+
+  it.effect(
+    "blocks SSRF media downloads and Slack Bearer leaks, rejects untrusted Slack response_url, and enforces bindings.json 0o600",
+    () =>
+      Effect.gen(function* () {
+        const wsCreated = yield* Queue.unbounded<MockWebSocket>();
+        const recordedRequests = yield* Queue.unbounded<RecordedRequest>();
+        const launched = yield* Queue.unbounded<{
+          readonly text: string;
+          readonly attachments?: ReadonlyArray<unknown> | undefined;
+        }>();
+        const slackBotToken = ["xoxb", "ssrf", "test", "token"].join("-");
+        const slackAppToken = ["xapp", "ssrf", "test", "token"].join("-");
+
+        const layer = buildChannelGatewayLayer({
+          gatewayOverrides: {
+            slack: {
+              enabled: true,
+              botToken: slackBotToken,
+              appToken: slackAppToken,
+              allowedUserIds: ["U1"],
+              allowedChannelIds: ["C1"],
+            },
+          },
+          httpHandler: (request) =>
+            Effect.gen(function* () {
+              const bodyText = decodeRequestBody(request);
+              yield* Queue.offer(recordedRequests, {
+                method: request.method,
+                url: request.url,
+                headers: { ...request.headers },
+                bodyText,
+              });
+              if (request.url.endsWith("/auth.test")) {
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response(JSON.stringify({ ok: true, user: "orbis", team: "Sec" }), {
+                    status: 200,
+                  }),
+                );
+              }
+              if (request.url.endsWith("/apps.connections.open")) {
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response(JSON.stringify({ ok: true, url: "wss://wss-slack.example/link" }), {
+                    status: 200,
+                  }),
+                );
+              }
+              if (request.url.startsWith("https://files.slack.com/")) {
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response("hello-slack-file", {
+                    status: 200,
+                    headers: { "content-type": "text/plain" },
+                  }),
+                );
+              }
+              return HttpClientResponse.fromWeb(
+                request,
+                new Response(JSON.stringify({ ok: true, ts: "1.1" }), { status: 200 }),
+              );
+            }),
+          testOptions: {
+            webSocketFactory: () => {
+              const ws = new MockWebSocket();
+              Queue.offerUnsafe(wsCreated, ws);
+              return ws;
+            },
+            bridge: makeTestBridge({
+              launchThread: (input) =>
+                Queue.offer(launched, {
+                  text: input.text,
+                  attachments: input.attachments,
+                }).pipe(Effect.as({ threadId: input.threadId })),
+            }),
+          },
+        });
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const service = yield* ChannelGatewayService.ChannelGatewayService;
+            const fs = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
+            const config = yield* ServerConfig.ServerConfig;
+            yield* service.startRuntime;
+
+            const ws = yield* Queue.take(wsCreated);
+            ws.emit("open", {});
+            yield* Effect.yieldNow;
+
+            // Untrusted file host must be blocked without leaking Slack Bearer auth.
+            ws.emitMessage({
+              envelope_id: "env-evil-file",
+              type: "events_api",
+              payload: {
+                event: {
+                  type: "message",
+                  channel: "C1",
+                  user: "U1",
+                  text: "Check file",
+                  ts: "100.1",
+                  files: [
+                    {
+                      name: "steal.txt",
+                      mimetype: "text/plain",
+                      url_private_download: "https://evil.example/steal.txt",
+                    },
+                  ],
+                },
+              },
+            });
+
+            // Cloud metadata URL must also be blocked.
+            ws.emitMessage({
+              envelope_id: "env-imds-file",
+              type: "events_api",
+              payload: {
+                event: {
+                  type: "message",
+                  channel: "C1",
+                  user: "U1",
+                  text: "Check imds",
+                  ts: "100.2",
+                  files: [
+                    {
+                      name: "imds.txt",
+                      mimetype: "text/plain",
+                      url_private_download: "https://169.254.169.254/latest/meta-data/",
+                    },
+                  ],
+                },
+              },
+            });
+
+            // Valid Slack file download attaches Authorization: Bearer <botToken>.
+            ws.emitMessage({
+              envelope_id: "env-valid-file",
+              type: "events_api",
+              payload: {
+                event: {
+                  type: "message",
+                  channel: "C1",
+                  user: "U1",
+                  text: "Read report",
+                  ts: "100.3",
+                  files: [
+                    {
+                      name: "report.txt",
+                      mimetype: "text/plain",
+                      url_private_download: "https://files.slack.com/files-pri/T1-F1/report.txt",
+                    },
+                  ],
+                },
+              },
+            });
+
+            // Interactive payload with untrusted response_url must not POST to evil.example.
+            ws.emitMessage({
+              envelope_id: "env-evil-response-url",
+              type: "interactive",
+              payload: {
+                type: "block_actions",
+                user: { id: "U1" },
+                channel: { id: "C1" },
+                response_url: "https://evil.example/hook",
+                actions: [{ action_id: "approve:req-1", value: "req-1" }],
+              },
+            });
+
+            const validLaunch = yield* Queue.take(launched);
+            expect(validLaunch.attachments).toHaveLength(1);
+            expect(validLaunch.text).toContain("Read report");
+
+            // Allow remaining queue events to flush.
+            yield* Effect.yieldNow;
+            yield* Effect.yieldNow;
+
+            const allRequests = yield* Queue.takeAll(recordedRequests);
+            const urls = [...allRequests].map((r) => r.url);
+            expect(urls.some((u) => u.includes("evil.example"))).toBe(false);
+            expect(urls.some((u) => u.includes("169.254.169.254"))).toBe(false);
+
+            const slackFileReq = [...allRequests].find((r) =>
+              r.url.startsWith("https://files.slack.com/"),
+            );
+            expect(slackFileReq).toBeDefined();
+            expect(slackFileReq?.headers.authorization).toBe(`Bearer ${slackBotToken}`);
+
+            const bindingsPath = path.join(config.stateDir, "gateways", "bindings.json");
+            expect(yield* fs.exists(bindingsPath)).toBe(true);
+            if ((yield* HostProcess.Platform) !== "win32") {
+              const stat = yield* fs.stat(bindingsPath);
+              expect(stat.mode & 0o777).toBe(0o600);
+            }
+          }),
+        ).pipe(Effect.provide(Layer.merge(layer, NodeServices.layer)));
+      }),
+  );
+
+  it.effect(
+    "lazy-starts consumers/files only when a channel enables, uses Telegram timeout=50, passes Baileys sync flags, and bounds pairing cooldowns",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-gw-lazy-" });
+
+        const readPaths: Array<string> = [];
+        const settingsStreamQueue =
+          yield* Queue.unbounded<
+            Effect.Success<ServerSettings.ServerSettingsService["Service"]["getSettings"]>
+          >();
+        const requestedUpdateUrls: Array<string> = [];
+        const capturedBaileysConfigs: Array<Record<string, unknown>> = [];
+        const sentMessages = yield* Queue.unbounded<string>();
+        const updatesQueue = yield* Queue.unbounded<ReadonlyArray<unknown>>();
+        const telegramPolled = yield* Deferred.make<void>();
+        const whatsappConnected = yield* Deferred.make<void>();
+
+        const baseSettingsLayer = ServerSettings.ServerSettingsService.layerTest({
+          messagingGateways: {
+            enabled: false,
+            defaultProjectId: null,
+            requireApprovalForRemoteTools: true,
+            telegram: {
+              enabled: false,
+              botToken: ["987654", "TG_LAZY_TOKEN"].join(":"),
+              allowedChatIds: [],
+            },
+            whatsapp: {
+              enabled: false,
+              selfChatOnly: true,
+              allowedPhoneNumbers: [],
+            },
+          },
+        });
+
+        const spySettingsLayer = Layer.effect(
+          ServerSettings.ServerSettingsService,
+          Effect.gen(function* () {
+            const inner = yield* ServerSettings.ServerSettingsService;
+            return {
+              ...inner,
+              subscribeChanges: Effect.succeed(Stream.fromQueue(settingsStreamQueue)),
+            };
+          }),
+        ).pipe(Layer.provide(baseSettingsLayer));
+
+        const spyFsLayer = Layer.effect(
+          FileSystem.FileSystem,
+          Effect.gen(function* () {
+            const realFs = yield* FileSystem.FileSystem;
+            return {
+              ...realFs,
+              readFileString: (filePath, ...rest) => {
+                readPaths.push(String(filePath));
+                return realFs.readFileString(filePath, ...rest);
+              },
+            };
+          }),
+        ).pipe(Layer.provide(NodeServices.layer));
+
+        const configLayer = ServerConfig.layerTest("/tmp", baseDir).pipe(
+          Layer.provideMerge(NodeServices.layer),
+        );
+
+        const httpLayer = Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.gen(function* () {
+              if (request.url.endsWith("/getMe")) {
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response(JSON.stringify({ ok: true, result: { username: "lazy_bot" } }), {
+                    status: 200,
+                  }),
+                );
+              }
+              if (request.url.includes("/getUpdates")) {
+                requestedUpdateUrls.push(request.url);
+                yield* Deferred.succeed(telegramPolled, undefined).pipe(Effect.ignore);
+                const batch = yield* Queue.poll(updatesQueue);
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response(
+                    JSON.stringify({
+                      ok: true,
+                      result: batch._tag === "Some" ? batch.value : [],
+                    }),
+                    { status: 200 },
+                  ),
+                );
+              }
+              if (request.url.endsWith("/sendMessage")) {
+                const body = JSON.parse(decodeRequestBody(request)) as { readonly text: string };
+                yield* Queue.offer(sentMessages, body.text);
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response(JSON.stringify({ ok: true, result: { message_id: 1 } }), {
+                    status: 200,
+                  }),
+                );
+              }
+              return HttpClientResponse.fromWeb(request, new Response("{}", { status: 200 }));
+            }),
+          ),
+        );
+
+        const layer = ChannelGatewayService.makeLayerForTest({
+          whatsappLoader: async () => ({
+            makeWASocket: (config) => {
+              capturedBaileysConfigs.push(config as Record<string, unknown>);
+              Deferred.doneUnsafe(whatsappConnected, Exit.void);
+              return new MockBaileysSocket();
+            },
+            useMultiFileAuthState: async () => ({ state: {}, saveCreds: async () => undefined }),
+            DisconnectReason: { loggedOut: 401 },
+          }),
+        }).pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(
+              spySettingsLayer,
+              configLayer,
+              MilestoneHub.layer,
+              httpLayer,
+              spyFsLayer,
+            ),
+          ),
+        );
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const service = yield* ChannelGatewayService.ChannelGatewayService;
+            const settingsSvc = yield* ServerSettings.ServerSettingsService;
+            const config = yield* ServerConfig.ServerConfig;
+            const gatewaysDir = path.join(config.stateDir, "gateways");
+            yield* fs.makeDirectory(gatewaysDir, { recursive: true });
+            yield* fs.writeFileString(path.join(gatewaysDir, "bindings.json"), "[]");
+            yield* fs.writeFileString(
+              path.join(gatewaysDir, "state.json"),
+              JSON.stringify({ telegramOffset: 0, recentWhatsAppMessageIds: [] }),
+            );
+            yield* service.startRuntime;
+            yield* Effect.yieldNow;
+
+            // Disabled at startup -> neither bindings.json nor state.json was read.
+            expect(readPaths.some((p) => p.endsWith("bindings.json"))).toBe(false);
+            expect(readPaths.some((p) => p.endsWith("state.json"))).toBe(false);
+            expect(requestedUpdateUrls).toHaveLength(0);
+            expect(capturedBaileysConfigs).toHaveLength(0);
+
+            // Dynamically enable gateways + Telegram + WhatsApp via settings stream.
+            const current = yield* settingsSvc.getSettings;
+            const enabledSettings = {
+              ...current,
+              messagingGateways: {
+                ...current.messagingGateways,
+                enabled: true,
+                telegram: { ...current.messagingGateways.telegram, enabled: true },
+                whatsapp: { ...current.messagingGateways.whatsapp, enabled: true },
+              },
+            };
+            yield* Queue.offer(settingsStreamQueue, enabledSettings);
+            yield* Deferred.await(telegramPolled);
+            yield* Deferred.await(whatsappConnected);
+            yield* TestClock.adjust("50 millis");
+
+            expect(readPaths.some((p) => p.endsWith("bindings.json"))).toBe(true);
+            expect(readPaths.some((p) => p.endsWith("state.json"))).toBe(true);
+            expect(requestedUpdateUrls.some((u) => u.includes("timeout=50"))).toBe(true);
+            expect(capturedBaileysConfigs[0]).toMatchObject({
+              syncFullHistory: false,
+              markOnlineOnConnect: false,
+            });
+
+            // Exercise >512 pairing cooldown entries to verify eviction & boundedness.
+            let nextUpdateId = 1;
+            for (let batch = 0; batch < 105; batch += 1) {
+              yield* service.performAction({
+                channel: "telegram",
+                action: "generate_pairing_code",
+              });
+              yield* Queue.offer(
+                updatesQueue,
+                Array.from({ length: 5 }, (_, idx) => {
+                  const senderIndex = batch * 5 + idx;
+                  return {
+                    update_id: nextUpdateId++,
+                    message: {
+                      chat: { id: `sender-${senderIndex}` },
+                      from: { id: `sender-${senderIndex}` },
+                      text: "/pair BAD000",
+                    },
+                  };
+                }),
+              );
+              for (let k = 0; k < 5; k += 1) {
+                yield* Queue.take(sentMessages);
+              }
+            }
+
+            // sender-0 was evicted once the map reached 512 entries; sender-524 is still locked out.
+            yield* service.performAction({ channel: "telegram", action: "generate_pairing_code" });
+            yield* Queue.offer(updatesQueue, [
+              {
+                update_id: nextUpdateId++,
+                message: {
+                  chat: { id: "sender-0" },
+                  from: { id: "sender-0" },
+                  text: "/pair BAD000",
+                },
+              },
+              {
+                update_id: nextUpdateId++,
+                message: {
+                  chat: { id: "sender-524" },
+                  from: { id: "sender-524" },
+                  text: "/pair BAD000",
+                },
+              },
+            ]);
+            expect(yield* Queue.take(sentMessages)).toBe("Invalid pairing code.");
+            expect(yield* Queue.take(sentMessages)).toContain("Too many failed pairing attempts");
+          }),
+        ).pipe(Effect.provide(layer));
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "deliverMessage resolves default destination, attaches deep link and inlineActions, and queues/flushes SQLite gateway_outbox across WhatsApp reconnect",
+    () =>
+      Effect.gen(function* () {
+        const waSockets: Array<MockBaileysSocket> = [];
+        const tgSent = yield* Queue.unbounded<{
+          readonly chat_id: string;
+          readonly text: string;
+          readonly reply_markup?: unknown;
+        }>();
+        const tgToken = ["444555", "TG_DELIVER_TOKEN"].join(":");
+        let failTgSend = false;
+
+        const baseLayer = buildChannelGatewayLayer({
+          gatewayOverrides: {
+            telegram: {
+              enabled: true,
+              botToken: tgToken,
+              allowedChatIds: ["tg-default-1"],
+            },
+            whatsapp: {
+              enabled: false,
+              selfChatOnly: true,
+              allowedPhoneNumbers: [],
+            },
+          },
+          httpHandler: (request) =>
+            Effect.gen(function* () {
+              if (request.url.endsWith("/getMe")) {
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response(JSON.stringify({ ok: true, result: { username: "deliver_bot" } }), {
+                    status: 200,
+                  }),
+                );
+              }
+              if (request.url.includes("/getUpdates")) {
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response(JSON.stringify({ ok: true, result: [] }), { status: 200 }),
+                );
+              }
+              if (request.url.endsWith("/sendMessage")) {
+                if (failTgSend) {
+                  return HttpClientResponse.fromWeb(
+                    request,
+                    new Response(JSON.stringify({ ok: false, description: "Service down" }), {
+                      status: 503,
+                    }),
+                  );
+                }
+                const parsed = JSON.parse(decodeRequestBody(request)) as {
+                  readonly chat_id: string;
+                  readonly text: string;
+                  readonly reply_markup?: unknown;
+                };
+                yield* Queue.offer(tgSent, parsed);
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response(JSON.stringify({ ok: true, result: { message_id: 10 } }), {
+                    status: 200,
+                  }),
+                );
+              }
+              return HttpClientResponse.fromWeb(request, new Response("{}", { status: 200 }));
+            }),
+          testOptions: {
+            whatsappLoader: async () => ({
+              makeWASocket: () => {
+                const sock = new MockBaileysSocket();
+                waSockets.push(sock);
+                return sock;
+              },
+              useMultiFileAuthState: async () => ({ state: {}, saveCreds: async () => undefined }),
+              DisconnectReason: { loggedOut: 401 },
+            }),
+          },
+        });
+
+        const layer = baseLayer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const service = yield* ChannelGatewayService.ChannelGatewayService;
+            const sql = yield* SqlClient.SqlClient;
+            yield* service.startRuntime;
+            yield* Effect.yieldNow;
+
+            const threadId = ThreadId.make("thread-deliver-1");
+            const syntheticSecret = ["sk", "ant", "api03", "secretvalue1234567890"].join("-");
+
+            // 1. Telegram connected: resolves default allowedChatIds[0], redacts secret, adds deep link + inlineActions.
+            const tgResult = yield* service.deliverMessage({
+              channel: "telegram",
+              text: `Report ready (${syntheticSecret})`,
+              threadId,
+              inlineActions: [
+                { label: "Run again", callbackData: "cron_run:task-1" },
+                { label: "Pause", callbackData: "cron_pause:task-1" },
+              ],
+            });
+            expect(tgResult).toEqual({ delivered: true });
+
+            const tgMsg = yield* Queue.take(tgSent);
+            expect(tgMsg.chat_id).toBe("tg-default-1");
+            expect(tgMsg.text).toContain("Report ready");
+            expect(tgMsg.text).not.toContain(syntheticSecret);
+            expect(tgMsg.text).toContain(`t3code://threads/local/${threadId}`);
+            expect(tgMsg.reply_markup).toEqual({
+              inline_keyboard: [
+                [
+                  { text: "Run again", callback_data: "cron_run:task-1" },
+                  { text: "Pause", callback_data: "cron_pause:task-1" },
+                ],
+              ],
+            });
+
+            // 2. Transient HTTP 503 failure enqueues into SQLite gateway_outbox.
+            failTgSend = true;
+            const tgQueued = yield* service.deliverMessage({
+              channel: "telegram",
+              text: "Transient fail message",
+            });
+            expect(tgQueued).toEqual({ delivered: false, queued: true });
+            const tgOutboxRows = yield* sql<{
+              readonly channel: string;
+              readonly attempts: number;
+            }>`
+              SELECT channel, attempts FROM gateway_outbox WHERE channel = 'telegram'
+            `;
+            expect(tgOutboxRows).toHaveLength(1);
+            expect(tgOutboxRows[0]?.attempts).toBe(1);
+            failTgSend = false;
+
+            // 3. WhatsApp disconnected -> queues into SQLite gateway_outbox and flushes when connection === "open".
+            const waQueued = yield* service.deliverMessage({
+              channel: "whatsapp",
+              conversationId: "15551234567@s.whatsapp.net",
+              text: "Offline WhatsApp digest",
+              threadId,
+            });
+            expect(waQueued).toEqual({ delivered: false, queued: true });
+
+            const queuedRows = yield* sql<{ readonly channel: string; readonly text: string }>`
+              SELECT channel, text FROM gateway_outbox WHERE channel = 'whatsapp'
+            `;
+            expect(queuedRows).toHaveLength(1);
+            expect(queuedRows[0]?.text).toContain("Offline WhatsApp digest");
+
+            // Connect WhatsApp and emit connection: "open" -> auto-flushes outbox!
+            yield* service.performAction({ channel: "whatsapp", action: "connect" });
+            const sock = waSockets[0]!;
+            sock.emit("connection.update", { connection: "open" });
+            yield* Effect.yieldNow;
+            yield* Effect.yieldNow;
+
+            expect(sock.sentMessages).toHaveLength(1);
+            expect(sock.sentMessages[0]?.jid).toBe("15551234567@s.whatsapp.net");
+            expect(sock.sentMessages[0]?.text).toContain("Offline WhatsApp digest");
+            expect(sock.sentMessages[0]?.text).toContain(`t3code://threads/local/${threadId}`);
+
+            const remainingWaRows = yield* sql<{ readonly id: string }>`
+              SELECT id FROM gateway_outbox WHERE channel = 'whatsapp'
+            `;
+            expect(remainingWaRows).toHaveLength(0);
+          }),
+        ).pipe(Effect.provide(layer));
+      }),
+  );
+
+  it.effect(
+    "resolveOriginForThread persists thread origins in bindings.json across /new, /switch, and /project",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-gw-origin-" });
+        const updatesQueue = yield* Queue.unbounded<ReadonlyArray<unknown>>();
+        const launched = yield* Queue.unbounded<ThreadId>();
+        const sentAck = yield* Queue.unbounded<string>();
+        const token = ["777888", "TG_ORIGIN_TOKEN"].join(":");
+        const thread1 = ThreadId.make("thread-origin-1");
+        const thread2 = ThreadId.make("thread-origin-2");
+        let launchCount = 0;
+
+        const makeLayer = () =>
+          buildChannelGatewayLayer({
+            baseDir,
+            gatewayOverrides: {
+              telegram: {
+                enabled: false,
+                botToken: token,
+                allowedChatIds: ["chat-origin"],
+              },
+            },
+            httpHandler: (request) =>
+              Effect.gen(function* () {
+                if (request.url.endsWith("/getMe")) {
+                  return HttpClientResponse.fromWeb(
+                    request,
+                    new Response(JSON.stringify({ ok: true, result: { username: "origin_bot" } }), {
+                      status: 200,
+                    }),
+                  );
+                }
+                if (request.url.includes("/getUpdates")) {
+                  const batch = yield* Queue.poll(updatesQueue);
+                  return HttpClientResponse.fromWeb(
+                    request,
+                    new Response(
+                      JSON.stringify({
+                        ok: true,
+                        result: batch._tag === "Some" ? batch.value : [],
+                      }),
+                      { status: 200 },
+                    ),
+                  );
+                }
+                if (request.url.endsWith("/sendMessage")) {
+                  const parsed = JSON.parse(decodeRequestBody(request)) as {
+                    readonly text: string;
+                  };
+                  yield* Queue.offer(sentAck, parsed.text);
+                  return HttpClientResponse.fromWeb(
+                    request,
+                    new Response(JSON.stringify({ ok: true, result: { message_id: 1 } }), {
+                      status: 200,
+                    }),
+                  );
+                }
+                return HttpClientResponse.fromWeb(request, new Response("{}", { status: 200 }));
+              }),
+            testOptions: {
+              bridge: makeTestBridge({
+                launchThread: () => {
+                  launchCount += 1;
+                  const id = launchCount === 1 ? thread1 : thread2;
+                  return Queue.offer(launched, id).pipe(Effect.as({ threadId: id }));
+                },
+              }),
+            },
+          });
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const service = yield* ChannelGatewayService.ChannelGatewayService;
+            yield* service.startRuntime;
+            yield* service.performAction({ channel: "telegram", action: "connect" });
+
+            yield* Queue.offer(updatesQueue, [
+              {
+                update_id: 1,
+                message: {
+                  chat: { id: "chat-origin" },
+                  from: { id: "chat-origin" },
+                  text: "First task",
+                },
+              },
+            ]);
+            yield* TestClock.adjust("500 millis");
+            expect(yield* Queue.take(launched)).toBe(thread1);
+            yield* Queue.take(sentAck);
+
+            expect(yield* service.resolveOriginForThread(thread1)).toEqual({
+              channel: "telegram",
+              conversationId: "chat-origin",
+            });
+
+            // /new clears active thread binding, then /project beta switches project, then prompt starts thread2
+            yield* Queue.offer(updatesQueue, [
+              {
+                update_id: 2,
+                message: { chat: { id: "chat-origin" }, from: { id: "chat-origin" }, text: "/new" },
+              },
+              {
+                update_id: 3,
+                message: {
+                  chat: { id: "chat-origin" },
+                  from: { id: "chat-origin" },
+                  text: "/project beta",
+                },
+              },
+              {
+                update_id: 4,
+                message: {
+                  chat: { id: "chat-origin" },
+                  from: { id: "chat-origin" },
+                  text: "Second task",
+                },
+              },
+            ]);
+            yield* TestClock.adjust("500 millis");
+            expect(yield* Queue.take(launched)).toBe(thread2);
+            yield* Queue.take(sentAck);
+            yield* Queue.take(sentAck);
+            yield* Queue.take(sentAck);
+
+            // Switch back and forth — thread1's origin must still resolve!
+            yield* Queue.offer(updatesQueue, [
+              {
+                update_id: 5,
+                message: {
+                  chat: { id: "chat-origin" },
+                  from: { id: "chat-origin" },
+                  text: `/switch ${thread1}`,
+                },
+              },
+            ]);
+            yield* TestClock.adjust("500 millis");
+            yield* Queue.take(sentAck);
+
+            expect(yield* service.resolveOriginForThread(thread1)).toEqual({
+              channel: "telegram",
+              conversationId: "chat-origin",
+            });
+            expect(yield* service.resolveOriginForThread(thread2)).toEqual({
+              channel: "telegram",
+              conversationId: "chat-origin",
+            });
+            expect(
+              yield* service.resolveOriginForThread(ThreadId.make("unknown-thread")),
+            ).toBeNull();
+          }),
+        ).pipe(Effect.provide(makeLayer()));
+
+        // Reload service from same stateDir -> threadOrigins still resolve from bindings.json.
+        yield* Effect.gen(function* () {
+          const service = yield* ChannelGatewayService.ChannelGatewayService;
+          expect(yield* service.resolveOriginForThread(thread1)).toEqual({
+            channel: "telegram",
+            conversationId: "chat-origin",
+          });
+          expect(yield* service.resolveOriginForThread(thread2)).toEqual({
+            channel: "telegram",
+            conversationId: "chat-origin",
+          });
+        }).pipe(Effect.provide(makeLayer()));
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "handles /cron, /remind, /run, /pause all, /resume, /backlog, /hooks, and cron_run/cron_pause callbacks at zero LLM tokens",
+    () =>
+      Effect.gen(function* () {
+        const updatesQueue = yield* Queue.unbounded<ReadonlyArray<unknown>>();
+        const sentMessages = yield* Queue.unbounded<string>();
+        const callbackAnswers = yield* Queue.unbounded<string>();
+        const launched = yield* Queue.unbounded<ThreadId>();
+        const token = ["888999", "TG_AUTO_TOKEN"].join(":");
+
+        const tasksState = [
+          {
+            id: "task-1",
+            name: "Nightly Audit",
+            enabled: true,
+            scheduleLabel: "daily 02:00",
+            nextRunAt: "2026-12-21T02:00:00.000Z",
+            lastRunStatus: "succeeded",
+          },
+          {
+            id: "task-2",
+            name: "PR Digest",
+            enabled: true,
+            scheduleLabel: "weekdays 09:00",
+            nextRunAt: "2026-12-21T09:00:00.000Z",
+            lastRunStatus: "never",
+          },
+        ];
+        const createdReminders: Array<Record<string, unknown>> = [];
+        const triggeredRuns: Array<string> = [];
+        const backlogItems = [
+          { id: "backlog-1", title: "Fix lint", status: "queued", priority: 50 },
+        ];
+        const hooksState = [
+          { id: "hook-1", name: "CI Failed", kind: "pr.ci_failed", enabled: true },
+        ];
+
+        const layer = buildChannelGatewayLayer({
+          gatewayOverrides: {
+            telegram: {
+              enabled: false,
+              botToken: token,
+              allowedChatIds: ["tg-auto"],
+            },
+          },
+          httpHandler: (request) =>
+            Effect.gen(function* () {
+              if (request.url.endsWith("/getMe")) {
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response(JSON.stringify({ ok: true, result: { username: "auto_bot" } }), {
+                    status: 200,
+                  }),
+                );
+              }
+              if (request.url.includes("/getUpdates")) {
+                const batch = yield* Queue.poll(updatesQueue);
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response(
+                    JSON.stringify({
+                      ok: true,
+                      result: batch._tag === "Some" ? batch.value : [],
+                    }),
+                    { status: 200 },
+                  ),
+                );
+              }
+              if (request.url.endsWith("/sendMessage")) {
+                const parsed = JSON.parse(decodeRequestBody(request)) as { readonly text: string };
+                yield* Queue.offer(sentMessages, parsed.text);
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response(JSON.stringify({ ok: true, result: { message_id: 1 } }), {
+                    status: 200,
+                  }),
+                );
+              }
+              if (request.url.endsWith("/answerCallbackQuery")) {
+                const parsed = JSON.parse(decodeRequestBody(request)) as { readonly text: string };
+                yield* Queue.offer(callbackAnswers, parsed.text);
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response(JSON.stringify({ ok: true, result: true }), { status: 200 }),
+                );
+              }
+              return HttpClientResponse.fromWeb(request, new Response("{}", { status: 200 }));
+            }),
+          testOptions: {
+            bridge: makeTestBridge({
+              launchThread: (input) =>
+                Queue.offer(launched, input.threadId).pipe(Effect.as({ threadId: input.threadId })),
+              listScheduledTasks: () => Effect.succeed([...tasksState]),
+              runScheduledTask: (taskId) =>
+                Effect.sync(() => {
+                  triggeredRuns.push(taskId);
+                }),
+              setScheduledTaskEnabled: (taskId, enabled) =>
+                Effect.sync(() => {
+                  const found = tasksState.find((t) => t.id === taskId);
+                  if (found) found.enabled = enabled;
+                }),
+              createReminderTask: (input) =>
+                Effect.sync(() => {
+                  createdReminders.push(input);
+                  return {
+                    id: `rem-${createdReminders.length}`,
+                    nextRunAt: "2026-12-20T16:00:00.000Z",
+                  };
+                }),
+              listBacklog: () => Effect.succeed([...backlogItems]),
+              enqueueBacklog: (input) =>
+                Effect.sync(() => {
+                  const id = `backlog-${backlogItems.length + 1}`;
+                  backlogItems.push({ id, title: input.title, status: "queued", priority: 50 });
+                  return { id };
+                }),
+              cancelBacklog: (id) =>
+                Effect.sync(() => {
+                  const item = backlogItems.find((b) => b.id === id);
+                  if (item) item.status = "cancelled";
+                }),
+              listHooks: () => Effect.succeed([...hooksState]),
+              setHookEnabled: (id, enabled) =>
+                Effect.sync(() => {
+                  const hook = hooksState.find((h) => h.id === id);
+                  if (hook) hook.enabled = enabled;
+                }),
+            }),
+          },
+        });
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const service = yield* ChannelGatewayService.ChannelGatewayService;
+            yield* service.startRuntime;
+            yield* service.performAction({ channel: "telegram", action: "connect" });
+
+            yield* Queue.offer(updatesQueue, [
+              {
+                update_id: 1,
+                message: { chat: { id: "tg-auto" }, from: { id: "tg-auto" }, text: "/cron" },
+              },
+              {
+                update_id: 2,
+                message: {
+                  chat: { id: "tg-auto" },
+                  from: { id: "tg-auto" },
+                  text: "/remind in 15m check deploy",
+                },
+              },
+              {
+                update_id: 3,
+                message: {
+                  chat: { id: "tg-auto" },
+                  from: { id: "tg-auto" },
+                  text: "/pause all",
+                },
+              },
+              {
+                update_id: 4,
+                message: {
+                  chat: { id: "tg-auto" },
+                  from: { id: "tg-auto" },
+                  text: "/resume task-2",
+                },
+              },
+              {
+                update_id: 5,
+                message: {
+                  chat: { id: "tg-auto" },
+                  from: { id: "tg-auto" },
+                  text: "/backlog add Refactor auth",
+                },
+              },
+              {
+                update_id: 6,
+                message: {
+                  chat: { id: "tg-auto" },
+                  from: { id: "tg-auto" },
+                  text: "/hooks off hook-1",
+                },
+              },
+              {
+                update_id: 7,
+                callback_query: {
+                  id: "cb-cron-1",
+                  from: { id: "tg-auto" },
+                  message: { chat: { id: "tg-auto" } },
+                  data: "cron_run:task-1",
+                },
+              },
+            ]);
+            yield* TestClock.adjust("500 millis");
+
+            const cronReply = yield* Queue.take(sentMessages);
+            expect(cronReply).toContain("Nightly Audit");
+            expect(cronReply).toContain("PR Digest");
+
+            const remindReply = yield* Queue.take(sentMessages);
+            expect(remindReply).toContain("Scheduled reminder");
+            expect(createdReminders).toHaveLength(1);
+            expect(createdReminders[0]).toMatchObject({
+              prompt: "check deploy",
+              channel: "telegram",
+              conversationId: "tg-auto",
+            });
+
+            const pauseAllReply = yield* Queue.take(sentMessages);
+            expect(pauseAllReply).toContain("Paused 2 scheduled task(s)");
+            expect(tasksState.every((t) => !t.enabled)).toBe(true);
+
+            const resumeReply = yield* Queue.take(sentMessages);
+            expect(resumeReply).toContain("Resumed scheduled task");
+            expect(tasksState[1]?.enabled).toBe(true);
+
+            const backlogReply = yield* Queue.take(sentMessages);
+            expect(backlogReply).toContain("Queued backlog task");
+            expect(backlogItems).toHaveLength(2);
+
+            const hookReply = yield* Queue.take(sentMessages);
+            expect(hookReply).toContain("Disabled event hook hook-1");
+            expect(hooksState[0]?.enabled).toBe(false);
+
+            const cbAnswer = yield* Queue.take(callbackAnswers);
+            expect(cbAnswer).toBe("Triggered scheduled task task-1.");
+            const cbMsg = yield* Queue.take(sentMessages);
+            expect(cbMsg).toBe("Triggered scheduled task task-1.");
+            expect(triggeredRuns).toEqual(["task-1"]);
+
+            // Zero LLM threads launched!
+            expect((yield* Queue.poll(launched))._tag).toBe("None");
+          }),
+        ).pipe(Effect.provide(layer));
+      }),
   );
 });

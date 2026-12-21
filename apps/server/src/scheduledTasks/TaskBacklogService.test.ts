@@ -7,7 +7,6 @@ import {
   TrimmedNonEmptyString,
   USAGE_CONTRACT_VERSION,
 } from "@t3tools/contracts";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -16,19 +15,15 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import type * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
-import Migration127TaskBacklog from "../persistence/Migrations/127_TaskBacklog.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as AutomationDeliveryService from "./AutomationDeliveryService.ts";
+import * as VerificationLoopService from "../orchestration-v2/VerificationLoopService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as UsageService from "../usage/UsageService.ts";
 import * as CostBudgetGuard from "../workspace/CostBudgetGuard.ts";
 import * as TaskBacklogService from "./TaskBacklogService.ts";
 
-const makeSqlLayer = () => {
-  const sqliteLayer = NodeSqliteClient.layer({ filename: ":memory:" });
-  return Layer.effectDiscard(Migration127TaskBacklog).pipe(
-    Layer.provideMerge(sqliteLayer),
-    Layer.orDie,
-  );
-};
+const makeSqlLayer = () => SqlitePersistence.layerMemory;
 
 describe("TaskBacklogService", () => {
   it.effect("enqueues, lists by priority/FIFO with filters, and cancels queued/blocked tasks", () =>
@@ -433,5 +428,159 @@ describe("TaskBacklogService", () => {
         expect(digests).toEqual([{ id: item.id, outcome: "failed" }]);
       }).pipe(Effect.provide(serviceLayer));
     }),
+  );
+
+  it.effect(
+    "drives verificationRequired items through verifying -> dispatched_fix -> passed/exhausted and routes delivery through AutomationDeliveryService",
+    () =>
+      Effect.gen(function* () {
+        const sqlLayer = makeSqlLayer();
+        const projectId = ProjectId.make("project-verify");
+        const passedDeferred = yield* Deferred.make<void>();
+        const exhaustedDeferred = yield* Deferred.make<void>();
+        const deliveries: Array<{ readonly backlogItemId?: string; readonly status: string }> = [];
+        const loopCalls: Array<{ readonly threadId: string; readonly runId: string }> = [];
+        const hubLayer = MilestoneHub.layer;
+
+        const verificationLayer = Layer.mock(VerificationLoopService.VerificationLoopService)({
+          evaluateSettledRun: (input) =>
+            Effect.sync(() => {
+              loopCalls.push({ threadId: input.threadId, runId: input.runId });
+              if (input.runId === "run-fix-1") {
+                return { status: "dispatched_fix" as const, retryAttempt: 1, maxAutoFixRetries: 2 };
+              }
+              if (input.runId === "run-fix-2") {
+                return { status: "passed" as const };
+              }
+              return { status: "exhausted" as const, retriesUsed: 2, maxAutoFixRetries: 2 };
+            }),
+        });
+
+        const deliveryLayer = Layer.mock(AutomationDeliveryService.AutomationDeliveryService)({
+          deliverRunOutcome: (input) =>
+            Effect.sync(() => {
+              deliveries.push({
+                ...(input.backlogItemId === undefined
+                  ? {}
+                  : { backlogItemId: input.backlogItemId }),
+                status: input.status,
+              });
+              return {
+                deliveredTargets: ["in_app"] as const,
+                nextHash: "hash-backlog-1",
+                milestoneEmitted: true,
+              };
+            }).pipe(
+              Effect.tap(() =>
+                input.status === "succeeded"
+                  ? Deferred.succeed(passedDeferred, undefined)
+                  : Deferred.succeed(exhaustedDeferred, undefined),
+              ),
+            ),
+        });
+
+        let seq = 0;
+        const serviceLayer = TaskBacklogService.makeLayerForTest({
+          launchTask: () =>
+            Effect.sync(() => {
+              seq += 1;
+              return { threadId: ThreadId.make(`thread-verify-${seq}`) };
+            }),
+        }).pipe(
+          Layer.provideMerge(Layer.mergeAll(sqlLayer, hubLayer, verificationLayer, deliveryLayer)),
+        );
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const svc = yield* TaskBacklogService.TaskBacklogService;
+            const hub = yield* MilestoneHub.MilestoneHub;
+            yield* svc.startWorker();
+
+            const itemPass = yield* svc.enqueue({
+              projectId,
+              title: TrimmedNonEmptyString.make("Verified task passes"),
+              prompt: TrimmedNonEmptyString.make("Fix and verify"),
+              priority: 90,
+              verificationRequired: true,
+              delivery: { targets: [{ kind: "in_app" }] },
+              hookChainDepth: 1,
+            });
+            const itemExhausted = yield* svc.enqueue({
+              projectId,
+              title: TrimmedNonEmptyString.make("Verified task exhausts"),
+              prompt: TrimmedNonEmptyString.make("Cannot fix"),
+              priority: 50,
+              verificationRequired: true,
+              delivery: { targets: [{ kind: "in_app" }] },
+              hookChainDepth: 2,
+            });
+
+            // Wait briefly for event-driven drainSignal (no poll timer needed).
+            yield* Effect.yieldNow;
+            yield* Effect.yieldNow;
+            const initial = yield* svc.list();
+            expect(initial.items.find((i) => i.id === itemPass.id)?.status).toBe("running");
+            expect(initial.items.find((i) => i.id === itemPass.id)?.hookChainDepth).toBe(1);
+            expect(initial.items.find((i) => i.id === itemExhausted.id)?.status).toBe("running");
+
+            yield* hub.publish({
+              id: MilestoneId.make("m-verify-1"),
+              type: "thread.run_settled",
+              occurredAt: "2026-12-20T00:00:01.000Z",
+              projectId,
+              threadId: ThreadId.make("thread-verify-1"),
+              parentThreadId: null,
+              actor: { type: "agent" },
+              isSubagentChild: false,
+              runId: RunId.make("run-fix-1"),
+              outcome: "completed",
+            });
+            yield* Effect.yieldNow;
+            yield* Effect.yieldNow;
+            expect((yield* svc.list()).items.find((i) => i.id === itemPass.id)?.status).toBe(
+              "verifying",
+            );
+
+            yield* hub.publish({
+              id: MilestoneId.make("m-verify-2"),
+              type: "thread.run_settled",
+              occurredAt: "2026-12-20T00:00:02.000Z",
+              projectId,
+              threadId: ThreadId.make("thread-verify-1"),
+              parentThreadId: null,
+              actor: { type: "agent" },
+              isSubagentChild: false,
+              runId: RunId.make("run-fix-2"),
+              outcome: "completed",
+            });
+            yield* Deferred.await(passedDeferred);
+            expect((yield* svc.list()).items.find((i) => i.id === itemPass.id)?.status).toBe(
+              "completed",
+            );
+
+            yield* hub.publish({
+              id: MilestoneId.make("m-verify-3"),
+              type: "thread.run_settled",
+              occurredAt: "2026-12-20T00:00:03.000Z",
+              projectId,
+              threadId: ThreadId.make("thread-verify-2"),
+              parentThreadId: null,
+              actor: { type: "agent" },
+              isSubagentChild: false,
+              runId: RunId.make("run-fix-3"),
+              outcome: "completed",
+            });
+            yield* Deferred.await(exhaustedDeferred);
+            const finalExhausted = (yield* svc.list()).items.find((i) => i.id === itemExhausted.id);
+            expect(finalExhausted?.status).toBe("failed");
+            expect(finalExhausted?.error).toContain("auto-fix retries");
+            expect(loopCalls).toHaveLength(3);
+            expect(deliveries).toEqual([
+              { backlogItemId: itemPass.id, status: "succeeded" },
+              { backlogItemId: itemExhausted.id, status: "failed" },
+            ]);
+          }).pipe(Effect.provide(serviceLayer)),
+        );
+      }),
   );
 });

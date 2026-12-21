@@ -1,5 +1,9 @@
 import {
+  AutomationDeliveryConfig,
+  EventHookConfig,
+  EventHookKind,
   OrchestratorMcpFailure,
+  ProjectId,
   TaskBacklogCancelInput,
   TaskBacklogCancelResult,
   TaskBacklogEnqueueInput,
@@ -7,6 +11,7 @@ import {
   TaskBacklogListInput,
   TaskBacklogListResult,
   TaskQueueItem,
+  TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
@@ -68,4 +73,41 @@ const BacklogCancelTool = Tool.make("t3_backlog_cancel", {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
-export const BacklogToolkit = Toolkit.make(BacklogEnqueueTool, BacklogListTool, BacklogCancelTool);
+const EventHookManageInput = Schema.Struct({
+  action: Schema.Literals(["list", "upsert", "delete"]),
+  id: Schema.optional(TrimmedNonEmptyString),
+  projectId: Schema.optional(ProjectId),
+  kind: Schema.optional(EventHookKind),
+  enabled: Schema.optional(Schema.Boolean),
+  promptTemplate: Schema.optional(TrimmedNonEmptyString),
+  useWorktree: Schema.optional(Schema.Boolean),
+  delivery: Schema.optional(AutomationDeliveryConfig),
+});
+
+const EventHookManageResult = Schema.Struct({
+  hooks: Schema.optional(Schema.Array(EventHookConfig)),
+  hook: Schema.optional(EventHookConfig),
+  deleted: Schema.optional(Schema.Boolean),
+});
+
+const EventHookManageTool = Tool.make("t3_event_hook_manage", {
+  description: "Manage project event hooks.",
+  parameters: EventHookManageInput,
+  success: EventHookManageResult,
+  failure: BacklogToolFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Manage event hooks")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+export const BacklogToolkit = Toolkit.make(
+  BacklogEnqueueTool,
+  BacklogListTool,
+  BacklogCancelTool,
+  EventHookManageTool,
+);

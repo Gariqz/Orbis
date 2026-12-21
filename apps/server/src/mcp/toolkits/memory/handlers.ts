@@ -7,10 +7,10 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import { MemoryToolkit } from "./tools.ts";
 
 const handlers = {
-  t3_memory_search: McpToolAccess.reads((input) =>
+  t3_memory_search: McpToolAccess.readsAsCaller((input) =>
     Effect.gen(function* () {
       const context = yield* McpInvocationContext.McpInvocationContext;
-      if (!context.capabilities.has("read_context")) {
+      if (!context.capabilities.has("orchestration")) {
         return yield* new OrchestratorMcpFailure({
           code: "capability_denied",
           message: "Credential cannot search memory.",
@@ -24,8 +24,15 @@ const handlers = {
       });
     }),
   ),
-  t3_memory_save: McpToolAccess.actsAsCaller((input) =>
+  t3_memory_save: McpToolAccess.readsAsCaller((input) =>
     Effect.gen(function* () {
+      const context = yield* McpInvocationContext.McpInvocationContext;
+      if (context.client?.access === "read-only" || !context.capabilities.has("orchestration")) {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "Credential cannot save memory.",
+        });
+      }
       const memory = yield* SelfImprovingMemoryService.SelfImprovingMemoryService;
       return yield* memory.saveMemory(input);
     }),

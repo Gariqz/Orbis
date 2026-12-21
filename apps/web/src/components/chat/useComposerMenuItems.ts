@@ -392,6 +392,13 @@ export function useComposerMenuItems({
                 label: "/pipeline",
                 description: gt`Orchestrate a multi-stage pipeline (${{ pipelines: pipelineIds }})`,
               },
+              {
+                id: "slash:schedule",
+                type: "slash-command",
+                command: "schedule",
+                label: "/schedule",
+                description: gt`Create a recurring automation or cron schedule`,
+              },
             ] as const)
           : []),
         ...(sideChatAvailable

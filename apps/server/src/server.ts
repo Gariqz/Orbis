@@ -17,6 +17,7 @@ import * as HarnessPipelineService from "./orchestration-v2/HarnessPipelineServi
 import * as RepoMapService from "./workspace/RepoMapService.ts";
 import * as TaskBacklogService from "./scheduledTasks/TaskBacklogService.ts";
 import * as EventHookService from "./scheduledTasks/EventHookService.ts";
+import * as AutomationDeliveryService from "./scheduledTasks/AutomationDeliveryService.ts";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
 import * as PullRequestWatchReactor from "./orchestration-v2/PullRequestWatchReactor.ts";
 import * as DelegatedTaskQuestionReactor from "./orchestration-v2/DelegatedTaskQuestionReactor.ts";
@@ -29,7 +30,11 @@ import * as NodeHttp from "node:http";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentHttpApi, type RepositoryIdentity } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  EnvironmentHttpApi,
+  type RepositoryIdentity,
+} from "@t3tools/contracts";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
@@ -39,8 +44,16 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { FetchHttpClient, HttpRouter, HttpServer } from "effect/http";
+import {
+  FetchHttpClient,
+  HttpRouter,
+  HttpServer,
+  HttpServerRequest,
+  HttpServerRespondable,
+  HttpServerResponse,
+} from "effect/http";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
@@ -196,6 +209,7 @@ import * as McpOAuth from "./auth/McpOAuth.ts";
 import * as McpOAuthHttp from "./auth/mcpOAuthHttp.ts";
 import {
   relayHookBaseUrl,
+  ScheduledTaskService,
   ScheduledTaskWebhookOrigin,
 } from "./scheduledTasks/ScheduledTaskService.ts";
 import {
@@ -205,6 +219,11 @@ import {
 } from "./cloud/config.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as EnvironmentAuthPolicy from "./auth/EnvironmentAuthPolicy.ts";
+import {
+  failEnvironmentAuthInvalid,
+  failEnvironmentInternal,
+  failEnvironmentScopeRequired,
+} from "./auth/http.ts";
 import * as CloudHttp from "./cloud/http.ts";
 import * as GuestHttp from "./guest/http.ts";
 import * as LinkThreadHttp from "./peer/linkThreadHttp.ts";
@@ -662,6 +681,8 @@ const layerTaskFolders = TaskFolders.layer.pipe(
   Layer.provide(layerGitWorkflow),
 );
 
+const layerAutomationDelivery = AutomationDeliveryService.layer;
+
 const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
   Layer.provide(
     WorkflowForge.layer.pipe(
@@ -673,6 +694,7 @@ const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
   Layer.provide(UsageLimitSources.layerResetFallback),
   Layer.provide(layerTaskFolders),
   Layer.provide(layerScheduledTaskWebhookOrigin),
+  Layer.provide(layerAutomationDelivery),
   Layer.provide(ProviderUsageAnalytics.layer),
   Layer.provide(layerCheckpointStore),
   Layer.provide(layerGitWorkflow),
@@ -754,6 +776,15 @@ const layerSelfImprovingMemory = Layer.effectDiscard(
   }),
 ).pipe(Layer.provideMerge(SelfImprovingMemoryService.layer));
 
+const layerApprovalGateway = ApprovalGatewayService.layer;
+const layerChannelGateway = ChannelGatewayService.layer.pipe(
+  Layer.provideMerge(layerSelfImprovingMemory),
+);
+const layerVerificationLoop = VerificationLoopService.layer.pipe(
+  Layer.provide(ProjectionStoreV2.layer),
+  Layer.provide(VerificationRunner.layer),
+);
+
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   AgentAwarenessRelay.layer,
   ProviderHostPathWatcher.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),
@@ -766,20 +797,17 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Effect.gen(function* () {
       yield* (yield* ApprovalGatewayService.ApprovalGatewayService).startMilestoneSubscriber;
     }),
-  ).pipe(Layer.provideMerge(ApprovalGatewayService.layer)),
+  ).pipe(Layer.provideMerge(layerApprovalGateway)),
   Layer.effectDiscard(
     Effect.gen(function* () {
       yield* (yield* ChannelGatewayService.ChannelGatewayService).startRuntime;
     }),
-  ).pipe(
-    Layer.provideMerge(ChannelGatewayService.layer),
-    Layer.provideMerge(layerSelfImprovingMemory),
-  ),
+  ).pipe(Layer.provideMerge(layerChannelGateway)),
   Layer.effectDiscard(
     Effect.gen(function* () {
       yield* (yield* VerificationLoopService.VerificationLoopService).startMilestoneSubscriber;
     }),
-  ).pipe(Layer.provideMerge(VerificationLoopService.layer)),
+  ).pipe(Layer.provideMerge(layerVerificationLoop)),
   HarnessPipelineService.layer,
   RepoMapService.layer,
   Layer.effectDiscard(
@@ -787,7 +815,17 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       yield* (yield* TaskBacklogService.TaskBacklogService).startWorker();
       yield* (yield* EventHookService.EventHookService).startMilestoneSubscriber();
     }),
-  ).pipe(Layer.provideMerge(EventHookService.layer), Layer.provideMerge(TaskBacklogService.layer)),
+  ).pipe(
+    Layer.provideMerge(EventHookService.layer),
+    Layer.provideMerge(
+      TaskBacklogService.layer.pipe(
+        Layer.provide(layerApprovalGateway),
+        Layer.provide(layerVerificationLoop),
+        Layer.provide(layerAutomationDelivery),
+      ),
+    ),
+    Layer.provideMerge(layerAutomationDelivery),
+  ),
   DatabaseStorage.layer.pipe(
     Layer.provide(ProjectionMaintenance.layer),
     Layer.provide(layerServerRestart),
@@ -921,7 +959,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   ),
 );
 
-const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
+const layerRuntimeDependenciesBase = layerRuntimeCoreDependencies.pipe(
   Layer.provideMerge(layerUsage),
   Layer.provideMerge(
     Layer.effectDiscard(
@@ -950,6 +988,80 @@ const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
   // fetch interval goes in context here, before the first build captures it.
   Layer.provideMerge(VcsAutomaticFetchInterval.layer.pipe(Layer.provide(layerServerSettings))),
   Layer.provide(NetService.layer),
+);
+
+const layerBindAutomationDelivery = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const delivery = yield* AutomationDeliveryService.AutomationDeliveryService;
+    const scheduled = yield* ScheduledTaskService;
+    const backlog = yield* TaskBacklogService.TaskBacklogService;
+    const channelOpt = yield* Effect.serviceOption(ChannelGatewayService.ChannelGatewayService);
+    const approvalOpt = yield* Effect.serviceOption(ApprovalGatewayService.ApprovalGatewayService);
+    const memoryOpt = yield* Effect.serviceOption(
+      SelfImprovingMemoryService.SelfImprovingMemoryService,
+    );
+    const milestoneOpt = yield* Effect.serviceOption(MilestoneHub.MilestoneHub);
+    const projectStoreOpt = yield* Effect.serviceOption(ProjectStore.ProjectStoreV2);
+    const serverSettingsOpt = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+    yield* delivery.bindRuntime({
+      runScheduledTask: (taskId) => scheduled.runNow({ id: taskId }),
+      enqueueBacklog: (input) => backlog.enqueue(input),
+      ...(Option.isSome(channelOpt) ? { channelGateway: channelOpt.value } : {}),
+      ...(Option.isSome(approvalOpt) ? { approvalGateway: approvalOpt.value } : {}),
+      ...(Option.isSome(memoryOpt) ? { selfImprovingMemory: memoryOpt.value } : {}),
+      ...(Option.isSome(milestoneOpt) ? { milestoneHub: milestoneOpt.value } : {}),
+      ...(Option.isSome(projectStoreOpt) ? { projectStore: projectStoreOpt.value } : {}),
+      ...(Option.isSome(serverSettingsOpt) ? { serverSettings: serverSettingsOpt.value } : {}),
+    });
+  }),
+);
+
+const layerRuntimeDependencies = layerBindAutomationDelivery.pipe(
+  Layer.provideMerge(layerRuntimeDependenciesBase),
+);
+
+const PauseAutomationsBody = Schema.Struct({
+  enabled: Schema.optional(Schema.Boolean),
+});
+const decodePauseAutomationsBody = Schema.decodeUnknownEffect(PauseAutomationsBody);
+
+const layerAutomationsPauseRoute = HttpRouter.add(
+  "POST",
+  "/api/internal/automations/pause",
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+    const session = yield* serverAuth.authenticateHttpRequest(request).pipe(
+      Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
+        failEnvironmentAuthInvalid(
+          EnvironmentAuth.serverAuthCredentialReason(error),
+          EnvironmentAuth.serverAuthDpopFailureReason(error),
+        ),
+      ),
+      Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
+        failEnvironmentInternal("internal_error", error),
+      ),
+    );
+    if (!session.scopes.includes(AuthOrchestrationOperateScope)) {
+      return yield* failEnvironmentScopeRequired(AuthOrchestrationOperateScope);
+    }
+    const rawBody = yield* request.json.pipe(Effect.orElseSucceed(() => ({})));
+    const body = yield* decodePauseAutomationsBody(rawBody).pipe(
+      Effect.orElseSucceed(() => ({ enabled: false })),
+    );
+    const scheduledTasks = yield* ScheduledTaskService;
+    const result = yield* scheduledTasks.setAllEnabled(body.enabled ?? false);
+    return HttpServerResponse.jsonUnsafe(result, { status: 200 });
+  }).pipe(
+    Effect.catchTags({
+      EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
+      EnvironmentInternalError: HttpServerRespondable.toResponse,
+      EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
+    }),
+    Effect.catch((error) =>
+      Effect.succeed(HttpServerResponse.jsonUnsafe({ error: String(error) }, { status: 500 })),
+    ),
+  ),
 );
 
 const layerCommandReadiness = HttpRouter.middleware(
@@ -986,6 +1098,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerBrowserStream.routeLayer,
     PreviewTunnel.routeLayer,
     ServerHttp.layerStaticAndDevRoute,
+    layerAutomationsPauseRoute,
     Ws.layer,
     speechStreamRouteLayer,
   ),

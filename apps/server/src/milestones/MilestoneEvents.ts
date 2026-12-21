@@ -63,6 +63,8 @@ const DESCRIPTIONS: Record<MilestoneEventValue["type"], string> = {
   "workflow.run_paused": "A workflow run paused: a step failed, or someone paused it.",
   "workflow.run_resumed": "A paused workflow run went on again.",
   "workflow.run_ended": "A workflow run ended: completed, stopped, skipped or cancelled.",
+  "automation.run_settled": "A scheduled automation run finished, failed, or was skipped.",
+  "verification.exhausted": "Verification retries were exhausted for a thread or backlog task.",
 };
 
 /**

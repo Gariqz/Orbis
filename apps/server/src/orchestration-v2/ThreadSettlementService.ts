@@ -25,7 +25,7 @@ import * as FiberSet from "effect/FiberSet";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Schedule from "effect/Schedule";
+import * as Queue from "effect/Queue";
 import * as Semaphore from "effect/Semaphore";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -365,6 +365,11 @@ export const make = Effect.gen(function* () {
   // Repeated thread.settled retains settledAt; run the action only once per settlement.
   const settleActionRunAt = new Map<ThreadId, number>();
   const noPullRequestRechecks = makeNoPullRequestRechecks();
+  const periodicWakeup = yield* Queue.sliding<void>(1);
+  let hasActiveCandidates = false;
+  const rearmPeriodicSweep = Effect.sync(() => {
+    hasActiveCandidates = true;
+  }).pipe(Effect.andThen(Queue.offer(periodicWakeup, undefined)), Effect.asVoid);
 
   const sweep = Effect.fn("ThreadSettlementServiceV2.sweep")(function* (
     mergedPullRequest: PullRequestService.PullRequestMergeEvent | null,
@@ -375,6 +380,9 @@ export const make = Effect.gen(function* () {
     const settings = yield* settingsService.getSettings;
     const automaticSettlementEnabled = autoSettlementConfigured(settings);
     const threads = yield* projections.getSettlementCandidates(threadId);
+    if (threadId === undefined && mergedPullRequest === null) {
+      hasActiveCandidates = threads.length > 0;
+    }
     if (threads.length === 0) return;
     const projectShells = yield* projectStore.listShells();
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
@@ -951,6 +959,17 @@ export const make = Effect.gen(function* () {
     }
   };
 
+  const handleEvent = (event: OrchestrationV2DomainEvent) =>
+    processEvent(event).pipe(
+      Effect.andThen(
+        event.type === "thread.settled" ||
+          event.type === "thread.archived" ||
+          event.type === "thread.deleted"
+          ? Effect.void
+          : rearmPeriodicSweep,
+      ),
+    );
+
   const start: ThreadSettlementServiceV2["Service"]["start"] = Effect.fn(
     "ThreadSettlementServiceV2.start",
   )(function* () {
@@ -963,7 +982,19 @@ export const make = Effect.gen(function* () {
       Effect.gen(function* () {
         yield* enqueueFullSweep();
         yield* fullSweeps.drain;
-      }).pipe(Effect.repeat(Schedule.spaced("1 minute")), Effect.asVoid),
+        return yield* Effect.forever(
+          Effect.gen(function* () {
+            if (!hasActiveCandidates) {
+              yield* Queue.take(periodicWakeup);
+            }
+            yield* Effect.sleep("1 minute");
+            yield* Queue.clear(periodicWakeup);
+            if (!hasActiveCandidates) return;
+            yield* enqueueFullSweep();
+            yield* fullSweeps.drain;
+          }),
+        );
+      }),
     );
     yield* forkParked(
       Stream.runForEach(settingsChanges, (settings) => {
@@ -972,13 +1003,13 @@ export const make = Effect.gen(function* () {
           return Effect.void;
         }
         lastSettlementSettings = key;
-        return enqueueFullSweep();
+        return rearmPeriodicSweep.pipe(Effect.andThen(enqueueFullSweep()));
       }),
     );
     yield* forkParked(Stream.runForEach(mergedPullRequests, (event) => runSweep(event)));
     yield* forkParked(Stream.runForEach(pullRequests.subscribeRefreshes, pauseQuietReads));
     yield* forkParked(
-      Stream.runForEach(events, processEvent).pipe(
+      Stream.runForEach(events, handleEvent).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("Thread settlement event stream failed", { cause }),
         ),

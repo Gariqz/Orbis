@@ -35,6 +35,10 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
+import * as AutomationDeliveryService from "./AutomationDeliveryService.ts";
+import * as HostPowerProbe from "../background/HostPowerProbe.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import { DEFAULT_AUTONOMY_POLICY, DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 
 const isScheduledTaskError = Schema.is(ScheduledTaskError);
@@ -375,6 +379,14 @@ it.effect("thread cleanup notifies subscribers and a finishing run cannot recrea
             namedProjectsRoot: "/projects",
             isScratchProject: () => Effect.succeed(false),
           }),
+          Layer.succeed(ServerSettings.ServerSettingsService, {
+            getSettings: Effect.succeed({
+              ...DEFAULT_SERVER_SETTINGS,
+              autonomyPolicy: { ...DEFAULT_AUTONOMY_POLICY, enabled: true },
+            }),
+            updateSettings: () => Effect.die("unused"),
+            streamSettings: Stream.empty,
+          } as never),
           NodeCrypto.layer,
           Scheduler.layer,
         ),
@@ -483,6 +495,14 @@ it.effect.each([
             namedProjectsRoot: "/projects",
             isScratchProject: () => Effect.succeed(false),
           }),
+          Layer.succeed(ServerSettings.ServerSettingsService, {
+            getSettings: Effect.succeed({
+              ...DEFAULT_SERVER_SETTINGS,
+              autonomyPolicy: { ...DEFAULT_AUTONOMY_POLICY, enabled: true },
+            }),
+            updateSettings: () => Effect.die("unused"),
+            streamSettings: Stream.empty,
+          } as never),
           NodeCrypto.layer,
           Scheduler.layer,
         ),
@@ -554,6 +574,14 @@ it.effect("a one-time task is removed once its turn completes", () =>
             namedProjectsRoot: "/projects",
             isScratchProject: () => Effect.succeed(false),
           }),
+          Layer.succeed(ServerSettings.ServerSettingsService, {
+            getSettings: Effect.succeed({
+              ...DEFAULT_SERVER_SETTINGS,
+              autonomyPolicy: { ...DEFAULT_AUTONOMY_POLICY, enabled: true },
+            }),
+            updateSettings: () => Effect.die("unused"),
+            streamSettings: Stream.empty,
+          } as never),
           NodeCrypto.layer,
           Scheduler.layer,
         ),
@@ -627,6 +655,14 @@ it.effect("a paused one-time task run by hand before its time is kept", () =>
             namedProjectsRoot: "/projects",
             isScratchProject: () => Effect.succeed(false),
           }),
+          Layer.succeed(ServerSettings.ServerSettingsService, {
+            getSettings: Effect.succeed({
+              ...DEFAULT_SERVER_SETTINGS,
+              autonomyPolicy: { ...DEFAULT_AUTONOMY_POLICY, enabled: true },
+            }),
+            updateSettings: () => Effect.die("unused"),
+            streamSettings: Stream.empty,
+          } as never),
           NodeCrypto.layer,
           Scheduler.layer,
         ),
@@ -699,6 +735,14 @@ it.effect("a bound run follows its thread when promotion moves it mid-send", () 
             namedProjectsRoot: "/projects",
             isScratchProject: () => Effect.succeed(false),
           }),
+          Layer.succeed(ServerSettings.ServerSettingsService, {
+            getSettings: Effect.succeed({
+              ...DEFAULT_SERVER_SETTINGS,
+              autonomyPolicy: { ...DEFAULT_AUTONOMY_POLICY, enabled: true },
+            }),
+            updateSettings: () => Effect.die("unused"),
+            streamSettings: Stream.empty,
+          } as never),
           NodeCrypto.layer,
           Scheduler.layer,
         ),
@@ -770,8 +814,16 @@ it.effect("a fresh-session task launches one thread, then starts each later run 
             namedProjectsRoot: "/projects",
             isScratchProject: () => Effect.succeed(false),
           }),
+          Layer.succeed(ServerSettings.ServerSettingsService, {
+            getSettings: Effect.succeed({
+              ...DEFAULT_SERVER_SETTINGS,
+              autonomyPolicy: { ...DEFAULT_AUTONOMY_POLICY, enabled: true },
+            }),
+            updateSettings: () => Effect.die("unused"),
+            streamSettings: Stream.empty,
+          } as never),
           NodeCrypto.layer,
-          Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
+          Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void, notify: Effect.void }),
         ),
       ),
     );
@@ -855,8 +907,16 @@ it.effect("an unbound task's launch carries its name as a chosen title", () =>
             namedProjectsRoot: "/projects",
             isScratchProject: () => Effect.succeed(false),
           }),
+          Layer.succeed(ServerSettings.ServerSettingsService, {
+            getSettings: Effect.succeed({
+              ...DEFAULT_SERVER_SETTINGS,
+              autonomyPolicy: { ...DEFAULT_AUTONOMY_POLICY, enabled: true },
+            }),
+            updateSettings: () => Effect.die("unused"),
+            streamSettings: Stream.empty,
+          } as never),
           NodeCrypto.layer,
-          Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
+          Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void, notify: Effect.void }),
         ),
       ),
     );
@@ -916,8 +976,16 @@ it.effect("a refused dispatch records its refusal, and opaque causes stay generi
             namedProjectsRoot: "/projects",
             isScratchProject: () => Effect.succeed(false),
           }),
+          Layer.succeed(ServerSettings.ServerSettingsService, {
+            getSettings: Effect.succeed({
+              ...DEFAULT_SERVER_SETTINGS,
+              autonomyPolicy: { ...DEFAULT_AUTONOMY_POLICY, enabled: true },
+            }),
+            updateSettings: () => Effect.die("unused"),
+            streamSettings: Stream.empty,
+          } as never),
           NodeCrypto.layer,
-          Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
+          Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void, notify: Effect.void }),
         ),
       ),
     );
@@ -969,8 +1037,16 @@ it.effect("a first run whose thread was deleted before it bound removes the task
             namedProjectsRoot: "/projects",
             isScratchProject: () => Effect.succeed(false),
           }),
+          Layer.succeed(ServerSettings.ServerSettingsService, {
+            getSettings: Effect.succeed({
+              ...DEFAULT_SERVER_SETTINGS,
+              autonomyPolicy: { ...DEFAULT_AUTONOMY_POLICY, enabled: true },
+            }),
+            updateSettings: () => Effect.die("unused"),
+            streamSettings: Stream.empty,
+          } as never),
           NodeCrypto.layer,
-          Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
+          Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void, notify: Effect.void }),
         ),
       ),
     );
@@ -1022,7 +1098,10 @@ it.effect.each(["recreated under the same id", "moved to another project"] as co
               isScratchProject: () => Effect.succeed(false),
             }),
             NodeCrypto.layer,
-            Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
+            Layer.succeed(Scheduler.Scheduler, {
+              register: () => Effect.void,
+              notify: Effect.void,
+            }),
           ),
         ),
       );
@@ -1079,6 +1158,14 @@ it.effect("refuses saving an enabled task above the policy ceiling", () =>
             namedProjectsRoot: "/projects",
             isScratchProject: () => Effect.succeed(false),
           }),
+          Layer.succeed(ServerSettings.ServerSettingsService, {
+            getSettings: Effect.succeed({
+              ...DEFAULT_SERVER_SETTINGS,
+              autonomyPolicy: { ...DEFAULT_AUTONOMY_POLICY, enabled: true },
+            }),
+            updateSettings: () => Effect.die("unused"),
+            streamSettings: Stream.empty,
+          } as never),
           NodeCrypto.layer,
           Scheduler.layer,
         ),
@@ -1161,6 +1248,14 @@ it.effect("checks a task's destination thread only when the destination changes"
             namedProjectsRoot: "/projects",
             isScratchProject: () => Effect.succeed(false),
           }),
+          Layer.succeed(ServerSettings.ServerSettingsService, {
+            getSettings: Effect.succeed({
+              ...DEFAULT_SERVER_SETTINGS,
+              autonomyPolicy: { ...DEFAULT_AUTONOMY_POLICY, enabled: true },
+            }),
+            updateSettings: () => Effect.die("unused"),
+            streamSettings: Stream.empty,
+          } as never),
           NodeCrypto.layer,
           Scheduler.layer,
         ),
@@ -1239,8 +1334,16 @@ it.effect("a run interrupted right after it reserves the task does not block the
             namedProjectsRoot: "/projects",
             isScratchProject: () => Effect.succeed(false),
           }),
+          Layer.succeed(ServerSettings.ServerSettingsService, {
+            getSettings: Effect.succeed({
+              ...DEFAULT_SERVER_SETTINGS,
+              autonomyPolicy: { ...DEFAULT_AUTONOMY_POLICY, enabled: true },
+            }),
+            updateSettings: () => Effect.die("unused"),
+            streamSettings: Stream.empty,
+          } as never),
           NodeCrypto.layer,
-          Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
+          Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void, notify: Effect.void }),
         ),
       ),
     );
@@ -1311,7 +1414,10 @@ it.effect(
               isScratchProject: () => Effect.succeed(false),
             }),
             NodeCrypto.layer,
-            Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
+            Layer.succeed(Scheduler.Scheduler, {
+              register: () => Effect.void,
+              notify: Effect.void,
+            }),
           ),
         ),
       );
@@ -1334,4 +1440,518 @@ it.effect(
         assert.deepEqual(yield* Ref.get(strategies), [{ type: "root" }, tracked]);
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("powerPolicy skip_on_battery skips LLM launch when running on battery", () =>
+  Effect.gen(function* () {
+    const launches = yield* Ref.make(0);
+    const layer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          ManagedPolicy.layerTest(),
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+            isNonGitProject: () => Effect.succeed(false),
+            launch: () =>
+              Ref.update(launches, (n) => n + 1).pipe(
+                Effect.as({ threadId: ThreadId.make("thread:battery"), resumed: false } as never),
+              ),
+          }),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/projects",
+            isScratchProject: () => Effect.succeed(false),
+          }),
+          Layer.succeed(HostPowerProbe.HostPowerProbe, {
+            probe: Effect.succeed({ onBattery: true, lowPower: false, batteryPercent: 75 }),
+          }),
+          NodeCrypto.layer,
+          Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void, notify: Effect.void }),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const { task } = yield* service.upsert({
+        id: ScheduledTaskId.make("task:battery"),
+        title: "Battery check",
+        prompt: "Do heavy work",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId: ProjectId.make("project:test"),
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        powerPolicy: "skip_on_battery",
+      });
+      const result = yield* service.runNow({ id: task.id });
+      assert.isNull(result.threadId);
+      assert.equal(yield* Ref.get(launches), 0);
+      assert.equal(result.task.lastRunStatus, "never");
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect(
+  "preCheck command skips zero-token on non-zero exit and blocks unsafe commands via AutonomyPolicy",
+  () =>
+    Effect.gen(function* () {
+      const launches = yield* Ref.make(0);
+      const layer = ScheduledTaskService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            ManagedPolicy.layerTest(),
+            Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+              isNonGitProject: () => Effect.succeed(false),
+              launch: () =>
+                Ref.update(launches, (n) => n + 1).pipe(
+                  Effect.as({
+                    threadId: ThreadId.make("thread:precheck"),
+                    resumed: false,
+                  } as never),
+                ),
+            }),
+            Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+            Layer.mock(SecretRequests.SecretRequests)({}),
+            Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+              namedProjectsRoot: "/projects",
+              isScratchProject: () => Effect.succeed(false),
+            }),
+            Layer.succeed(ServerSettings.ServerSettingsService, {
+              getSettings: Effect.succeed({
+                ...DEFAULT_SERVER_SETTINGS,
+                autonomyPolicy: {
+                  ...DEFAULT_AUTONOMY_POLICY,
+                  enabled: true,
+                  denyCommandPatterns: ["rm\\s+-rf"],
+                },
+              }),
+              updateSettings: () => Effect.die("unused"),
+              streamSettings: Stream.empty,
+            } as never),
+            NodeCrypto.layer,
+            Layer.succeed(Scheduler.Scheduler, {
+              register: () => Effect.void,
+              notify: Effect.void,
+            }),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        const { task: exitOne } = yield* service.upsert({
+          id: ScheduledTaskId.make("task:precheck-skip"),
+          title: "Precheck skip",
+          prompt: "Only run if precheck passes",
+          enabled: true,
+          schedule: { type: "interval", everyMs: 60_000 },
+          projectId: ProjectId.make("project:test"),
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          preCheck: { kind: "command", command: "false", timeoutMs: 2_000 },
+        });
+        const skipRes = yield* service.runNow({ id: exitOne.id });
+        assert.isNull(skipRes.threadId);
+        assert.equal(skipRes.task.lastRunStatus, "succeeded");
+
+        const { task: blocked } = yield* service.upsert({
+          id: ScheduledTaskId.make("task:precheck-blocked"),
+          title: "Precheck blocked",
+          prompt: "Blocked command",
+          enabled: true,
+          schedule: { type: "interval", everyMs: 60_000 },
+          projectId: ProjectId.make("project:test"),
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          preCheck: { kind: "command", command: "rm -rf /", timeoutMs: 2_000 },
+        });
+        const blockedRes = yield* service.runNow({ id: blocked.id });
+        assert.isNull(blockedRes.threadId);
+        assert.equal(blockedRes.task.lastRunStatus, "failed");
+        assert.include(blockedRes.task.lastRunError ?? "", "blocked by autonomy policy");
+        assert.equal(yield* Ref.get(launches), 0);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect(
+  "url_watch rejects private/metadata URLs and skips unchanged responses on subsequent polls",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-11-01T08:00:00.000Z"));
+      const prompts = yield* Ref.make<Array<string>>([]);
+      let fetchCalls = 0;
+      const capturedHeaders: Array<Headers> = [];
+      using _fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+        fetchCalls += 1;
+        capturedHeaders.push(new Headers(init?.headers));
+        if (fetchCalls === 1) {
+          return new Response(JSON.stringify({ release: { tag: "v1.2.3" } }), {
+            status: 200,
+            headers: { etag: '"etag-v1"' },
+          });
+        }
+        if (fetchCalls === 2) {
+          return new Response(null, { status: 304, headers: { etag: '"etag-v1"' } });
+        }
+        return new Response(JSON.stringify({ release: { tag: "v1.2.3" } }), {
+          status: 200,
+          headers: { etag: '"etag-v1"' },
+        });
+      });
+
+      const layer = ScheduledTaskService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            ManagedPolicy.layerTest(),
+            Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+              isNonGitProject: () => Effect.succeed(false),
+              launch: (input) =>
+                Ref.update(prompts, (all) => [...all, input.initialMessage?.text ?? ""]).pipe(
+                  Effect.as({ threadId: ThreadId.make("thread:watch"), resumed: false } as never),
+                ),
+            }),
+            Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+            Layer.mock(SecretRequests.SecretRequests)({}),
+            Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+              namedProjectsRoot: "/projects",
+              isScratchProject: () => Effect.succeed(false),
+            }),
+            Layer.succeed(ServerSettings.ServerSettingsService, {
+              getSettings: Effect.succeed({
+                ...DEFAULT_SERVER_SETTINGS,
+                autonomyPolicy: { ...DEFAULT_AUTONOMY_POLICY, enabled: true },
+              }),
+              updateSettings: () => Effect.die("unused"),
+              streamSettings: Stream.empty,
+            } as never),
+            NodeCrypto.layer,
+            Layer.succeed(Scheduler.Scheduler, {
+              register: () => Effect.void,
+              notify: Effect.void,
+            }),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        const ssrfExit = yield* service
+          .upsert({
+            id: ScheduledTaskId.make("task:url-ssrf"),
+            title: "SSRF Watch",
+            prompt: "Check metadata",
+            enabled: true,
+            schedule: {
+              type: "url_watch",
+              url: "http://169.254.169.254/latest/meta-data/",
+              everyMs: 60_000,
+            },
+            projectId: ProjectId.make("project:test"),
+            workspaceStrategy: { type: "root" },
+            modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+          })
+          .pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(ssrfExit));
+
+        const { task: watchTask } = yield* service.upsert({
+          id: ScheduledTaskId.make("task:url-public"),
+          title: "Public Watch",
+          prompt: "Summarize release",
+          enabled: true,
+          schedule: {
+            type: "url_watch",
+            url: "https://example.com/releases.json",
+            everyMs: 60_000,
+            extractPath: "release.tag",
+          },
+          projectId: ProjectId.make("project:test"),
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        });
+
+        const first = yield* service.runNow({ id: watchTask.id });
+        assert.equal(first.threadId, ThreadId.make("thread:watch"));
+
+        const second = yield* service.runNow({ id: watchTask.id });
+        assert.isNull(second.threadId);
+        assert.equal(capturedHeaders[1]?.get("if-none-match"), '"etag-v1"');
+
+        const third = yield* service.runNow({ id: watchTask.id });
+        assert.isNull(third.threadId);
+
+        const recordedPrompts = yield* Ref.get(prompts);
+        assert.lengthOf(recordedPrompts, 1);
+        assert.include(recordedPrompts[0] ?? "", "v1.2.3");
+        assert.include(recordedPrompts[0] ?? "", "<untrusted_url_watch>");
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect(
+  "digest gate skips zero-activity runs when notifyOnlyOnAction is true and prepends activity summary otherwise",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-11-01T08:00:00.000Z"));
+      const prompts = yield* Ref.make<Array<string>>([]);
+      const sql = yield* SqlClient.SqlClient;
+      const layer = ScheduledTaskService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            ManagedPolicy.layerTest(),
+            Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+              isNonGitProject: () => Effect.succeed(false),
+              launch: (input) =>
+                Ref.update(prompts, (all) => [...all, input.initialMessage?.text ?? ""]).pipe(
+                  Effect.as({ threadId: ThreadId.make("thread:digest"), resumed: false } as never),
+                ),
+            }),
+            Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+            Layer.mock(SecretRequests.SecretRequests)({}),
+            Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+              namedProjectsRoot: "/projects",
+              isScratchProject: () => Effect.succeed(false),
+            }),
+            Layer.succeed(ServerSettings.ServerSettingsService, {
+              getSettings: Effect.succeed({
+                ...DEFAULT_SERVER_SETTINGS,
+                autonomyPolicy: { ...DEFAULT_AUTONOMY_POLICY, enabled: true },
+              }),
+              updateSettings: () => Effect.die("unused"),
+              streamSettings: Stream.empty,
+            } as never),
+            NodeCrypto.layer,
+            Layer.succeed(Scheduler.Scheduler, {
+              register: () => Effect.void,
+              notify: Effect.void,
+            }),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        const { task } = yield* service.upsert({
+          id: ScheduledTaskId.make("task:digest"),
+          title: "Daily Digest",
+          prompt: "Write brief morning report",
+          enabled: true,
+          schedule: {
+            type: "digest",
+            timeOfDay: "09:00",
+            timeZone: "UTC",
+            includeProjects: "task_project",
+          },
+          projectId: ProjectId.make("project:test"),
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          delivery: {
+            targets: [{ kind: "in_app" }],
+            notifyOnlyOnAction: true,
+          },
+        });
+
+        const silent = yield* service.runNow({ id: task.id });
+        assert.isNull(silent.threadId);
+        assert.lengthOf(yield* Ref.get(prompts), 0);
+
+        yield* TestClock.adjust("1 minute");
+        yield* sql`INSERT INTO task_backlog_items ${sql.insert({
+          id: "backlog:1",
+          project_id: "project:test",
+          title: "Deploy verification",
+          prompt: "Verify prod",
+          priority: 0,
+          status: "completed",
+          depends_on_json: "[]",
+          use_worktree: 0,
+          verification_required: 0,
+          thread_id: "thread:bg-1",
+          error: null,
+          created_at: "2026-11-01T08:00:10.000Z",
+          updated_at: "2026-11-01T08:00:30.000Z",
+        })}`;
+
+        const withActivity = yield* service.runNow({ id: task.id });
+        assert.equal(withActivity.threadId, ThreadId.make("thread:digest"));
+        const recorded = yield* Ref.get(prompts);
+        assert.lengthOf(recorded, 1);
+        assert.include(recorded[0] ?? "", "Deploy verification");
+        assert.include(recorded[0] ?? "", "Write brief morning report");
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect(
+  "setAllEnabled toggles all scheduled tasks and delivers outcome via AutomationDeliveryService",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+      const projectId = ProjectId.make("project:test");
+      const delivered = yield* Ref.make<Array<{ title: string; status: string }>>([]);
+      const ended = yield* Deferred.make<void>();
+      const deliveryDone = yield* Deferred.make<void>();
+      const sent = yield* Ref.make("");
+      const schedulerNotifies = yield* Ref.make(0);
+      const run = {
+        id: "run:deliv",
+        status: "completed",
+        rootNodeId: "node:1",
+      };
+      const deliveryLayer = Layer.mock(AutomationDeliveryService.AutomationDeliveryService)({
+        deliverRunOutcome: (input) =>
+          Ref.update(delivered, (all) => [
+            ...all,
+            { title: input.title, status: input.status },
+          ]).pipe(
+            Effect.andThen(Deferred.succeed(deliveryDone, undefined)),
+            Effect.as({
+              deliveredTargets: ["in_app"],
+              nextHash: "hash:abc",
+              milestoneEmitted: true,
+            }),
+          ),
+      });
+      const layer = ScheduledTaskService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            ManagedPolicy.layerTest(),
+            Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+            Layer.mock(ThreadManagementService.ThreadManagementService)({
+              sendToThread: (input) => Ref.set(sent, input.messageId).pipe(Effect.as({} as never)),
+              getThreadShell: () => Effect.succeed(threadShell(projectId)),
+              getProjectThreadRecords: (_thread, includes) =>
+                includes.some((field) => field === "messages")
+                  ? Effect.succeed({ messages: [] } as never)
+                  : Effect.map(
+                      Ref.get(sent),
+                      (userMessageId) => ({ runs: [{ ...run, userMessageId }] }) as never,
+                    ),
+              waitForThread: (input) =>
+                Deferred.await(ended).pipe(
+                  Effect.as({ threadId: input.threadId, run, timedOut: false } as never),
+                ),
+            }),
+            Layer.mock(SecretRequests.SecretRequests)({}),
+            Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+              namedProjectsRoot: "/projects",
+              isScratchProject: () => Effect.succeed(false),
+            }),
+            deliveryLayer,
+            NodeCrypto.layer,
+            Layer.succeed(Scheduler.Scheduler, {
+              register: () => Effect.void,
+              notify: Ref.update(schedulerNotifies, (n) => n + 1),
+            }),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        const { task } = yield* service.upsert({
+          id: ScheduledTaskId.make("task:setall"),
+          title: "Nightly Audit",
+          prompt: "Audit repo",
+          enabled: true,
+          schedule: { type: "interval", everyMs: 60_000 },
+          projectId,
+          threadId: ThreadId.make("thread:delivered"),
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          delivery: {
+            targets: [{ kind: "in_app" }],
+            suppressIfUnchanged: true,
+          },
+        });
+        const paused = yield* service.setAllEnabled(false);
+        assert.equal(paused.updatedCount, 1);
+        assert.isFalse((yield* service.list()).tasks[0]?.enabled ?? true);
+
+        const resumed = yield* service.setAllEnabled(true);
+        assert.equal(resumed.updatedCount, 1);
+        assert.isTrue((yield* service.list()).tasks[0]?.enabled ?? false);
+        assert.isAtLeast(yield* Ref.get(schedulerNotifies), 2);
+
+        yield* service.runNow({ id: task.id });
+        yield* Deferred.succeed(ended, undefined);
+        yield* Deferred.await(deliveryDone);
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+        const sql = yield* SqlClient.SqlClient;
+        const hashRows = yield* sql<{ readonly last_delivery_hash: string | null }>`
+        SELECT last_delivery_hash FROM scheduled_tasks WHERE task_id = ${task.id}
+      `;
+        assert.equal(hashRows[0]?.last_delivery_hash, "hash:abc");
+        assert.deepEqual(yield* Ref.get(delivered), [
+          { title: "Nightly Audit", status: "succeeded" },
+        ]);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("quietHours defers scheduled runs without launching LLM until window ends", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T23:30:00.000Z"));
+    const launches = yield* Ref.make(0);
+    const layer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          ManagedPolicy.layerTest(),
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+            isNonGitProject: () => Effect.succeed(false),
+            launch: () =>
+              Ref.update(launches, (n) => n + 1).pipe(
+                Effect.as({ threadId: ThreadId.make("thread:quiet"), resumed: false } as never),
+              ),
+          }),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/projects",
+            isScratchProject: () => Effect.succeed(false),
+          }),
+          Layer.succeed(ServerSettings.ServerSettingsService, {
+            getSettings: Effect.succeed({
+              ...DEFAULT_SERVER_SETTINGS,
+              autonomyPolicy: { ...DEFAULT_AUTONOMY_POLICY, enabled: true },
+            }),
+            updateSettings: () => Effect.die("unused"),
+            streamSettings: Stream.empty,
+          } as never),
+          NodeCrypto.layer,
+          Scheduler.layer,
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const { task } = yield* service.upsert({
+        id: ScheduledTaskId.make("task:quiet"),
+        title: "Quiet Task",
+        prompt: "Ping",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 60_000 },
+        quietHours: { start: "22:00", end: "07:00", timeZone: "UTC", mode: "defer" },
+        projectId: ProjectId.make("project:test"),
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+      assert.equal(task.nextRunAt, "2026-11-02T07:00:00.000Z");
+      yield* TestClock.adjust("1 minute");
+      assert.equal(yield* Ref.get(launches), 0);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

@@ -1,8 +1,11 @@
+import type { ServerSettings } from "@t3tools/contracts";
+import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -17,9 +20,28 @@ import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore
 import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
 import { forkParked } from "../serverActivation.ts";
 import * as Settings from "../serverSettings.ts";
+import * as HostPowerMonitor from "./HostPowerMonitor.ts";
+import * as HostPowerProbe from "./HostPowerProbe.ts";
 
 // Bridges gaps between back-to-back runs, so a long-idle machine does not sleep mid-queue.
-const RELEASE_GRACE = Duration.seconds(60);
+const RELEASE_GRACE = Duration.seconds(10);
+const CRITICAL_BATTERY_PERCENT = 15;
+
+function shouldAllowSleepInhibition(
+  power: HostPowerProbe.HostPowerProbeState,
+  options?: { readonly force?: boolean },
+): boolean {
+  if (options?.force) return true;
+  if (power.lowPower) return false;
+  if (
+    power.onBattery &&
+    power.batteryPercent !== null &&
+    power.batteryPercent <= CRITICAL_BATTERY_PERCENT
+  ) {
+    return false;
+  }
+  return true;
+}
 
 // ES_CONTINUOUS | ES_SYSTEM_REQUIRED, held by the calling thread until the script ends.
 const WINDOWS_HOLD_SCRIPT = `$t = Add-Type -Name Power -Namespace T3 -PassThru -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);'; [void]$t::SetThreadExecutionState([uint32]2147483649); [Console]::Out.WriteLine()`;
@@ -190,19 +212,34 @@ export const layer = Layer.effectDiscard(
       ),
       Stream.retry(backoff),
     );
-    const enabled = Stream.unwrap(
+    const hostPowerProbeOpt = yield* Effect.serviceOption(HostPowerProbe.HostPowerProbe);
+    const hostPowerMonitorOpt = yield* Effect.serviceOption(HostPowerMonitor.HostPowerMonitor);
+    const probePower = Option.isSome(hostPowerProbeOpt)
+      ? hostPowerProbeOpt.value.probe
+      : HostPowerProbe.probeHostPower;
+
+    const keepAwakePolicy = (value: ServerSettings) => ({
+      enabled: value.keepAwakeWhileAgentsWork,
+      force: resolveServerBackgroundActivitySettings(value).profile === "performance",
+    });
+
+    const policyStream = Stream.unwrap(
       Effect.gen(function* () {
         const changes = yield* settings.subscribeChanges;
         const current = yield* settings.getSettings.pipe(
-          Effect.map((value) => value.keepAwakeWhileAgentsWork),
-          Effect.orElseSucceed(() => true),
+          Effect.map(keepAwakePolicy),
+          Effect.orElseSucceed(() => ({ enabled: true, force: false })),
         );
-        return Stream.concat(
-          Stream.succeed(current),
-          Stream.map(changes, (value) => value.keepAwakeWhileAgentsWork),
-        );
+        return Stream.concat(Stream.succeed(current), Stream.map(changes, keepAwakePolicy));
       }),
     );
+
+    const powerTriggers = Option.isSome(hostPowerMonitorOpt)
+      ? Stream.concat(
+          Stream.succeed(undefined),
+          Stream.map(hostPowerMonitorOpt.value.streamChanges, () => undefined),
+        )
+      : Stream.concat(Stream.succeed(undefined), Stream.never);
 
     const holdOnce = Effect.gen(function* () {
       const child = yield* spawner.spawn(
@@ -245,11 +282,24 @@ export const layer = Layer.effectDiscard(
       Effect.ignore,
     );
 
+    const wanted = Stream.zipLatestWith(
+      Stream.zipLatestWith(policyStream, active, (policy, busy) => ({ policy, busy })),
+      powerTriggers,
+      (state) => state,
+    ).pipe(
+      Stream.mapEffect(({ policy, busy }) => {
+        if (!policy.enabled || !busy) return Effect.succeed(false);
+        if (policy.force) return Effect.succeed(true);
+        return probePower.pipe(
+          Effect.map((power) => shouldAllowSleepInhibition(power, { force: policy.force })),
+        );
+      }),
+    );
+
     yield* forkParked(
-      holdWhileWanted(
-        Stream.zipLatestWith(enabled, active, (on, busy) => on && busy),
-        hold,
-      ).pipe(Effect.catchCause((cause) => Effect.logWarning("keep-awake stopped", { cause }))),
+      holdWhileWanted(wanted, hold).pipe(
+        Effect.catchCause((cause) => Effect.logWarning("keep-awake stopped", { cause })),
+      ),
     );
   }),
 );

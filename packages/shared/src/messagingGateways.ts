@@ -1,4 +1,5 @@
 import type { MessagingGatewayChannel, MessagingGatewaysConfig } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 
 const PAIRING_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 const PAIRING_CODE_LENGTH = 6;
@@ -22,9 +23,197 @@ export type GatewayIncomingCommand =
   | { readonly kind: "switch_project"; readonly query: string }
   | { readonly kind: "approve"; readonly requestId: string | null }
   | { readonly kind: "deny"; readonly requestId: string | null }
+  | { readonly kind: "cron_list" }
+  | { readonly kind: "remind"; readonly when: string; readonly prompt: string }
+  | { readonly kind: "cron_run"; readonly target: string }
+  | { readonly kind: "cron_pause"; readonly target: string }
+  | { readonly kind: "cron_resume"; readonly target: string }
+  | {
+      readonly kind: "backlog";
+      readonly subcommand: "list" | "add" | "cancel";
+      readonly arg?: string;
+    }
+  | {
+      readonly kind: "hooks";
+      readonly subcommand: "list" | "on" | "off";
+      readonly target?: string;
+    }
   | { readonly kind: "status" }
   | { readonly kind: "help" }
   | { readonly kind: "prompt"; readonly text: string };
+
+export type ParsedReminderSpec =
+  | { readonly kind: "once"; readonly runAtIso: string; readonly prompt: string }
+  | {
+      readonly kind: "fixed_time";
+      readonly timeOfDay: string;
+      readonly weekdays?: ReadonlyArray<number>;
+      readonly prompt: string;
+    }
+  | { readonly kind: "error"; readonly message: string };
+
+const RELATIVE_DURATION_MS: Readonly<Record<string, number>> = {
+  s: 1_000,
+  m: 60_000,
+  h: 3_600_000,
+  d: 86_400_000,
+  w: 604_800_000,
+};
+
+const REMIND_PREFIX_PATTERN = /^\/remind(?:@[A-Za-z0-9_]+)?(?:\s+([\s\S]*))?$/i;
+const TIME_OF_DAY_PATTERN = /^([01]?\d|2[0-3]):([0-5]\d)$/;
+const RELATIVE_LEADING_PATTERN = /^(?:(in)\s+)?(\d+)([smhdw])(?:\s+([\s\S]*))?$/i;
+const KEYWORD_TIME_LEADING_PATTERN =
+  /^(daily|weekdays|tomorrow)\s+([01]?\d:[0-5]\d)(?:\s+([\s\S]*))?$/i;
+const BARE_TIME_LEADING_PATTERN = /^([01]?\d:[0-5]\d)(?:\s+([\s\S]*))?$/;
+
+const WEEKDAYS_MON_TO_FRI: ReadonlyArray<number> = [1, 2, 3, 4, 5];
+
+function padTwo(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+function splitReminderInput(raw: string): { readonly when: string; readonly prompt: string } {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) {
+    return { when: "", prompt: "" };
+  }
+  const keywordMatch = KEYWORD_TIME_LEADING_PATTERN.exec(trimmed);
+  if (keywordMatch !== null) {
+    return {
+      when: `${keywordMatch[1]!.toLowerCase()} ${keywordMatch[2]!}`,
+      prompt: (keywordMatch[3] ?? "").trim(),
+    };
+  }
+  const relMatch = RELATIVE_LEADING_PATTERN.exec(trimmed);
+  if (relMatch !== null) {
+    const prefix = relMatch[1] ? "in " : "";
+    return {
+      when: `${prefix}${relMatch[2]!}${relMatch[3]!.toLowerCase()}`,
+      prompt: (relMatch[4] ?? "").trim(),
+    };
+  }
+  const bareTimeMatch = BARE_TIME_LEADING_PATTERN.exec(trimmed);
+  if (bareTimeMatch !== null) {
+    return {
+      when: bareTimeMatch[1]!,
+      prompt: (bareTimeMatch[2] ?? "").trim(),
+    };
+  }
+  return { when: trimmed, prompt: "" };
+}
+
+export function parseReminderSpec(rawText: string, nowMs: number): ParsedReminderSpec {
+  const trimmed = rawText.trim();
+  const remindPrefix = REMIND_PREFIX_PATTERN.exec(trimmed);
+  const body =
+    remindPrefix !== null && trimmed.toLowerCase().startsWith("/remind")
+      ? (remindPrefix[1] ?? "").trim()
+      : trimmed;
+
+  if (body.length === 0) {
+    return {
+      kind: "error",
+      message:
+        "Usage: /remind <when> <prompt> (e.g. in 15m, 45m, 08:00, tomorrow 09:00, daily 08:00, weekdays 09:00)",
+    };
+  }
+
+  const keywordMatch = KEYWORD_TIME_LEADING_PATTERN.exec(body);
+  if (keywordMatch !== null) {
+    const keyword = keywordMatch[1]!.toLowerCase();
+    const timeMatch = TIME_OF_DAY_PATTERN.exec(keywordMatch[2]!);
+    const prompt = (keywordMatch[3] ?? "").trim();
+    if (timeMatch === null) {
+      return {
+        kind: "error",
+        message: "Invalid time format. Use HH:MM (24-hour), e.g. 08:00 or 14:30.",
+      };
+    }
+    if (prompt.length === 0) {
+      return {
+        kind: "error",
+        message: "Missing reminder prompt. Usage: /remind <when> <prompt>",
+      };
+    }
+    const hour = Number(timeMatch[1]);
+    const minute = Number(timeMatch[2]);
+    const timeOfDay = `${padTwo(hour)}:${padTwo(minute)}`;
+    if (keyword === "daily") {
+      return { kind: "fixed_time", timeOfDay, prompt };
+    }
+    if (keyword === "weekdays") {
+      return { kind: "fixed_time", timeOfDay, weekdays: WEEKDAYS_MON_TO_FRI, prompt };
+    }
+    const nowZoned = DateTime.makeZonedUnsafe(nowMs, { timeZone: DateTime.zoneMakeLocal() });
+    const tomorrowRun = DateTime.mutate(DateTime.add(nowZoned, { days: 1 }), (date) =>
+      date.setUTCHours(hour, minute, 0, 0),
+    );
+    return { kind: "once", runAtIso: DateTime.formatIso(tomorrowRun), prompt };
+  }
+
+  const relMatch = RELATIVE_LEADING_PATTERN.exec(body);
+  if (relMatch !== null) {
+    const amount = Number.parseInt(relMatch[2]!, 10);
+    const unit = relMatch[3]!.toLowerCase();
+    const prompt = (relMatch[4] ?? "").trim();
+    const unitMs = RELATIVE_DURATION_MS[unit];
+    if (!Number.isFinite(amount) || amount <= 0 || unitMs === undefined) {
+      return {
+        kind: "error",
+        message: "Reminder delay must be a positive duration (e.g. 15m, 2h, 1d).",
+      };
+    }
+    if (prompt.length === 0) {
+      return {
+        kind: "error",
+        message: "Missing reminder prompt. Usage: /remind <when> <prompt>",
+      };
+    }
+    return {
+      kind: "once",
+      runAtIso: DateTime.formatIso(DateTime.makeUnsafe(nowMs + amount * unitMs)),
+      prompt,
+    };
+  }
+
+  const bareTimeMatch = BARE_TIME_LEADING_PATTERN.exec(body);
+  if (bareTimeMatch !== null) {
+    const timeMatch = TIME_OF_DAY_PATTERN.exec(bareTimeMatch[1]!);
+    const prompt = (bareTimeMatch[2] ?? "").trim();
+    if (timeMatch === null) {
+      return {
+        kind: "error",
+        message: "Invalid time format. Use HH:MM (24-hour), e.g. 08:00 or 14:30.",
+      };
+    }
+    if (prompt.length === 0) {
+      return {
+        kind: "error",
+        message: "Missing reminder prompt. Usage: /remind <when> <prompt>",
+      };
+    }
+    const hour = Number(timeMatch[1]);
+    const minute = Number(timeMatch[2]);
+    const nowZoned = DateTime.makeZonedUnsafe(nowMs, { timeZone: DateTime.zoneMakeLocal() });
+    const todayCandidate = DateTime.mutate(nowZoned, (date) =>
+      date.setUTCHours(hour, minute, 0, 0),
+    );
+    const target =
+      DateTime.toEpochMillis(todayCandidate) > nowMs
+        ? todayCandidate
+        : DateTime.mutate(DateTime.add(nowZoned, { days: 1 }), (date) =>
+            date.setUTCHours(hour, minute, 0, 0),
+          );
+    return { kind: "once", runAtIso: DateTime.formatIso(target), prompt };
+  }
+
+  return {
+    kind: "error",
+    message:
+      "Invalid reminder schedule. Use e.g. in 15m, 45m, 2h, 1d, 08:00, tomorrow 09:00, daily 08:00, or weekdays 09:00.",
+  };
+}
 
 const SLASH_COMMAND_PATTERN = /^\/([A-Za-z0-9_-]+)(?:@[A-Za-z0-9_]+)?(?:\s+([\s\S]*))?$/;
 
@@ -78,6 +267,64 @@ export function parseGatewayIncomingCommand(rawText: string): GatewayIncomingCom
       return { kind: "approve", requestId: arg.length > 0 ? arg : null };
     case "deny":
       return { kind: "deny", requestId: arg.length > 0 ? arg : null };
+    case "cron":
+    case "crons":
+    case "schedules":
+      return { kind: "cron_list" };
+    case "remind": {
+      const { when, prompt } = splitReminderInput(arg);
+      return { kind: "remind", when, prompt };
+    }
+    case "run":
+      return { kind: "cron_run", target: arg };
+    case "pause":
+      return { kind: "cron_pause", target: arg };
+    case "resume":
+      return { kind: "cron_resume", target: arg };
+    case "backlog": {
+      if (arg.length === 0) {
+        return { kind: "backlog", subcommand: "list" };
+      }
+      const subMatch = /^(\S+)(?:\s+([\s\S]*))?$/.exec(arg);
+      const sub = (subMatch?.[1] ?? "").toLowerCase();
+      const rest = (subMatch?.[2] ?? "").trim();
+      if (sub === "list" && rest.length === 0) {
+        return { kind: "backlog", subcommand: "list" };
+      }
+      if (sub === "add") {
+        return rest.length > 0
+          ? { kind: "backlog", subcommand: "add", arg: rest }
+          : { kind: "backlog", subcommand: "add" };
+      }
+      if (sub === "cancel") {
+        return rest.length > 0
+          ? { kind: "backlog", subcommand: "cancel", arg: rest }
+          : { kind: "backlog", subcommand: "cancel" };
+      }
+      return { kind: "backlog", subcommand: "list", arg };
+    }
+    case "hooks": {
+      if (arg.length === 0) {
+        return { kind: "hooks", subcommand: "list" };
+      }
+      const subMatch = /^(\S+)(?:\s+([\s\S]*))?$/.exec(arg);
+      const sub = (subMatch?.[1] ?? "").toLowerCase();
+      const rest = (subMatch?.[2] ?? "").trim();
+      if (sub === "list" && rest.length === 0) {
+        return { kind: "hooks", subcommand: "list" };
+      }
+      if (sub === "on") {
+        return rest.length > 0
+          ? { kind: "hooks", subcommand: "on", target: rest }
+          : { kind: "hooks", subcommand: "on" };
+      }
+      if (sub === "off") {
+        return rest.length > 0
+          ? { kind: "hooks", subcommand: "off", target: rest }
+          : { kind: "hooks", subcommand: "off" };
+      }
+      return { kind: "hooks", subcommand: "list", target: arg };
+    }
     case "status":
       return { kind: "status" };
     case "help":

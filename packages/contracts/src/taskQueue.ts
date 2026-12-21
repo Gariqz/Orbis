@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { AutomationDeliveryConfig } from "./scheduledTask.ts";
 
 export const TaskQueueStatus = Schema.Literals([
   "queued",
@@ -25,6 +26,8 @@ export const TaskQueueItem = Schema.Struct({
   verificationRequired: Schema.Boolean,
   threadId: Schema.NullOr(Schema.String),
   error: Schema.NullOr(Schema.String),
+  delivery: Schema.optional(AutomationDeliveryConfig),
+  hookChainDepth: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   createdAt: Schema.String,
   updatedAt: Schema.String,
 });
@@ -36,6 +39,8 @@ export const EventHookKind = Schema.Literals([
   "pr.merged",
   "issue.assigned",
   "run.settled",
+  "verification.exhausted",
+  "automation.run_settled",
 ]);
 export type EventHookKind = typeof EventHookKind.Type;
 
@@ -46,6 +51,8 @@ export const EventHookConfig = Schema.Struct({
   enabled: Schema.Boolean,
   promptTemplate: TrimmedNonEmptyString,
   useWorktree: Schema.Boolean,
+  delivery: Schema.optional(AutomationDeliveryConfig),
+  hookChainDepth: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   createdAt: Schema.String,
   updatedAt: Schema.String,
 });
@@ -75,6 +82,8 @@ export const TaskBacklogEnqueueInput = Schema.Struct({
   dependsOn: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   useWorktree: Schema.optional(Schema.Boolean),
   verificationRequired: Schema.optional(Schema.Boolean),
+  delivery: Schema.optional(AutomationDeliveryConfig),
+  hookChainDepth: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
 });
 export type TaskBacklogEnqueueInput = typeof TaskBacklogEnqueueInput.Type;
 
@@ -106,6 +115,7 @@ export const EventHookUpsertInput = Schema.Struct({
   enabled: Schema.Boolean,
   promptTemplate: TrimmedNonEmptyString,
   useWorktree: Schema.optional(Schema.Boolean),
+  delivery: Schema.optional(AutomationDeliveryConfig),
 });
 export type EventHookUpsertInput = typeof EventHookUpsertInput.Type;
 

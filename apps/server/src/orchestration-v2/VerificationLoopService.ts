@@ -77,7 +77,11 @@ export interface VerificationLoopExhaustedEvent {
 
 export type VerificationLoopOnExhausted = (
   event: VerificationLoopExhaustedEvent,
-) => Effect.Effect<void, unknown>;
+) => Effect.Effect<void>;
+
+type ThreadDispatchError = Effect.Error<
+  ReturnType<ThreadManagement.ThreadManagementService["Service"]["dispatch"]>
+>;
 
 export type VerificationLoopOutcome =
   | { readonly status: "passed" }
@@ -105,7 +109,7 @@ export interface VerificationLoopTestOptions {
   ) => Effect.Effect<VerificationGateRunResult, VerificationRunnerError>;
   readonly dispatch: (
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
-  ) => Effect.Effect<unknown, unknown>;
+  ) => Effect.Effect<unknown, ThreadDispatchError>;
   readonly onExhausted?: VerificationLoopOnExhausted | undefined;
   readonly domainEvents?: Stream.Stream<OrchestrationV2DomainEvent> | undefined;
 }
@@ -208,7 +212,7 @@ interface VerificationLoopDeps {
   ) => Effect.Effect<VerificationGateRunResult, VerificationRunnerError>;
   readonly dispatch: (
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
-  ) => Effect.Effect<unknown, unknown>;
+  ) => Effect.Effect<unknown, ThreadDispatchError>;
   readonly onExhausted?: VerificationLoopOnExhausted | undefined;
   readonly domainEvents?: Stream.Stream<OrchestrationV2DomainEvent> | undefined;
 }

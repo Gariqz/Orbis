@@ -1226,6 +1226,18 @@ export const SETTINGS_SEARCH_ITEMS = [
     providerSettingsOnly: true,
   },
   {
+    id: "remote-gateways",
+    title: msg("Remote Gateways"),
+    to: "/settings/agent-roles",
+    targetId: "messaging-gateways",
+    searchTerms: [
+      msg(
+        "pair channel whatsapp telegram discord slack qr code bot messaging notifications delivery",
+      ),
+    ],
+    providerSettingsOnly: true,
+  },
+  {
     id: "approval-gateway",
     title: msg("Remote approval gateway"),
     to: "/settings/agent-roles",
@@ -1237,7 +1249,9 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: msg("Messaging gateways"),
     to: "/settings/agent-roles",
     searchTerms: [
-      msg("remote gateways telegram whatsapp discord slack bot messaging notifications"),
+      msg(
+        "remote gateways pair channel telegram whatsapp discord slack bot qr messaging notifications",
+      ),
     ],
     providerSettingsOnly: true,
   },

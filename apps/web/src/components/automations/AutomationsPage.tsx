@@ -1,0 +1,297 @@
+import { EnvironmentId, type ScheduledTaskId, type ThreadId } from "@t3tools/contracts";
+import type { AutomationRecipe } from "@t3tools/shared/harnessPacks";
+import { useNavigate, useSearch } from "@tanstack/react-router";
+import { T, useGT } from "gt-react";
+import { PlusIcon } from "lucide-react";
+import { useId, useRef, useState } from "react";
+
+import { isElectron } from "~/env";
+import { cn } from "~/lib/utils";
+import { workspaceAreaProps } from "~/lib/workspaceFocus";
+import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
+import { ScheduledTasksSettings } from "../settings/ScheduledTasksSettings";
+import { SettingsScopeProvider } from "../settings/SettingsScopeContext";
+import { TaskBacklogPanel, type EventHookPrefill } from "../settings/TaskBacklogPanel";
+import { Button } from "../ui/button";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { SidebarInset } from "../ui/sidebar";
+import {
+  WorkspaceBreadcrumb,
+  WorkspaceBreadcrumbItem,
+  WorkspaceBreadcrumbText,
+} from "../WorkspaceBreadcrumb";
+import { WorkspacePageContainer } from "../WorkspacePageContainer";
+import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { AutomationRecipesStrip } from "./AutomationRecipesStrip";
+
+export type AutomationsTab = "schedules" | "hooks" | "backlog" | "history";
+
+export interface AutomationsSearch {
+  readonly tab?: AutomationsTab | undefined;
+  readonly env?: EnvironmentId | undefined;
+  readonly taskId?: ScheduledTaskId | undefined;
+  readonly new?: boolean | undefined;
+  readonly threadId?: ThreadId | undefined;
+}
+
+export function AutomationsPage() {
+  const search = useSearch({ from: "/_chat/automations" });
+  const navigate = useNavigate({ from: "/automations" });
+  const gt = useGT();
+  const tabsId = useId();
+  const tabListRef = useRef<HTMLDivElement | null>(null);
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const { environments } = useEnvironments();
+  const connected = environments.filter(
+    (entry) => entry.connection.phase === "connected" && entry.serverConfig !== null,
+  );
+
+  const selectedEnvironmentId =
+    search.env !== undefined && connected.some((entry) => entry.environmentId === search.env)
+      ? search.env
+      : (connected.find((entry) => entry.environmentId === primaryEnvironmentId)?.environmentId ??
+        connected[0]?.environmentId);
+
+  const activeTab: AutomationsTab = search.tab ?? "schedules";
+  const [newTaskSignal, setNewTaskSignal] = useState(0);
+  const [selectedRecipe, setSelectedRecipe] = useState<AutomationRecipe | null>(null);
+  const [prefillHook, setPrefillHook] = useState<EventHookPrefill | null>(null);
+  const [seenNewRoute, setSeenNewRoute] = useState(false);
+
+  if (search.new === true && !seenNewRoute) {
+    setSeenNewRoute(true);
+    setSelectedRecipe(null);
+    setNewTaskSignal((count) => count + 1);
+  } else if (search.new !== true && seenNewRoute) {
+    setSeenNewRoute(false);
+  }
+
+  const updateSearch = (patch: Partial<AutomationsSearch>, replace = true) => {
+    void navigate({
+      to: "/automations",
+      search: (current) => ({
+        ...current,
+        ...patch,
+      }),
+      replace,
+    });
+  };
+
+  const selectTab = (tab: AutomationsTab) => {
+    updateSearch({ tab, new: undefined });
+  };
+
+  const handleNewAutomation = () => {
+    setSelectedRecipe(null);
+    if (activeTab !== "schedules") {
+      updateSearch({ tab: "schedules", new: undefined });
+    }
+    setNewTaskSignal((count) => count + 1);
+  };
+
+  const handleSelectRecipe = (recipe: AutomationRecipe) => {
+    if (recipe.kind === "event_hook") {
+      setPrefillHook((current) => ({
+        signal: (current?.signal ?? 0) + 1,
+        kind: recipe.eventHookKind ?? "pr.ci_failed",
+        promptTemplate: recipe.promptTemplate,
+        useWorktree: recipe.useWorktree ?? true,
+      }));
+      selectTab("hooks");
+      return;
+    }
+    setSelectedRecipe(recipe);
+    if (activeTab !== "schedules") {
+      updateSearch({ tab: "schedules", new: undefined });
+    }
+    setNewTaskSignal((count) => count + 1);
+  };
+
+  const tabs: ReadonlyArray<{ readonly id: AutomationsTab; readonly label: string }> = [
+    { id: "schedules", label: gt`Schedules` },
+    { id: "hooks", label: gt`Event Hooks` },
+    { id: "backlog", label: gt`Backlog Queue` },
+    { id: "history", label: gt`Run History` },
+  ];
+
+  const focusTabByIndex = (nextIndex: number) => {
+    const nextTab = tabs[nextIndex];
+    if (!nextTab) return;
+    selectTab(nextTab.id);
+    const buttons = tabListRef.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+    buttons?.[nextIndex]?.focus();
+  };
+
+  const scopeSearch = selectedEnvironmentId !== undefined ? { machine: selectedEnvironmentId } : {};
+
+  return (
+    <SidebarInset
+      {...workspaceAreaProps("automations", 1, gt`Automations`)}
+      className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
+    >
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+        <WorkspacePageHeader electron={isElectron} className="border-b">
+          <WorkspaceBreadcrumb ariaLabel={gt`Automations breadcrumb`} className="flex-1">
+            <WorkspaceBreadcrumbItem current>
+              <h1 className="truncate">
+                <WorkspaceBreadcrumbText>
+                  <T>Automations</T>
+                </WorkspaceBreadcrumbText>
+              </h1>
+            </WorkspaceBreadcrumbItem>
+          </WorkspaceBreadcrumb>
+
+          {connected.length > 1 && selectedEnvironmentId !== undefined ? (
+            <Select
+              value={selectedEnvironmentId}
+              onValueChange={(value) => {
+                if (value) updateSearch({ env: EnvironmentId.make(value) });
+              }}
+            >
+              <SelectTrigger
+                size="sm"
+                className="w-auto max-w-64"
+                aria-label={gt({ context: "an Orbis server to pick" })`Environment`}
+              >
+                <SelectValue>
+                  {connected.find((entry) => entry.environmentId === selectedEnvironmentId)
+                    ?.label ?? selectedEnvironmentId}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                {connected.map((entry) => (
+                  <SelectItem key={entry.environmentId} value={entry.environmentId}>
+                    {entry.label}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          ) : null}
+
+          <Button size="sm" disabled={connected.length === 0} onClick={handleNewAutomation}>
+            <PlusIcon className="size-3.5" aria-hidden />
+            <T>New automation</T>
+          </Button>
+        </WorkspacePageHeader>
+
+        <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
+          <WorkspacePageContainer width="wide" className="gap-8">
+            <AutomationRecipesStrip onSelectRecipe={handleSelectRecipe} />
+
+            <div className="space-y-6">
+              <div
+                ref={tabListRef}
+                role="tablist"
+                aria-label={gt`Automations sections`}
+                className="flex flex-wrap gap-1 rounded-xl border border-border bg-muted/40 p-1"
+              >
+                {tabs.map((tab, index) => {
+                  const isSelected = activeTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      id={`${tabsId}-tab-${tab.id}`}
+                      type="button"
+                      role="tab"
+                      aria-selected={isSelected}
+                      aria-controls={`${tabsId}-panel-${tab.id}`}
+                      tabIndex={isSelected ? 0 : -1}
+                      onClick={() => selectTab(tab.id)}
+                      onKeyDown={(event) => {
+                        if (event.key === "ArrowRight") {
+                          event.preventDefault();
+                          focusTabByIndex((index + 1) % tabs.length);
+                        } else if (event.key === "ArrowLeft") {
+                          event.preventDefault();
+                          focusTabByIndex((index - 1 + tabs.length) % tabs.length);
+                        } else if (event.key === "Home") {
+                          event.preventDefault();
+                          focusTabByIndex(0);
+                        } else if (event.key === "End") {
+                          event.preventDefault();
+                          focusTabByIndex(tabs.length - 1);
+                        }
+                      }}
+                      className={cn(
+                        "inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                        isSelected
+                          ? "bg-background text-foreground shadow-xs"
+                          : "text-muted-foreground hover:bg-background/60 hover:text-foreground",
+                      )}
+                    >
+                      <span>{tab.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <SettingsScopeProvider search={scopeSearch} onChange={() => {}}>
+                {activeTab === "schedules" ? (
+                  <div
+                    id={`${tabsId}-panel-schedules`}
+                    role="tabpanel"
+                    aria-labelledby={`${tabsId}-tab-schedules`}
+                  >
+                    <ScheduledTasksSettings
+                      embedded
+                      collapseAdvancedExecution
+                      view="schedules"
+                      environmentId={selectedEnvironmentId}
+                      taskId={search.taskId}
+                      openNewSignal={newTaskSignal}
+                      initialRecipe={selectedRecipe}
+                      initialThreadId={search.threadId}
+                    />
+                  </div>
+                ) : null}
+
+                {activeTab === "hooks" ? (
+                  <div
+                    id={`${tabsId}-panel-hooks`}
+                    role="tabpanel"
+                    aria-labelledby={`${tabsId}-tab-hooks`}
+                  >
+                    <TaskBacklogPanel
+                      environmentId={selectedEnvironmentId ?? null}
+                      section="hooks"
+                      prefillHook={prefillHook}
+                    />
+                  </div>
+                ) : null}
+
+                {activeTab === "backlog" ? (
+                  <div
+                    id={`${tabsId}-panel-backlog`}
+                    role="tabpanel"
+                    aria-labelledby={`${tabsId}-tab-backlog`}
+                  >
+                    <TaskBacklogPanel
+                      environmentId={selectedEnvironmentId ?? null}
+                      section="backlog"
+                    />
+                  </div>
+                ) : null}
+
+                {activeTab === "history" ? (
+                  <div
+                    id={`${tabsId}-panel-history`}
+                    role="tabpanel"
+                    aria-labelledby={`${tabsId}-tab-history`}
+                  >
+                    <ScheduledTasksSettings
+                      embedded
+                      collapseAdvancedExecution
+                      view="history"
+                      environmentId={selectedEnvironmentId}
+                      taskId={search.taskId}
+                    />
+                  </div>
+                ) : null}
+              </SettingsScopeProvider>
+            </div>
+          </WorkspacePageContainer>
+        </div>
+      </div>
+    </SidebarInset>
+  );
+}

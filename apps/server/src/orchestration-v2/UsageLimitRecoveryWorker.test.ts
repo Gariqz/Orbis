@@ -189,6 +189,7 @@ function makeAppThread(
     createdAt: created,
     updatedAt: created,
     archivedAt: null,
+    lastVisitedAt: null,
     settledOverride: null,
     settledAt: null,
     deletedAt: null,

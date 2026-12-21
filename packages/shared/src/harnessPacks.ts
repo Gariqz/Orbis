@@ -1,13 +1,20 @@
 import {
   AgentRoleConfigs,
   ApprovalGatewayConfig,
+  AutomationPowerPolicy,
+  AutomationPreCheckConfig,
   CostBudgetConfig,
+  EventHookKind,
   MAX_AGENT_ROLES,
   MAX_PROJECT_MEMORY_INSTRUCTION_FILES,
   MAX_VERIFICATION_GATE_COMMANDS,
+  MIN_SCHEDULED_TASK_INTERVAL_MS,
   MessagingGatewaysConfig,
   PlanBuildModelPairConfig,
   ProjectMemorySelfImproveMode,
+  ScheduledTaskCronSchedule,
+  ScheduledTaskDigestSchedule,
+  ScheduledTaskUrlWatchSchedule,
   TrimmedNonEmptyString,
   TrimmedString,
   VerificationGatesConfig,
@@ -23,6 +30,7 @@ import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
 import { normalizeAgentRoleId } from "./agentRoles.ts";
+import { redactMemorySecrets } from "./selfImprovingMemory.ts";
 
 export const ORBIS_HARNESS_PACK_VERSION = 1 as const;
 
@@ -31,6 +39,201 @@ const MAX_HARNESS_PACK_DESCRIPTION_LENGTH = 500;
 const MAX_HARNESS_PACK_TIMESTAMP_LENGTH = 64;
 const MAX_HARNESS_PACK_INSTRUCTION_FILE_LENGTH = 260;
 const MAX_HARNESS_PACK_JSON_BYTES = 512_000;
+const MAX_AUTOMATION_RECIPE_ID_LENGTH = 120;
+const MAX_AUTOMATION_RECIPE_PROMPT_LENGTH = 16_000;
+const MAX_HARNESS_PACK_AUTOMATION_RECIPES = 32;
+
+export const AutomationRecipeCategory = Schema.Literals([
+  "digest",
+  "ci",
+  "backlog",
+  "security",
+  "memory",
+  "monitor",
+]);
+export type AutomationRecipeCategory = typeof AutomationRecipeCategory.Type;
+
+export const AutomationRecipeKind = Schema.Literals(["scheduled_task", "event_hook"]);
+export type AutomationRecipeKind = typeof AutomationRecipeKind.Type;
+
+const AutomationRecipeTimeOfDay = TrimmedNonEmptyString.check(
+  Schema.isPattern(/^([01]?\d|2[0-3]):([0-5]\d)$/),
+);
+
+export const AutomationRecipeIntervalSchedule = Schema.Struct({
+  type: Schema.Literal("interval"),
+  everyMs: Schema.Int.check(Schema.isGreaterThanOrEqualTo(MIN_SCHEDULED_TASK_INTERVAL_MS)),
+});
+export type AutomationRecipeIntervalSchedule = typeof AutomationRecipeIntervalSchedule.Type;
+
+export const AutomationRecipeFixedTimeSchedule = Schema.Struct({
+  type: Schema.Literal("fixed_time"),
+  timeOfDay: AutomationRecipeTimeOfDay,
+  weekdays: Schema.optional(
+    Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 6 }))),
+  ),
+  timeZone: Schema.optional(TrimmedNonEmptyString),
+});
+export type AutomationRecipeFixedTimeSchedule = typeof AutomationRecipeFixedTimeSchedule.Type;
+
+export const AutomationRecipeSchedule = Schema.Union([
+  AutomationRecipeIntervalSchedule,
+  AutomationRecipeFixedTimeSchedule,
+  ScheduledTaskCronSchedule,
+  ScheduledTaskUrlWatchSchedule,
+  ScheduledTaskDigestSchedule,
+]);
+export type AutomationRecipeSchedule = typeof AutomationRecipeSchedule.Type;
+
+export const AutomationRecipeDeliveryTargetKind = Schema.Literals([
+  "in_app",
+  "channel",
+  "approval_gateway",
+  "obsidian_daily_log",
+]);
+export type AutomationRecipeDeliveryTargetKind = typeof AutomationRecipeDeliveryTargetKind.Type;
+
+export const AutomationRecipeDeliveryPolicy = Schema.Struct({
+  targetKinds: Schema.Array(AutomationRecipeDeliveryTargetKind),
+  format: Schema.optional(Schema.Literals(["concise", "full"])),
+  notifyOnlyOnAction: Schema.optional(Schema.Boolean),
+  suppressIfUnchanged: Schema.optional(Schema.Boolean),
+});
+export type AutomationRecipeDeliveryPolicy = typeof AutomationRecipeDeliveryPolicy.Type;
+
+export const AutomationRecipe = Schema.Struct({
+  id: TrimmedNonEmptyString.check(Schema.isMaxLength(MAX_AUTOMATION_RECIPE_ID_LENGTH)),
+  name: TrimmedNonEmptyString.check(Schema.isMaxLength(MAX_HARNESS_PACK_NAME_LENGTH)),
+  description: TrimmedString.check(Schema.isMaxLength(MAX_HARNESS_PACK_DESCRIPTION_LENGTH)),
+  category: AutomationRecipeCategory,
+  kind: AutomationRecipeKind,
+  schedule: Schema.optional(AutomationRecipeSchedule),
+  eventHookKind: Schema.optional(EventHookKind),
+  promptTemplate: TrimmedNonEmptyString.check(
+    Schema.isMaxLength(MAX_AUTOMATION_RECIPE_PROMPT_LENGTH),
+  ),
+  allProjects: Schema.optional(Schema.Boolean),
+  useWorktree: Schema.optional(Schema.Boolean),
+  verificationRequired: Schema.optional(Schema.Boolean),
+  powerPolicy: Schema.optional(AutomationPowerPolicy),
+  preCheck: Schema.optional(AutomationPreCheckConfig),
+  deliveryPolicy: Schema.optional(AutomationRecipeDeliveryPolicy),
+});
+export type AutomationRecipe = typeof AutomationRecipe.Type;
+
+export const BUILTIN_AUTOMATION_RECIPES: ReadonlyArray<AutomationRecipe> = [
+  {
+    id: "morning-brief-digest",
+    name: "Morning Brief & PR Digest → WA/TG",
+    description:
+      "Daily 08:00 cross-project digest of open PRs, blocked tasks, and overnight automation activity.",
+    category: "digest",
+    kind: "scheduled_task",
+    schedule: { type: "digest", expression: "0 8 * * *", includeProjects: "all" },
+    promptTemplate:
+      "Summarize open pull requests, CI statuses, failed or pending automation runs, and priority backlog items across all active projects. Keep the digest concise and actionable.",
+    allProjects: true,
+    deliveryPolicy: {
+      targetKinds: ["channel"],
+      format: "concise",
+      notifyOnlyOnAction: true,
+      suppressIfUnchanged: true,
+    },
+  },
+  {
+    id: "ci-failure-autofixer",
+    name: "CI Failure Auto-Fixer",
+    description:
+      "Inspects failed PR checks in an isolated worktree, fixes root causes, and verifies gates before reporting.",
+    category: "ci",
+    kind: "event_hook",
+    eventHookKind: "pr.ci_failed",
+    promptTemplate:
+      "Inspect the failing CI check logs for the pull request, reproduce the failure locally, apply a minimal root-cause fix in the worktree, and verify all checks pass.",
+    useWorktree: true,
+    verificationRequired: true,
+    deliveryPolicy: {
+      targetKinds: ["channel"],
+      format: "concise",
+      notifyOnlyOnAction: true,
+    },
+  },
+  {
+    id: "overnight-backlog-shipper",
+    name: "Overnight Backlog Shipper",
+    description:
+      "Weeknight 23:00 worker that picks up queued backlog items in isolated worktrees and verifies changes.",
+    category: "backlog",
+    kind: "scheduled_task",
+    schedule: { type: "cron", expression: "0 23 * * 1-5" },
+    promptTemplate:
+      "Pick up the highest-priority ready items from the project backlog, implement each cleanly in an isolated worktree, run verification gates, and summarize shipped or blocked work.",
+    useWorktree: true,
+    verificationRequired: true,
+    powerPolicy: "pause_on_low_battery",
+    deliveryPolicy: {
+      targetKinds: ["channel", "obsidian_daily_log"],
+      format: "concise",
+    },
+  },
+  {
+    id: "weekly-security-audit",
+    name: "Weekly Security & Dependency Audit",
+    description:
+      "Sunday 20:00 security and dependency audit running in an isolated worktree, notifying only on findings.",
+    category: "security",
+    kind: "scheduled_task",
+    schedule: { type: "cron", expression: "0 20 * * 0" },
+    promptTemplate:
+      "Audit project dependencies and recent changes for security vulnerabilities, exposed secrets, or permission regressions. Propose or verify patches in a worktree and report only actionable findings.",
+    useWorktree: true,
+    powerPolicy: "pause_on_low_battery",
+    deliveryPolicy: {
+      targetKinds: ["channel"],
+      format: "concise",
+      notifyOnlyOnAction: true,
+      suppressIfUnchanged: true,
+    },
+  },
+  {
+    id: "obsidian-weekly-synthesis",
+    name: "Obsidian Weekly Memory Synthesis",
+    description:
+      "Sunday 20:00 synthesis consolidating decisions, pitfalls, and milestones across all projects into Obsidian.",
+    category: "memory",
+    kind: "scheduled_task",
+    schedule: { type: "cron", expression: "0 20 * * 0" },
+    promptTemplate:
+      "Review the past week's sessions, architectural decisions, and resolved pitfalls across all projects, then synthesize a structured weekly summary for Obsidian.",
+    allProjects: true,
+    deliveryPolicy: {
+      targetKinds: ["obsidian_daily_log"],
+      format: "full",
+    },
+  },
+  {
+    id: "api-health-watch",
+    name: "Website / API Health Watch",
+    description:
+      "Polls a health endpoint every 15 minutes and alerts on your channel only when status changes.",
+    category: "monitor",
+    kind: "scheduled_task",
+    schedule: {
+      type: "url_watch",
+      url: "https://example.com/health",
+      everyMs: 900_000,
+      alertOnStatusChange: true,
+    },
+    promptTemplate:
+      "Check the watched endpoint response, diagnose any unexpected HTTP status or latency regression, and summarize impact and recommended next steps.",
+    deliveryPolicy: {
+      targetKinds: ["channel"],
+      format: "concise",
+      notifyOnlyOnAction: true,
+      suppressIfUnchanged: true,
+    },
+  },
+];
 
 export const HarnessPackProjectMemoryOptions = Schema.Struct({
   selfImproveMode: Schema.optional(ProjectMemorySelfImproveMode),
@@ -62,6 +265,9 @@ export const HarnessPack = Schema.Struct({
   costBudget: Schema.optional(CostBudgetConfig),
   approvalGateway: Schema.optional(ApprovalGatewayConfig),
   messagingGateways: Schema.optional(MessagingGatewaysConfig),
+  automationRecipes: Schema.optional(
+    Schema.Array(AutomationRecipe).check(Schema.isMaxLength(MAX_HARNESS_PACK_AUTOMATION_RECIPES)),
+  ),
 });
 export type HarnessPack = typeof HarnessPack.Type;
 
@@ -243,10 +449,164 @@ function normalizeGateCommand(command: string): string {
   return command.trim().replace(/\s+/g, " ").toLowerCase();
 }
 
+const VALID_RECIPE_DELIVERY_TARGET_KINDS = new Set<AutomationRecipeDeliveryTargetKind>([
+  "in_app",
+  "channel",
+  "approval_gateway",
+  "obsidian_daily_log",
+]);
+
+function sanitizeRecipeText(value: string): string {
+  return redactMemorySecrets(value)
+    .replace(
+      /(\b[A-Za-z0-9_]*(?:Secret|Token|Password|ApiKey|Webhook)\s*[:=]\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\s'"&\n]+)/gi,
+      "$1[REDACTED]",
+    )
+    .replace(/(?<![A-Za-z0-9_])\+[1-9]\d{6,14}(?![A-Za-z0-9_])/g, "[REDACTED]");
+}
+
+function sanitizeUrlWatchUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  try {
+    const parsed = new URL(trimmed);
+    parsed.username = "";
+    parsed.password = "";
+    parsed.search = "";
+    parsed.hash = "";
+    return sanitizeRecipeText(parsed.toString());
+  } catch {
+    return (
+      sanitizeRecipeText(
+        trimmed.replace(/[?#].*$/, "").replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@\s]+@/i, "$1"),
+      ).trim() || "https://example.com/health"
+    );
+  }
+}
+
+function sanitizeRecipeScheduleForExport(
+  schedule: AutomationRecipeSchedule,
+): AutomationRecipeSchedule | undefined {
+  switch (schedule.type) {
+    case "interval":
+      return { type: "interval", everyMs: schedule.everyMs };
+    case "fixed_time":
+      return {
+        type: "fixed_time",
+        timeOfDay: schedule.timeOfDay,
+        ...(schedule.weekdays !== undefined ? { weekdays: [...schedule.weekdays] } : {}),
+        ...(schedule.timeZone !== undefined ? { timeZone: schedule.timeZone.trim() } : {}),
+      };
+    case "cron":
+      return {
+        type: "cron",
+        expression: schedule.expression.trim(),
+        ...(schedule.timeZone !== undefined ? { timeZone: schedule.timeZone.trim() } : {}),
+      };
+    case "url_watch":
+      return {
+        type: "url_watch",
+        url: sanitizeUrlWatchUrl(schedule.url),
+        everyMs: schedule.everyMs,
+        ...(schedule.extractPath !== undefined
+          ? { extractPath: sanitizeRecipeText(schedule.extractPath).trim() }
+          : {}),
+        ...(schedule.extractRegex !== undefined
+          ? { extractRegex: sanitizeRecipeText(schedule.extractRegex).trim() }
+          : {}),
+        ...(schedule.alertOnStatusChange !== undefined
+          ? { alertOnStatusChange: schedule.alertOnStatusChange }
+          : {}),
+      };
+    case "digest":
+      return {
+        type: "digest",
+        ...(schedule.expression !== undefined ? { expression: schedule.expression.trim() } : {}),
+        ...(schedule.timeOfDay !== undefined ? { timeOfDay: schedule.timeOfDay } : {}),
+        ...(schedule.weekdays !== undefined ? { weekdays: [...schedule.weekdays] } : {}),
+        ...(schedule.timeZone !== undefined ? { timeZone: schedule.timeZone.trim() } : {}),
+        ...(schedule.includeProjects !== undefined
+          ? { includeProjects: schedule.includeProjects }
+          : {}),
+      };
+    default:
+      return undefined;
+  }
+}
+
+function sanitizeRecipePreCheckForExport(
+  preCheck: AutomationPreCheckConfig,
+): AutomationPreCheckConfig {
+  return {
+    kind: preCheck.kind,
+    ...(preCheck.command !== undefined
+      ? { command: sanitizeRecipeText(preCheck.command).trim() }
+      : {}),
+    ...(preCheck.timeoutMs !== undefined ? { timeoutMs: preCheck.timeoutMs } : {}),
+  };
+}
+
+function sanitizeRecipeDeliveryPolicyForExport(
+  policy: AutomationRecipeDeliveryPolicy,
+): AutomationRecipeDeliveryPolicy {
+  const seen = new Set<AutomationRecipeDeliveryTargetKind>();
+  const targetKinds: AutomationRecipeDeliveryTargetKind[] = [];
+  for (const kind of policy.targetKinds) {
+    if (VALID_RECIPE_DELIVERY_TARGET_KINDS.has(kind) && !seen.has(kind)) {
+      seen.add(kind);
+      targetKinds.push(kind);
+    }
+  }
+  return {
+    targetKinds,
+    ...(policy.format !== undefined ? { format: policy.format } : {}),
+    ...(policy.notifyOnlyOnAction !== undefined
+      ? { notifyOnlyOnAction: policy.notifyOnlyOnAction }
+      : {}),
+    ...(policy.suppressIfUnchanged !== undefined
+      ? { suppressIfUnchanged: policy.suppressIfUnchanged }
+      : {}),
+  };
+}
+
+/** Strips URL credentials/queries, secrets, phone numbers, and host-local IDs from an automation recipe. */
+export function sanitizeAutomationRecipeForExport(recipe: AutomationRecipe): AutomationRecipe {
+  const sanitizedSchedule =
+    recipe.schedule !== undefined ? sanitizeRecipeScheduleForExport(recipe.schedule) : undefined;
+  return {
+    id: sanitizeRecipeText(recipe.id).trim().slice(0, MAX_AUTOMATION_RECIPE_ID_LENGTH) || "recipe",
+    name:
+      sanitizeRecipeText(recipe.name).trim().slice(0, MAX_HARNESS_PACK_NAME_LENGTH) ||
+      "Automation Recipe",
+    description: sanitizeRecipeText(recipe.description)
+      .trim()
+      .slice(0, MAX_HARNESS_PACK_DESCRIPTION_LENGTH),
+    category: recipe.category,
+    kind: recipe.kind,
+    ...(sanitizedSchedule !== undefined ? { schedule: sanitizedSchedule } : {}),
+    ...(recipe.eventHookKind !== undefined ? { eventHookKind: recipe.eventHookKind } : {}),
+    promptTemplate: sanitizeRecipeText(recipe.promptTemplate)
+      .trim()
+      .slice(0, MAX_AUTOMATION_RECIPE_PROMPT_LENGTH),
+    ...(recipe.allProjects !== undefined ? { allProjects: recipe.allProjects } : {}),
+    ...(recipe.useWorktree !== undefined ? { useWorktree: recipe.useWorktree } : {}),
+    ...(recipe.verificationRequired !== undefined
+      ? { verificationRequired: recipe.verificationRequired }
+      : {}),
+    ...(recipe.powerPolicy !== undefined ? { powerPolicy: recipe.powerPolicy } : {}),
+    ...(recipe.preCheck !== undefined
+      ? { preCheck: sanitizeRecipePreCheckForExport(recipe.preCheck) }
+      : {}),
+    ...(recipe.deliveryPolicy !== undefined
+      ? { deliveryPolicy: sanitizeRecipeDeliveryPolicyForExport(recipe.deliveryPolicy) }
+      : {}),
+  };
+}
+
 export function exportHarnessPack(input: {
   readonly name: string;
   readonly description?: string;
   readonly settings: HarnessPackSettingsSlice;
+  readonly automationRecipes?: ReadonlyArray<AutomationRecipe>;
   readonly nowIso?: string;
 }): HarnessPack {
   const cleanName =
@@ -281,6 +641,13 @@ export function exportHarnessPack(input: {
       : {}),
     ...(input.settings.messagingGateways !== undefined
       ? { messagingGateways: cloneMessagingGatewaysForExport(input.settings.messagingGateways) }
+      : {}),
+    ...(input.automationRecipes !== undefined
+      ? {
+          automationRecipes: input.automationRecipes
+            .slice(0, MAX_HARNESS_PACK_AUTOMATION_RECIPES)
+            .map(sanitizeAutomationRecipeForExport),
+        }
       : {}),
   };
 }
@@ -328,6 +695,13 @@ export function parseHarnessPackJson(
         : {}),
       ...(decoded.value.messagingGateways !== undefined
         ? { messagingGateways: cloneMessagingGatewaysForExport(decoded.value.messagingGateways) }
+        : {}),
+      ...(decoded.value.automationRecipes !== undefined
+        ? {
+            automationRecipes: decoded.value.automationRecipes.map(
+              sanitizeAutomationRecipeForExport,
+            ),
+          }
         : {}),
     };
     return { ok: true, pack };

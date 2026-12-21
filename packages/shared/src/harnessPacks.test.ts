@@ -8,13 +8,18 @@ import {
   type AgentRoleConfig,
   type AgentRoleId,
 } from "@t3tools/contracts";
+import * as Exit from "effect/Exit";
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  AutomationRecipe,
+  BUILTIN_AUTOMATION_RECIPES,
   ORBIS_HARNESS_PACK_VERSION,
   exportHarnessPack,
   mergeHarnessPackIntoSettings,
   parseHarnessPackJson,
+  sanitizeAutomationRecipeForExport,
   type HarnessPackSettingsSlice,
 } from "./harnessPacks.ts";
 
@@ -1052,5 +1057,252 @@ describe("mergeHarnessPackIntoSettings", () => {
     expect(replaced.messagingGateways?.slack.botToken).toBe("local-slack-bot");
     expect(replaced.messagingGateways?.slack.appToken).toBe("local-slack-app");
     expect(replaced.messagingGateways?.defaultProjectId).toBe("local-project");
+  });
+});
+
+describe("automationRecipes and BUILTIN_AUTOMATION_RECIPES", () => {
+  it("decodes all 6 built-in automation recipes cleanly and keeps them export-safe", () => {
+    const decodeRecipe = Schema.decodeUnknownExit(AutomationRecipe);
+    expect(BUILTIN_AUTOMATION_RECIPES.map((recipe) => recipe.id)).toEqual([
+      "morning-brief-digest",
+      "ci-failure-autofixer",
+      "overnight-backlog-shipper",
+      "weekly-security-audit",
+      "obsidian-weekly-synthesis",
+      "api-health-watch",
+    ]);
+
+    for (const recipe of BUILTIN_AUTOMATION_RECIPES) {
+      const decoded = decodeRecipe(recipe);
+      expect(Exit.isSuccess(decoded)).toBe(true);
+      expect(sanitizeAutomationRecipeForExport(recipe)).toEqual(recipe);
+    }
+
+    const morningBrief = BUILTIN_AUTOMATION_RECIPES[0]!;
+    expect(morningBrief.category).toBe("digest");
+    expect(morningBrief.schedule).toEqual({
+      type: "digest",
+      expression: "0 8 * * *",
+      includeProjects: "all",
+    });
+    expect(morningBrief.allProjects).toBe(true);
+    expect(morningBrief.deliveryPolicy).toEqual({
+      targetKinds: ["channel"],
+      format: "concise",
+      notifyOnlyOnAction: true,
+      suppressIfUnchanged: true,
+    });
+
+    const ciFixer = BUILTIN_AUTOMATION_RECIPES[1]!;
+    expect(ciFixer.kind).toBe("event_hook");
+    expect(ciFixer.eventHookKind).toBe("pr.ci_failed");
+    expect(ciFixer.useWorktree).toBe(true);
+    expect(ciFixer.verificationRequired).toBe(true);
+
+    const backlogShipper = BUILTIN_AUTOMATION_RECIPES[2]!;
+    expect(backlogShipper.schedule).toEqual({ type: "cron", expression: "0 23 * * 1-5" });
+    expect(backlogShipper.powerPolicy).toBe("pause_on_low_battery");
+    expect(backlogShipper.deliveryPolicy?.targetKinds).toEqual(["channel", "obsidian_daily_log"]);
+
+    const securityAudit = BUILTIN_AUTOMATION_RECIPES[3]!;
+    expect(securityAudit.schedule).toEqual({ type: "cron", expression: "0 20 * * 0" });
+    expect(securityAudit.useWorktree).toBe(true);
+    expect(securityAudit.powerPolicy).toBe("pause_on_low_battery");
+
+    const obsidianSynthesis = BUILTIN_AUTOMATION_RECIPES[4]!;
+    expect(obsidianSynthesis.schedule).toEqual({ type: "cron", expression: "0 20 * * 0" });
+    expect(obsidianSynthesis.allProjects).toBe(true);
+    expect(obsidianSynthesis.deliveryPolicy).toEqual({
+      targetKinds: ["obsidian_daily_log"],
+      format: "full",
+    });
+
+    const healthWatch = BUILTIN_AUTOMATION_RECIPES[5]!;
+    expect(healthWatch.schedule).toEqual({
+      type: "url_watch",
+      url: "https://example.com/health",
+      everyMs: 900_000,
+      alertOnStatusChange: true,
+    });
+  });
+
+  it("strips URL query tokens, URL credentials, secrets, phone numbers, and local identifiers", () => {
+    const syntheticApiKey = ["sk", "synthetic", "1234567890abcdef12"].join("-");
+    const syntheticGhToken = ["ghp", "synthetic1234567890abcdef"].join("_");
+    const syntheticWebhookToken = ["wh", "tok", "9988776655"].join("_");
+    const syntheticWebhookSecret = ["wh", "sec", "aabbccddee"].join("_");
+    const syntheticPhone = ["+1", "555", "867", "5309"].join("");
+
+    const dirtyRecipe = {
+      id: "api-watch-dirty",
+      name: `Watch ${syntheticApiKey}`,
+      description: `Ping with webhookToken=${syntheticWebhookToken} and phone ${syntheticPhone}`,
+      category: "monitor",
+      kind: "scheduled_task",
+      schedule: {
+        type: "url_watch",
+        url: `https://deploy:${syntheticGhToken}@status.example.com/health?token=${syntheticWebhookToken}&key=123#frag`,
+        everyMs: 900_000,
+        extractPath: "status",
+        alertOnStatusChange: true,
+        webhookToken: syntheticWebhookToken,
+      },
+      promptTemplate: `Check endpoint. Bearer ${syntheticGhToken} webhookSecret=${syntheticWebhookSecret} call ${syntheticPhone}`,
+      preCheck: {
+        kind: "command",
+        command: `curl -H "Authorization: Bearer ${syntheticApiKey}" https://example.com`,
+        timeoutMs: 5_000,
+      },
+      deliveryPolicy: {
+        targetKinds: ["channel", "channel"],
+        format: "concise",
+        notifyOnlyOnAction: true,
+        conversationId: "conv-private-123",
+        phoneNumber: syntheticPhone,
+        webhookUrl: "https://hooks.example.com/private",
+      },
+      projectId: "proj-local-99",
+      conversationId: "conv-top-99",
+      webhookToken: syntheticWebhookToken,
+      webhookSecret: syntheticWebhookSecret,
+    } as unknown as AutomationRecipe;
+
+    const sanitized = sanitizeAutomationRecipeForExport(dirtyRecipe);
+    const serialized = JSON.stringify(sanitized);
+
+    expect(sanitized.schedule).toEqual({
+      type: "url_watch",
+      url: "https://status.example.com/health",
+      everyMs: 900_000,
+      extractPath: "status",
+      alertOnStatusChange: true,
+    });
+    expect(sanitized.deliveryPolicy).toEqual({
+      targetKinds: ["channel"],
+      format: "concise",
+      notifyOnlyOnAction: true,
+    });
+    expect("projectId" in sanitized).toBe(false);
+    expect("conversationId" in sanitized).toBe(false);
+    expect("webhookToken" in sanitized).toBe(false);
+    expect("webhookSecret" in sanitized).toBe(false);
+    expect("webhookToken" in (sanitized.schedule ?? {})).toBe(false);
+    expect("conversationId" in (sanitized.deliveryPolicy ?? {})).toBe(false);
+    expect("phoneNumber" in (sanitized.deliveryPolicy ?? {})).toBe(false);
+    expect("webhookUrl" in (sanitized.deliveryPolicy ?? {})).toBe(false);
+    expect(sanitized.description).toContain("webhookToken=[REDACTED]");
+    expect(sanitized.promptTemplate).toContain("webhookSecret=[REDACTED]");
+    expect(serialized).not.toContain(syntheticApiKey);
+    expect(serialized).not.toContain(syntheticGhToken);
+    expect(serialized).not.toContain(syntheticWebhookToken);
+    expect(serialized).not.toContain(syntheticWebhookSecret);
+    expect(serialized).not.toContain(syntheticPhone);
+    expect(serialized).not.toContain("deploy:");
+    expect(serialized).not.toContain("?token=");
+    expect(serialized).not.toContain("#frag");
+    expect(serialized).not.toContain("conversationId");
+    expect(serialized).not.toContain("projectId");
+    expect(serialized).not.toContain("phoneNumber");
+    expect(serialized).not.toContain("hooks.example.com");
+  });
+
+  it("exports, round-trips, and sanitizes automationRecipes in HarnessPack while preserving legacy v1 imports", () => {
+    const syntheticBearer = ["synthetic", "bearer", "secret", "value"].join("_");
+    const dirtyWatch: AutomationRecipe = {
+      id: "custom-watch",
+      name: "Custom Watch",
+      description: "Monitors staging health",
+      category: "monitor",
+      kind: "scheduled_task",
+      schedule: {
+        type: "url_watch",
+        url: "https://svc:pass123@staging.example.com/ready?auth=secret99",
+        everyMs: 300_000,
+      },
+      promptTemplate: `Inspect staging failure (Authorization: Bearer ${syntheticBearer}).`,
+      deliveryPolicy: {
+        targetKinds: ["in_app"],
+        format: "concise",
+      },
+    };
+
+    const exported = exportHarnessPack({
+      name: "Automation Pack",
+      settings: makeSettings(),
+      automationRecipes: [...BUILTIN_AUTOMATION_RECIPES, dirtyWatch],
+      nowIso: "2026-12-20T00:00:00.000Z",
+    });
+
+    expect(exported.automationRecipes?.length).toBe(7);
+    const exportedWatch = exported.automationRecipes?.[6];
+    expect(exportedWatch?.schedule).toEqual({
+      type: "url_watch",
+      url: "https://staging.example.com/ready",
+      everyMs: 300_000,
+    });
+    expect(JSON.stringify(exported)).not.toContain(syntheticBearer);
+    expect(JSON.stringify(exported)).not.toContain("pass123");
+    expect(JSON.stringify(exported)).not.toContain("auth=secret99");
+
+    const parsed = parseHarnessPackJson(JSON.stringify(exported));
+    expect(parsed).toEqual({ ok: true, pack: exported });
+
+    // Tampered import with extra fields or query params is sanitized on parse.
+    const tampered = JSON.stringify({
+      ...exported,
+      automationRecipes: [
+        {
+          ...BUILTIN_AUTOMATION_RECIPES[5],
+          projectId: "proj-secret",
+          conversationId: "conv-secret",
+          webhookToken: "tok-secret",
+          schedule: {
+            type: "url_watch",
+            url: "https://user:pw@example.com/health?token=leaked",
+            everyMs: 900_000,
+          },
+        },
+      ],
+    });
+    const parsedTampered = parseHarnessPackJson(tampered);
+    expect(parsedTampered.ok).toBe(true);
+    if (parsedTampered.ok) {
+      expect(parsedTampered.pack.automationRecipes?.[0]?.schedule).toEqual({
+        type: "url_watch",
+        url: "https://example.com/health",
+        everyMs: 900_000,
+      });
+      const tamperedSerialized = JSON.stringify(parsedTampered.pack);
+      expect(tamperedSerialized).not.toContain("proj-secret");
+      expect(tamperedSerialized).not.toContain("conv-secret");
+      expect(tamperedSerialized).not.toContain("tok-secret");
+      expect(tamperedSerialized).not.toContain("token=leaked");
+    }
+
+    // Webhook schedules are rejected by the AutomationRecipe schema.
+    const withWebhook = JSON.stringify({
+      ...exported,
+      automationRecipes: [
+        {
+          id: "bad-webhook",
+          name: "Bad Webhook",
+          description: "Should fail",
+          category: "ci",
+          kind: "scheduled_task",
+          schedule: { type: "webhook", signature: null },
+          promptTemplate: "Should never import",
+        },
+      ],
+    });
+    expect(parseHarnessPackJson(withWebhook).ok).toBe(false);
+
+    // Legacy pack without automationRecipes still parses cleanly.
+    const legacyWithoutRecipes = { ...exported };
+    delete legacyWithoutRecipes.automationRecipes;
+    const parsedLegacy = parseHarnessPackJson(JSON.stringify(legacyWithoutRecipes));
+    expect(parsedLegacy.ok).toBe(true);
+    if (parsedLegacy.ok) {
+      expect(parsedLegacy.pack.automationRecipes).toBeUndefined();
+    }
   });
 });

@@ -96,6 +96,7 @@ import {
   ProviderUploadFeedbackError,
   ProviderSetupError,
   RelayClientInstallFailedError,
+  TaskBacklogError,
   type RelayClientInstallProgressEvent,
   type ServerConfig as ClientServerConfig,
   type ServerConfigStreamEvent,
@@ -769,7 +770,8 @@ const ServerWsRpcGroup = WsRpcGroup.middleware(RpcInstrumentation);
 // crosses TypeScript's instantiation limit and the layer's requirements degrade to
 // `any`, so the handlers are registered as two disjoint, smaller groups.
 type ServerWsRpc = RpcGroup.Rpcs<typeof ServerWsRpcGroup>;
-const SERVER_PROVIDER_WS_RPC_PREFIXES = ["server", "provider"] as const;
+const SERVER_WS_RPC_PREFIXES = ["server"] as const;
+const PROVIDER_WS_RPC_PREFIXES = ["provider"] as const;
 const WORK_ORCH_WS_RPC_PREFIXES = [
   "pullRequests",
   "issues",
@@ -777,23 +779,30 @@ const WORK_ORCH_WS_RPC_PREFIXES = [
   "orchestration",
   "workflows",
 ] as const;
-type ServerProviderWsRpc = Extract<
+type ServerOnlyWsRpc = Extract<
   ServerWsRpc,
-  { readonly _tag: `${(typeof SERVER_PROVIDER_WS_RPC_PREFIXES)[number]}.${string}` }
+  { readonly _tag: `${(typeof SERVER_WS_RPC_PREFIXES)[number]}.${string}` }
+>;
+type ProviderWsRpc = Extract<
+  ServerWsRpc,
+  { readonly _tag: `${(typeof PROVIDER_WS_RPC_PREFIXES)[number]}.${string}` }
 >;
 type WorkOrchWsRpc = Extract<
   ServerWsRpc,
   { readonly _tag: `${(typeof WORK_ORCH_WS_RPC_PREFIXES)[number]}.${string}` }
 >;
-type OtherWsRpc = Exclude<ServerWsRpc, ServerProviderWsRpc | WorkOrchWsRpc>;
-const isServerProviderWsRpc = (rpc: ServerWsRpc): rpc is ServerProviderWsRpc =>
-  SERVER_PROVIDER_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
+type OtherWsRpc = Exclude<ServerWsRpc, ServerOnlyWsRpc | ProviderWsRpc | WorkOrchWsRpc>;
+const isServerOnlyWsRpc = (rpc: ServerWsRpc): rpc is ServerOnlyWsRpc =>
+  SERVER_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
+const isProviderWsRpc = (rpc: ServerWsRpc): rpc is ProviderWsRpc =>
+  PROVIDER_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
 const isWorkOrchWsRpc = (rpc: ServerWsRpc): rpc is WorkOrchWsRpc =>
   WORK_ORCH_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
 const isOtherWsRpc = (rpc: ServerWsRpc): rpc is OtherWsRpc =>
-  !isServerProviderWsRpc(rpc) && !isWorkOrchWsRpc(rpc);
+  !isServerOnlyWsRpc(rpc) && !isProviderWsRpc(rpc) && !isWorkOrchWsRpc(rpc);
 const serverWsRpcs = Array.from(ServerWsRpcGroup.requests.values());
-const ServerProviderWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isServerProviderWsRpc));
+const ServerOnlyWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isServerOnlyWsRpc));
+const ProviderWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isProviderWsRpc));
 const WorkOrchWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isWorkOrchWsRpc));
 const OtherWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isOtherWsRpc));
 function toAuthAccessStreamEvent(
@@ -1635,8 +1644,8 @@ export const layerWsRpc = (
       const approvalGateway = yield* ApprovalGatewayService.ApprovalGatewayService;
       const selfImprovingMemory = yield* SelfImprovingMemoryService.SelfImprovingMemoryService;
       const channelGateway = yield* ChannelGatewayService.ChannelGatewayService;
-      const taskBacklog = yield* TaskBacklogService.TaskBacklogService;
-      const eventHooks = yield* EventHookService.EventHookService;
+      const taskBacklogOpt = yield* Effect.serviceOption(TaskBacklogService.TaskBacklogService);
+      const eventHooksOpt = yield* Effect.serviceOption(EventHookService.EventHookService);
       const costBudgetGuard = yield* Effect.serviceOption(CostBudgetGuard.CostBudgetGuard);
       const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -2359,7 +2368,15 @@ export const layerWsRpc = (
           }).pipe(
             Effect.andThen(
               CostBudgetGuard.checkCostBudgetBeforeLaunch({ overrideCostBudget: false }).pipe(
-                Effect.mapError((error) => error),
+                Effect.mapError(
+                  (error) =>
+                    new OrchestrationV2ThreadLaunchError({
+                      commandId: input.commandId,
+                      projectId: input.projectId,
+                      message: error.message,
+                      cause: error,
+                    }),
+                ),
               ),
             ),
             Effect.andThen(
@@ -2981,12 +2998,48 @@ export const layerWsRpc = (
         [WS_METHODS.serverGatewaysStatus]: (_input) => channelGateway.getStatus,
         [WS_METHODS.serverGatewaysAction]: (input) => channelGateway.performAction(input),
         [WS_METHODS.serverGatewaysSendTest]: (input) => channelGateway.sendTestMessage(input),
-        [WS_METHODS.serverTaskBacklogList]: (input) => taskBacklog.list(input),
-        [WS_METHODS.serverTaskBacklogEnqueue]: (input) => taskBacklog.enqueue(input),
-        [WS_METHODS.serverTaskBacklogCancel]: (input) => taskBacklog.cancel(input),
-        [WS_METHODS.serverEventHooksList]: (input) => eventHooks.list(input),
-        [WS_METHODS.serverEventHooksUpsert]: (input) => eventHooks.upsert(input),
-        [WS_METHODS.serverEventHooksDelete]: (input) => eventHooks.remove(input),
+        [WS_METHODS.serverTaskBacklogList]: (input) =>
+          Option.match(taskBacklogOpt, {
+            onNone: () =>
+              Effect.fail(
+                new TaskBacklogError({ message: "Task backlog service is unavailable." }),
+              ),
+            onSome: (service) => service.list(input),
+          }),
+        [WS_METHODS.serverTaskBacklogEnqueue]: (input) =>
+          Option.match(taskBacklogOpt, {
+            onNone: () =>
+              Effect.fail(
+                new TaskBacklogError({ message: "Task backlog service is unavailable." }),
+              ),
+            onSome: (service) => service.enqueue(input),
+          }),
+        [WS_METHODS.serverTaskBacklogCancel]: (input) =>
+          Option.match(taskBacklogOpt, {
+            onNone: () =>
+              Effect.fail(
+                new TaskBacklogError({ message: "Task backlog service is unavailable." }),
+              ),
+            onSome: (service) => service.cancel(input),
+          }),
+        [WS_METHODS.serverEventHooksList]: (input) =>
+          Option.match(eventHooksOpt, {
+            onNone: () =>
+              Effect.fail(new TaskBacklogError({ message: "Event hook service is unavailable." })),
+            onSome: (service) => service.list(input),
+          }),
+        [WS_METHODS.serverEventHooksUpsert]: (input) =>
+          Option.match(eventHooksOpt, {
+            onNone: () =>
+              Effect.fail(new TaskBacklogError({ message: "Event hook service is unavailable." })),
+            onSome: (service) => service.upsert(input),
+          }),
+        [WS_METHODS.serverEventHooksDelete]: (input) =>
+          Option.match(eventHooksOpt, {
+            onNone: () =>
+              Effect.fail(new TaskBacklogError({ message: "Event hook service is unavailable." })),
+            onSome: (service) => service.remove(input),
+          }),
         [WS_METHODS.serverGetDatabaseStorage]: () => databaseStorage.status,
         [WS_METHODS.serverReclaimDatabaseSpace]: () => databaseStorage.requestReclaim,
         [WS_METHODS.peerLinksList]: (_input) =>
@@ -4072,14 +4125,18 @@ export const layerWsRpc = (
             ),
           ),
       });
-      const serverProviderHandlers: Pick<typeof handlers, ServerProviderWsRpc["_tag"]> = handlers;
+      const serverOnlyHandlers: Pick<typeof handlers, ServerOnlyWsRpc["_tag"]> = handlers;
+      const providerHandlers: Pick<typeof handlers, ProviderWsRpc["_tag"]> = handlers;
       const workOrchHandlers: Pick<typeof handlers, WorkOrchWsRpc["_tag"]> = handlers;
       const otherHandlers: Pick<typeof handlers, OtherWsRpc["_tag"]> = handlers;
       return Context.merge(
-        yield* ServerProviderWsRpcGroup.toHandlers(serverProviderHandlers),
+        yield* ServerOnlyWsRpcGroup.toHandlers(serverOnlyHandlers),
         Context.merge(
-          yield* WorkOrchWsRpcGroup.toHandlers(workOrchHandlers),
-          yield* OtherWsRpcGroup.toHandlers(otherHandlers),
+          yield* ProviderWsRpcGroup.toHandlers(providerHandlers),
+          Context.merge(
+            yield* WorkOrchWsRpcGroup.toHandlers(workOrchHandlers),
+            yield* OtherWsRpcGroup.toHandlers(otherHandlers),
+          ),
         ),
       );
     }),

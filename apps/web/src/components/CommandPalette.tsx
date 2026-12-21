@@ -71,6 +71,7 @@ import {
 import {
   ArrowLeftIcon,
   BugIcon,
+  CalendarClockIcon,
   ChartNoAxesColumnIcon,
   CheckIcon,
   ChevronRightIcon,
@@ -83,6 +84,7 @@ import {
   LinkIcon,
   MessageSquareIcon,
   PaletteIcon,
+  PlusIcon,
   RotateCcwIcon,
   SettingsIcon,
   ShieldAlertIcon,
@@ -2062,6 +2064,44 @@ function OpenCommandPaletteDialog(props: {
     icon: <WorkflowIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       await navigate({ to: "/workflows" });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:automations",
+    searchTerms: [
+      "automations",
+      "automation",
+      "scheduled",
+      "tasks",
+      "cron",
+      "hooks",
+      "backlog",
+      "recipes",
+    ],
+    title: gt`Open Automations`,
+    icon: <CalendarClockIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/automations" });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:new-automation",
+    searchTerms: [
+      "new automation",
+      "create automation",
+      "schedule",
+      "cron",
+      "scheduled task",
+      "recipe",
+    ],
+    title: gt`New automation`,
+    icon: <PlusIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/automations", search: { new: true } });
     },
   });
 

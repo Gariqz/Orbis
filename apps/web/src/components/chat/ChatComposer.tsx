@@ -2272,6 +2272,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (applied) setComposerHighlightedItemId(null);
         return;
       }
+      if (item.command === "schedule") {
+        const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {
+          expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
+          focusEditorAfterReplace: false,
+        });
+        if (applied) {
+          setComposerHighlightedItemId(null);
+          void navigate({
+            to: "/automations",
+            search: {
+              tab: "schedules",
+              new: true,
+              env: environmentId,
+              ...(activeThreadId ? { threadId: activeThreadId } : {}),
+            },
+          });
+        }
+        return;
+      }
       return;
     }
     if (item.type === "role") {

@@ -774,6 +774,10 @@
     "./harnessOnboarding": {
       "types": "./src/harnessOnboarding.ts",
       "import": "./src/harnessOnboarding.ts"
+    },
+    "./cron": {
+      "types": "./src/cron.ts",
+      "import": "./src/cron.ts"
     }
   },
   "scripts": {

@@ -6,7 +6,7 @@ import { PRIVACY_POLICY_URL } from "../../legalLinks";
 import { CheckIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   type DesktopUpdateChannel,
   IDLE_COMPACTION_MODES,
@@ -2488,6 +2488,178 @@ export function MaintenanceSettingsPanel() {
   );
 }
 
+type TauriTraySleepMode = "pause" | "unload-webview";
+
+interface TauriPowerSettingsState {
+  readonly traySleepMode: TauriTraySleepMode;
+  readonly launchAtLogin: boolean;
+  readonly automationsPaused: boolean;
+}
+
+interface TauriPowerBridge {
+  readonly getPowerSettings?: () => Promise<TauriPowerSettingsState>;
+  readonly setTraySleepMode?: (mode: TauriTraySleepMode) => Promise<TauriPowerSettingsState | void>;
+  readonly setLaunchAtLogin?: (enabled: boolean) => Promise<TauriPowerSettingsState | void>;
+}
+
+const DEFAULT_TAURI_POWER_SETTINGS: TauriPowerSettingsState = {
+  traySleepMode: "pause",
+  launchAtLogin: false,
+  automationsPaused: false,
+};
+
+function getTauriPowerBridge(): TauriPowerBridge | undefined {
+  if (typeof window === "undefined") return undefined;
+  return (window as Window & { readonly __ORBIS_TAURI_POWER__?: Partial<TauriPowerBridge> })
+    .__ORBIS_TAURI_POWER__;
+}
+
+function normalizeTauriPowerSettings(
+  raw: Partial<TauriPowerSettingsState> | null | undefined,
+): TauriPowerSettingsState {
+  return {
+    traySleepMode: raw?.traySleepMode === "unload-webview" ? "unload-webview" : "pause",
+    launchAtLogin: Boolean(raw?.launchAtLogin),
+    automationsPaused: Boolean(raw?.automationsPaused),
+  };
+}
+
+function TauriPowerStartupSection() {
+  const gt = useGT();
+  const [powerSettings, setPowerSettings] = useState<TauriPowerSettingsState>(
+    DEFAULT_TAURI_POWER_SETTINGS,
+  );
+  const [pending, setPending] = useState(false);
+  const powerBridge = getTauriPowerBridge();
+  const hasPowerBridge = typeof powerBridge?.getPowerSettings === "function";
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Loads Tauri desktop power and startup preferences from the native bridge on mount.
+  useEffect(() => {
+    const getPowerSettings = getTauriPowerBridge()?.getPowerSettings;
+    if (typeof getPowerSettings !== "function") return;
+    let cancelled = false;
+    void getPowerSettings()
+      .then((result) => {
+        if (!cancelled) {
+          setPowerSettings(normalizeTauriPowerSettings(result));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  if (!hasPowerBridge) return null;
+
+  const canChangeSleepMode = typeof powerBridge?.setTraySleepMode === "function";
+  const canChangeLaunchAtLogin = typeof powerBridge?.setLaunchAtLogin === "function";
+
+  const handleTraySleepModeChange = (nextMode: TauriTraySleepMode) => {
+    const setTraySleepMode = getTauriPowerBridge()?.setTraySleepMode;
+    if (typeof setTraySleepMode !== "function" || pending) return;
+    setPending(true);
+    void setTraySleepMode(nextMode)
+      .then((updated) => {
+        setPowerSettings((current) =>
+          updated ? normalizeTauriPowerSettings(updated) : { ...current, traySleepMode: nextMode },
+        );
+      })
+      .catch((error: unknown) => {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt`Could not update tray sleep mode`,
+            description:
+              error instanceof Error
+                ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
+                : gt`Failed to save tray sleep preference.`,
+          }),
+        );
+      })
+      .finally(() => setPending(false));
+  };
+
+  const handleLaunchAtLoginChange = (enabled: boolean) => {
+    const setLaunchAtLogin = getTauriPowerBridge()?.setLaunchAtLogin;
+    if (typeof setLaunchAtLogin !== "function" || pending) return;
+    setPending(true);
+    void setLaunchAtLogin(enabled)
+      .then((updated) => {
+        setPowerSettings((current) =>
+          updated ? normalizeTauriPowerSettings(updated) : { ...current, launchAtLogin: enabled },
+        );
+      })
+      .catch((error: unknown) => {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt`Could not update launch at login`,
+            description:
+              error instanceof Error
+                ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
+                : gt`Failed to update startup registration.`,
+          }),
+        );
+      })
+      .finally(() => setPending(false));
+  };
+
+  return (
+    <SettingsSection id="power-startup" title={gt`Power & Startup`}>
+      <SettingsRow
+        id="tray-sleep-mode"
+        title={gt`Tray sleep mode`}
+        description={gt`Choose whether closing to the system tray keeps the window paused for instant reopen or unloads the WebView to minimize memory.`}
+        control={
+          <Select
+            value={powerSettings.traySleepMode}
+            onValueChange={(value) => {
+              if (value === "pause" || value === "unload-webview") {
+                handleTraySleepModeChange(value);
+              }
+            }}
+          >
+            <SelectTrigger
+              size="sm"
+              className="w-full sm:w-72"
+              aria-label={gt`Tray sleep mode`}
+              disabled={pending || !canChangeSleepMode}
+            >
+              <SelectValue>
+                {powerSettings.traySleepMode === "unload-webview"
+                  ? gt`Unload WebView (Ultra-low RAM ~95–135 MB)`
+                  : gt`Pause (Recommended, instant reopen)`}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="end" alignItemWithTrigger={false}>
+              <SelectItem hideIndicator value="pause">
+                <T>Pause (Recommended, instant reopen)</T>
+              </SelectItem>
+              <SelectItem hideIndicator value="unload-webview">
+                <T>Unload WebView (Ultra-low RAM ~95–135 MB)</T>
+              </SelectItem>
+            </SelectPopup>
+          </Select>
+        }
+      />
+      <SettingsRow
+        id="launch-at-login"
+        title={gt`Launch at login (minimized to tray)`}
+        description={gt`Automatically start Orbis in the system tray when you sign in.`}
+        control={
+          <Switch
+            checked={powerSettings.launchAtLogin}
+            disabled={pending || !canChangeLaunchAtLogin}
+            onCheckedChange={(checked) => handleLaunchAtLoginChange(Boolean(checked))}
+            aria-label={gt`Launch at login (minimized to tray)`}
+          />
+        }
+      />
+    </SettingsSection>
+  );
+}
+
 export function AboutSettingsPanel() {
   const setting = useSearchableSetting();
   const gt = useGT();
@@ -2542,6 +2714,8 @@ export function AboutSettingsPanel() {
           />
         )}
       </SettingsSection>
+
+      {isTauri ? <TauriPowerStartupSection /> : null}
 
       <SettingsSection id="legal" title={gt`Legal`}>
         <SettingsRow

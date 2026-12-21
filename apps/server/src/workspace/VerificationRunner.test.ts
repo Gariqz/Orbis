@@ -1116,13 +1116,16 @@ it.layer(NodeServices.layer)("VerificationRunner autonomy policy and symlink con
       expect(pidExists).toBe(true);
       const grandchildPid = Number.parseInt((yield* fileSystem.readFileString(pidFile)).trim(), 10);
       expect(Number.isInteger(grandchildPid)).toBe(true);
-      let alive = true;
-      try {
-        process.kill(grandchildPid, 0);
-      } catch {
-        alive = false;
-      }
-      expect(alive).toBe(false);
+      expect(isProcessAlive(grandchildPid)).toBe(false);
     }),
   );
 });
+
+function isProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}

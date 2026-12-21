@@ -13,11 +13,66 @@ const DESKTOP_LOCAL_BOOTSTRAP_POLL_MS = 2_000;
  * nothing changed, so an unchanged poll notifies no one.
  */
 const desktopLocalBootstrapsAtom = Atom.make((get) => {
-  const interval = setInterval(
-    () => get.setSelf(readDesktopSecondaryBootstraps()),
-    DESKTOP_LOCAL_BOOTSTRAP_POLL_MS,
-  );
-  get.addFinalizer(() => clearInterval(interval));
+  let interval: ReturnType<typeof setInterval> | null = null;
+  let trayHidden = false;
+  const isHidden = () =>
+    trayHidden || (typeof document !== "undefined" && document.visibilityState === "hidden");
+
+  const stopPolling = () => {
+    if (interval !== null) {
+      clearInterval(interval);
+      interval = null;
+    }
+  };
+
+  const pollNow = () => get.setSelf(readDesktopSecondaryBootstraps());
+
+  const startPolling = () => {
+    if (isHidden() || interval !== null) return;
+    interval = setInterval(pollNow, DESKTOP_LOCAL_BOOTSTRAP_POLL_MS);
+  };
+
+  const onVisibilityChange = () => {
+    if (isHidden()) {
+      stopPolling();
+    } else {
+      pollNow();
+      startPolling();
+    }
+  };
+
+  const onWindowHidden = () => {
+    trayHidden = true;
+    stopPolling();
+  };
+
+  const onWindowShown = () => {
+    trayHidden = false;
+    if (!isHidden()) {
+      pollNow();
+      startPolling();
+    }
+  };
+
+  startPolling();
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", onVisibilityChange);
+  }
+  if (typeof window !== "undefined") {
+    window.addEventListener("orbis:window-hidden", onWindowHidden);
+    window.addEventListener("orbis:window-shown", onWindowShown);
+  }
+
+  get.addFinalizer(() => {
+    stopPolling();
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    }
+    if (typeof window !== "undefined") {
+      window.removeEventListener("orbis:window-hidden", onWindowHidden);
+      window.removeEventListener("orbis:window-shown", onWindowShown);
+    }
+  });
   return readDesktopSecondaryBootstraps();
 }).pipe(Atom.withLabel("desktop-local-bootstraps"));
 

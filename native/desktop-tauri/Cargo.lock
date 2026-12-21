@@ -3655,7 +3655,7 @@ dependencies = [
 
 [[package]]
 name = "t3-code-tauri"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "base64 0.22.1",
  "dirs 6.0.0",

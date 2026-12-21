@@ -182,8 +182,12 @@ it.effect(
         yield* sql`INSERT INTO notes (value) VALUES ('ok')`;
         return yield* runSqliteQuickCheck();
       }).pipe(
-        Effect.provide(NodeSqliteClient.layer({ filename: dbPath })),
-        Effect.provide(Logger.layer([healthyLogger], { mergeWithExisting: false })),
+        Effect.provide(
+          Layer.mergeAll(
+            NodeSqliteClient.layer({ filename: dbPath }),
+            Logger.layer([healthyLogger], { mergeWithExisting: false }),
+          ),
+        ),
       );
       assert.isTrue(healthy);
       assert.deepEqual(healthyWarnings, []);

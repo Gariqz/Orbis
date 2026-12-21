@@ -28,13 +28,15 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
-import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as GitManager from "../git/GitManager.ts";
+import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -441,6 +443,12 @@ export const make = Effect.gen(function* () {
   const pullRequests = yield* PullRequestService.PullRequestService;
   const git = yield* GitManager.GitManager;
   const random = yield* SecureRandom.SecureRandom;
+  const backgroundPolicyOpt = yield* Effect.serviceOption(BackgroundPolicy.BackgroundPolicy);
+  const periodicWakeup = yield* Queue.sliding<void>(1);
+  let hasActiveSyncTargets = false;
+  const rearmPeriodicSync = Effect.sync(() => {
+    hasActiveSyncTargets = true;
+  }).pipe(Effect.andThen(Queue.offer(periodicWakeup, undefined)), Effect.asVoid);
 
   const lastSyncedAt = new Map<string, number>();
   const requested = new Set<string>();
@@ -521,6 +529,17 @@ export const make = Effect.gen(function* () {
     for (const key of failedReads.keys()) if (!groups.has(key)) failedReads.delete(key);
     for (const key of missing) if (!groups.has(key)) missing.delete(key);
     for (const key of requested.keys()) if (!groups.has(key)) requested.delete(key);
+
+    const hasPollableTargets = groups.size > 0 || retryStacks.size > 0 || requested.size > 0;
+    hasActiveSyncTargets = hasPollableTargets;
+    if (scope === "requested" && hasPollableTargets) {
+      yield* Queue.offer(periodicWakeup, undefined);
+    }
+
+    const allowHostWork =
+      scope !== "all" ||
+      Option.isNone(backgroundPolicyOpt) ||
+      (yield* backgroundPolicyOpt.value.shouldRunHostWork);
 
     const linkedThisSweep = new Set<string>();
     // Fresh stack reads by group, so a member flagged by a sibling is compared against what the
@@ -762,19 +781,25 @@ export const make = Effect.gen(function* () {
     yield* Effect.forEach(
       groupsByHost,
       ([pauseKey, hostGroups]) => {
+        const eligibleGroups = allowHostWork
+          ? hostGroups
+          : hostGroups.filter(
+              ([key, entries]) =>
+                requested.has(key) || entries.some((entry) => entry.link.watch !== undefined),
+            );
         // A host paused or with nothing due skips the lookup. Stack retries only flag groups on
         // the flagging group's own host, so nothing on it becomes due this sweep.
         if (
           isPaused(pauseKey, nowMs) ||
-          !hostGroups.some(([key, entries]) => isDue(key, entries, nowMs))
+          !eligibleGroups.some(([key, entries]) => isDue(key, entries, nowMs))
         ) {
           return Effect.void;
         }
-        return pullRequests.batchesReads(referenceOf(hostGroups[0]![1][0]!)).pipe(
+        return pullRequests.batchesReads(referenceOf(eligibleGroups[0]![1][0]!)).pipe(
           Effect.flatMap((batches) => {
             const { width, reads } = batches ? pools.batched : pools.unbatched;
             return Effect.forEach(
-              hostGroups,
+              eligibleGroups,
               ([key, entries]) => readIfDue(key, entries, pauseKey, reads),
               {
                 concurrency: width,
@@ -924,12 +949,20 @@ export const make = Effect.gen(function* () {
       Stream.runForEach(events, (event) => {
         switch (event.type) {
           case "thread.pull-request-link-updated":
-            return requestUnsyncedLinks(event.threadId, [event.payload]);
-          case "thread.pull-request-synced":
-            return requestUnsyncedLinks(
-              event.threadId,
-              visibleThreadPullRequests(event.payload.pullRequests ?? []),
+            return rearmPeriodicSync.pipe(
+              Effect.andThen(requestUnsyncedLinks(event.threadId, [event.payload])),
             );
+          case "thread.pull-request-synced":
+            return rearmPeriodicSync.pipe(
+              Effect.andThen(
+                requestUnsyncedLinks(
+                  event.threadId,
+                  visibleThreadPullRequests(event.payload.pullRequests ?? []),
+                ),
+              ),
+            );
+          case "thread.unsettled":
+            return rearmPeriodicSync;
           // An agent can merge or close its pull request from a shell with its host's CLI, which
           // sends no merge notification. Read the thread's unmerged links fresh once that command
           // ends, while the agent usually still replies, so settlement can land before the run
@@ -969,7 +1002,19 @@ export const make = Effect.gen(function* () {
       Effect.gen(function* () {
         yield* worker.enqueue("all");
         yield* worker.drain;
-      }).pipe(Effect.repeat(Schedule.spaced("1 minute")), Effect.asVoid),
+        return yield* Effect.forever(
+          Effect.gen(function* () {
+            if (!hasActiveSyncTargets) {
+              yield* Queue.take(periodicWakeup);
+            }
+            yield* Effect.sleep("1 minute");
+            yield* Queue.clear(periodicWakeup);
+            if (!hasActiveSyncTargets) return;
+            yield* worker.enqueue("all");
+            yield* worker.drain;
+          }),
+        );
+      }),
     );
   });
 

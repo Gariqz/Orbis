@@ -1,3 +1,4 @@
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 
 // Backstop for a write path that forgets to invalidate; the tick still runs every few seconds.
@@ -22,6 +23,15 @@ export const make = () => {
         () =>
           hint !== null && hint.dueAtMs > nowMs && nowMs - hint.checkedAtMs < DUE_HINT_MAX_AGE_MS,
       ),
+    dueAtMs: Effect.flatMap(Clock.currentTimeMillis, (nowMs) =>
+      Effect.sync(() =>
+        hint !== null &&
+        nowMs - hint.checkedAtMs < DUE_HINT_MAX_AGE_MS &&
+        Number.isFinite(hint.dueAtMs)
+          ? hint.dueAtMs
+          : null,
+      ),
+    ),
     record: (readVersion: number, dueAtMs: number, nowMs: number) =>
       Effect.sync(() => {
         if (readVersion === version) hint = { dueAtMs, checkedAtMs: nowMs };

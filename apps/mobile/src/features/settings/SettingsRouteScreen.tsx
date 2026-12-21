@@ -25,6 +25,7 @@ import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics
 import { deriveProjectGroupLabel } from "@t3tools/client-runtime/state/project-grouping";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { DEFAULT_MESSAGING_GATEWAYS } from "@t3tools/contracts";
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
@@ -228,8 +229,18 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
 
 function useSettingsIndexSections(): SettingsListSection[] {
   const gt = useGT();
+  const navigation = useNavigation();
   const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
   const noServerTargets = selectedTargets.length === 0;
+  const primaryTarget = selectedTargets[0] ?? null;
+  const messagingGateways =
+    primaryTarget?.serverConfig?.settings.messagingGateways ?? DEFAULT_MESSAGING_GATEWAYS;
+  const activeGatewayChannelsCount = [
+    messagingGateways.telegram.enabled,
+    messagingGateways.discord.enabled,
+    messagingGateways.slack.enabled,
+    messagingGateways.whatsapp.enabled,
+  ].filter(Boolean).length;
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
   const scopedProjectMembers =
     selectedProject?.members
@@ -274,6 +285,26 @@ function useSettingsIndexSections(): SettingsListSection[] {
         serverPage("SettingsProviderAccounts", "person.crop.circle", gt`Providers`),
         serverPage("SettingsThreads", "text.bubble", gt`Threads`),
         page("SettingsScheduledTasks", "clock", gt`Scheduled tasks`),
+        {
+          id: "SettingsMessagingGateways",
+          icon: "bubble.left.and.bubble.right",
+          label: gt`Messaging gateways`,
+          disabled: noServerTargets || primaryTarget === null,
+          ...(primaryTarget !== null
+            ? {
+                value: messagingGateways.enabled
+                  ? gt`${{ count: activeGatewayChannelsCount }}/4 active`
+                  : gt`Off`,
+              }
+            : {}),
+          onPress: () => {
+            if (primaryTarget !== null) {
+              navigation.navigate("SettingsMessagingGateways", {
+                environmentId: primaryTarget.environmentId,
+              });
+            }
+          },
+        },
       ],
     },
     {

@@ -33,7 +33,8 @@ export type ComposerSlashCommand =
   | "clear"
   | "goal"
   | "role"
-  | "pipeline";
+  | "pipeline"
+  | "schedule";
 export type ComposerSubmissionIntent = "foreground" | "background" | "alternate";
 
 export interface ComposerTrigger {

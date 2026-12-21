@@ -1,4 +1,6 @@
 import {
+  type AutomationDeliveryConfig,
+  type AutomationDeliveryTarget,
   CommandId,
   type RunId,
   idleCompactionOf,
@@ -24,6 +26,7 @@ import {
   type OrchestratorMcpDelegateTaskInput,
   type OrchestratorMcpDelegateTaskResult,
   type OrchestratorMcpDeleteScheduledTaskInput,
+  type OrchestratorMcpDeliverTo,
   type OrchestratorMcpRequestSecretInput,
   type OrchestratorMcpRequestSecretResult,
   type OrchestratorMcpDeleteScheduledTaskResult,
@@ -123,6 +126,8 @@ import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingEr
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import type { ChannelGatewayDeliveryExtension } from "../scheduledTasks/AutomationDeliveryService.ts";
+import * as ChannelGatewayService from "../workspace/ChannelGatewayService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   clientModeCeiling,
@@ -1426,6 +1431,76 @@ const make = Effect.gen(function* () {
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
+  const channelGatewayOpt = yield* Effect.serviceOption(
+    ChannelGatewayService.ChannelGatewayService,
+  );
+
+  const resolveScheduledTaskDelivery = Effect.fn(
+    "OrchestratorMcpService.resolveScheduledTaskDelivery",
+  )(function* (input: {
+    readonly parent: { readonly thread: { readonly id: ThreadId } } | undefined;
+    readonly deliverTo?: OrchestratorMcpDeliverTo | undefined;
+    readonly notifyOnlyOnAction?: boolean | undefined;
+    readonly suppressIfUnchanged?: boolean | undefined;
+    readonly existingDelivery?: AutomationDeliveryConfig | undefined;
+    readonly isCreate: boolean;
+  }): Effect.fn.Return<AutomationDeliveryConfig | undefined> {
+    const {
+      parent,
+      deliverTo,
+      notifyOnlyOnAction,
+      suppressIfUnchanged,
+      existingDelivery,
+      isCreate,
+    } = input;
+
+    let targets: ReadonlyArray<AutomationDeliveryTarget> | undefined = existingDelivery?.targets;
+    if (deliverTo === "none") {
+      targets = [];
+    } else if (deliverTo === "current_chat" || (isCreate && deliverTo === undefined)) {
+      if (parent !== undefined && Option.isSome(channelGatewayOpt)) {
+        const ext =
+          channelGatewayOpt.value as ChannelGatewayService.ChannelGatewayService["Service"] &
+            ChannelGatewayDeliveryExtension;
+        if (typeof ext.resolveOriginForThread === "function") {
+          const origin = yield* ext
+            .resolveOriginForThread(parent.thread.id)
+            .pipe(Effect.orElseSucceed(() => null));
+          if (origin !== null) {
+            targets = [
+              {
+                kind: "channel",
+                channel: origin.channel,
+                conversationId: origin.conversationId,
+              },
+            ];
+          }
+        }
+      }
+    } else if (deliverTo !== undefined) {
+      targets = [deliverTo];
+    }
+
+    const nextNotifyOnlyOnAction = notifyOnlyOnAction ?? existingDelivery?.notifyOnlyOnAction;
+    const nextSuppressIfUnchanged = suppressIfUnchanged ?? existingDelivery?.suppressIfUnchanged;
+    if (
+      targets === undefined &&
+      nextNotifyOnlyOnAction === undefined &&
+      nextSuppressIfUnchanged === undefined
+    ) {
+      return undefined;
+    }
+
+    return {
+      targets: targets ?? [],
+      ...(nextNotifyOnlyOnAction === undefined
+        ? {}
+        : { notifyOnlyOnAction: nextNotifyOnlyOnAction }),
+      ...(nextSuppressIfUnchanged === undefined
+        ? {}
+        : { suppressIfUnchanged: nextSuppressIfUnchanged }),
+    };
+  });
 
   const requireProject = (projectId: ProjectId) =>
     projects.getById(projectId).pipe(
@@ -2547,6 +2622,13 @@ const make = Effect.gen(function* () {
               requestKey: input.clientRequestId,
               operation: "schedule-task",
             });
+      const delivery = yield* resolveScheduledTaskDelivery({
+        parent,
+        deliverTo: input.deliverTo,
+        notifyOnlyOnAction: input.notifyOnlyOnAction,
+        suppressIfUnchanged: input.suppressIfUnchanged,
+        isCreate: true,
+      });
       const upsertInput: ScheduledTaskUpsertInput = {
         title,
         prompt: input.prompt,
@@ -2565,6 +2647,9 @@ const make = Effect.gen(function* () {
         interactionMode: limits.interactionMode,
         createdBy: "agent",
         creationSource: "mcp",
+        ...(delivery === undefined ? {} : { delivery }),
+        ...(input.quietHours === undefined ? {} : { quietHours: input.quietHours }),
+        ...(input.missedRunPolicy === undefined ? {} : { missedRunPolicy: input.missedRunPolicy }),
         ...(commandId === undefined ? {} : { commandId }),
       };
       // A replayed key rewrites the task it created, which its user may since have raised or
@@ -2651,6 +2736,16 @@ const make = Effect.gen(function* () {
           (threadId === null) === (existing.threadId === null)
             ? existing.workspaceStrategy
             : yield* scheduledTaskWorkspaceStrategy(threadId !== null, existing.projectId);
+        const delivery = yield* resolveScheduledTaskDelivery({
+          parent,
+          deliverTo: input.deliverTo,
+          notifyOnlyOnAction: input.notifyOnlyOnAction,
+          suppressIfUnchanged: input.suppressIfUnchanged,
+          existingDelivery: existing.delivery,
+          isCreate: false,
+        });
+        const quietHours = input.quietHours ?? existing.quietHours;
+        const missedRunPolicy = input.missedRunPolicy ?? existing.missedRunPolicy;
         const upsertInput: ScheduledTaskUpsertInput = {
           id: existing.id,
           requireExisting: true,
@@ -2678,6 +2773,9 @@ const make = Effect.gen(function* () {
           interactionMode: existing.interactionMode,
           createdBy: existing.createdBy,
           creationSource: existing.creationSource,
+          ...(delivery === undefined ? {} : { delivery }),
+          ...(quietHours === undefined ? {} : { quietHours }),
+          ...(missedRunPolicy === undefined ? {} : { missedRunPolicy }),
         };
         const { task } = yield* scheduledTasks
           .upsert(upsertInput)

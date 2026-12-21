@@ -18,11 +18,15 @@ import {
   ProjectId,
   type RunId,
   RuntimeRequestId,
+  ScheduledTaskId,
+  type ScheduledTaskSchedule,
   type ServerSettings as ServerSettingsData,
   settingsSecretLiteral,
   ThreadId,
+  TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import { isBlockedPrivateOrMetadataUrl } from "../../../../packages/shared/src/autonomyPolicy.ts";
 import {
   buildPipelineOrchestrationPrompt,
   buildRoleScopedPrompt,
@@ -37,6 +41,7 @@ import {
   buildGoalAutopilotPrompt,
   parseGoalAutopilotDirective,
 } from "@t3tools/shared/goalAutopilot";
+import { normalizeHostname } from "@t3tools/shared/hostClassification";
 import {
   chunkOutboundMessage,
   formatGatewayApprovalPrompt,
@@ -46,10 +51,12 @@ import {
   isSenderAllowed,
   normalizePhoneNumber,
   parseGatewayIncomingCommand,
+  parseReminderSpec,
 } from "@t3tools/shared/messagingGateways";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
 import { redactMemorySecrets } from "@t3tools/shared/selfImprovingMemory";
+import { parseUrl } from "@t3tools/shared/url";
 import { getEnabledVerificationGates } from "@t3tools/shared/verificationGates";
 import * as EffectNodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Cause from "effect/Cause";
@@ -70,6 +77,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
@@ -82,12 +90,16 @@ import {
   createPendingAttachmentId,
 } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import { inferImageExtension } from "../imageMime.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import * as ProjectStoreV2 from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as EventHookService from "../scheduledTasks/EventHookService.ts";
+import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as TaskBacklogService from "../scheduledTasks/TaskBacklogService.ts";
 import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CloudSpeech from "../speech/CloudSpeech.ts";
@@ -106,15 +118,21 @@ const MAX_FILE_BYTES = 10 * 1024 * 1024;
 
 const PAIRING_CODE_TTL_MS = 10 * 60 * 1000;
 const MAX_PAIRING_FAILED_ATTEMPTS = 5;
+const MAX_PAIRING_COOLDOWN_ENTRIES = 512;
 const PAIRING_COOLDOWN_BASE_MS = 2_000;
 const PAIRING_COOLDOWN_MAX_MS = 128_000;
 const MAX_RECENT_THREADS = 10;
+const MAX_THREAD_ORIGINS = 500;
+const MAX_OUTBOX_ROWS = 100;
+const MAX_OUTBOX_ATTEMPTS = 5;
+const OUTBOX_TTL_HOURS = 24;
+const OUTBOX_RETRY_BASE_MS = 5_000;
 const MAX_TRACKED_OUTBOUND_IDS = 500;
 const MAX_RECENT_WHATSAPP_INBOUND_IDS = 500;
 const MAX_DEDUPED_INCOMING_IDS = 250;
 const HTTP_TIMEOUT_MS = 10_000;
 const MEDIA_DOWNLOAD_TIMEOUT_MS = 20_000;
-const TELEGRAM_POLL_TIMEOUT_MS = 35_000;
+const TELEGRAM_POLL_TIMEOUT_MS = 60_000;
 const RECONNECT_MIN_DELAY_MS = 2_000;
 const RECONNECT_MAX_DELAY_MS = 60_000;
 const TELEGRAM_ALLOWED_UPDATES_PARAM = encodeURIComponent('["message","callback_query"]');
@@ -321,6 +339,77 @@ export interface BridgeDispatcher {
         readonly requestId: RuntimeRequestId;
       }) => Effect.Effect<GatewayPendingRequestDetails | null, MessagingGatewayError>)
     | undefined;
+  readonly listScheduledTasks?:
+    | (() => Effect.Effect<
+        ReadonlyArray<{
+          readonly id: string;
+          readonly name: string;
+          readonly enabled: boolean;
+          readonly scheduleLabel: string;
+          readonly nextRunAt: string | null;
+          readonly lastRunStatus: string;
+        }>,
+        MessagingGatewayError
+      >)
+    | undefined;
+  readonly runScheduledTask?:
+    | ((taskId: string) => Effect.Effect<void, MessagingGatewayError>)
+    | undefined;
+  readonly setScheduledTaskEnabled?:
+    | ((taskId: string, enabled: boolean) => Effect.Effect<void, MessagingGatewayError>)
+    | undefined;
+  readonly createReminderTask?:
+    | ((input: {
+        readonly name: string;
+        readonly prompt: string;
+        readonly projectId?: ProjectId | undefined;
+        readonly schedule:
+          | { readonly type: "once"; readonly runAt: string }
+          | {
+              readonly type: "fixed_time";
+              readonly timeOfDay: string;
+              readonly weekdays?: ReadonlyArray<number> | undefined;
+            };
+        readonly channel: MessagingGatewayChannel;
+        readonly conversationId: string;
+      }) => Effect.Effect<
+        { readonly id: string; readonly nextRunAt: string | null },
+        MessagingGatewayError
+      >)
+    | undefined;
+  readonly listBacklog?:
+    | (() => Effect.Effect<
+        ReadonlyArray<{
+          readonly id: string;
+          readonly title: string;
+          readonly status: string;
+          readonly priority: number;
+        }>,
+        MessagingGatewayError
+      >)
+    | undefined;
+  readonly enqueueBacklog?:
+    | ((input: {
+        readonly title: string;
+        readonly prompt: string;
+        readonly projectId?: ProjectId | undefined;
+      }) => Effect.Effect<{ readonly id: string }, MessagingGatewayError>)
+    | undefined;
+  readonly cancelBacklog?: ((id: string) => Effect.Effect<void, MessagingGatewayError>) | undefined;
+  readonly listHooks?:
+    | (() => Effect.Effect<
+        ReadonlyArray<{
+          readonly id: string;
+          readonly name: string;
+          readonly kind: string;
+          readonly enabled: boolean;
+        }>,
+        MessagingGatewayError
+      >)
+    | undefined;
+  readonly setHookEnabled?:
+    | ((id: string, enabled: boolean) => Effect.Effect<void, MessagingGatewayError>)
+    | undefined;
 }
 
 export interface GatewayBridgeHooks {
@@ -435,6 +524,27 @@ type GatewayQueueEvent =
       readonly lastError?: string | null | undefined;
     };
 
+export interface GatewayInlineAction {
+  readonly label: string;
+  readonly callbackData: string;
+}
+
+export interface GatewayThreadOrigin {
+  readonly channel: MessagingGatewayChannel;
+  readonly conversationId: string;
+}
+
+interface OutboxRow {
+  readonly id: string;
+  readonly channel: MessagingGatewayChannel;
+  readonly conversationId: string;
+  readonly text: string;
+  readonly threadId: string | null;
+  readonly attempts: number;
+  readonly nextAttemptAt: string;
+  readonly createdAt: string;
+}
+
 export class ChannelGatewayService extends Context.Service<
   ChannelGatewayService,
   {
@@ -446,6 +556,20 @@ export class ChannelGatewayService extends Context.Service<
       input: MessagingGatewayTestMessageInput,
     ) => Effect.Effect<MessagingGatewayActionResult, MessagingGatewayError>;
     readonly startRuntime: Effect.Effect<void, never, Scope.Scope>;
+    readonly deliverMessage: (input: {
+      readonly channel: MessagingGatewayChannel;
+      readonly conversationId?: string | undefined;
+      readonly text: string;
+      readonly threadId?: ThreadId | undefined;
+      readonly inlineActions?: ReadonlyArray<GatewayInlineAction> | undefined;
+    }) => Effect.Effect<{
+      readonly delivered: boolean;
+      readonly queued?: boolean | undefined;
+      readonly error?: string | undefined;
+    }>;
+    readonly resolveOriginForThread: (
+      threadId: ThreadId,
+    ) => Effect.Effect<GatewayThreadOrigin | null>;
   }
 >()("t3/workspace/ChannelGatewayService") {}
 
@@ -626,22 +750,73 @@ function classifyMediaKind(mimeType: string, fileName: string): "audio" | "image
   return "file";
 }
 
-function validateMediaDownloadUrl(rawUrl: string): string | null {
-  try {
-    const parsed = new URL(rawUrl);
-    if (parsed.protocol === "https:") return parsed.toString();
-    if (
-      parsed.protocol === "http:" &&
-      (parsed.hostname === "localhost" ||
-        parsed.hostname === "127.0.0.1" ||
-        parsed.hostname === "::1" ||
-        parsed.hostname === "[::1]")
-    ) {
-      return parsed.toString();
+function isSlackOutboundHostname(hostname: string): boolean {
+  return hostname === "slack.com" || hostname.endsWith(".slack.com");
+}
+
+export function validateChannelOutboundUrl(
+  rawUrl: string,
+  channel: MessagingGatewayChannel,
+): string | null {
+  const trimmed = rawUrl.trim();
+  const parsed = parseUrl(trimmed);
+  if (parsed === null || parsed.protocol !== "https:") {
+    return null;
+  }
+  if (parsed.username.length > 0 || parsed.password.length > 0) {
+    return null;
+  }
+  if (parsed.hostname.endsWith("..") || isBlockedPrivateOrMetadataUrl(trimmed, false)) {
+    return null;
+  }
+  const hostname = normalizeHostname(parsed.hostname);
+  if (hostname.length === 0) {
+    return null;
+  }
+  switch (channel) {
+    case "slack":
+      return isSlackOutboundHostname(hostname) ? parsed.toString() : null;
+    case "discord":
+      return hostname === "cdn.discordapp.com" ||
+        hostname === "media.discordapp.net" ||
+        hostname === "discord.com"
+        ? parsed.toString()
+        : null;
+    case "telegram":
+      return hostname === "api.telegram.org" ? parsed.toString() : null;
+    case "whatsapp":
+      return null;
+  }
+}
+
+function formatScheduleLabel(schedule: ScheduledTaskSchedule): string {
+  switch (schedule.type) {
+    case "interval": {
+      const minutes = Math.round(schedule.everyMs / 60_000);
+      return schedule.everyMs % 60_000 === 0 && minutes >= 1
+        ? `every ${minutes}m`
+        : `every ${schedule.everyMs}ms`;
     }
-    return null;
-  } catch {
-    return null;
+    case "fixed_time": {
+      const days = schedule.weekdays;
+      if (days === undefined || days.length === 0 || days.length === 7) {
+        return `daily ${schedule.timeOfDay}`;
+      }
+      const key = [...days].toSorted((a, b) => a - b).join(",");
+      return key === "1,2,3,4,5"
+        ? `weekdays ${schedule.timeOfDay}`
+        : `days[${key}] ${schedule.timeOfDay}`;
+    }
+    case "cron":
+      return `cron(${schedule.expression})`;
+    case "once":
+      return `once(${schedule.runAt})`;
+    case "webhook":
+      return "webhook";
+    case "url_watch":
+      return `watch(${schedule.url})`;
+    case "digest":
+      return `digest(${schedule.expression ?? schedule.timeOfDay ?? "auto"})`;
   }
 }
 
@@ -651,6 +826,10 @@ function makeProductionBridge(input: {
   readonly projectsOpt: Option.Option<ProjectStoreV2.ProjectStoreV2["Service"]>;
   readonly gitWorkflowOpt: Option.Option<GitWorkflowService.GitWorkflowService["Service"]>;
   readonly verificationRunnerOpt: Option.Option<VerificationRunner.VerificationRunner["Service"]>;
+  readonly scheduledTaskOpt: Option.Option<ScheduledTaskService.ScheduledTaskService["Service"]>;
+  readonly taskBacklogOpt: Option.Option<TaskBacklogService.TaskBacklogService["Service"]>;
+  readonly eventHookOpt: Option.Option<EventHookService.EventHookService["Service"]>;
+  readonly serverSettings: ServerSettings.ServerSettingsService["Service"];
   readonly nextUuid: Effect.Effect<string>;
 }): BridgeDispatcher {
   const requireThreads = Effect.fnUntraced(function* () {
@@ -678,6 +857,59 @@ function makeProductionBridge(input: {
       });
     }
     return input.projectsOpt.value;
+  });
+
+  const requireScheduledTasks = Effect.fnUntraced(function* () {
+    if (Option.isNone(input.scheduledTaskOpt)) {
+      return yield* new MessagingGatewayError({
+        message: "Scheduled task service is unavailable.",
+      });
+    }
+    return input.scheduledTaskOpt.value;
+  });
+
+  const requireTaskBacklog = Effect.fnUntraced(function* () {
+    if (Option.isNone(input.taskBacklogOpt)) {
+      return yield* new MessagingGatewayError({
+        message: "Task backlog service is unavailable.",
+      });
+    }
+    return input.taskBacklogOpt.value;
+  });
+
+  const requireEventHooks = Effect.fnUntraced(function* () {
+    if (Option.isNone(input.eventHookOpt)) {
+      return yield* new MessagingGatewayError({
+        message: "Event hook service is unavailable.",
+      });
+    }
+    return input.eventHookOpt.value;
+  });
+
+  const resolveAutomationProjectId = Effect.fnUntraced(function* (
+    explicitProjectId: ProjectId | undefined,
+    settings: ServerSettingsData,
+  ): Effect.fn.Return<ProjectId, MessagingGatewayError> {
+    if (explicitProjectId !== undefined) return explicitProjectId;
+    if (settings.messagingGateways.defaultProjectId !== null) {
+      return settings.messagingGateways.defaultProjectId;
+    }
+    const store = yield* requireProjects();
+    const rows = yield* store
+      .list()
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new MessagingGatewayError({ message: `Failed to list projects: ${cause.message}` }),
+        ),
+      );
+    const active = rows.find((row) => row.archivedAt === null && row.deletedAt === null);
+    if (active === undefined) {
+      return yield* new MessagingGatewayError({
+        message: "No active projects found. Create a project in Orbis first.",
+      });
+    }
+    return active.projectId;
   });
 
   const resolveThreadCwd = Effect.fnUntraced(function* (
@@ -1121,6 +1353,244 @@ function makeProductionBridge(input: {
         return null;
       },
     ),
+    listScheduledTasks: Effect.fn("ChannelGatewayService.bridge.listScheduledTasks")(function* () {
+      const scheduledTasks = yield* requireScheduledTasks();
+      const { tasks } = yield* scheduledTasks.list().pipe(
+        Effect.mapError(
+          (cause) =>
+            new MessagingGatewayError({
+              message: `Failed to list scheduled tasks: ${cause.message}`,
+            }),
+        ),
+      );
+      return tasks.map((task) => ({
+        id: task.id,
+        name: task.title,
+        enabled: task.enabled,
+        scheduleLabel: formatScheduleLabel(task.schedule),
+        nextRunAt: task.nextRunAt,
+        lastRunStatus: task.lastRunStatus,
+      }));
+    }),
+    runScheduledTask: Effect.fn("ChannelGatewayService.bridge.runScheduledTask")(
+      function* (taskId) {
+        const scheduledTasks = yield* requireScheduledTasks();
+        yield* scheduledTasks.runNow({ id: ScheduledTaskId.make(taskId) }).pipe(
+          Effect.mapError(
+            (cause) =>
+              new MessagingGatewayError({
+                message: `Failed to run scheduled task: ${cause.message}`,
+              }),
+          ),
+        );
+      },
+    ),
+    setScheduledTaskEnabled: Effect.fn("ChannelGatewayService.bridge.setScheduledTaskEnabled")(
+      function* (taskId, enabled) {
+        const scheduledTasks = yield* requireScheduledTasks();
+        yield* scheduledTasks.setEnabled({ id: ScheduledTaskId.make(taskId), enabled }).pipe(
+          Effect.mapError(
+            (cause) =>
+              new MessagingGatewayError({
+                message: `Failed to update scheduled task: ${cause.message}`,
+              }),
+          ),
+        );
+      },
+    ),
+    createReminderTask: Effect.fn("ChannelGatewayService.bridge.createReminderTask")(
+      function* (reminderInput) {
+        const scheduledTasks = yield* requireScheduledTasks();
+        const settings = yield* input.serverSettings.getSettings.pipe(
+          Effect.mapError(
+            () => new MessagingGatewayError({ message: "Could not read server settings." }),
+          ),
+        );
+        const projectId = yield* resolveAutomationProjectId(reminderInput.projectId, settings);
+        const projectRow = Option.isSome(input.projectsOpt)
+          ? yield* input.projectsOpt.value
+              .get(projectId)
+              .pipe(Effect.orElseSucceed(() => Option.none()))
+          : Option.none();
+        const resolved = resolveProjectSettings(
+          settings,
+          projectId,
+          Option.getOrUndefined(projectRow),
+        );
+        const modelSelection =
+          resolved.settings.defaultModelSelection ??
+          resolved.settings.fallbackModelSelection ??
+          resolved.settings.textGenerationModelSelection;
+        const runtimeMode = settings.messagingGateways.requireApprovalForRemoteTools
+          ? ("approval-required" as const)
+          : resolved.settings.defaultRuntimeMode;
+        const trimmedConvId = reminderInput.conversationId.trim();
+        const { task } = yield* scheduledTasks
+          .upsert({
+            title: TrimmedNonEmptyString.make(reminderInput.name),
+            prompt: TrimmedNonEmptyString.make(reminderInput.prompt),
+            enabled: true,
+            schedule:
+              reminderInput.schedule.type === "once"
+                ? {
+                    type: "once",
+                    runAt: TrimmedNonEmptyString.make(reminderInput.schedule.runAt),
+                  }
+                : {
+                    type: "fixed_time",
+                    timeOfDay: TrimmedNonEmptyString.make(reminderInput.schedule.timeOfDay),
+                    ...(reminderInput.schedule.weekdays !== undefined
+                      ? { weekdays: [...reminderInput.schedule.weekdays] }
+                      : {}),
+                  },
+            projectId,
+            threadId: null,
+            threadMode: "new_thread",
+            workspaceStrategy: { type: "root" },
+            modelSelection,
+            runtimeMode,
+            interactionMode: "default",
+            createdBy: "user",
+            creationSource: "server",
+            delivery: {
+              targets: [
+                {
+                  kind: "channel",
+                  channel: reminderInput.channel,
+                  ...(trimmedConvId.length > 0
+                    ? { conversationId: TrimmedNonEmptyString.make(trimmedConvId) }
+                    : {}),
+                },
+              ],
+            },
+          })
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new MessagingGatewayError({
+                  message: `Failed to schedule reminder: ${cause.message}`,
+                }),
+            ),
+          );
+        return { id: task.id, nextRunAt: task.nextRunAt };
+      },
+    ),
+    listBacklog: Effect.fn("ChannelGatewayService.bridge.listBacklog")(function* () {
+      const backlog = yield* requireTaskBacklog();
+      const { items } = yield* backlog.list().pipe(
+        Effect.mapError(
+          (cause) =>
+            new MessagingGatewayError({
+              message: `Failed to list backlog tasks: ${cause.message}`,
+            }),
+        ),
+      );
+      return items.map((item) => ({
+        id: item.id,
+        title: item.title,
+        status: item.status,
+        priority: item.priority,
+      }));
+    }),
+    enqueueBacklog: Effect.fn("ChannelGatewayService.bridge.enqueueBacklog")(
+      function* (backlogInput) {
+        const backlog = yield* requireTaskBacklog();
+        const settings = yield* input.serverSettings.getSettings.pipe(
+          Effect.mapError(
+            () => new MessagingGatewayError({ message: "Could not read server settings." }),
+          ),
+        );
+        const projectId = yield* resolveAutomationProjectId(backlogInput.projectId, settings);
+        const item = yield* backlog
+          .enqueue({
+            projectId,
+            title: TrimmedNonEmptyString.make(backlogInput.title),
+            prompt: TrimmedNonEmptyString.make(backlogInput.prompt),
+          })
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new MessagingGatewayError({
+                  message: `Failed to enqueue backlog task: ${cause.message}`,
+                }),
+            ),
+          );
+        return { id: item.id };
+      },
+    ),
+    cancelBacklog: Effect.fn("ChannelGatewayService.bridge.cancelBacklog")(function* (id) {
+      const backlog = yield* requireTaskBacklog();
+      const result = yield* backlog.cancel({ id: TrimmedNonEmptyString.make(id) }).pipe(
+        Effect.mapError(
+          (cause) =>
+            new MessagingGatewayError({
+              message: `Failed to cancel backlog task: ${cause.message}`,
+            }),
+        ),
+      );
+      if (!result.cancelled) {
+        return yield* new MessagingGatewayError({
+          message:
+            result.item === null
+              ? `Backlog task ${id} was not found.`
+              : `Backlog task ${id} cannot be cancelled (status: ${result.item.status}).`,
+        });
+      }
+    }),
+    listHooks: Effect.fn("ChannelGatewayService.bridge.listHooks")(function* () {
+      const hooksService = yield* requireEventHooks();
+      const { hooks } = yield* hooksService.list().pipe(
+        Effect.mapError(
+          (cause) =>
+            new MessagingGatewayError({
+              message: `Failed to list event hooks: ${cause.message}`,
+            }),
+        ),
+      );
+      return hooks.map((hook) => ({
+        id: hook.id,
+        name: `${hook.kind} (${hook.projectId})`,
+        kind: hook.kind,
+        enabled: hook.enabled,
+      }));
+    }),
+    setHookEnabled: Effect.fn("ChannelGatewayService.bridge.setHookEnabled")(
+      function* (id, enabled) {
+        const hooksService = yield* requireEventHooks();
+        const { hooks } = yield* hooksService.list().pipe(
+          Effect.mapError(
+            (cause) =>
+              new MessagingGatewayError({
+                message: `Failed to list event hooks: ${cause.message}`,
+              }),
+          ),
+        );
+        const target = hooks.find((hook) => hook.id === id);
+        if (target === undefined) {
+          return yield* new MessagingGatewayError({
+            message: `Event hook ${id} was not found.`,
+          });
+        }
+        yield* hooksService
+          .upsert({
+            id: target.id,
+            projectId: target.projectId,
+            kind: target.kind,
+            enabled,
+            promptTemplate: target.promptTemplate,
+            useWorktree: target.useWorktree,
+            ...(target.delivery !== undefined ? { delivery: target.delivery } : {}),
+          })
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new MessagingGatewayError({
+                  message: `Failed to update event hook: ${cause.message}`,
+                }),
+            ),
+          );
+      },
+    ),
   };
 }
 
@@ -1143,6 +1613,11 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
   const verificationRunnerOpt = yield* Effect.serviceOption(VerificationRunner.VerificationRunner);
   const cloudSpeechOpt = yield* Effect.serviceOption(CloudSpeech.CloudSpeech);
   const secretResolverOpt = yield* Effect.serviceOption(SecretResolver.SecretResolver);
+  const scheduledTaskOpt = yield* Effect.serviceOption(ScheduledTaskService.ScheduledTaskService);
+  const taskBacklogOpt = yield* Effect.serviceOption(TaskBacklogService.TaskBacklogService);
+  const eventHookOpt = yield* Effect.serviceOption(EventHookService.EventHookService);
+  const sqlOpt = yield* Effect.serviceOption(SqlClient.SqlClient);
+  const envIdentityOpt = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironmentIdentity);
 
   const bridge =
     options.bridge ??
@@ -1152,6 +1627,10 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
       projectsOpt,
       gitWorkflowOpt,
       verificationRunnerOpt,
+      scheduledTaskOpt,
+      taskBacklogOpt,
+      eventHookOpt,
+      serverSettings,
       nextUuid,
     });
   const whatsappLoader = options.whatsappLoader ?? defaultWhatsAppLoader;
@@ -1159,12 +1638,20 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
   const whatsappDriverInstalled = options.whatsappDriverInstalled ?? true;
 
   const bindings = new Map<string, ConversationBinding>();
+  const threadOrigins = new Map<string, GatewayThreadOrigin>();
+  const memoryOutbox: Array<OutboxRow> = [];
+  const transientErrors = new WeakSet<MessagingGatewayError>();
   const bindingsLock = yield* Semaphore.make(1);
   const stateLock = yield* Semaphore.make(1);
+  const outboxLock = yield* Semaphore.make(1);
   yield* Effect.addFinalizer(() =>
     bindingsLock
       .withPermits(1)(Effect.void)
-      .pipe(Effect.andThen(stateLock.withPermits(1)(Effect.void)), Effect.ignore),
+      .pipe(
+        Effect.andThen(stateLock.withPermits(1)(Effect.void)),
+        Effect.andThen(outboxLock.withPermits(1)(Effect.void)),
+        Effect.ignore,
+      ),
   );
   const serviceScope = yield* Scope.make();
   yield* Effect.addFinalizer(() => Scope.close(serviceScope, Exit.void));
@@ -1244,6 +1731,25 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
     return DateTime.formatIso(yield* DateTime.now);
   });
 
+  const recordThreadOrigin = (
+    threadId: ThreadId,
+    channel: MessagingGatewayChannel,
+    conversationId: string,
+  ): void => {
+    const existing = threadOrigins.get(threadId);
+    if (existing !== undefined) {
+      threadOrigins.delete(threadId);
+      threadOrigins.set(threadId, existing);
+      return;
+    }
+    while (threadOrigins.size >= MAX_THREAD_ORIGINS) {
+      const oldest = threadOrigins.keys().next().value;
+      if (oldest === undefined) break;
+      threadOrigins.delete(oldest);
+    }
+    threadOrigins.set(threadId, { channel, conversationId });
+  };
+
   const loadBindings = Effect.fn("ChannelGatewayService.loadBindings")(function* () {
     if (bindingsLoaded) return;
     bindingsLoaded = true;
@@ -1252,8 +1758,17 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
     const raw = yield* fs.readFileString(bindingsPath).pipe(Effect.orElseSucceed(() => ""));
     if (raw.trim().length === 0) return;
     const parsedOpt = decodeUnknownJsonOption(raw);
-    if (Option.isNone(parsedOpt) || !Array.isArray(parsedOpt.value)) return;
-    for (const entry of parsedOpt.value) {
+    if (Option.isNone(parsedOpt) || parsedOpt.value === null) return;
+
+    const rawBindings: ReadonlyArray<unknown> = Array.isArray(parsedOpt.value)
+      ? parsedOpt.value
+      : typeof parsedOpt.value === "object" &&
+          "bindings" in parsedOpt.value &&
+          Array.isArray((parsedOpt.value as { readonly bindings?: unknown }).bindings)
+        ? ((parsedOpt.value as { readonly bindings: ReadonlyArray<unknown> }).bindings ?? [])
+        : [];
+
+    for (const entry of rawBindings) {
       if (entry === null || typeof entry !== "object") continue;
       const record = entry as Partial<ConversationBinding>;
       if (
@@ -1298,6 +1813,30 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
           ...(recentThreads.length > 0 ? { recentThreads } : {}),
           updatedAt: typeof record.updatedAt === "string" ? record.updatedAt : initialIso,
         });
+      }
+    }
+
+    if (
+      !Array.isArray(parsedOpt.value) &&
+      typeof parsedOpt.value === "object" &&
+      "threadOrigins" in parsedOpt.value
+    ) {
+      const rawOrigins = (parsedOpt.value as { readonly threadOrigins?: unknown }).threadOrigins;
+      if (rawOrigins !== null && rawOrigins !== undefined && typeof rawOrigins === "object") {
+        for (const [tid, val] of Object.entries(rawOrigins as Record<string, unknown>)) {
+          if (tid.length === 0 || val === null || typeof val !== "object") continue;
+          const origin = val as { readonly channel?: unknown; readonly conversationId?: unknown };
+          if (
+            (origin.channel === "telegram" ||
+              origin.channel === "discord" ||
+              origin.channel === "slack" ||
+              origin.channel === "whatsapp") &&
+            typeof origin.conversationId === "string" &&
+            origin.conversationId.length > 0
+          ) {
+            recordThreadOrigin(ThreadId.make(tid), origin.channel, origin.conversationId);
+          }
+        }
       }
     }
   });
@@ -1391,7 +1930,10 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
   );
 
   const saveBindings = Effect.fn("ChannelGatewayService.saveBindings")(function* () {
-    const payload = yield* encodeUnknownJsonPretty([...bindings.values()]).pipe(
+    const payload = yield* encodeUnknownJsonPretty({
+      bindings: [...bindings.values()],
+      threadOrigins: Object.fromEntries(threadOrigins),
+    }).pipe(
       Effect.mapError(
         (cause) =>
           new MessagingGatewayError({
@@ -1405,6 +1947,7 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
     }).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
+      Effect.andThen(fs.chmod(bindingsPath, 0o600).pipe(Effect.ignore)),
       Effect.mapError(
         (cause) =>
           new MessagingGatewayError({
@@ -1416,11 +1959,30 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
 
   const upsertBinding = Effect.fn("ChannelGatewayService.upsertBinding")(function* (
     binding: ConversationBinding,
+    originThreadId?: ThreadId,
   ) {
     yield* bindingsLock.withPermits(1)(
       Effect.gen(function* () {
         yield* loadBindings();
+        if (originThreadId !== undefined) {
+          recordThreadOrigin(originThreadId, binding.channel, binding.conversationId);
+        }
         bindings.set(bindingMapKey(binding.channel, binding.conversationId), binding);
+        yield* saveBindings();
+      }),
+    );
+  });
+
+  const persistThreadOrigin = Effect.fn("ChannelGatewayService.persistThreadOrigin")(function* (
+    threadId: ThreadId,
+    channel: MessagingGatewayChannel,
+    conversationId: string,
+  ) {
+    yield* bindingsLock.withPermits(1)(
+      Effect.gen(function* () {
+        yield* loadBindings();
+        if (threadOrigins.has(threadId)) return;
+        recordThreadOrigin(threadId, channel, conversationId);
         yield* saveBindings();
       }),
     );
@@ -1515,14 +2077,18 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
       Effect.timeoutOption(timeoutMs),
       Effect.mapError((cause) => {
         const message = sanitizeGatewayError(errorMessage(cause), input.secrets);
-        return new MessagingGatewayError({ message });
+        const err = new MessagingGatewayError({ message });
+        transientErrors.add(err);
+        return err;
       }),
     );
 
     if (Option.isNone(responseResult)) {
-      return yield* new MessagingGatewayError({
+      const err = new MessagingGatewayError({
         message: `Request timed out after ${timeoutMs}ms.`,
       });
+      transientErrors.add(err);
+      return yield* err;
     }
 
     const { status, rawText } = responseResult.value;
@@ -1536,10 +2102,11 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
     readonly conversationId: string;
     readonly text: string;
     readonly settings: ServerSettingsData;
-    readonly approvalRequestId?: RuntimeRequestId | undefined;
+    readonly inlineActions?: ReadonlyArray<GatewayInlineAction> | undefined;
   }): Effect.fn.Return<void, MessagingGatewayError> {
     const secrets = configuredSecrets(input.settings);
     const gw = input.settings.messagingGateways;
+    const actions = input.inlineActions;
 
     switch (input.channel) {
       case "telegram": {
@@ -1553,13 +2120,13 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
           chat_id: input.conversationId,
           text: input.text,
         };
-        if (input.approvalRequestId !== undefined) {
+        if (actions !== undefined && actions.length > 0) {
           payload.reply_markup = {
             inline_keyboard: [
-              [
-                { text: "Approve", callback_data: `approve:${input.approvalRequestId}` },
-                { text: "Deny", callback_data: `deny:${input.approvalRequestId}` },
-              ],
+              actions.map((action) => ({
+                text: action.label,
+                callback_data: action.callbackData,
+              })),
             ],
           };
         }
@@ -1575,7 +2142,11 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
             body?.description ?? `Telegram HTTP ${res.status}`,
             secrets,
           );
-          return yield* new MessagingGatewayError({ message: detail });
+          const err = new MessagingGatewayError({ message: detail });
+          if (res.status === 429 || res.status >= 500) {
+            transientErrors.add(err);
+          }
+          return yield* err;
         }
         return;
       }
@@ -1590,24 +2161,20 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
         const payload: Record<string, unknown> = {
           content: input.text,
         };
-        if (input.approvalRequestId !== undefined) {
+        if (actions !== undefined && actions.length > 0) {
           payload.components = [
             {
               type: 1,
-              components: [
-                {
-                  type: 2,
-                  style: 3,
-                  label: "Approve",
-                  custom_id: `approve:${input.approvalRequestId}`,
-                },
-                {
-                  type: 2,
-                  style: 4,
-                  label: "Deny",
-                  custom_id: `deny:${input.approvalRequestId}`,
-                },
-              ],
+              components: actions.slice(0, 5).map((action) => ({
+                type: 2,
+                style: action.callbackData.startsWith("deny:")
+                  ? 4
+                  : action.callbackData.startsWith("approve:")
+                    ? 3
+                    : 1,
+                label: action.label,
+                custom_id: action.callbackData,
+              })),
             },
           ];
         }
@@ -1620,9 +2187,13 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
         });
         if (res.status < 200 || res.status >= 300) {
           const body = res.json as { readonly message?: string } | null;
-          return yield* new MessagingGatewayError({
+          const err = new MessagingGatewayError({
             message: sanitizeGatewayError(body?.message ?? `Discord HTTP ${res.status}`, secrets),
           });
+          if (res.status === 429 || res.status >= 500) {
+            transientErrors.add(err);
+          }
+          return yield* err;
         }
         return;
       }
@@ -1638,7 +2209,7 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
           channel: input.conversationId,
           text: input.text,
         };
-        if (input.approvalRequestId !== undefined) {
+        if (actions !== undefined && actions.length > 0) {
           bodyPayload.blocks = [
             {
               type: "section",
@@ -1646,22 +2217,22 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
             },
             {
               type: "actions",
-              elements: [
-                {
+              elements: actions.slice(0, 25).map((action) => {
+                const colonIdx = action.callbackData.indexOf(":");
+                const value =
+                  colonIdx >= 0 ? action.callbackData.slice(colonIdx + 1) : action.callbackData;
+                return {
                   type: "button",
-                  text: { type: "plain_text", text: "Approve" },
-                  style: "primary",
-                  action_id: `approve:${input.approvalRequestId}`,
-                  value: input.approvalRequestId,
-                },
-                {
-                  type: "button",
-                  text: { type: "plain_text", text: "Deny" },
-                  style: "danger",
-                  action_id: `deny:${input.approvalRequestId}`,
-                  value: input.approvalRequestId,
-                },
-              ],
+                  text: { type: "plain_text", text: action.label },
+                  ...(action.callbackData.startsWith("approve:")
+                    ? { style: "primary" }
+                    : action.callbackData.startsWith("deny:")
+                      ? { style: "danger" }
+                      : {}),
+                  action_id: action.callbackData,
+                  value,
+                };
+              }),
             },
           ];
         }
@@ -1674,18 +2245,30 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
         });
         const body = res.json as { readonly ok?: boolean; readonly error?: string } | null;
         if (res.status < 200 || res.status >= 300 || body?.ok === false) {
-          return yield* new MessagingGatewayError({
+          const err = new MessagingGatewayError({
             message: sanitizeGatewayError(body?.error ?? `Slack HTTP ${res.status}`, secrets),
           });
+          if (
+            res.status === 429 ||
+            res.status >= 500 ||
+            body?.error === "ratelimited" ||
+            body?.error === "internal_error" ||
+            body?.error === "service_unavailable"
+          ) {
+            transientErrors.add(err);
+          }
+          return yield* err;
         }
         return;
       }
 
       case "whatsapp": {
         if (whatsappSocket === null) {
-          return yield* new MessagingGatewayError({
+          const err = new MessagingGatewayError({
             message: "WhatsApp socket is not connected.",
           });
+          transientErrors.add(err);
+          return yield* err;
         }
         const targetJid = input.conversationId.includes("@")
           ? input.conversationId
@@ -1698,10 +2281,13 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
         const socket = whatsappSocket;
         const sent = yield* Effect.tryPromise({
           try: () => socket.sendMessage(targetJid, { text: input.text }),
-          catch: (cause) =>
-            new MessagingGatewayError({
+          catch: (cause) => {
+            const err = new MessagingGatewayError({
               message: `WhatsApp send failed: ${errorMessage(cause)}`,
-            }),
+            });
+            transientErrors.add(err);
+            return err;
+          },
         });
         const sentId = sent?.key?.id;
         // Track before returning so a synchronous or immediate self-chat upsert echo is ignored.
@@ -1718,6 +2304,7 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
     readonly conversationId: string;
     readonly text: string;
     readonly approvalRequestId?: RuntimeRequestId | undefined;
+    readonly inlineActions?: ReadonlyArray<GatewayInlineAction> | undefined;
   }): Effect.fn.Return<void, MessagingGatewayError> {
     const settings = yield* serverSettings.getSettings.pipe(
       Effect.mapError(
@@ -1726,6 +2313,15 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
     );
     const redactedText = redactMemorySecrets(input.text);
     const chunks = chunkOutboundMessage(redactedText, CHANNEL_MAX_CHARS[input.channel]);
+    const effectiveActions: ReadonlyArray<GatewayInlineAction> | undefined =
+      input.inlineActions !== undefined && input.inlineActions.length > 0
+        ? input.inlineActions
+        : input.approvalRequestId !== undefined
+          ? [
+              { label: "Approve", callbackData: `approve:${input.approvalRequestId}` },
+              { label: "Deny", callbackData: `deny:${input.approvalRequestId}` },
+            ]
+          : undefined;
     for (let index = 0; index < chunks.length; index += 1) {
       const isLast = index === chunks.length - 1;
       yield* sendChannelChunk({
@@ -1733,11 +2329,321 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
         conversationId: input.conversationId,
         text: chunks[index]!,
         settings,
-        ...(isLast && input.approvalRequestId !== undefined
-          ? { approvalRequestId: input.approvalRequestId }
-          : {}),
+        ...(isLast && effectiveActions !== undefined ? { inlineActions: effectiveActions } : {}),
       });
     }
+  });
+
+  const buildThreadDeepLink = Effect.fnUntraced(function* (
+    threadId: string | null | undefined,
+  ): Effect.fn.Return<string | null> {
+    if (!threadId) return null;
+    const envId = Option.isSome(envIdentityOpt)
+      ? yield* envIdentityOpt.value.getEnvironmentId.pipe(Effect.orElseSucceed(() => "local"))
+      : "local";
+    return `t3code://threads/${encodeURIComponent(envId)}/${encodeURIComponent(threadId)}`;
+  });
+
+  const resolveTargetConversationId = (input: {
+    readonly channel: MessagingGatewayChannel;
+    readonly explicitId?: string | undefined;
+    readonly threadId?: ThreadId | undefined;
+    readonly settings: ServerSettingsData;
+  }): string => {
+    const explicit = input.explicitId?.trim() ?? "";
+    if (explicit.length > 0) return explicit;
+
+    if (input.threadId !== undefined) {
+      const origin = threadOrigins.get(input.threadId);
+      if (origin !== undefined && origin.channel === input.channel) {
+        return origin.conversationId;
+      }
+      for (const entry of bindings.values()) {
+        if (entry.channel === input.channel && entry.threadId === input.threadId) {
+          return entry.conversationId;
+        }
+      }
+    }
+
+    const gw = input.settings.messagingGateways;
+    let resolved = "";
+    switch (input.channel) {
+      case "telegram":
+        resolved = gw.telegram.allowedChatIds[0]?.trim() ?? "";
+        break;
+      case "discord":
+        resolved = gw.discord.allowedChannelIds[0]?.trim() ?? "";
+        break;
+      case "slack":
+        resolved = gw.slack.allowedChannelIds[0]?.trim() ?? "";
+        break;
+      case "whatsapp": {
+        const ownId = whatsappSocket?.user?.id;
+        if (gw.whatsapp.selfChatOnly && ownId) {
+          const digits = normalizePhoneNumber(ownId);
+          resolved = digits.length > 0 ? `${digits}@s.whatsapp.net` : "";
+        } else {
+          const firstPhone = normalizePhoneNumber(gw.whatsapp.allowedPhoneNumbers[0] ?? "");
+          resolved = firstPhone.length > 0 ? `${firstPhone}@s.whatsapp.net` : "";
+        }
+        break;
+      }
+    }
+    if (resolved.length > 0) return resolved;
+
+    for (const entry of bindings.values()) {
+      if (entry.channel === input.channel) {
+        return entry.conversationId;
+      }
+    }
+    return "";
+  };
+
+  const enqueueMemoryOutbox = (row: OutboxRow, cutoffIso: string): void => {
+    for (let i = memoryOutbox.length - 1; i >= 0; i -= 1) {
+      const item = memoryOutbox[i]!;
+      if (item.createdAt < cutoffIso || item.attempts >= MAX_OUTBOX_ATTEMPTS) {
+        memoryOutbox.splice(i, 1);
+      }
+    }
+    while (memoryOutbox.length >= MAX_OUTBOX_ROWS) {
+      memoryOutbox.shift();
+    }
+    memoryOutbox.push(row);
+  };
+
+  const enqueueOutbox = Effect.fn("ChannelGatewayService.enqueueOutbox")(function* (input: {
+    readonly channel: MessagingGatewayChannel;
+    readonly conversationId: string;
+    readonly text: string;
+    readonly threadId: ThreadId | null;
+    readonly attempts: number;
+  }) {
+    const id = `gw-outbox:${yield* nextUuid}`;
+    const now = yield* DateTime.now;
+    const nowStr = DateTime.formatIso(now);
+    const cutoffIso = DateTime.formatIso(DateTime.subtract(now, { hours: OUTBOX_TTL_HOURS }));
+    const row: OutboxRow = {
+      id,
+      channel: input.channel,
+      conversationId: input.conversationId,
+      text: input.text,
+      threadId: input.threadId,
+      attempts: input.attempts,
+      nextAttemptAt: nowStr,
+      createdAt: nowStr,
+    };
+
+    yield* outboxLock.withPermits(1)(
+      Effect.gen(function* () {
+        if (Option.isSome(sqlOpt)) {
+          const sql = sqlOpt.value;
+          const sqlStored = yield* Effect.gen(function* () {
+            yield* sql`
+              DELETE FROM gateway_outbox
+              WHERE created_at < ${cutoffIso} OR attempts >= ${MAX_OUTBOX_ATTEMPTS}
+            `;
+            const countRows = yield* sql<{ readonly cnt: number }>`
+              SELECT COUNT(*) AS cnt FROM gateway_outbox
+            `;
+            const count = Number(countRows[0]?.cnt ?? 0);
+            if (count >= MAX_OUTBOX_ROWS) {
+              const excess = count - MAX_OUTBOX_ROWS + 1;
+              yield* sql`
+                DELETE FROM gateway_outbox
+                WHERE id IN (
+                  SELECT id FROM gateway_outbox
+                  ORDER BY created_at ASC
+                  LIMIT ${excess}
+                )
+              `;
+            }
+            yield* sql`
+              INSERT INTO gateway_outbox (
+                id,
+                channel,
+                conversation_id,
+                text,
+                thread_id,
+                attempts,
+                next_attempt_at,
+                created_at
+              ) VALUES (
+                ${row.id},
+                ${row.channel},
+                ${row.conversationId},
+                ${row.text},
+                ${row.threadId},
+                ${row.attempts},
+                ${row.nextAttemptAt},
+                ${row.createdAt}
+              )
+            `;
+          }).pipe(
+            Effect.as(true),
+            Effect.orElseSucceed(() => false),
+          );
+          if (sqlStored) return;
+        }
+        enqueueMemoryOutbox(row, cutoffIso);
+      }),
+    );
+  });
+
+  const flushOutbox = Effect.fn("ChannelGatewayService.flushOutbox")(function* (
+    channel: MessagingGatewayChannel,
+  ) {
+    const runtime = channelStates.get(channel)!;
+    if (runtime.state !== "connected") return;
+    if (channel === "whatsapp" && whatsappSocket === null) return;
+
+    yield* outboxLock.withPermits(1)(
+      Effect.gen(function* () {
+        const now = yield* DateTime.now;
+        const nowStr = DateTime.formatIso(now);
+        const nowMs = DateTime.toEpochMillis(now);
+        const cutoffIso = DateTime.formatIso(DateTime.subtract(now, { hours: OUTBOX_TTL_HOURS }));
+
+        let usingSql = Option.isSome(sqlOpt);
+        let rows: ReadonlyArray<OutboxRow> = [];
+
+        if (Option.isSome(sqlOpt)) {
+          const sql = sqlOpt.value;
+          const sqlRows = yield* Effect.gen(function* () {
+            yield* sql`
+              DELETE FROM gateway_outbox
+              WHERE created_at < ${cutoffIso} OR attempts >= ${MAX_OUTBOX_ATTEMPTS}
+            `;
+            const rawRows = yield* sql<{
+              readonly id: string;
+              readonly channel: string;
+              readonly conversation_id: string;
+              readonly text: string;
+              readonly thread_id: string | null;
+              readonly attempts: number;
+              readonly next_attempt_at: string;
+              readonly created_at: string;
+            }>`
+              SELECT
+                id,
+                channel,
+                conversation_id,
+                text,
+                thread_id,
+                attempts,
+                next_attempt_at,
+                created_at
+              FROM gateway_outbox
+              WHERE channel = ${channel} AND next_attempt_at <= ${nowStr}
+              ORDER BY created_at ASC
+            `;
+            return rawRows.map((r): OutboxRow => ({
+              id: r.id,
+              channel: channel,
+              conversationId: r.conversation_id,
+              text: r.text,
+              threadId: r.thread_id,
+              attempts: r.attempts,
+              nextAttemptAt: r.next_attempt_at,
+              createdAt: r.created_at,
+            }));
+          }).pipe(Effect.option);
+          if (Option.isSome(sqlRows)) {
+            rows = sqlRows.value;
+          } else {
+            usingSql = false;
+          }
+        }
+
+        if (!usingSql) {
+          for (let i = memoryOutbox.length - 1; i >= 0; i -= 1) {
+            const item = memoryOutbox[i]!;
+            if (item.createdAt < cutoffIso || item.attempts >= MAX_OUTBOX_ATTEMPTS) {
+              memoryOutbox.splice(i, 1);
+            }
+          }
+          rows = memoryOutbox.filter(
+            (item) => item.channel === channel && item.nextAttemptAt <= nowStr,
+          );
+        }
+
+        const deleteRow = Effect.fnUntraced(function* (id: string) {
+          if (usingSql && Option.isSome(sqlOpt)) {
+            yield* sqlOpt.value`DELETE FROM gateway_outbox WHERE id = ${id}`.pipe(Effect.ignore);
+          } else {
+            const idx = memoryOutbox.findIndex((item) => item.id === id);
+            if (idx >= 0) memoryOutbox.splice(idx, 1);
+          }
+        });
+
+        const updateRowAttempt = Effect.fnUntraced(function* (
+          id: string,
+          nextAttempts: number,
+          nextAttemptAt: string,
+        ) {
+          if (usingSql && Option.isSome(sqlOpt)) {
+            yield* sqlOpt.value`
+              UPDATE gateway_outbox
+              SET attempts = ${nextAttempts}, next_attempt_at = ${nextAttemptAt}
+              WHERE id = ${id}
+            `.pipe(Effect.ignore);
+          } else {
+            const idx = memoryOutbox.findIndex((item) => item.id === id);
+            if (idx >= 0) {
+              memoryOutbox[idx] = {
+                ...memoryOutbox[idx]!,
+                attempts: nextAttempts,
+                nextAttemptAt,
+              };
+            }
+          }
+        });
+
+        for (const row of rows) {
+          if (runtime.state !== "connected") break;
+          if (channel === "whatsapp" && whatsappSocket === null) break;
+
+          const sendResult = yield* sendOutboundText({
+            channel,
+            conversationId: row.conversationId,
+            text: row.text,
+          }).pipe(
+            Effect.as({ ok: true as const }),
+            Effect.catch((error) => Effect.succeed({ ok: false as const, error })),
+          );
+
+          if (sendResult.ok) {
+            yield* deleteRow(row.id);
+            continue;
+          }
+
+          if (!transientErrors.has(sendResult.error)) {
+            yield* Effect.logWarning("Dropping outbox message due to non-transient error", {
+              channel,
+              id: row.id,
+              reason: sendResult.error.message,
+            });
+            yield* deleteRow(row.id);
+            continue;
+          }
+
+          const nextAttempts = row.attempts + 1;
+          if (nextAttempts >= MAX_OUTBOX_ATTEMPTS) {
+            yield* Effect.logWarning("Dropping outbox message after max attempts", {
+              channel,
+              id: row.id,
+              attempts: nextAttempts,
+            });
+            yield* deleteRow(row.id);
+            continue;
+          }
+
+          const delayMs = OUTBOX_RETRY_BASE_MS * 2 ** (nextAttempts - 1);
+          const nextAttemptAt = DateTime.formatIso(DateTime.makeUnsafe(nowMs + delayMs));
+          yield* updateRowAttempt(row.id, nextAttempts, nextAttemptAt);
+        }
+      }),
+    );
   });
 
   const sendTypingPulse = Effect.fn("ChannelGatewayService.sendTypingPulse")(function* (
@@ -1791,12 +2697,13 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
   const downloadBoundedBytes = Effect.fn("ChannelGatewayService.downloadBoundedBytes")(
     function* (input: {
       readonly url: string;
+      readonly channel: MessagingGatewayChannel;
       readonly maxBytes: number;
       readonly headers?: Readonly<Record<string, string>> | undefined;
       readonly secrets: ReadonlyArray<string>;
       readonly label: string;
     }): Effect.fn.Return<Uint8Array, MessagingGatewayError> {
-      const safeUrl = validateMediaDownloadUrl(input.url);
+      const safeUrl = validateChannelOutboundUrl(input.url, input.channel);
       if (safeUrl === null) {
         return yield* new MessagingGatewayError({
           message: `Refusing to download ${input.label} from an unsupported URL.`,
@@ -1927,6 +2834,7 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
       }
       return yield* downloadBoundedBytes({
         url: `https://api.telegram.org/file/bot${token}/${metaBody.result.file_path}`,
+        channel: "telegram",
         maxBytes,
         secrets,
         label: media.fileName,
@@ -1957,14 +2865,24 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
     }
 
     if (media.downloadUrl !== undefined) {
+      const safeUrl = validateChannelOutboundUrl(media.downloadUrl, channel);
+      if (safeUrl === null) {
+        return yield* new MessagingGatewayError({
+          message: `Refusing to download ${media.fileName} from an unsupported URL.`,
+        });
+      }
+      const parsedSafe = parseUrl(safeUrl);
+      const isSlackHost =
+        parsedSafe !== null && isSlackOutboundHostname(normalizeHostname(parsedSafe.hostname));
       const headers =
-        channel === "slack"
+        channel === "slack" && isSlackHost
           ? {
               Authorization: `Bearer ${settingsSecretLiteral(settings.messagingGateways.slack.botToken).trim()}`,
             }
           : undefined;
       return yield* downloadBoundedBytes({
-        url: media.downloadUrl,
+        url: safeUrl,
+        channel,
         maxBytes,
         headers,
         secrets,
@@ -2285,6 +3203,17 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
         PAIRING_COOLDOWN_MAX_MS,
         PAIRING_COOLDOWN_BASE_MS * 2 ** Math.min(senderFailures - 1, 6),
       );
+      for (const [key, entry] of pairingCooldownBySender) {
+        if (entry.lockedUntilMs <= nowMs) {
+          pairingCooldownBySender.delete(key);
+        }
+      }
+      pairingCooldownBySender.delete(senderKey);
+      while (pairingCooldownBySender.size >= MAX_PAIRING_COOLDOWN_ENTRIES) {
+        const oldest = pairingCooldownBySender.keys().next().value;
+        if (oldest === undefined) break;
+        pairingCooldownBySender.delete(oldest);
+      }
       pairingCooldownBySender.set(senderKey, {
         failures: senderFailures,
         lockedUntilMs: nowMs + cooldownMs,
@@ -2401,6 +3330,79 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
     );
   });
 
+  const resolveScheduledTaskTarget = (
+    tasks: ReadonlyArray<{
+      readonly id: string;
+      readonly name: string;
+      readonly enabled: boolean;
+      readonly scheduleLabel: string;
+      readonly nextRunAt: string | null;
+      readonly lastRunStatus: string;
+    }>,
+    target: string,
+  ) => {
+    const trimmed = target.trim();
+    if (/^\d+$/.test(trimmed)) {
+      const index = Number.parseInt(trimmed, 10) - 1;
+      if (index >= 0 && index < tasks.length) {
+        return tasks[index];
+      }
+    }
+    const needle = trimmed.toLowerCase();
+    return (
+      tasks.find((task) => task.id.toLowerCase() === needle) ??
+      tasks.find((task) => task.name.toLowerCase() === needle) ??
+      tasks.find(
+        (task) =>
+          task.id.toLowerCase().includes(needle) || task.name.toLowerCase().includes(needle),
+      )
+    );
+  };
+
+  const handleCallbackAction = Effect.fn("ChannelGatewayService.handleCallbackAction")(
+    function* (input: {
+      readonly channel: MessagingGatewayChannel;
+      readonly conversationId: string;
+      readonly actionData: string;
+    }): Effect.fn.Return<string> {
+      const data = input.actionData;
+      if (data.startsWith("approve:") || data.startsWith("deny:")) {
+        const isApprove = data.startsWith("approve:");
+        const reqId = data.slice(isApprove ? "approve:".length : "deny:".length);
+        return yield* handleApprovalDecision({
+          channel: input.channel,
+          conversationId: input.conversationId,
+          requestId: reqId.length > 0 ? reqId : null,
+          decision: isApprove ? "accept" : "decline",
+        });
+      }
+      if (data.startsWith("cron_run:")) {
+        const taskId = data.slice("cron_run:".length).trim();
+        if (taskId.length === 0) return "Invalid scheduled task action.";
+        if (bridge.runScheduledTask === undefined) {
+          return "Scheduled tasks are unavailable in this environment.";
+        }
+        return yield* bridge.runScheduledTask(taskId).pipe(
+          Effect.as(`Triggered scheduled task ${taskId}.`),
+          Effect.catch((error) => Effect.succeed(error.message)),
+        );
+      }
+      if (data.startsWith("cron_pause:") || data.startsWith("cron_resume:")) {
+        const enabling = data.startsWith("cron_resume:");
+        const taskId = data.slice(enabling ? "cron_resume:".length : "cron_pause:".length).trim();
+        if (taskId.length === 0) return "Invalid scheduled task action.";
+        if (bridge.setScheduledTaskEnabled === undefined) {
+          return "Scheduled tasks are unavailable in this environment.";
+        }
+        return yield* bridge.setScheduledTaskEnabled(taskId, enabling).pipe(
+          Effect.as(`${enabling ? "Resumed" : "Paused"} scheduled task ${taskId}.`),
+          Effect.catch((error) => Effect.succeed(error.message)),
+        );
+      }
+      return "Unsupported action.";
+    },
+  );
+
   const handleIncomingMessage = Effect.fn("ChannelGatewayService.handleIncomingMessage")(
     function* (input: {
       readonly channel: MessagingGatewayChannel;
@@ -2471,6 +3473,13 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
                 "/worktree [on|off] - Toggle worktree isolation for new threads",
                 "/projects - List active projects",
                 "/project <name or id> - Switch active project",
+                "/cron - List scheduled tasks",
+                "/remind <when> <prompt> - Schedule a reminder (e.g. in 15m, daily 08:00)",
+                "/run <index|id|query> - Trigger a scheduled task",
+                "/pause <index|id|query|all> - Pause scheduled task(s)",
+                "/resume <index|id|query|all> - Resume scheduled task(s)",
+                "/backlog [add <prompt>|cancel <id>] - Manage task backlog",
+                "/hooks [on <id>|off <id>] - Manage event hooks",
                 "/approve [requestId] - Approve a pending tool request",
                 "/deny [requestId] - Deny a pending tool request",
                 "/status - Show gateway and bound thread status",
@@ -2898,6 +3907,419 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
             yield* replyQuietly(input.channel, input.conversationId, reply);
             return;
           }
+
+          case "cron_list": {
+            if (bridge.listScheduledTasks === undefined) {
+              yield* replyQuietly(
+                input.channel,
+                input.conversationId,
+                "Scheduled tasks are unavailable in this environment.",
+              );
+              return;
+            }
+            const tasksResult = yield* bridge.listScheduledTasks().pipe(
+              Effect.map((tasks) => ({ ok: true as const, tasks })),
+              Effect.catch((error) =>
+                Effect.succeed({ ok: false as const, message: error.message }),
+              ),
+            );
+            if (!tasksResult.ok) {
+              yield* replyQuietly(input.channel, input.conversationId, tasksResult.message);
+              return;
+            }
+            if (tasksResult.tasks.length === 0) {
+              yield* replyQuietly(
+                input.channel,
+                input.conversationId,
+                "No scheduled tasks configured.",
+              );
+              return;
+            }
+            const lines = tasksResult.tasks.map((task, idx) => {
+              const stateTag = task.enabled ? "[ON]" : "[OFF]";
+              const nextPart = task.nextRunAt !== null ? `next ${task.nextRunAt}` : "next none";
+              return `${idx + 1}. ${stateTag} ${task.name} (${task.scheduleLabel}) | ${nextPart} | last: ${task.lastRunStatus} (${task.id})`;
+            });
+            yield* replyQuietly(
+              input.channel,
+              input.conversationId,
+              `Scheduled tasks:\n${lines.join("\n")}`,
+            );
+            return;
+          }
+
+          case "remind": {
+            const nowMs = yield* Clock.currentTimeMillis;
+            const rawSpec = [command.when, command.prompt]
+              .filter((part) => part.length > 0)
+              .join(" ");
+            const parsed = parseReminderSpec(rawSpec, nowMs);
+            if (parsed.kind === "error") {
+              yield* replyQuietly(input.channel, input.conversationId, parsed.message);
+              return;
+            }
+            if (bridge.createReminderTask === undefined) {
+              yield* replyQuietly(
+                input.channel,
+                input.conversationId,
+                "Reminders are unavailable in this environment.",
+              );
+              return;
+            }
+            const projectId =
+              existingBinding?.projectId ??
+              settings.messagingGateways.defaultProjectId ??
+              undefined;
+            const title = formatThreadTitle(parsed.prompt);
+            const created = yield* bridge
+              .createReminderTask({
+                name: title,
+                prompt: parsed.prompt,
+                ...(projectId !== undefined ? { projectId } : {}),
+                schedule:
+                  parsed.kind === "once"
+                    ? { type: "once", runAt: parsed.runAtIso }
+                    : {
+                        type: "fixed_time",
+                        timeOfDay: parsed.timeOfDay,
+                        ...(parsed.weekdays !== undefined ? { weekdays: parsed.weekdays } : {}),
+                      },
+                channel: input.channel,
+                conversationId: input.conversationId,
+              })
+              .pipe(
+                Effect.map((res) => ({ ok: true as const, res })),
+                Effect.catch((error) =>
+                  Effect.succeed({ ok: false as const, message: error.message }),
+                ),
+              );
+            if (!created.ok) {
+              yield* replyQuietly(input.channel, input.conversationId, created.message);
+              return;
+            }
+            yield* replyQuietly(
+              input.channel,
+              input.conversationId,
+              `Scheduled reminder "${title}" (${created.res.id}). Next run: ${created.res.nextRunAt ?? "pending"}.`,
+            );
+            return;
+          }
+
+          case "cron_run": {
+            if (command.target.length === 0) {
+              yield* replyQuietly(
+                input.channel,
+                input.conversationId,
+                "Usage: /run <index|id|query>",
+              );
+              return;
+            }
+            if (bridge.listScheduledTasks === undefined || bridge.runScheduledTask === undefined) {
+              yield* replyQuietly(
+                input.channel,
+                input.conversationId,
+                "Scheduled tasks are unavailable in this environment.",
+              );
+              return;
+            }
+            const tasksResult = yield* bridge.listScheduledTasks().pipe(
+              Effect.map((tasks) => ({ ok: true as const, tasks })),
+              Effect.catch((error) =>
+                Effect.succeed({ ok: false as const, message: error.message }),
+              ),
+            );
+            if (!tasksResult.ok) {
+              yield* replyQuietly(input.channel, input.conversationId, tasksResult.message);
+              return;
+            }
+            const matched = resolveScheduledTaskTarget(tasksResult.tasks, command.target);
+            if (matched === undefined) {
+              yield* replyQuietly(
+                input.channel,
+                input.conversationId,
+                `No scheduled task matched "${command.target}". Use /cron to list tasks.`,
+              );
+              return;
+            }
+            const runReply = yield* bridge.runScheduledTask(matched.id).pipe(
+              Effect.as(`Triggered scheduled task "${matched.name}" (${matched.id}).`),
+              Effect.catch((error) => Effect.succeed(error.message)),
+            );
+            yield* replyQuietly(input.channel, input.conversationId, runReply);
+            return;
+          }
+
+          case "cron_pause":
+          case "cron_resume": {
+            const enabling = command.kind === "cron_resume";
+            const cmdName = enabling ? "/resume" : "/pause";
+            if (command.target.length === 0) {
+              yield* replyQuietly(
+                input.channel,
+                input.conversationId,
+                `Usage: ${cmdName} <index|id|query|all>`,
+              );
+              return;
+            }
+            if (
+              bridge.listScheduledTasks === undefined ||
+              bridge.setScheduledTaskEnabled === undefined
+            ) {
+              yield* replyQuietly(
+                input.channel,
+                input.conversationId,
+                "Scheduled tasks are unavailable in this environment.",
+              );
+              return;
+            }
+            const tasksResult = yield* bridge.listScheduledTasks().pipe(
+              Effect.map((tasks) => ({ ok: true as const, tasks })),
+              Effect.catch((error) =>
+                Effect.succeed({ ok: false as const, message: error.message }),
+              ),
+            );
+            if (!tasksResult.ok) {
+              yield* replyQuietly(input.channel, input.conversationId, tasksResult.message);
+              return;
+            }
+            if (command.target.toLowerCase() === "all") {
+              if (tasksResult.tasks.length === 0) {
+                yield* replyQuietly(
+                  input.channel,
+                  input.conversationId,
+                  "No scheduled tasks configured.",
+                );
+                return;
+              }
+              let updated = 0;
+              for (const task of tasksResult.tasks) {
+                if (task.enabled !== enabling) {
+                  const res = yield* bridge.setScheduledTaskEnabled(task.id, enabling).pipe(
+                    Effect.as({ ok: true as const }),
+                    Effect.catch((error) =>
+                      Effect.succeed({ ok: false as const, message: error.message }),
+                    ),
+                  );
+                  if (!res.ok) {
+                    yield* replyQuietly(input.channel, input.conversationId, res.message);
+                    return;
+                  }
+                  updated += 1;
+                }
+              }
+              yield* replyQuietly(
+                input.channel,
+                input.conversationId,
+                enabling
+                  ? `Resumed ${updated} scheduled task(s).`
+                  : `Paused ${updated} scheduled task(s).`,
+              );
+              return;
+            }
+            const matched = resolveScheduledTaskTarget(tasksResult.tasks, command.target);
+            if (matched === undefined) {
+              yield* replyQuietly(
+                input.channel,
+                input.conversationId,
+                `No scheduled task matched "${command.target}". Use /cron to list tasks.`,
+              );
+              return;
+            }
+            const toggleReply = yield* bridge.setScheduledTaskEnabled(matched.id, enabling).pipe(
+              Effect.as(
+                `${enabling ? "Resumed" : "Paused"} scheduled task "${matched.name}" (${matched.id}).`,
+              ),
+              Effect.catch((error) => Effect.succeed(error.message)),
+            );
+            yield* replyQuietly(input.channel, input.conversationId, toggleReply);
+            return;
+          }
+
+          case "backlog": {
+            switch (command.subcommand) {
+              case "list": {
+                if (command.arg !== undefined && command.arg.length > 0) {
+                  yield* replyQuietly(
+                    input.channel,
+                    input.conversationId,
+                    "Usage: /backlog [list | add <prompt> | cancel <id>]",
+                  );
+                  return;
+                }
+                if (bridge.listBacklog === undefined) {
+                  yield* replyQuietly(
+                    input.channel,
+                    input.conversationId,
+                    "Task backlog is unavailable in this environment.",
+                  );
+                  return;
+                }
+                const listRes = yield* bridge.listBacklog().pipe(
+                  Effect.map((items) => ({ ok: true as const, items })),
+                  Effect.catch((error) =>
+                    Effect.succeed({ ok: false as const, message: error.message }),
+                  ),
+                );
+                if (!listRes.ok) {
+                  yield* replyQuietly(input.channel, input.conversationId, listRes.message);
+                  return;
+                }
+                if (listRes.items.length === 0) {
+                  yield* replyQuietly(input.channel, input.conversationId, "Backlog is empty.");
+                  return;
+                }
+                const lines = listRes.items.map(
+                  (item, idx) =>
+                    `${idx + 1}. [${item.status}] ${item.title} (p${item.priority}, ${item.id})`,
+                );
+                yield* replyQuietly(
+                  input.channel,
+                  input.conversationId,
+                  `Backlog:\n${lines.join("\n")}`,
+                );
+                return;
+              }
+              case "add": {
+                const prompt = (command.arg ?? "").trim();
+                if (prompt.length === 0) {
+                  yield* replyQuietly(
+                    input.channel,
+                    input.conversationId,
+                    "Usage: /backlog add <prompt>",
+                  );
+                  return;
+                }
+                if (bridge.enqueueBacklog === undefined) {
+                  yield* replyQuietly(
+                    input.channel,
+                    input.conversationId,
+                    "Task backlog is unavailable in this environment.",
+                  );
+                  return;
+                }
+                const projectId =
+                  existingBinding?.projectId ??
+                  settings.messagingGateways.defaultProjectId ??
+                  undefined;
+                const title = formatThreadTitle(prompt);
+                const addReply = yield* bridge
+                  .enqueueBacklog({
+                    title,
+                    prompt,
+                    ...(projectId !== undefined ? { projectId } : {}),
+                  })
+                  .pipe(
+                    Effect.map((res) => `Queued backlog task "${title}" (${res.id}).`),
+                    Effect.catch((error) => Effect.succeed(error.message)),
+                  );
+                yield* replyQuietly(input.channel, input.conversationId, addReply);
+                return;
+              }
+              case "cancel": {
+                const id = (command.arg ?? "").trim();
+                if (id.length === 0) {
+                  yield* replyQuietly(
+                    input.channel,
+                    input.conversationId,
+                    "Usage: /backlog cancel <id>",
+                  );
+                  return;
+                }
+                if (bridge.cancelBacklog === undefined) {
+                  yield* replyQuietly(
+                    input.channel,
+                    input.conversationId,
+                    "Task backlog is unavailable in this environment.",
+                  );
+                  return;
+                }
+                const cancelReply = yield* bridge.cancelBacklog(id).pipe(
+                  Effect.as(`Cancelled backlog task ${id}.`),
+                  Effect.catch((error) => Effect.succeed(error.message)),
+                );
+                yield* replyQuietly(input.channel, input.conversationId, cancelReply);
+                return;
+              }
+            }
+          }
+
+          case "hooks": {
+            switch (command.subcommand) {
+              case "list": {
+                if (command.target !== undefined && command.target.length > 0) {
+                  yield* replyQuietly(
+                    input.channel,
+                    input.conversationId,
+                    "Usage: /hooks [list | on <id> | off <id>]",
+                  );
+                  return;
+                }
+                if (bridge.listHooks === undefined) {
+                  yield* replyQuietly(
+                    input.channel,
+                    input.conversationId,
+                    "Event hooks are unavailable in this environment.",
+                  );
+                  return;
+                }
+                const listRes = yield* bridge.listHooks().pipe(
+                  Effect.map((hooks) => ({ ok: true as const, hooks })),
+                  Effect.catch((error) =>
+                    Effect.succeed({ ok: false as const, message: error.message }),
+                  ),
+                );
+                if (!listRes.ok) {
+                  yield* replyQuietly(input.channel, input.conversationId, listRes.message);
+                  return;
+                }
+                if (listRes.hooks.length === 0) {
+                  yield* replyQuietly(
+                    input.channel,
+                    input.conversationId,
+                    "No event hooks configured.",
+                  );
+                  return;
+                }
+                const lines = listRes.hooks.map(
+                  (hook, idx) =>
+                    `${idx + 1}. ${hook.enabled ? "[ON]" : "[OFF]"} ${hook.name} (${hook.kind}, ${hook.id})`,
+                );
+                yield* replyQuietly(
+                  input.channel,
+                  input.conversationId,
+                  `Event hooks:\n${lines.join("\n")}`,
+                );
+                return;
+              }
+              case "on":
+              case "off": {
+                const enabling = command.subcommand === "on";
+                const id = (command.target ?? "").trim();
+                if (id.length === 0) {
+                  yield* replyQuietly(
+                    input.channel,
+                    input.conversationId,
+                    `Usage: /hooks ${command.subcommand} <id>`,
+                  );
+                  return;
+                }
+                if (bridge.setHookEnabled === undefined) {
+                  yield* replyQuietly(
+                    input.channel,
+                    input.conversationId,
+                    "Event hooks are unavailable in this environment.",
+                  );
+                  return;
+                }
+                const hookReply = yield* bridge.setHookEnabled(id, enabling).pipe(
+                  Effect.as(`${enabling ? "Enabled" : "Disabled"} event hook ${id}.`),
+                  Effect.catch((error) => Effect.succeed(error.message)),
+                );
+                yield* replyQuietly(input.channel, input.conversationId, hookReply);
+                return;
+              }
+            }
+          }
         }
       }
 
@@ -3099,6 +4521,10 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
               })
             : expandedText;
 
+        yield* persistThreadOrigin(boundThreadId, input.channel, input.conversationId).pipe(
+          Effect.ignore,
+        );
+
         yield* replyQuietly(
           input.channel,
           input.conversationId,
@@ -3144,20 +4570,23 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
       const threadTitle = formatThreadTitle(rawTitleSource);
       const updatedAt = yield* nowIso();
       // Register binding before launch so fast run_settled/needs_input events always find it.
-      yield* upsertBinding({
-        channel: input.channel,
-        conversationId: input.conversationId,
-        projectId: targetProjectId,
-        threadId: targetThreadId,
-        title: threadTitle,
-        ...(existingBinding?.useWorktree !== undefined
-          ? { useWorktree: existingBinding.useWorktree }
-          : {}),
-        ...(existingBinding?.recentThreads !== undefined
-          ? { recentThreads: existingBinding.recentThreads }
-          : {}),
-        updatedAt,
-      }).pipe(Effect.ignore);
+      yield* upsertBinding(
+        {
+          channel: input.channel,
+          conversationId: input.conversationId,
+          projectId: targetProjectId,
+          threadId: targetThreadId,
+          title: threadTitle,
+          ...(existingBinding?.useWorktree !== undefined
+            ? { useWorktree: existingBinding.useWorktree }
+            : {}),
+          ...(existingBinding?.recentThreads !== undefined
+            ? { recentThreads: existingBinding.recentThreads }
+            : {}),
+          updatedAt,
+        },
+        targetThreadId,
+      ).pipe(Effect.ignore);
 
       yield* replyQuietly(
         input.channel,
@@ -3200,20 +4629,23 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
       }
 
       if (launched.threadId !== targetThreadId) {
-        yield* upsertBinding({
-          channel: input.channel,
-          conversationId: input.conversationId,
-          projectId: targetProjectId,
-          threadId: launched.threadId,
-          title: threadTitle,
-          ...(existingBinding?.useWorktree !== undefined
-            ? { useWorktree: existingBinding.useWorktree }
-            : {}),
-          ...(existingBinding?.recentThreads !== undefined
-            ? { recentThreads: existingBinding.recentThreads }
-            : {}),
-          updatedAt,
-        }).pipe(Effect.ignore);
+        yield* upsertBinding(
+          {
+            channel: input.channel,
+            conversationId: input.conversationId,
+            projectId: targetProjectId,
+            threadId: launched.threadId,
+            title: threadTitle,
+            ...(existingBinding?.useWorktree !== undefined
+              ? { useWorktree: existingBinding.useWorktree }
+              : {}),
+            ...(existingBinding?.recentThreads !== undefined
+              ? { recentThreads: existingBinding.recentThreads }
+              : {}),
+            updatedAt,
+          },
+          launched.threadId,
+        ).pipe(Effect.ignore);
       }
     },
   );
@@ -3222,14 +4654,19 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
     event: GatewayQueueEvent,
   ) {
     switch (event.kind) {
-      case "channel_state":
+      case "channel_state": {
+        const previousState = channelStates.get(event.channel)!.state;
         yield* setChannelState(event.channel, {
           state: event.state,
           ...(event.accountLabel !== undefined ? { accountLabel: event.accountLabel } : {}),
           ...(event.qrCode !== undefined ? { qrCode: event.qrCode } : {}),
           ...(event.lastError !== undefined ? { lastError: event.lastError } : {}),
         });
+        if (previousState !== "connected" && event.state === "connected") {
+          yield* flushOutbox(event.channel).pipe(Effect.ignore);
+        }
         return;
+      }
 
       case "incoming_message":
         yield* handleIncomingMessage({
@@ -3247,19 +4684,13 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
         const token = settingsSecretLiteral(settings.messagingGateways.telegram.botToken).trim();
         const secrets = configuredSecrets(settings);
         const allowed = isSenderAllowed("telegram", settings.messagingGateways, event.sender);
-        let callbackReply = "Unauthorized.";
-        if (allowed && (event.data.startsWith("approve:") || event.data.startsWith("deny:"))) {
-          const isApprove = event.data.startsWith("approve:");
-          const reqId = event.data.slice(isApprove ? "approve:".length : "deny:".length);
-          callbackReply = yield* handleApprovalDecision({
-            channel: "telegram",
-            conversationId: event.conversationId,
-            requestId: reqId.length > 0 ? reqId : null,
-            decision: isApprove ? "accept" : "decline",
-          });
-        } else if (allowed) {
-          callbackReply = "Unsupported action.";
-        }
+        const callbackReply = allowed
+          ? yield* handleCallbackAction({
+              channel: "telegram",
+              conversationId: event.conversationId,
+              actionData: event.data,
+            })
+          : "Unauthorized.";
         if (token.length > 0) {
           yield* executeJsonHttp({
             method: "POST",
@@ -3280,22 +4711,13 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
         const token = settingsSecretLiteral(settings.messagingGateways.discord.botToken).trim();
         const secrets = configuredSecrets(settings);
         const allowed = isSenderAllowed("discord", settings.messagingGateways, event.sender);
-        let reply = "Unauthorized.";
-        if (
-          allowed &&
-          (event.customId.startsWith("approve:") || event.customId.startsWith("deny:"))
-        ) {
-          const isApprove = event.customId.startsWith("approve:");
-          const reqId = event.customId.slice(isApprove ? "approve:".length : "deny:".length);
-          reply = yield* handleApprovalDecision({
-            channel: "discord",
-            conversationId: event.conversationId,
-            requestId: reqId.length > 0 ? reqId : null,
-            decision: isApprove ? "accept" : "decline",
-          });
-        } else if (allowed) {
-          reply = "Unsupported action.";
-        }
+        const reply = allowed
+          ? yield* handleCallbackAction({
+              channel: "discord",
+              conversationId: event.conversationId,
+              actionData: event.customId,
+            })
+          : "Unauthorized.";
         if (token.length > 0) {
           yield* executeJsonHttp({
             method: "POST",
@@ -3319,29 +4741,21 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
         if (settings === null) return;
         const secrets = configuredSecrets(settings);
         const allowed = isSenderAllowed("slack", settings.messagingGateways, event.sender);
-        let reply = "Unauthorized.";
-        if (
-          allowed &&
-          (event.actionId.startsWith("approve:") || event.actionId.startsWith("deny:"))
-        ) {
-          const isApprove = event.actionId.startsWith("approve:");
-          const reqId = event.actionId.slice(isApprove ? "approve:".length : "deny:".length);
-          reply = yield* handleApprovalDecision({
-            channel: "slack",
-            conversationId: event.conversationId,
-            requestId: reqId.length > 0 ? reqId : null,
-            decision: isApprove ? "accept" : "decline",
-          });
-        } else if (allowed) {
-          reply = "Unsupported action.";
-        }
-        if (
-          event.responseUrl !== undefined &&
-          validateMediaDownloadUrl(event.responseUrl) !== null
-        ) {
+        const reply = allowed
+          ? yield* handleCallbackAction({
+              channel: "slack",
+              conversationId: event.conversationId,
+              actionData: event.actionId,
+            })
+          : "Unauthorized.";
+        const safeResponseUrl =
+          event.responseUrl !== undefined
+            ? validateChannelOutboundUrl(event.responseUrl, "slack")
+            : null;
+        if (safeResponseUrl !== null) {
           yield* executeJsonHttp({
             method: "POST",
-            url: event.responseUrl,
+            url: safeResponseUrl,
             body: { text: redactMemorySecrets(reply), replace_original: false },
             secrets,
           }).pipe(Effect.ignore);
@@ -3353,37 +4767,57 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
     }
   });
 
-  // Drain state updates and per-channel events independently so one slow channel never stalls others.
-  yield* Queue.take(stateQueue).pipe(
-    Effect.flatMap((event) =>
-      processQueueEvent(event).pipe(
-        Effect.catchCause((cause) =>
-          Cause.hasInterruptsOnly(cause)
-            ? Effect.void
-            : Effect.logWarning("Channel gateway state event error", { cause }),
-        ),
-      ),
-    ),
-    Effect.forever,
-    Effect.forkIn(serviceScope),
-  );
+  const queueConsumerFibers: Array<Fiber.Fiber<void, never>> = [];
 
-  for (const channel of CHANNELS) {
-    const queue = channelQueues.get(channel)!;
-    yield* Queue.take(queue).pipe(
+  const ensureQueueConsumersStarted = Effect.fn(
+    "ChannelGatewayService.ensureQueueConsumersStarted",
+  )(function* () {
+    yield* loadBindings();
+    yield* loadState();
+    if (queueConsumerFibers.length > 0) return;
+
+    // Drain state updates and per-channel events independently so one slow channel never stalls others.
+    const stateFiber = yield* Queue.take(stateQueue).pipe(
       Effect.flatMap((event) =>
         processQueueEvent(event).pipe(
           Effect.catchCause((cause) =>
             Cause.hasInterruptsOnly(cause)
               ? Effect.void
-              : Effect.logWarning("Channel gateway event error", { channel, cause }),
+              : Effect.logWarning("Channel gateway state event error", { cause }),
           ),
         ),
       ),
       Effect.forever,
       Effect.forkIn(serviceScope),
     );
-  }
+    queueConsumerFibers.push(stateFiber);
+
+    for (const channel of CHANNELS) {
+      const queue = channelQueues.get(channel)!;
+      const channelFiber = yield* Queue.take(queue).pipe(
+        Effect.flatMap((event) =>
+          processQueueEvent(event).pipe(
+            Effect.catchCause((cause) =>
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.void
+                : Effect.logWarning("Channel gateway event error", { channel, cause }),
+            ),
+          ),
+        ),
+        Effect.forever,
+        Effect.forkIn(serviceScope),
+      );
+      queueConsumerFibers.push(channelFiber);
+    }
+  });
+
+  const stopQueueConsumers = Effect.fn("ChannelGatewayService.stopQueueConsumers")(function* () {
+    if (queueConsumerFibers.length === 0) return;
+    const fibers = queueConsumerFibers.splice(0, queueConsumerFibers.length);
+    for (const fiber of fibers) {
+      yield* Fiber.interrupt(fiber);
+    }
+  });
 
   const stopChannel = Effect.fn("ChannelGatewayService.stopChannel")(function* (
     channel: MessagingGatewayChannel,
@@ -3430,7 +4864,7 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
     while (!runtime.userStopped) {
       const url =
         `https://api.telegram.org/bot${token}/getUpdates` +
-        `?timeout=25&offset=${offset}&allowed_updates=${TELEGRAM_ALLOWED_UPDATES_PARAM}`;
+        `?timeout=50&offset=${offset}&allowed_updates=${TELEGRAM_ALLOWED_UPDATES_PARAM}`;
       const pollResult = yield* executeJsonHttp({
         method: "GET",
         url,
@@ -3508,6 +4942,7 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
       reconnectAttempt = 0;
       if (runtime.state !== "connected") {
         yield* setChannelState("telegram", { state: "connected", lastError: null });
+        yield* flushOutbox("telegram").pipe(Effect.ignore, Effect.forkIn(serviceScope));
       }
 
       const previousOffset = offset;
@@ -3595,9 +5030,8 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
       if (offset > previousOffset) {
         runFork(persistTelegramOffset(offset).pipe(Effect.ignore));
       }
-
       if (updates.length === 0) {
-        yield* Effect.sleep("250 millis");
+        yield* Effect.yieldNow;
       }
     }
   });
@@ -4070,6 +5504,18 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
           if (typeof envelope.envelope_id === "string" && envelope.envelope_id.length > 0) {
             ws.send(JSON.stringify({ envelope_id: envelope.envelope_id }));
           }
+          if (envelope.type === "hello") {
+            reconnectAttempt = 0;
+            if (runtime.state !== "connected") {
+              enqueueGatewayEvent({
+                kind: "channel_state",
+                channel: "slack",
+                state: "connected",
+                lastError: null,
+              });
+            }
+            return;
+          }
           if (envelope.type === "disconnect") {
             ws.close(1000, "Slack disconnect requested");
             return;
@@ -4178,6 +5624,8 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
           auth: auth.state,
           printQRInTerminal: false,
           logger: createSilentBaileysLogger(),
+          syncFullHistory: false,
+          markOnlineOnConnect: false,
         });
         return { mod, auth, sock };
       },
@@ -4363,6 +5811,7 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
     channel: MessagingGatewayChannel,
     settings: ServerSettingsData,
   ): Effect.fn.Return<void, MessagingGatewayError> {
+    yield* ensureQueueConsumersStarted();
     yield* stopChannel(channel, { userStopped: false });
     const runtime = channelStates.get(channel)!;
     runtime.userStopped = false;
@@ -4416,6 +5865,7 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
           accountLabel: label,
           lastError: null,
         });
+        yield* flushOutbox("telegram").pipe(Effect.ignore, Effect.forkIn(serviceScope));
         runtime.fiber = yield* runTelegramLoop(token, secrets).pipe(
           Effect.catchCause((cause) =>
             Cause.hasInterruptsOnly(cause)
@@ -4598,6 +6048,22 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
   const reconcileSettings = Effect.fn("ChannelGatewayService.reconcileSettings")(function* (
     settings: ServerSettingsData,
   ) {
+    const anyChannelEnabled =
+      settings.messagingGateways.enabled &&
+      CHANNELS.some((channel) => settings.messagingGateways[channel].enabled);
+    if (!anyChannelEnabled) {
+      for (const channel of CHANNELS) {
+        const runtime = channelStates.get(channel)!;
+        if (runtime.fiber !== null || runtime.state !== "disconnected") {
+          yield* stopChannel(channel, { userStopped: false });
+        }
+        runtime.configKey = buildChannelConfigKey(channel, settings);
+      }
+      yield* stopQueueConsumers();
+      return;
+    }
+
+    yield* ensureQueueConsumersStarted();
     for (const channel of CHANNELS) {
       const shouldRun =
         settings.messagingGateways.enabled && settings.messagingGateways[channel].enabled;
@@ -4727,41 +6193,11 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
         () => new MessagingGatewayError({ message: "Could not read server settings." }),
       ),
     );
-    const gw = settings.messagingGateways;
-
-    let targetId = input.targetId?.trim() ?? "";
-    if (targetId.length === 0) {
-      switch (input.channel) {
-        case "telegram":
-          targetId = gw.telegram.allowedChatIds[0]?.trim() ?? "";
-          break;
-        case "discord":
-          targetId = gw.discord.allowedChannelIds[0]?.trim() ?? "";
-          break;
-        case "slack":
-          targetId = gw.slack.allowedChannelIds[0]?.trim() ?? "";
-          break;
-        case "whatsapp": {
-          const ownId = whatsappSocket?.user?.id;
-          if (gw.whatsapp.selfChatOnly && ownId) {
-            const digits = normalizePhoneNumber(ownId);
-            targetId = digits.length > 0 ? `${digits}@s.whatsapp.net` : "";
-          } else {
-            const firstPhone = normalizePhoneNumber(gw.whatsapp.allowedPhoneNumbers[0] ?? "");
-            targetId = firstPhone.length > 0 ? `${firstPhone}@s.whatsapp.net` : "";
-          }
-          break;
-        }
-      }
-    }
-    if (targetId.length === 0) {
-      for (const entry of bindings.values()) {
-        if (entry.channel === input.channel) {
-          targetId = entry.conversationId;
-          break;
-        }
-      }
-    }
+    const targetId = resolveTargetConversationId({
+      channel: input.channel,
+      explicitId: input.targetId,
+      settings,
+    });
     if (targetId.length === 0) {
       return yield* new MessagingGatewayError({
         message: `No target conversation ID or allowlisted destination configured for ${input.channel}.`,
@@ -4783,9 +6219,129 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
     };
   });
 
-  const startRuntime: ChannelGatewayService["Service"]["startRuntime"] = Effect.gen(function* () {
+  const deliverMessage: ChannelGatewayService["Service"]["deliverMessage"] = Effect.fn(
+    "ChannelGatewayService.deliverMessage",
+  )(function* (input) {
     yield* loadBindings();
-    yield* loadState();
+    const settingsResult = yield* serverSettings.getSettings.pipe(
+      Effect.map((settings) => ({ ok: true as const, settings })),
+      Effect.orElseSucceed(() => ({ ok: false as const })),
+    );
+    if (!settingsResult.ok) {
+      return { delivered: false, error: "Could not read server settings." };
+    }
+    const settings = settingsResult.settings;
+
+    const targetId = resolveTargetConversationId({
+      channel: input.channel,
+      explicitId: input.conversationId,
+      threadId: input.threadId,
+      settings,
+    });
+    if (targetId.length === 0) {
+      return {
+        delivered: false,
+        error: `No target conversation ID or allowlisted destination configured for ${input.channel}.`,
+      };
+    }
+
+    let textWithLink = input.text;
+    if (input.threadId !== undefined && !textWithLink.includes("t3code://threads/")) {
+      const deepLink = yield* buildThreadDeepLink(input.threadId);
+      if (deepLink !== null) {
+        textWithLink = `${textWithLink}\nOpen: ${deepLink}`;
+      }
+    }
+    const redactedText = redactMemorySecrets(textWithLink);
+    if (redactedText.length === 0) {
+      return { delivered: true };
+    }
+
+    const gw = settings.messagingGateways;
+    if (
+      (input.channel === "telegram" &&
+        settingsSecretLiteral(gw.telegram.botToken).trim().length === 0) ||
+      (input.channel === "discord" &&
+        settingsSecretLiteral(gw.discord.botToken).trim().length === 0) ||
+      (input.channel === "slack" && settingsSecretLiteral(gw.slack.botToken).trim().length === 0)
+    ) {
+      return {
+        delivered: false,
+        error: `${input.channel} bot token is not configured.`,
+      };
+    }
+
+    const runtime = channelStates.get(input.channel)!;
+    const isDisconnected =
+      runtime.state !== "connected" || (input.channel === "whatsapp" && whatsappSocket === null);
+
+    if (isDisconnected) {
+      yield* enqueueOutbox({
+        channel: input.channel,
+        conversationId: targetId,
+        text: redactedText,
+        threadId: input.threadId ?? null,
+        attempts: 0,
+      });
+      return { delivered: false, queued: true };
+    }
+
+    const sendResult = yield* sendOutboundText({
+      channel: input.channel,
+      conversationId: targetId,
+      text: redactedText,
+      ...(input.inlineActions !== undefined && input.inlineActions.length > 0
+        ? { inlineActions: input.inlineActions }
+        : {}),
+    }).pipe(
+      Effect.as({ ok: true as const }),
+      Effect.catch((error) => Effect.succeed({ ok: false as const, error })),
+    );
+
+    if (sendResult.ok) {
+      return { delivered: true };
+    }
+
+    if (transientErrors.has(sendResult.error)) {
+      yield* enqueueOutbox({
+        channel: input.channel,
+        conversationId: targetId,
+        text: redactedText,
+        threadId: input.threadId ?? null,
+        attempts: 1,
+      });
+      return { delivered: false, queued: true };
+    }
+
+    return { delivered: false, error: sendResult.error.message };
+  });
+
+  const resolveOriginForThread: ChannelGatewayService["Service"]["resolveOriginForThread"] =
+    Effect.fn("ChannelGatewayService.resolveOriginForThread")(function* (threadId) {
+      return yield* bindingsLock.withPermits(1)(
+        Effect.gen(function* () {
+          yield* loadBindings();
+          const direct = threadOrigins.get(threadId);
+          if (direct !== undefined) {
+            return direct;
+          }
+          for (const binding of bindings.values()) {
+            if (
+              binding.threadId === threadId ||
+              binding.recentThreads?.some((entry) => entry.threadId === threadId)
+            ) {
+              return {
+                channel: binding.channel,
+                conversationId: binding.conversationId,
+              };
+            }
+          }
+          return null;
+        }),
+      );
+    });
+
+  const startRuntime: ChannelGatewayService["Service"]["startRuntime"] = Effect.gen(function* () {
     const milestoneEvents = yield* milestoneHub.subscribe({
       types: ["thread.run_settled", "thread.needs_input", "thread.input_resolved"],
     });
@@ -4922,6 +6478,8 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
     performAction,
     sendTestMessage,
     startRuntime,
+    deliverMessage,
+    resolveOriginForThread,
   });
 });
 

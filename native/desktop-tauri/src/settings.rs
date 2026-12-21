@@ -47,6 +47,12 @@ pub struct DesktopSettingsDocument {
     pub tailscale_serve_port: u16,
     #[serde(default = "default_quit_shortcut_mode")]
     pub quit_shortcut_mode: String,
+    #[serde(default = "default_tray_sleep_mode")]
+    pub tray_sleep_mode: String,
+    #[serde(default)]
+    pub launch_at_login: bool,
+    #[serde(default)]
+    pub automations_paused: bool,
 }
 
 fn default_true() -> bool {
@@ -65,6 +71,10 @@ fn default_quit_shortcut_mode() -> String {
     "hold".to_string()
 }
 
+fn default_tray_sleep_mode() -> String {
+    "pause".to_string()
+}
+
 impl Default for DesktopSettingsDocument {
     fn default() -> Self {
         Self {
@@ -75,7 +85,17 @@ impl Default for DesktopSettingsDocument {
             tailscale_serve_enabled: false,
             tailscale_serve_port: DEFAULT_TAILSCALE_SERVE_PORT,
             quit_shortcut_mode: default_quit_shortcut_mode(),
+            tray_sleep_mode: default_tray_sleep_mode(),
+            launch_at_login: false,
+            automations_paused: false,
         }
+    }
+}
+
+pub fn normalize_tray_sleep_mode(raw: &str) -> &'static str {
+    match raw.trim() {
+        "unload-webview" => "unload-webview",
+        _ => "pause",
     }
 }
 
@@ -108,6 +128,7 @@ impl DesktopSettingsDocument {
         self.server_exposure_mode = normalize_server_exposure_mode(&self.server_exposure_mode).to_string();
         self.tailscale_serve_port = normalize_tailscale_serve_port(self.tailscale_serve_port);
         self.quit_shortcut_mode = normalize_quit_shortcut_mode(&self.quit_shortcut_mode).to_string();
+        self.tray_sleep_mode = normalize_tray_sleep_mode(&self.tray_sleep_mode).to_string();
         self
     }
 }
@@ -347,6 +368,18 @@ pub fn atomic_write_string(target_path: &Path, contents: &str) -> Result<(), Str
         )
     })?;
 
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Err(err) = fs::set_permissions(&temp_path, fs::Permissions::from_mode(0o600)) {
+            let _ = fs::remove_file(&temp_path);
+            return Err(format!(
+                "Failed to set permissions on {}: {err}",
+                temp_path.display()
+            ));
+        }
+    }
+
     if let Err(err) = fs::rename(&temp_path, &resolved) {
         let _ = fs::remove_file(&temp_path);
         return Err(format!(
@@ -459,6 +492,9 @@ mod tests {
         assert!(!defaults.tailscale_serve_enabled);
         assert_eq!(defaults.tailscale_serve_port, 443);
         assert_eq!(defaults.quit_shortcut_mode, "hold");
+        assert_eq!(defaults.tray_sleep_mode, "pause");
+        assert!(!defaults.launch_at_login);
+        assert!(!defaults.automations_paused);
         assert!(defaults.main_window_bounds.is_none());
 
         // Legacy file with only localEnvironmentEnabled still loads with defaults
@@ -467,6 +503,9 @@ mod tests {
         assert!(!legacy.local_environment_enabled);
         assert!(legacy.close_to_tray);
         assert_eq!(legacy.server_exposure_mode, "local-only");
+        assert_eq!(legacy.tray_sleep_mode, "pause");
+        assert!(!legacy.launch_at_login);
+        assert!(!legacy.automations_paused);
 
         // Read-modify-write preserves unrelated fields
         update_desktop_settings(&paths, |doc| {
@@ -482,8 +521,22 @@ mod tests {
             doc.tailscale_serve_port = 8443;
             doc.quit_shortcut_mode = "double-press".to_string();
             doc.close_to_tray = false;
+            doc.tray_sleep_mode = "unload-webview".to_string();
+            doc.launch_at_login = true;
+            doc.automations_paused = true;
         })
         .unwrap();
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&paths.desktop_settings_path)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600);
+        }
 
         write_local_environment_enabled(&paths, true).unwrap();
         let updated = read_desktop_settings(&paths);
@@ -493,6 +546,19 @@ mod tests {
         assert!(updated.tailscale_serve_enabled);
         assert_eq!(updated.tailscale_serve_port, 8443);
         assert_eq!(updated.quit_shortcut_mode, "double-press");
+        assert_eq!(updated.tray_sleep_mode, "unload-webview");
+        assert!(updated.launch_at_login);
+        assert!(updated.automations_paused);
+
+        // Invalid traySleepMode normalizes to "pause"
+        fs::write(
+            &paths.desktop_settings_path,
+            r#"{"traySleepMode":"invalid-mode","launchAtLogin":true}"#,
+        )
+        .unwrap();
+        let normalized = read_desktop_settings(&paths);
+        assert_eq!(normalized.tray_sleep_mode, "pause");
+        assert!(normalized.launch_at_login);
         assert_eq!(
             updated.main_window_bounds,
             Some(WindowBounds {

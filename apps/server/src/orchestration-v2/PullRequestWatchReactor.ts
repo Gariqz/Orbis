@@ -31,7 +31,7 @@ import * as Exit from "effect/Exit";
 import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Schedule from "effect/Schedule";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import type * as Scope from "effect/Scope";
@@ -251,6 +251,8 @@ export const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const bootedAt = yield* Clock.currentTimeMillis;
   const lives = new Map<string, WatchLife>();
+  const sweepWakeup = yield* Queue.sliding<void>(1);
+  let hasActiveWatches = false;
 
   const lifeOf = (target: WatchTarget): WatchLife => {
     const existing = lives.get(lifeKey(target));
@@ -823,6 +825,7 @@ export const make = Effect.gen(function* () {
     }));
     if (changed === undefined) {
       currentGroups = groups;
+      hasActiveWatches = groups.length > 0;
       for (const cache of [readFailures, lastReads, threadTails]) {
         for (const key of cache.keys()) if (!byPullRequest.has(key)) cache.delete(key);
       }
@@ -989,21 +992,45 @@ export const make = Effect.gen(function* () {
     // sweep would otherwise be taken as old news and never wake the thread.
     yield* forkParked(
       Stream.runForEach(engine.streamDomainEvents, (event) => {
+        if (event.type === "thread.pull-request-link-updated") {
+          if (event.payload.watch === undefined) return Effect.void;
+          hasActiveWatches = true;
+          return Queue.offer(sweepWakeup, undefined).pipe(Effect.asVoid);
+        }
         if (event.type !== "thread.pull-request-synced") return Effect.void;
-        const unread = visibleThreadPullRequests(event.payload.pullRequests ?? []).flatMap((link) =>
+        const visible = visibleThreadPullRequests(event.payload.pullRequests ?? []);
+        const unread = visible.flatMap((link) =>
           link.watch === undefined || lives.has(lifeKeyOf(event.threadId, link, link.watch))
             ? []
             : [threadPullRequestKeyOf(link)],
         );
-        return Effect.forEach(new Set(unread), readOnChange, { discard: true });
+        const rearm = visible.some((link) => link.watch !== undefined)
+          ? Effect.sync(() => {
+              hasActiveWatches = true;
+            }).pipe(Effect.andThen(Queue.offer(sweepWakeup, undefined)), Effect.asVoid)
+          : Effect.void;
+        return rearm.pipe(
+          Effect.andThen(Effect.forEach(new Set(unread), readOnChange, { discard: true })),
+        );
       }).pipe(Effect.catchCause(logFailure("pull request watch event stream failed", {}))),
     );
     yield* forkParked(
-      sweep.pipe(
-        Effect.andThen(follow),
-        Effect.repeat(Schedule.spaced(`${SWEEP_MINUTES} minutes`)),
-        Effect.asVoid,
-      ),
+      Effect.gen(function* () {
+        yield* sweep;
+        yield* follow;
+        return yield* Effect.forever(
+          Effect.gen(function* () {
+            if (!hasActiveWatches) {
+              yield* Queue.take(sweepWakeup);
+            }
+            yield* Effect.sleep(`${SWEEP_MINUTES} minutes`);
+            yield* Queue.clear(sweepWakeup);
+            if (!hasActiveWatches) return;
+            yield* sweep;
+            yield* follow;
+          }),
+        );
+      }),
     );
   });
 

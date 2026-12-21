@@ -1,4 +1,14 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Bounded pre-check shell commands with explicit timeout and sanitized environment.
+import * as NodeChildProcess from "node:child_process";
+// @effect-diagnostics nodeBuiltinImport:off -- Synchronous SHA-256 hashing for URL watch content change detection.
+import * as NodeCrypto from "node:crypto";
 import {
+  AutomationChainConfig,
+  AutomationDeliveryConfig,
+  AutomationMissedRunPolicy,
+  AutomationPowerPolicy,
+  AutomationPreCheckConfig,
+  AutomationQuietHours,
   CommandId,
   MessageId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
@@ -28,6 +38,9 @@ import {
   scheduledTaskThreadMode,
   managedRuntimeModeDenial,
 } from "@t3tools/contracts";
+import { DEFAULT_AUTONOMY_POLICY } from "@t3tools/contracts/settings";
+import { validateCronExpression } from "@t3tools/shared/cron";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -40,6 +53,9 @@ import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Exit from "effect/Exit";
 import * as Duration from "effect/Duration";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Metric from "effect/Metric";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -51,6 +67,12 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import {
+  evaluateAutonomyCommand,
+  isBlockedPrivateOrMetadataUrl,
+} from "../../../../packages/shared/src/autonomyPolicy.ts";
+import * as HostPowerProbe from "../background/HostPowerProbe.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Metrics from "../observability/Metrics.ts";
@@ -59,10 +81,18 @@ import { OrchestratorDispatchError } from "../orchestration-v2/Orchestrator.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
+import * as SelfImprovingMemoryService from "../workspace/SelfImprovingMemoryService.ts";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
-import { isMissedFixedTimeRun, isSameSchedule, nextScheduledRunAt } from "./Schedule.ts";
+import * as AutomationDeliveryService from "./AutomationDeliveryService.ts";
+import {
+  isInQuietHours,
+  isMissedFixedTimeRun,
+  isSameSchedule,
+  nextScheduledRunAt,
+} from "./Schedule.ts";
 import {
   redactHeaders,
   redactQuery,
@@ -205,6 +235,38 @@ const decodeWorkspaceStrategyJson = Schema.decodeUnknownEffect(
 const decodeModelSelectionJson = Schema.decodeUnknownEffect(
   Schema.fromJsonString(ScheduledTask.fields.modelSelection),
 );
+const decodeDeliveryJson = Schema.decodeUnknownOption(
+  Schema.fromJsonString(AutomationDeliveryConfig),
+);
+const decodeQuietHoursJson = Schema.decodeUnknownOption(
+  Schema.fromJsonString(AutomationQuietHours),
+);
+const decodePowerPolicyJson = Schema.decodeUnknownOption(
+  Schema.fromJsonString(AutomationPowerPolicy),
+);
+const decodeMissedRunPolicy = Schema.decodeUnknownOption(AutomationMissedRunPolicy);
+const decodePreCheckJson = Schema.decodeUnknownOption(
+  Schema.fromJsonString(AutomationPreCheckConfig),
+);
+const decodeChainJson = Schema.decodeUnknownOption(Schema.fromJsonString(AutomationChainConfig));
+
+interface UrlWatchState {
+  readonly etag?: string | undefined;
+  readonly lastModified?: string | undefined;
+  readonly bodyHash?: string | undefined;
+  readonly lastStatus?: number | undefined;
+  readonly checkedAt?: string | undefined;
+}
+
+const UrlWatchStateSchema = Schema.Struct({
+  etag: Schema.optional(Schema.String),
+  lastModified: Schema.optional(Schema.String),
+  bodyHash: Schema.optional(Schema.String),
+  lastStatus: Schema.optional(Schema.Number),
+  checkedAt: Schema.optional(Schema.String),
+});
+const decodeWatchStateJson = Schema.decodeUnknownOption(Schema.fromJsonString(UrlWatchStateSchema));
+const encodeWatchStateJson = Schema.encodeSync(Schema.fromJsonString(UrlWatchStateSchema));
 const HeadersJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
 const MissingFieldsJson = Schema.fromJsonString(Schema.Array(Schema.String));
 const decodeHeadersJson = Schema.decodeUnknownOption(HeadersJson);
@@ -249,6 +311,15 @@ interface ScheduledTaskRow {
   readonly run_count: number;
   readonly webhook_token: string | null;
   readonly webhook_secret: string | null;
+  readonly all_projects?: number | undefined;
+  readonly delivery_json?: string | null | undefined;
+  readonly quiet_hours_json?: string | null | undefined;
+  readonly power_policy_json?: string | null | undefined;
+  readonly missed_run_policy?: string | null | undefined;
+  readonly pre_check_json?: string | null | undefined;
+  readonly chain_json?: string | null | undefined;
+  readonly last_delivery_hash?: string | null | undefined;
+  readonly watch_state_json?: string | null | undefined;
 }
 
 interface WebhookDeliveryRow {
@@ -280,6 +351,9 @@ export class ScheduledTaskService extends Context.Service<
     readonly setEnabled: (
       input: ScheduledTaskSetEnabledInput,
     ) => Effect.Effect<ScheduledTaskMutationResult, ScheduledTaskError>;
+    readonly setAllEnabled: (
+      enabled: boolean,
+    ) => Effect.Effect<{ readonly updatedCount: number }, ScheduledTaskError>;
     readonly delete: (
       input: ScheduledTaskDeleteInput,
     ) => Effect.Effect<ScheduledTaskDeleteResult, ScheduledTaskError>;
@@ -337,13 +411,13 @@ const UNSUCCESSFUL_RUN_ERRORS = {
 const localNow = DateTime.withCurrentZoneLocal(DateTime.nowInCurrentZone);
 
 function nextRunAt(
-  task: Pick<ScheduledTask, "enabled" | "schedule">,
+  task: Pick<ScheduledTask, "enabled" | "schedule" | "quietHours">,
   from: DateTime.DateTime,
 ): string | null {
   if (!task.enabled) return null;
   // Decoded intervals can overflow DateTime; unrepresentable occurrences have no next run.
   try {
-    const next = nextScheduledRunAt(task.schedule, from);
+    const next = nextScheduledRunAt(task.schedule, from, task.quietHours);
     return next !== null && Number.isFinite(DateTime.toEpochMillis(next)) ? iso(next) : null;
   } catch {
     return null;
@@ -355,7 +429,7 @@ function nextRunAt(
  * (`lastRunAt`), so a manual run that began before its time does not use it up.
  */
 function nextRunAfterRun(
-  task: Pick<ScheduledTask, "enabled" | "schedule" | "lastRunAt">,
+  task: Pick<ScheduledTask, "enabled" | "schedule" | "lastRunAt" | "quietHours">,
   now: DateTime.DateTime,
 ): string | null {
   const startedAt =
@@ -370,7 +444,7 @@ function nextRunAfterRun(
 
 /** An enabled one-time task with a past time would never run, so saving it is an error. */
 function requireFutureOnce(
-  task: Pick<ScheduledTask, "enabled" | "schedule">,
+  task: Pick<ScheduledTask, "enabled" | "schedule" | "quietHours">,
   now: DateTime.DateTime,
   taskId: ScheduledTaskId,
 ) {
@@ -416,6 +490,18 @@ const decodeRow = Effect.fnUntraced(
     const webhook = schedule.type === "webhook" ? webhookEndpoint(row, origin) : undefined;
     const workspaceStrategy = yield* decodeWorkspaceStrategyJson(row.workspace_strategy_json);
     const modelSelection = yield* decodeModelSelectionJson(row.model_selection_json);
+    const delivery =
+      row.delivery_json == null ? Option.none() : decodeDeliveryJson(row.delivery_json);
+    const quietHours =
+      row.quiet_hours_json == null ? Option.none() : decodeQuietHoursJson(row.quiet_hours_json);
+    const powerPolicy =
+      row.power_policy_json == null ? Option.none() : decodePowerPolicyJson(row.power_policy_json);
+    const missedRunPolicy =
+      row.missed_run_policy == null ? Option.none() : decodeMissedRunPolicy(row.missed_run_policy);
+    const preCheck =
+      row.pre_check_json == null ? Option.none() : decodePreCheckJson(row.pre_check_json);
+    const chain = row.chain_json == null ? Option.none() : decodeChainJson(row.chain_json);
+
     return yield* decodeTask({
       id: row.task_id,
       title: row.title,
@@ -439,6 +525,13 @@ const decodeRow = Effect.fnUntraced(
       lastRunError: row.last_run_error,
       runCount: row.run_count,
       ...(webhook === undefined ? {} : { webhook }),
+      ...(row.all_projects === 1 ? { allProjects: true } : {}),
+      ...(Option.isSome(delivery) ? { delivery: delivery.value } : {}),
+      ...(Option.isSome(quietHours) ? { quietHours: quietHours.value } : {}),
+      ...(Option.isSome(powerPolicy) ? { powerPolicy: powerPolicy.value } : {}),
+      ...(Option.isSome(missedRunPolicy) ? { missedRunPolicy: missedRunPolicy.value } : {}),
+      ...(Option.isSome(preCheck) ? { preCheck: preCheck.value } : {}),
+      ...(Option.isSome(chain) ? { chain: chain.value } : {}),
     });
   },
   (effect, row, _origin?) =>
@@ -486,6 +579,180 @@ export const listDueTasks = Effect.fn("ScheduledTaskService.listDueTasks")(funct
   return tasks;
 });
 
+const PRE_CHECK_MAX_TIMEOUT_MS = 10_000;
+const PRE_CHECK_MAX_OUTPUT_BYTES = 64 * 1024;
+const URL_WATCH_MAX_BODY_BYTES = 512 * 1024;
+const URL_WATCH_MAX_REDIRECTS = 3;
+const URL_WATCH_TIMEOUT_MS = 10_000;
+
+function sha256Hex(text: string): string {
+  return NodeCrypto.createHash("sha256").update(text, "utf8").digest("hex");
+}
+
+function sanitizePreCheckEnv(): Record<string, string> {
+  const sanitized: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value === undefined) continue;
+    if (/(?:KEY|TOKEN|SECRET|PASSWORD)/i.test(key)) continue;
+    sanitized[key] = value;
+  }
+  return sanitized;
+}
+
+function runBoundedProcess(input: {
+  readonly command: string;
+  readonly args?: ReadonlyArray<string>;
+  readonly shell: boolean;
+  readonly cwd: string;
+  readonly timeoutMs: number;
+  readonly env: Record<string, string>;
+}): Effect.Effect<{
+  readonly exitCode: number | null;
+  readonly stdout: string;
+  readonly timedOut: boolean;
+}> {
+  const clampedTimeout = Math.max(
+    1,
+    Math.min(PRE_CHECK_MAX_TIMEOUT_MS, Math.floor(input.timeoutMs)),
+  );
+  return Effect.callback((resume) => {
+    const child = input.shell
+      ? NodeChildProcess.spawn(input.command, {
+          cwd: input.cwd,
+          shell: true,
+          env: input.env,
+          stdio: ["ignore", "pipe", "pipe"],
+          windowsHide: true,
+        })
+      : NodeChildProcess.spawn(input.command, [...(input.args ?? [])], {
+          cwd: input.cwd,
+          shell: false,
+          env: input.env,
+          stdio: ["ignore", "pipe", "pipe"],
+          windowsHide: true,
+        });
+
+    let settled = false;
+    let timedOut = false;
+    let stdout = "";
+
+    child.stdout?.on("data", (chunk: Buffer | string) => {
+      if (stdout.length >= PRE_CHECK_MAX_OUTPUT_BYTES) return;
+      const str = typeof chunk === "string" ? chunk : chunk.toString("utf8");
+      stdout += str.slice(0, PRE_CHECK_MAX_OUTPUT_BYTES - stdout.length);
+    });
+
+    const finish = (exitCode: number | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resume(Effect.succeed({ exitCode, stdout, timedOut }));
+    };
+
+    // @effect-diagnostics-next-line globalTimersInEffect:off -- Bounded pre-check timeout cleared on child exit or interruption.
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try {
+        child.kill("SIGTERM");
+      } catch {
+        // Ignore already-exited child.
+      }
+      finish(null);
+    }, clampedTimeout);
+
+    child.on("error", () => finish(1));
+    child.on("close", (code) => finish(code));
+
+    return Effect.sync(() => {
+      clearTimeout(timer);
+      if (!settled) {
+        settled = true;
+        try {
+          child.kill("SIGTERM");
+        } catch {
+          // Ignore already-exited child.
+        }
+      }
+    });
+  });
+}
+
+function extractJsonPathValue(rawBody: string, pathExpr: string): string {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawBody);
+  } catch {
+    return "";
+  }
+  const segments = pathExpr
+    .replace(/\[(\d+)\]/g, ".$1")
+    .split(".")
+    .map((segment) => segment.trim())
+    .filter((segment) => segment.length > 0);
+  let cursor: unknown = parsed;
+  for (const segment of segments) {
+    if (cursor === null || cursor === undefined || typeof cursor !== "object") {
+      return "";
+    }
+    if (Array.isArray(cursor)) {
+      const idx = Number(segment);
+      if (!Number.isInteger(idx) || idx < 0 || idx >= cursor.length) return "";
+      cursor = cursor[idx];
+    } else if (Object.hasOwn(cursor, segment)) {
+      cursor = (cursor as Record<string, unknown>)[segment];
+    } else {
+      return "";
+    }
+  }
+  if (cursor === undefined || cursor === null) return "";
+  return typeof cursor === "string" ? cursor : JSON.stringify(cursor);
+}
+
+function resolveRedirectUrl(location: string, baseUrl: string): string | null {
+  try {
+    return new URL(location, baseUrl).toString();
+  } catch {
+    return null;
+  }
+}
+
+function isSameQuietHours(
+  a: AutomationQuietHours | undefined,
+  b: AutomationQuietHours | undefined,
+): boolean {
+  if (a === undefined && b === undefined) return true;
+  if (a === undefined || b === undefined) return false;
+  return (
+    a.start === b.start &&
+    a.end === b.end &&
+    (a.timeZone ?? undefined) === (b.timeZone ?? undefined) &&
+    (a.mode ?? undefined) === (b.mode ?? undefined)
+  );
+}
+
+function extractWatchContent(
+  rawBody: string,
+  schedule: {
+    readonly extractPath?: string | undefined;
+    readonly extractRegex?: string | undefined;
+  },
+): string {
+  let value = rawBody;
+  if (schedule.extractPath !== undefined && schedule.extractPath.trim().length > 0) {
+    value = extractJsonPathValue(value, schedule.extractPath);
+  }
+  if (schedule.extractRegex !== undefined && schedule.extractRegex.trim().length > 0) {
+    try {
+      const re = new RegExp(schedule.extractRegex);
+      const match = re.exec(value);
+      value = match ? (match[1] ?? match[0] ?? "") : "";
+    } catch {
+      value = "";
+    }
+  }
+  return value;
+}
+
 export const layer = Layer.effect(
   ScheduledTaskService,
   Effect.gen(function* () {
@@ -501,6 +768,20 @@ export const layer = Layer.effect(
     const scheduler = yield* Scheduler.Scheduler;
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
+    const automationDeliveryOpt = yield* Effect.serviceOption(
+      AutomationDeliveryService.AutomationDeliveryService,
+    );
+    const hostPowerProbeOpt = yield* Effect.serviceOption(HostPowerProbe.HostPowerProbe);
+    const projectStoreOpt = yield* Effect.serviceOption(ProjectStore.ProjectStoreV2);
+    const serverSettingsOpt = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+    const httpClientOpt = yield* Effect.serviceOption(HttpClient.HttpClient);
+    const memoryOpt = yield* Effect.serviceOption(
+      SelfImprovingMemoryService.SelfImprovingMemoryService,
+    );
+    const notifyScheduler = Effect.suspend(() => {
+      const notify = scheduler.notify;
+      return Effect.isEffect(notify) ? notify : Effect.void;
+    }).pipe(Effect.ignoreCause);
     // A folder that is not a Git repository, Scratch included, cannot hold a worktree.
     // Checked at fire time too: rows saved before this fallback, or whose folder has
     // since stopped being a repository, still carry a worktree strategy. Selected tracked
@@ -577,7 +858,16 @@ export const layer = Layer.effect(
         last_run_error,
         run_count,
         webhook_token,
-        webhook_secret
+        webhook_secret,
+        all_projects,
+        delivery_json,
+        quiet_hours_json,
+        power_policy_json,
+        missed_run_policy,
+        pre_check_json,
+        chain_json,
+        last_delivery_hash,
+        watch_state_json
       FROM scheduled_tasks
       -- Not updated_at: toggles, runs and edits rewrite it, and clients render
       -- this order as-is, so rows would move under the pointer.
@@ -619,7 +909,16 @@ export const layer = Layer.effect(
         last_run_error,
         run_count,
         webhook_token,
-        webhook_secret
+        webhook_secret,
+        all_projects,
+        delivery_json,
+        quiet_hours_json,
+        power_policy_json,
+        missed_run_policy,
+        pre_check_json,
+        chain_json,
+        last_delivery_hash,
+        watch_state_json
       FROM scheduled_tasks
       WHERE task_id = ${id}
     `.pipe(NodeSqliteClient.readOnly);
@@ -699,7 +998,14 @@ export const layer = Layer.effect(
           last_run_error,
           run_count,
           webhook_token,
-          webhook_secret
+          webhook_secret,
+          all_projects,
+          delivery_json,
+          quiet_hours_json,
+          power_policy_json,
+          missed_run_policy,
+          pre_check_json,
+          chain_json
         )
         SELECT
           ${task.id},
@@ -724,7 +1030,14 @@ export const layer = Layer.effect(
           ${task.lastRunError},
           ${task.runCount},
           ${webhook.token},
-          ${webhook.secret}
+          ${webhook.secret},
+          ${task.allProjects ? 1 : 0},
+          ${task.delivery === undefined ? null : JSON.stringify(task.delivery)},
+          ${task.quietHours === undefined ? null : JSON.stringify(task.quietHours)},
+          ${task.powerPolicy === undefined ? null : JSON.stringify(task.powerPolicy)},
+          ${task.missedRunPolicy ?? null},
+          ${task.preCheck === undefined ? null : JSON.stringify(task.preCheck)},
+          ${task.chain === undefined ? null : JSON.stringify(task.chain)}
         WHERE ${requireExisting ? 0 : 1} = 1
            OR EXISTS (SELECT 1 FROM scheduled_tasks WHERE task_id = ${task.id})
         ON CONFLICT (task_id)
@@ -747,6 +1060,13 @@ export const layer = Layer.effect(
           runtime_mode = excluded.runtime_mode,
           interaction_mode = excluded.interaction_mode,
           updated_at = excluded.updated_at,
+          all_projects = excluded.all_projects,
+          delivery_json = excluded.delivery_json,
+          quiet_hours_json = excluded.quiet_hours_json,
+          power_policy_json = excluded.power_policy_json,
+          missed_run_policy = excluded.missed_run_policy,
+          pre_check_json = excluded.pre_check_json,
+          chain_json = excluded.chain_json,
           -- Keep a next_run_at that a finishing run moved during this save, unless
           -- another edit changed the schedule or enabled state meanwhile.
           next_run_at = CASE
@@ -923,6 +1243,482 @@ export const layer = Layer.effect(
       ),
     );
 
+    const deliverOutcomeSafely = Effect.fn("ScheduledTaskService.deliverOutcomeSafely")(
+      function* (input: {
+        readonly task: ScheduledTask;
+        readonly status: "succeeded" | "failed";
+        readonly summaryText: string;
+        readonly threadId?: ThreadId | null | undefined;
+        readonly runId?: Parameters<
+          AutomationDeliveryService.AutomationDeliveryService["Service"]["deliverRunOutcome"]
+        >[0]["runId"];
+        readonly lastDeliveryHash?: string | null | undefined;
+        readonly previousRunStatus?: string | null | undefined;
+      }) {
+        if (Option.isNone(automationDeliveryOpt)) return;
+        const result = yield* automationDeliveryOpt.value
+          .deliverRunOutcome({
+            taskId: input.task.id,
+            projectId: input.task.projectId,
+            title: input.task.title,
+            status: input.status,
+            summaryText: input.summaryText,
+            threadId: input.threadId ?? input.task.threadId,
+            runId: input.runId ?? null,
+            delivery: input.task.delivery,
+            lastDeliveryHash: input.lastDeliveryHash ?? null,
+            lastRunStatus: input.previousRunStatus ?? input.task.lastRunStatus,
+            chain: input.task.chain,
+            chainDepth: 0,
+          })
+          .pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("ScheduledTaskService delivery failed", {
+                taskId: input.task.id,
+                cause,
+              }).pipe(Effect.as(null)),
+            ),
+          );
+        if (result !== null && result.suppressedReason === undefined) {
+          yield* sql`
+          UPDATE scheduled_tasks
+          SET last_delivery_hash = ${result.nextHash}
+          WHERE task_id = ${input.task.id}
+        `.pipe(Effect.ignore);
+          yield* notifyChanged;
+        }
+      },
+    );
+
+    const recordPreDispatchSkip = Effect.fn("ScheduledTaskService.recordPreDispatchSkip")(
+      function* (input: {
+        readonly task: ScheduledTask;
+        readonly startedAt: DateTime.DateTime;
+        readonly countAsRun: boolean;
+        readonly watchStateJson?: string | undefined;
+      }) {
+        const nowIso = iso(input.startedAt);
+        const next = nextRunAt(input.task, input.startedAt);
+        if (input.countAsRun) {
+          yield* sql`
+            UPDATE scheduled_tasks
+            SET updated_at = ${nowIso},
+                last_run_at = ${nowIso},
+                last_run_status = 'succeeded',
+                last_run_error = NULL,
+                next_run_at = ${next},
+                run_count = run_count + 1
+                ${input.watchStateJson === undefined ? sql`` : sql`, watch_state_json = ${input.watchStateJson}`}
+            WHERE task_id = ${input.task.id}
+          `.pipe(
+            Effect.mapError((cause) =>
+              taskError("Could not record pre-dispatch skip.", { taskId: input.task.id, cause }),
+            ),
+          );
+        } else {
+          yield* sql`
+            UPDATE scheduled_tasks
+            SET updated_at = ${nowIso},
+                next_run_at = ${next}
+            WHERE task_id = ${input.task.id}
+          `.pipe(
+            Effect.mapError((cause) =>
+              taskError("Could not update next run after power skip.", {
+                taskId: input.task.id,
+                cause,
+              }),
+            ),
+          );
+        }
+        yield* notifyChanged;
+        return {
+          ...input.task,
+          updatedAt: nowIso,
+          nextRunAt: next,
+          ...(input.countAsRun
+            ? {
+                lastRunAt: nowIso,
+                lastRunStatus: "succeeded" as const,
+                lastRunError: null,
+                runCount: input.task.runCount + 1,
+              }
+            : {}),
+        } satisfies ScheduledTask;
+      },
+    );
+
+    const checkPowerPolicyGate = Effect.fn("ScheduledTaskService.checkPowerPolicyGate")(function* (
+      task: ScheduledTask,
+    ) {
+      const policy = task.powerPolicy;
+      if (policy === undefined || policy === "always") {
+        return { skip: false as const };
+      }
+      const probe = Option.isSome(hostPowerProbeOpt)
+        ? hostPowerProbeOpt.value.probe
+        : HostPowerProbe.probeHostPower;
+      const state = yield* probe.pipe(
+        Effect.orElseSucceed(() => HostPowerProbe.NOMINAL_HOST_POWER),
+      );
+      if (policy === "skip_on_battery" && state.onBattery) {
+        return { skip: true as const, reason: "on_battery" };
+      }
+      if (
+        policy === "pause_on_low_battery" &&
+        (state.lowPower ||
+          (state.onBattery && state.batteryPercent !== null && state.batteryPercent <= 20))
+      ) {
+        return { skip: true as const, reason: "low_battery" };
+      }
+      return { skip: false as const };
+    });
+
+    const resolveProjectCwd = (projectId: ProjectId) =>
+      Option.isSome(projectStoreOpt)
+        ? projectStoreOpt.value.get(projectId).pipe(
+            Effect.map((opt) => (Option.isSome(opt) ? opt.value.workspaceRoot : null)),
+            Effect.orElseSucceed(() => null),
+          )
+        : Effect.succeed(null);
+
+    const runPreCheckGate = Effect.fn("ScheduledTaskService.runPreCheckGate")(function* (
+      task: ScheduledTask,
+    ): Effect.fn.Return<{ readonly proceed: boolean; readonly error?: string | undefined }> {
+      const preCheck = task.preCheck;
+      if (preCheck === undefined) {
+        return { proceed: true };
+      }
+      const cwd = yield* resolveProjectCwd(task.projectId);
+      const env = sanitizePreCheckEnv();
+
+      if (preCheck.kind === "git_dirty") {
+        if (cwd === null) return { proceed: true };
+        const res = yield* runBoundedProcess({
+          command: "git",
+          args: ["status", "--porcelain"],
+          shell: false,
+          cwd,
+          timeoutMs: preCheck.timeoutMs ?? PRE_CHECK_MAX_TIMEOUT_MS,
+          env,
+        });
+        return { proceed: res.exitCode === 0 && res.stdout.trim().length > 0 };
+      }
+
+      if (preCheck.kind === "git_ahead_behind") {
+        if (cwd === null) return { proceed: true };
+        const res = yield* runBoundedProcess({
+          command: "git",
+          args: ["status", "--porcelain", "-b"],
+          shell: false,
+          cwd,
+          timeoutMs: preCheck.timeoutMs ?? PRE_CHECK_MAX_TIMEOUT_MS,
+          env,
+        });
+        if (res.exitCode !== 0) return { proceed: false };
+        const firstLine = res.stdout.split(/\r?\n/u, 1)[0] ?? "";
+        return { proceed: /\[(?:ahead|behind)\s+\d+/i.test(firstLine) };
+      }
+
+      const cmd = preCheck.command?.trim() ?? "";
+      if (cmd.length === 0) {
+        return { proceed: false };
+      }
+      const autonomyPolicy = Option.isSome(serverSettingsOpt)
+        ? yield* serverSettingsOpt.value.getSettings.pipe(
+            Effect.map((settings) => settings.autonomyPolicy),
+            Effect.orElseSucceed(() => DEFAULT_AUTONOMY_POLICY),
+          )
+        : DEFAULT_AUTONOMY_POLICY;
+      const evaluation = evaluateAutonomyCommand(cmd, autonomyPolicy);
+      if (evaluation.decision !== "allow") {
+        return {
+          proceed: false,
+          error: `Pre-check command blocked by autonomy policy (${evaluation.decision}).`,
+        };
+      }
+      const targetCwd = cwd ?? (yield* HostProcess.WorkingDirectory);
+      const res = yield* runBoundedProcess({
+        command: cmd,
+        shell: true,
+        cwd: targetCwd,
+        timeoutMs: preCheck.timeoutMs ?? PRE_CHECK_MAX_TIMEOUT_MS,
+        env,
+      });
+      return { proceed: !res.timedOut && res.exitCode === 0 };
+    });
+
+    const executeUrlWatchRequest = Effect.fn("ScheduledTaskService.executeUrlWatchRequest")(
+      function* (
+        rawUrl: string,
+        headers: Record<string, string>,
+      ): Effect.fn.Return<
+        | {
+            readonly ok: true;
+            readonly status: number;
+            readonly etag?: string | undefined;
+            readonly lastModified?: string | undefined;
+            readonly body: string;
+          }
+        | { readonly ok: false; readonly error: string }
+      > {
+        let currentUrl = rawUrl;
+        for (let hop = 0; hop <= URL_WATCH_MAX_REDIRECTS; hop += 1) {
+          if (isBlockedPrivateOrMetadataUrl(currentUrl, false)) {
+            return {
+              ok: false,
+              error: `URL watch blocked private or metadata address: ${currentUrl}`,
+            };
+          }
+
+          const runWithClient = (client: HttpClient.HttpClient) => {
+            const req = HttpClientRequest.get(currentUrl).pipe(
+              HttpClientRequest.setHeaders(headers),
+            );
+            return client.execute(req).pipe(
+              Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+              Effect.flatMap((res) =>
+                Effect.gen(function* () {
+                  const text = res.status === 304 ? "" : yield* res.text;
+                  return {
+                    status: res.status,
+                    etag: res.headers["etag"],
+                    lastModified: res.headers["last-modified"],
+                    location: res.headers["location"],
+                    body: text.slice(0, URL_WATCH_MAX_BODY_BYTES),
+                  };
+                }),
+              ),
+              Effect.timeoutOption(URL_WATCH_TIMEOUT_MS),
+              Effect.exit,
+            );
+          };
+
+          const resExit = Option.isSome(httpClientOpt)
+            ? yield* runWithClient(httpClientOpt.value)
+            : yield* Effect.flatMap(HttpClient.HttpClient, runWithClient).pipe(
+                Effect.provide(FetchHttpClient.layer),
+              );
+          if (Exit.isFailure(resExit)) {
+            return {
+              ok: false,
+              error: `URL watch fetch failed: ${errorMessage(resExit.cause)}`,
+            };
+          }
+          if (Option.isNone(resExit.value)) {
+            return {
+              ok: false,
+              error: `URL watch request timed out after ${URL_WATCH_TIMEOUT_MS}ms.`,
+            };
+          }
+          const value = resExit.value.value;
+          if (value.status >= 300 && value.status < 400 && value.status !== 304 && value.location) {
+            const resolved = resolveRedirectUrl(value.location, currentUrl);
+            if (resolved === null) {
+              return { ok: false, error: "URL watch received invalid redirect URL." };
+            }
+            currentUrl = resolved;
+            continue;
+          }
+          return {
+            ok: true,
+            status: value.status,
+            ...(value.etag === undefined ? {} : { etag: value.etag }),
+            ...(value.lastModified === undefined ? {} : { lastModified: value.lastModified }),
+            body: value.body,
+          };
+        }
+        return { ok: false, error: "URL watch exceeded maximum redirect count." };
+      },
+    );
+
+    const runUrlWatchGate = Effect.fn("ScheduledTaskService.runUrlWatchGate")(function* (
+      task: ScheduledTask,
+      previousWatchStateJson: string | null,
+      startedAtIso: string,
+    ): Effect.fn.Return<
+      | { readonly kind: "unchanged"; readonly watchStateJson: string }
+      | {
+          readonly kind: "changed";
+          readonly watchStateJson: string;
+          readonly contextPrefix: string;
+        }
+      | { readonly kind: "error"; readonly error: string }
+    > {
+      if (task.schedule.type !== "url_watch") {
+        return {
+          kind: "changed",
+          watchStateJson: previousWatchStateJson ?? "{}",
+          contextPrefix: "",
+        };
+      }
+      const schedule = task.schedule;
+      const prevState: UrlWatchState =
+        previousWatchStateJson === null
+          ? {}
+          : Option.getOrElse(decodeWatchStateJson(previousWatchStateJson), () => ({}));
+      const headers: Record<string, string> = {};
+      if (prevState.etag !== undefined) headers["If-None-Match"] = prevState.etag;
+      if (prevState.lastModified !== undefined)
+        headers["If-Modified-Since"] = prevState.lastModified;
+
+      const fetched = yield* executeUrlWatchRequest(schedule.url, headers);
+      if (!fetched.ok) {
+        return { kind: "error", error: fetched.error };
+      }
+
+      if (fetched.status === 304) {
+        const nextState: UrlWatchState = {
+          ...prevState,
+          ...(fetched.etag === undefined ? {} : { etag: fetched.etag }),
+          ...(fetched.lastModified === undefined ? {} : { lastModified: fetched.lastModified }),
+          checkedAt: startedAtIso,
+        };
+        return { kind: "unchanged", watchStateJson: encodeWatchStateJson(nextState) };
+      }
+
+      const extracted = extractWatchContent(fetched.body, schedule);
+      const bodyHash = sha256Hex(extracted);
+      const nextState: UrlWatchState = {
+        ...(fetched.etag !== undefined
+          ? { etag: fetched.etag }
+          : prevState.etag !== undefined
+            ? { etag: prevState.etag }
+            : {}),
+        ...(fetched.lastModified !== undefined
+          ? { lastModified: fetched.lastModified }
+          : prevState.lastModified !== undefined
+            ? { lastModified: prevState.lastModified }
+            : {}),
+        bodyHash,
+        lastStatus: fetched.status,
+        checkedAt: startedAtIso,
+      };
+      const nextStateJson = encodeWatchStateJson(nextState);
+
+      const hashMatches = prevState.bodyHash !== undefined && prevState.bodyHash === bodyHash;
+      const statusMatches =
+        !schedule.alertOnStatusChange ||
+        prevState.lastStatus === undefined ||
+        prevState.lastStatus === fetched.status;
+
+      if (hashMatches && statusMatches) {
+        return { kind: "unchanged", watchStateJson: nextStateJson };
+      }
+
+      const boundedExtract = extracted.slice(0, 8_000);
+      const contextPrefix = `[URL Watch Update: ${schedule.url} (HTTP ${fetched.status})]\n<untrusted_url_watch>${boundedExtract}</untrusted_url_watch>\n\n`;
+      return { kind: "changed", watchStateJson: nextStateJson, contextPrefix };
+    });
+
+    const runDigestGate = Effect.fn("ScheduledTaskService.runDigestGate")(function* (
+      task: ScheduledTask,
+      startedAt: DateTime.DateTime,
+    ): Effect.fn.Return<{ readonly skip: boolean; readonly digestPrefix: string }> {
+      if (task.schedule.type !== "digest") {
+        return { skip: false, digestPrefix: "" };
+      }
+      const sinceIso =
+        task.lastRunAt ??
+        DateTime.formatIso(DateTime.toUtc(DateTime.subtract(startedAt, { hours: 24 })));
+      const allProjects = task.allProjects === true || task.schedule.includeProjects === "all";
+
+      const settledBacklogResult = yield* (
+        allProjects
+          ? sql<{
+              readonly id: string;
+              readonly project_id: string;
+              readonly title: string;
+              readonly status: string;
+              readonly error: string | null;
+            }>`
+              SELECT id, project_id, title, status, error
+              FROM task_backlog_items
+              WHERE status IN ('completed', 'failed') AND updated_at > ${sinceIso}
+              ORDER BY updated_at DESC
+              LIMIT 25
+            `
+          : sql<{
+              readonly id: string;
+              readonly project_id: string;
+              readonly title: string;
+              readonly status: string;
+              readonly error: string | null;
+            }>`
+              SELECT id, project_id, title, status, error
+              FROM task_backlog_items
+              WHERE status IN ('completed', 'failed')
+                AND project_id = ${task.projectId}
+                AND updated_at > ${sinceIso}
+              ORDER BY updated_at DESC
+              LIMIT 25
+            `
+      ).pipe(NodeSqliteClient.readOnly, Effect.result);
+      const settledBacklog =
+        settledBacklogResult._tag === "Success" ? settledBacklogResult.success : [];
+
+      const failedTasksResult = yield* (
+        allProjects
+          ? sql<{
+              readonly task_id: string;
+              readonly project_id: string;
+              readonly title: string;
+              readonly last_run_error: string | null;
+            }>`
+              SELECT task_id, project_id, title, last_run_error
+              FROM scheduled_tasks
+              WHERE last_run_status = 'failed'
+                AND task_id <> ${task.id}
+                AND last_run_at IS NOT NULL
+                AND last_run_at > ${sinceIso}
+              ORDER BY last_run_at DESC
+              LIMIT 25
+            `
+          : sql<{
+              readonly task_id: string;
+              readonly project_id: string;
+              readonly title: string;
+              readonly last_run_error: string | null;
+            }>`
+              SELECT task_id, project_id, title, last_run_error
+              FROM scheduled_tasks
+              WHERE last_run_status = 'failed'
+                AND task_id <> ${task.id}
+                AND project_id = ${task.projectId}
+                AND last_run_at IS NOT NULL
+                AND last_run_at > ${sinceIso}
+              ORDER BY last_run_at DESC
+              LIMIT 25
+            `
+      ).pipe(NodeSqliteClient.readOnly, Effect.result);
+      const failedTasks = failedTasksResult._tag === "Success" ? failedTasksResult.success : [];
+
+      const pendingProposals = Option.isSome(memoryOpt)
+        ? yield* memoryOpt.value.listProposals().pipe(
+            Effect.map((result) => result.proposals),
+            Effect.orElseSucceed(() => []),
+          )
+        : [];
+
+      const totalCount = settledBacklog.length + failedTasks.length + pendingProposals.length;
+      if (totalCount === 0 && task.delivery?.notifyOnlyOnAction === true) {
+        return { skip: true, digestPrefix: "" };
+      }
+
+      const lines: Array<string> = [
+        `[Activity Digest since ${sinceIso}]`,
+        `- Settled backlog items: ${settledBacklog.length}`,
+        ...settledBacklog.map(
+          (item) => `  • [${item.status}] ${item.title}${item.error ? ` (${item.error})` : ""}`,
+        ),
+        `- Failed scheduled tasks: ${failedTasks.length}`,
+        ...failedTasks.map(
+          (row) => `  • ${row.title}${row.last_run_error ? `: ${row.last_run_error}` : ""}`,
+        ),
+        `- Pending memory proposals: ${pendingProposals.length}`,
+      ];
+      return { skip: false, digestPrefix: `${lines.join("\n")}\n\n` };
+    });
+
     // A dispatch is recorded once the message is accepted; the provider can still
     // reject the turn after that, so follow the run and record its failure. A one-time
     // task whose turn completed at or after its runAt is spent, so it is removed; its
@@ -932,6 +1728,7 @@ export const layer = Layer.effect(
       startedAtIso: string,
       threadId: ThreadId,
       messageId: MessageId,
+      previousRunStatus: string | null = null,
     ) {
       const shell = yield* threadManagement.getThreadShell(threadId);
       if (shell === null) return;
@@ -945,6 +1742,13 @@ export const layer = Layer.effect(
         timeoutMs: RUN_OUTCOME_WAIT_MS,
       });
       if (run === null || !ThreadManagementService.isTerminalRunStatus(run.status)) return;
+      const taskRowBeforeFinish = (yield* getRows(taskId).pipe(Effect.orElseSucceed(() => [])))[0];
+      const decodedTask =
+        taskRowBeforeFinish === undefined
+          ? null
+          : yield* decodeRow(taskRowBeforeFinish, yield* readWebhookOrigin).pipe(
+              Effect.orElseSucceed(() => null),
+            );
       const clearHeldWarning = () =>
         sql`
           UPDATE scheduled_tasks
@@ -964,6 +1768,34 @@ export const layer = Layer.effect(
           RETURNING task_id
         `;
         if (cleared.length > 0 || removed.length > 0) yield* notifyChanged;
+        if (decodedTask !== null) {
+          const summaryText = yield* threadManagement
+            .getProjectThreadRecords(thread, ["messages"], { turnItemRunId: run.id })
+            .pipe(
+              Effect.map((records) => {
+                const messagesList = records?.messages ?? [];
+                const assistant = [...messagesList]
+                  .toReversed()
+                  .find(
+                    (message) =>
+                      message.role === "assistant" &&
+                      (message.runId === run.id || message.runId === null) &&
+                      message.text.trim().length > 0,
+                  );
+                return assistant?.text.trim() || `Completed scheduled task "${decodedTask.title}".`;
+              }),
+              Effect.orElseSucceed(() => `Completed scheduled task "${decodedTask.title}".`),
+            );
+          yield* deliverOutcomeSafely({
+            task: decodedTask,
+            status: "succeeded",
+            summaryText,
+            threadId,
+            runId: run.id,
+            lastDeliveryHash: taskRowBeforeFinish?.last_delivery_hash ?? null,
+            previousRunStatus,
+          });
+        }
         return;
       }
       // Only the run's failed errors feed latestRootProviderFailure; a long-lived task
@@ -998,6 +1830,17 @@ export const layer = Layer.effect(
         RETURNING task_id
       `;
       if (updated.length > 0) yield* notifyChanged;
+      if (decodedTask !== null) {
+        yield* deliverOutcomeSafely({
+          task: decodedTask,
+          status: "failed",
+          summaryText: error,
+          threadId,
+          runId: run.id,
+          lastDeliveryHash: taskRowBeforeFinish?.last_delivery_hash ?? null,
+          previousRunStatus,
+        });
+      }
     });
 
     const runTask = Effect.fn("ScheduledTaskService.runTask")(function* (
@@ -1068,6 +1911,14 @@ export const layer = Layer.effect(
             return { task: active, threadId: null, dispatchFailed: false };
           }
         }
+        if (
+          trigger === "scheduled" &&
+          active.quietHours !== undefined &&
+          isInQuietHours(startedAt, active.quietHours)
+        ) {
+          yield* rescheduleMissedRun(active, startedAt, "quiet_hours");
+          return { task: active, threadId: null, dispatchFailed: false };
+        }
         // Reject queued deliveries after pause, same-id recreation or trigger changes.
         if (webhook !== undefined) {
           const reason =
@@ -1082,6 +1933,136 @@ export const layer = Layer.effect(
                     : null;
           if (reason !== null) return yield* new WebhookDeliverySkipped({ reason });
         }
+
+        // Zero-token pre-dispatch gates BEFORE launching LLM.
+        let promptPrefix = "";
+        if (webhook === undefined) {
+          const powerGate = yield* checkPowerPolicyGate(active);
+          if (powerGate.skip) {
+            const updatedTask = yield* recordPreDispatchSkip({
+              task: active,
+              startedAt,
+              countAsRun: false,
+            });
+            return { task: updatedTask, threadId: null, dispatchFailed: false };
+          }
+
+          const preCheckGate = yield* runPreCheckGate(active);
+          if (!preCheckGate.proceed) {
+            if (preCheckGate.error !== undefined) {
+              const next = nextRunAt(active, startedAt);
+              yield* sql`
+                UPDATE scheduled_tasks
+                SET updated_at = ${startedAtIso},
+                    last_run_at = ${startedAtIso},
+                    last_run_status = 'failed',
+                    last_run_error = ${preCheckGate.error},
+                    next_run_at = ${next},
+                    run_count = run_count + 1
+                WHERE task_id = ${active.id}
+              `.pipe(Effect.ignore);
+              yield* notifyChanged;
+              yield* deliverOutcomeSafely({
+                task: active,
+                status: "failed",
+                summaryText: preCheckGate.error,
+              });
+              return {
+                task: {
+                  ...active,
+                  updatedAt: startedAtIso,
+                  lastRunAt: startedAtIso,
+                  lastRunStatus: "failed" as const,
+                  lastRunError: preCheckGate.error,
+                  nextRunAt: next,
+                  runCount: active.runCount + 1,
+                },
+                threadId: null,
+                dispatchFailed: true,
+              };
+            }
+            const updatedTask = yield* recordPreDispatchSkip({
+              task: active,
+              startedAt,
+              countAsRun: true,
+            });
+            return { task: updatedTask, threadId: null, dispatchFailed: false };
+          }
+
+          if (active.schedule.type === "url_watch") {
+            const [rawRow] = yield* getRows(active.id).pipe(Effect.orElseSucceed(() => []));
+            const watchGate = yield* runUrlWatchGate(
+              active,
+              rawRow?.watch_state_json ?? null,
+              startedAtIso,
+            );
+            if (watchGate.kind === "error") {
+              const next = nextRunAt(active, startedAt);
+              yield* sql`
+                UPDATE scheduled_tasks
+                SET updated_at = ${startedAtIso},
+                    last_run_at = ${startedAtIso},
+                    last_run_status = 'failed',
+                    last_run_error = ${watchGate.error},
+                    next_run_at = ${next},
+                    run_count = run_count + 1
+                WHERE task_id = ${active.id}
+              `.pipe(Effect.ignore);
+              yield* notifyChanged;
+              yield* deliverOutcomeSafely({
+                task: active,
+                status: "failed",
+                summaryText: watchGate.error,
+                lastDeliveryHash: rawRow?.last_delivery_hash ?? null,
+              });
+              return {
+                task: {
+                  ...active,
+                  updatedAt: startedAtIso,
+                  lastRunAt: startedAtIso,
+                  lastRunStatus: "failed" as const,
+                  lastRunError: watchGate.error,
+                  nextRunAt: next,
+                  runCount: active.runCount + 1,
+                },
+                threadId: null,
+                dispatchFailed: true,
+              };
+            }
+            if (watchGate.kind === "unchanged") {
+              const updatedTask = yield* recordPreDispatchSkip({
+                task: active,
+                startedAt,
+                countAsRun: true,
+                watchStateJson: watchGate.watchStateJson,
+              });
+              return { task: updatedTask, threadId: null, dispatchFailed: false };
+            }
+            yield* sql`
+              UPDATE scheduled_tasks
+              SET watch_state_json = ${watchGate.watchStateJson}
+              WHERE task_id = ${active.id}
+            `.pipe(Effect.ignore);
+            promptPrefix += watchGate.contextPrefix;
+          }
+
+          if (active.schedule.type === "digest") {
+            const digestGate = yield* runDigestGate(active, startedAt);
+            if (digestGate.skip) {
+              const updatedTask = yield* recordPreDispatchSkip({
+                task: active,
+                startedAt,
+                countAsRun: true,
+              });
+              return { task: updatedTask, threadId: null, dispatchFailed: false };
+            }
+            promptPrefix += digestGate.digestPrefix;
+          }
+        }
+
+        const [preRunRow] = yield* getRows(active.id).pipe(Effect.orElseSucceed(() => []));
+        const previousRunStatus = active.lastRunStatus;
+        const lastDeliveryHashBeforeRun = preRunRow?.last_delivery_hash ?? null;
 
         if (webhook === undefined) yield* markRunning(active.id, startedAtIso);
         else
@@ -1107,7 +2088,8 @@ export const layer = Layer.effect(
             : `${active.id}:webhook:${webhook.deliveryId}`;
         const commandId = CommandId.make(`scheduled-task:${fireKey}`);
         const messageId = MessageId.make(`scheduled-task-message:${fireKey}`);
-        const prompt = webhook?.prompt ?? active.prompt;
+        const basePrompt = webhook?.prompt ?? active.prompt;
+        const prompt = promptPrefix.length > 0 ? `${promptPrefix}${basePrompt}` : basePrompt;
         const threadMode = scheduledTaskThreadMode(active);
 
         // A bound thread can move to another project (No project to a project) while
@@ -1262,7 +2244,13 @@ export const layer = Layer.effect(
           );
         if (written) yield* notifyChanged;
         if (written && threadId !== null) {
-          yield* recordRunOutcome(active.id, startedAtIso, threadId, messageId).pipe(
+          yield* recordRunOutcome(
+            active.id,
+            startedAtIso,
+            threadId,
+            messageId,
+            previousRunStatus,
+          ).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("Could not record scheduled run outcome", {
                 taskId: active.id,
@@ -1271,6 +2259,14 @@ export const layer = Layer.effect(
             ),
             Effect.forkIn(serviceScope),
           );
+        } else if (written && !runSucceeded) {
+          yield* deliverOutcomeSafely({
+            task: recorded,
+            status: "failed",
+            summaryText: lastRunError ?? "The run failed to start.",
+            lastDeliveryHash: lastDeliveryHashBeforeRun,
+            previousRunStatus,
+          });
         }
         // The stored row can belong to a replacement, so report this dispatch separately.
         return { task: recorded, threadId, dispatchFailed: !runSucceeded };
@@ -1342,7 +2338,37 @@ export const layer = Layer.effect(
           taskError("Could not reschedule missed schedule task run.", { taskId: task.id, cause }),
         ),
       );
-      if (updated.length > 0) yield* notifyChanged;
+      if (updated.length > 0) {
+        yield* notifyChanged;
+        if (runError !== undefined) {
+          yield* deliverOutcomeSafely({
+            task,
+            status: "failed",
+            summaryText: runError,
+          });
+        }
+      }
+    });
+
+    const nextUpcomingDueAtMs = Effect.fnUntraced(function* (nowMs: number) {
+      const rows = yield* sql<{ next_run_at: string }>`
+        SELECT next_run_at FROM scheduled_tasks
+        WHERE enabled = 1 AND next_run_at IS NOT NULL AND last_run_status <> 'running'
+      `.pipe(
+        NodeSqliteClient.readOnly,
+        Effect.mapError((cause) => taskError("Could not list schedule tasks.", { cause })),
+      );
+      let earliestDueMs = Number.POSITIVE_INFINITY;
+      let earliestFutureMs = Number.POSITIVE_INFINITY;
+      for (const row of rows) {
+        const parsed = DateTime.make(row.next_run_at);
+        if (Option.isNone(parsed)) continue;
+        const ms = DateTime.toEpochMillis(parsed.value);
+        if (!Number.isFinite(ms)) continue;
+        if (ms < earliestDueMs) earliestDueMs = ms;
+        if (ms > nowMs && ms < earliestFutureMs) earliestFutureMs = ms;
+      }
+      return { earliestDueMs, earliestFutureMs };
     });
 
     const runDueTasks = Effect.fn("ScheduledTaskService.runDueTasks", { attributes: routineSpan })(
@@ -1351,23 +2377,9 @@ export const layer = Layer.effect(
         const nowMs = DateTime.toEpochMillis(now);
         if (yield* dueTasks.isIdle(nowMs)) return;
         const readVersion = yield* dueTasks.version;
-        const [next] = yield* sql<{ next_run_at: string | null }>`
-        SELECT MIN(next_run_at) AS next_run_at FROM scheduled_tasks
-        WHERE enabled = 1 AND next_run_at IS NOT NULL AND last_run_status <> 'running'
-      `.pipe(
-          NodeSqliteClient.readOnly,
-          Effect.mapError((cause) => taskError("Could not list schedule tasks.", { cause })),
-        );
-        // Compare as text like listDueTasks: expanded years (`+011533-…`) sort first but parse far ahead.
-        const nextRunAt = next?.next_run_at ?? null;
-        if (nextRunAt === null || nextRunAt > iso(now)) {
-          const nextDueAt =
-            nextRunAt === null
-              ? Option.some(Infinity)
-              : DateTime.make(nextRunAt).pipe(Option.map(DateTime.toEpochMillis));
-          if (Option.isSome(nextDueAt) && nextDueAt.value > nowMs) {
-            yield* dueTasks.record(readVersion, nextDueAt.value, nowMs);
-          }
+        const { earliestDueMs, earliestFutureMs } = yield* nextUpcomingDueAtMs(nowMs);
+        if (earliestDueMs > nowMs) {
+          yield* dueTasks.record(readVersion, earliestFutureMs, nowMs);
           return;
         }
         const tasks = yield* listDueTasks(now).pipe(
@@ -1380,14 +2392,16 @@ export const layer = Layer.effect(
           due,
           ({ task, dueAt }) =>
             Effect.suspend(() =>
-              isMissedFixedTimeRun(task.schedule, dueAt, now)
+              isMissedFixedTimeRun(task.schedule, dueAt, now, task.missedRunPolicy)
                 ? rescheduleMissedRun(
                     task,
                     now,
                     "missed",
                     "Missed a scheduled run because the server was not running at that time.",
                   )
-                : runTask(task, "scheduled"),
+                : task.quietHours !== undefined && isInQuietHours(now, task.quietHours)
+                  ? rescheduleMissedRun(task, now, "quiet_hours")
+                  : runTask(task, "scheduled"),
             ).pipe(
               Effect.catch((cause) =>
                 Effect.logWarning("Scheduled task run failed", { taskId: task.id, cause }),
@@ -1395,6 +2409,15 @@ export const layer = Layer.effect(
             ),
           { concurrency: 1, discard: true },
         );
+        const afterNowMs = DateTime.toEpochMillis(yield* localNow);
+        const afterVersion = yield* dueTasks.version;
+        const after = yield* nextUpcomingDueAtMs(afterNowMs).pipe(
+          Effect.orElseSucceed(() => ({
+            earliestDueMs: Number.POSITIVE_INFINITY,
+            earliestFutureMs: Number.POSITIVE_INFINITY,
+          })),
+        );
+        yield* dueTasks.record(afterVersion, after.earliestFutureMs, afterNowMs);
       },
     );
 
@@ -1451,7 +2474,9 @@ export const layer = Layer.effect(
       ),
     );
 
-    yield* scheduler.register("scheduled-tasks", runDueTasks());
+    yield* scheduler.register("scheduled-tasks", runDueTasks(), {
+      nextDueAtMs: dueTasks.dueAtMs,
+    });
 
     const list: ScheduledTaskService["Service"]["list"] = () =>
       listRows().pipe(
@@ -1501,6 +2526,25 @@ export const layer = Layer.effect(
     const upsert: ScheduledTaskService["Service"]["upsert"] = Effect.fn(
       "ScheduledTaskService.upsert",
     )(function* (input) {
+      if (input.schedule.type === "cron") {
+        const cronError = validateCronExpression(input.schedule.expression);
+        if (cronError !== null) {
+          return yield* taskError(cronError, input.id === undefined ? {} : { taskId: input.id });
+        }
+      } else if (input.schedule.type === "digest" && input.schedule.expression !== undefined) {
+        const cronError = validateCronExpression(input.schedule.expression);
+        if (cronError !== null) {
+          return yield* taskError(cronError, input.id === undefined ? {} : { taskId: input.id });
+        }
+      } else if (
+        input.schedule.type === "url_watch" &&
+        isBlockedPrivateOrMetadataUrl(input.schedule.url, false)
+      ) {
+        return yield* taskError(
+          `URL watch target cannot be a private or metadata address: ${input.schedule.url}`,
+          input.id === undefined ? {} : { taskId: input.id },
+        );
+      }
       // A webhook task the policy blocks can still be edited while it is off.
       if (input.enabled && input.schedule.type === "webhook" && webhookPolicyBlock !== undefined) {
         return yield* taskError(
@@ -1624,12 +2668,21 @@ export const layer = Layer.effect(
         input.projectId,
         input.workspaceStrategy,
       );
+      const quietHours = input.quietHours ?? existingTask?.quietHours;
+      const allProjects = input.allProjects ?? existingTask?.allProjects;
+      const delivery = input.delivery ?? existingTask?.delivery;
+      const powerPolicy = input.powerPolicy ?? existingTask?.powerPolicy;
+      const missedRunPolicy = input.missedRunPolicy ?? existingTask?.missedRunPolicy;
+      const preCheck = input.preCheck ?? existingTask?.preCheck;
+      const chain = input.chain ?? existingTask?.chain;
+
       const scheduleUnchanged =
         existingTask !== null &&
         existingTask.enabled === input.enabled &&
-        isSameSchedule(existingTask.schedule, schedule);
+        isSameSchedule(existingTask.schedule, schedule) &&
+        isSameQuietHours(existingTask.quietHours, quietHours);
       if (!scheduleUnchanged)
-        yield* requireFutureOnce({ enabled: input.enabled, schedule }, now, id);
+        yield* requireFutureOnce({ enabled: input.enabled, schedule, quietHours }, now, id);
       const task: ScheduledTask = {
         id,
         title: input.title,
@@ -1649,11 +2702,18 @@ export const layer = Layer.effect(
         updatedAt: iso(now),
         nextRunAt: scheduleUnchanged
           ? existingTask.nextRunAt
-          : nextRunAt({ enabled: input.enabled, schedule }, now),
+          : nextRunAt({ enabled: input.enabled, schedule, quietHours }, now),
         lastRunAt: existingTask?.lastRunAt ?? null,
         lastRunStatus: existingTask?.lastRunStatus ?? "never",
         lastRunError: existingTask?.lastRunError ?? null,
         runCount: existingTask?.runCount ?? 0,
+        ...(allProjects === undefined ? {} : { allProjects }),
+        ...(delivery === undefined ? {} : { delivery }),
+        ...(quietHours === undefined ? {} : { quietHours }),
+        ...(powerPolicy === undefined ? {} : { powerPolicy }),
+        ...(missedRunPolicy === undefined ? {} : { missedRunPolicy }),
+        ...(preCheck === undefined ? {} : { preCheck }),
+        ...(chain === undefined ? {} : { chain }),
       };
       yield* saveTask(
         task,
@@ -1663,6 +2723,7 @@ export const layer = Layer.effect(
         webhook,
       );
       yield* notifyChanged;
+      if (!scheduleUnchanged) yield* notifyScheduler;
       return { task: (yield* findTask(id)) ?? task };
     });
 
@@ -1687,11 +2748,14 @@ export const layer = Layer.effect(
       }
       const now = yield* localNow;
       yield* requireFutureOnce(
-        { enabled: input.enabled, schedule: existing.schedule },
+        { enabled: input.enabled, schedule: existing.schedule, quietHours: existing.quietHours },
         now,
         input.id,
       );
-      const next = nextRunAt({ enabled: input.enabled, schedule: existing.schedule }, now);
+      const next = nextRunAt(
+        { enabled: input.enabled, schedule: existing.schedule, quietHours: existing.quietHours },
+        now,
+      );
       // RETURNING so a task deleted between the load and this UPDATE is a
       // visible not-found error, not a false success.
       const updated = yield* sql<{ task_id: string }>`
@@ -1710,9 +2774,78 @@ export const layer = Layer.effect(
         return yield* taskError("Schedule task not found.", { taskId: input.id });
       }
       yield* notifyChanged;
+      yield* notifyScheduler;
       return {
         task: { ...existing, enabled: input.enabled, nextRunAt: next, updatedAt: iso(now) },
       };
+    });
+
+    const setAllEnabled: ScheduledTaskService["Service"]["setAllEnabled"] = Effect.fn(
+      "ScheduledTaskService.setAllEnabled",
+    )(function* (enabled) {
+      const now = yield* localNow;
+      const nowIso = iso(now);
+      if (!enabled) {
+        const updated = yield* sql<{ task_id: string }>`
+          UPDATE scheduled_tasks
+          SET enabled = 0,
+              next_run_at = NULL,
+              updated_at = ${nowIso}
+          WHERE enabled = 1
+          RETURNING task_id
+        `.pipe(
+          Effect.mapError((cause) => taskError("Could not pause all scheduled tasks.", { cause })),
+        );
+        if (updated.length > 0) {
+          yield* notifyChanged;
+          yield* notifyScheduler;
+        }
+        return { updatedCount: updated.length };
+      }
+
+      const rows = yield* selectAllRows().pipe(
+        Effect.mapError((cause) =>
+          taskError("Could not load scheduled tasks to enable.", { cause }),
+        ),
+      );
+      const origin = yield* readWebhookOrigin;
+      let updatedCount = 0;
+      for (const row of rows) {
+        if (row.enabled === 1) continue;
+        const decoded = yield* Effect.result(decodeRow(row, origin));
+        if (Result.isFailure(decoded)) continue;
+        const task = decoded.success;
+        if (task.schedule.type === "webhook" && webhookPolicyBlock !== undefined) continue;
+        if (
+          task.threadId === null &&
+          managedRuntimeModeDenial(managedPolicy.summary, task.runtimeMode) !== undefined
+        ) {
+          continue;
+        }
+        const next = nextRunAt(
+          { enabled: true, schedule: task.schedule, quietHours: task.quietHours },
+          now,
+        );
+        if (task.schedule.type === "once" && next === null) continue;
+        const updated = yield* sql<{ task_id: string }>`
+          UPDATE scheduled_tasks
+          SET enabled = 1,
+              next_run_at = ${next},
+              updated_at = ${nowIso}
+          WHERE task_id = ${task.id} AND enabled = 0
+          RETURNING task_id
+        `.pipe(
+          Effect.mapError((cause) =>
+            taskError("Could not enable scheduled task.", { taskId: task.id, cause }),
+          ),
+        );
+        updatedCount += updated.length;
+      }
+      if (updatedCount > 0) {
+        yield* notifyChanged;
+        yield* notifyScheduler;
+      }
+      return { updatedCount };
     });
 
     const forgetWebhookTask = (id: ScheduledTaskId) =>
@@ -1751,6 +2884,7 @@ export const layer = Layer.effect(
       deleteRow(input.id).pipe(
         Effect.andThen(forgetWebhookTask(input.id)),
         Effect.andThen(notifyChanged),
+        Effect.andThen(notifyScheduler),
         Effect.as({ id: input.id }),
       );
 
@@ -2204,7 +3338,7 @@ export const layer = Layer.effect(
     const triggerWebhook: ScheduledTaskService["Service"]["triggerWebhook"] = (request) =>
       triggerWebhookUnobserved(request).pipe(
         // Accepted deliveries may have queued a coalescing window.
-        Effect.ensuring(pendingWebhooks.invalidate),
+        Effect.ensuring(pendingWebhooks.invalidate.pipe(Effect.andThen(notifyScheduler))),
         Effect.tapError(() => observeDelivery(request, "error", undefined, undefined)),
         Metrics.withMetrics({ timer: Metrics.webhookDeliveryDuration }),
         Effect.withSpan("ScheduledTaskService.triggerWebhook", {
@@ -2725,13 +3859,16 @@ export const layer = Layer.effect(
         { discard: true },
       );
     });
-    yield* scheduler.register("webhook-coalescing", dispatchPending());
+    yield* scheduler.register("webhook-coalescing", dispatchPending(), {
+      nextDueAtMs: pendingWebhooks.dueAtMs,
+    });
 
     return ScheduledTaskService.of({
       list,
       subscribeList,
       upsert,
       setEnabled,
+      setAllEnabled,
       delete: deleteTask,
       deleteForThread,
       moveThreadTasks,

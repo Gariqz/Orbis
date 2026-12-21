@@ -17,6 +17,7 @@ import {
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
 } from "./orchestrationV2.ts";
 import { ProviderInteractionMode, RuntimeMode } from "./providerPolicy.ts";
+import { MessagingGatewayChannel } from "./settings.ts";
 
 const TimeOfDay = TrimmedNonEmptyString.check(
   Schema.isPattern(/^([01]?\d|2[0-3]):([0-5]\d)$/),
@@ -43,7 +44,43 @@ const ScheduledTaskFixedTimeSchedule = Schema.Struct({
       description: "Default: every day.",
     }),
   ),
+  timeZone: Schema.optional(TrimmedNonEmptyString),
 });
+
+export const ScheduledTaskCronSchedule = Schema.Struct({
+  type: Schema.Literal("cron"),
+  expression: TrimmedNonEmptyString,
+  timeZone: Schema.optional(TrimmedNonEmptyString),
+});
+export type ScheduledTaskCronSchedule = typeof ScheduledTaskCronSchedule.Type;
+
+export const ScheduledTaskUrlWatchSchedule = Schema.Struct({
+  type: Schema.Literal("url_watch"),
+  url: TrimmedNonEmptyString,
+  everyMs: ScheduledTaskIntervalMs.check(
+    Schema.isGreaterThanOrEqualTo(MIN_SCHEDULED_TASK_INTERVAL_MS),
+  ),
+  extractPath: Schema.optional(TrimmedNonEmptyString),
+  extractRegex: Schema.optional(TrimmedNonEmptyString),
+  alertOnStatusChange: Schema.optional(Schema.Boolean),
+});
+export type ScheduledTaskUrlWatchSchedule = typeof ScheduledTaskUrlWatchSchedule.Type;
+
+export const ScheduledTaskDigestSchedule = Schema.Struct({
+  type: Schema.Literal("digest"),
+  expression: Schema.optional(TrimmedNonEmptyString),
+  timeOfDay: Schema.optional(TimeOfDay),
+  weekdays: Schema.optional(
+    Schema.Array(
+      Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 6 })).annotate({
+        description: "Weekday. 0 is Sunday, 6 is Saturday.",
+      }),
+    ),
+  ),
+  timeZone: Schema.optional(TrimmedNonEmptyString),
+  includeProjects: Schema.optional(Schema.Literals(["all", "task_project"])),
+});
+export type ScheduledTaskDigestSchedule = typeof ScheduledTaskDigestSchedule.Type;
 
 const ISO_WITH_OFFSET =
   /^(\d{4})-(\d{2})-(\d{2})T([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
@@ -201,6 +238,9 @@ const ScheduledTaskUpsertWebhookSchedule = Schema.Struct({
 export const ScheduledTaskSchedule = Schema.Union([
   ScheduledTaskIntervalSchedule,
   ScheduledTaskFixedTimeSchedule,
+  ScheduledTaskCronSchedule,
+  ScheduledTaskUrlWatchSchedule,
+  ScheduledTaskDigestSchedule,
   ScheduledTaskOnceSchedule,
   ScheduledTaskWebhookSchedule,
 ]);
@@ -216,10 +256,76 @@ export const ScheduledTaskUpsertSchedule = Schema.Union([
     }),
   }),
   ScheduledTaskFixedTimeSchedule,
+  ScheduledTaskCronSchedule,
+  ScheduledTaskUrlWatchSchedule,
+  ScheduledTaskDigestSchedule,
   ScheduledTaskOnceSchedule,
   ScheduledTaskUpsertWebhookSchedule,
 ]);
 export type ScheduledTaskUpsertSchedule = typeof ScheduledTaskUpsertSchedule.Type;
+
+export const AutomationDeliveryTarget = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("channel"),
+    channel: MessagingGatewayChannel,
+    conversationId: Schema.optional(TrimmedNonEmptyString),
+    format: Schema.optional(Schema.Literals(["concise", "full"])),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("approval_gateway"),
+    minRiskLevel: Schema.optional(Schema.Literals(["low", "medium", "high"])),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("obsidian_daily_log"),
+    projectName: Schema.optional(TrimmedNonEmptyString),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("in_app"),
+  }),
+]);
+export type AutomationDeliveryTarget = typeof AutomationDeliveryTarget.Type;
+
+export const AutomationDeliveryConfig = Schema.Struct({
+  targets: Schema.Array(AutomationDeliveryTarget),
+  notifyOnlyOnAction: Schema.optional(Schema.Boolean),
+  suppressIfUnchanged: Schema.optional(Schema.Boolean),
+  onSuccess: Schema.optional(Schema.Boolean),
+  onFailure: Schema.optional(Schema.Boolean),
+});
+export type AutomationDeliveryConfig = typeof AutomationDeliveryConfig.Type;
+
+export const AutomationQuietHours = Schema.Struct({
+  start: TimeOfDay,
+  end: TimeOfDay,
+  timeZone: Schema.optional(TrimmedNonEmptyString),
+  mode: Schema.optional(Schema.Literals(["skip", "defer"])),
+});
+export type AutomationQuietHours = typeof AutomationQuietHours.Type;
+
+export const AutomationPowerPolicy = Schema.Literals([
+  "always",
+  "skip_on_battery",
+  "pause_on_low_battery",
+]);
+export type AutomationPowerPolicy = typeof AutomationPowerPolicy.Type;
+
+export const AutomationMissedRunPolicy = Schema.Literals(["skip", "catch_up_once"]);
+export type AutomationMissedRunPolicy = typeof AutomationMissedRunPolicy.Type;
+
+export const AutomationPreCheckConfig = Schema.Struct({
+  kind: Schema.Literals(["git_dirty", "git_ahead_behind", "command"]),
+  command: Schema.optional(TrimmedNonEmptyString),
+  timeoutMs: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
+});
+export type AutomationPreCheckConfig = typeof AutomationPreCheckConfig.Type;
+
+export const AutomationChainConfig = Schema.Struct({
+  onSuccessTaskId: Schema.optional(ScheduledTaskId),
+  onFailureTaskId: Schema.optional(ScheduledTaskId),
+  onFailureEnqueuePrompt: Schema.optional(TrimmedNonEmptyString),
+  maxChainDepth: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
+});
+export type AutomationChainConfig = typeof AutomationChainConfig.Type;
 
 export const ScheduledTaskRunStatus = Schema.Literals(["never", "running", "succeeded", "failed"]);
 export type ScheduledTaskRunStatus = typeof ScheduledTaskRunStatus.Type;
@@ -270,6 +376,13 @@ export const ScheduledTask = Schema.Struct({
   webhook: Schema.optional(ScheduledTaskWebhookEndpoint),
   /** Why the task cannot run regardless of `enabled`, such as a managed policy refusing webhooks. */
   blockedByPolicy: Schema.optionalKey(Schema.String),
+  allProjects: Schema.optional(Schema.Boolean),
+  delivery: Schema.optional(AutomationDeliveryConfig),
+  quietHours: Schema.optional(AutomationQuietHours),
+  powerPolicy: Schema.optional(AutomationPowerPolicy),
+  missedRunPolicy: Schema.optional(AutomationMissedRunPolicy),
+  preCheck: Schema.optional(AutomationPreCheckConfig),
+  chain: Schema.optional(AutomationChainConfig),
 });
 export type ScheduledTask = typeof ScheduledTask.Type;
 
@@ -307,6 +420,13 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   interactionMode: ProviderInteractionMode,
   createdBy: Schema.optional(OrchestrationV2Actor),
   creationSource: Schema.optional(OrchestrationV2CreationSource),
+  allProjects: Schema.optional(Schema.Boolean),
+  delivery: Schema.optional(AutomationDeliveryConfig),
+  quietHours: Schema.optional(AutomationQuietHours),
+  powerPolicy: Schema.optional(AutomationPowerPolicy),
+  missedRunPolicy: Schema.optional(AutomationMissedRunPolicy),
+  preCheck: Schema.optional(AutomationPreCheckConfig),
+  chain: Schema.optional(AutomationChainConfig),
 });
 export type ScheduledTaskUpsertInput = typeof ScheduledTaskUpsertInput.Type;
 

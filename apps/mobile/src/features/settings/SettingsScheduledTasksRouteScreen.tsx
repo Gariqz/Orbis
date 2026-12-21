@@ -9,6 +9,8 @@ import {
 } from "@t3tools/contracts";
 import { readEnvironmentScope } from "../../state/session";
 import type {
+  AutomationMissedRunPolicy,
+  AutomationPowerPolicy,
   EnvironmentId,
   ProjectId,
   ScheduledTask,
@@ -30,6 +32,12 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import {
+  describeCronExpression,
+  previewNextCronRuns,
+  validateCronExpression,
+} from "@t3tools/shared/cron";
+import { BUILTIN_AUTOMATION_RECIPES, type AutomationRecipe } from "@t3tools/shared/harnessPacks";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import {
   DEFAULT_WEBHOOK_PROMPT,
@@ -46,12 +54,20 @@ import type { MessageResolver } from "../../i18n/messages";
 import { useRef, useState, type ReactNode } from "react";
 import { useFocusEffect, useNavigation, usePreventRemove } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
-import { AppState, Platform, Pressable, TextInput as RNTextInput, View } from "react-native";
+import {
+  AppState,
+  Platform,
+  Pressable,
+  ScrollView as RNScrollView,
+  TextInput as RNTextInput,
+  View,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Button } from "../../components/ui/Button";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { StatusPill, type StatusTone } from "../../components/StatusPill";
 import {
   EnvironmentMachineSymbol,
   ENVIRONMENT_MACHINE_SYMBOLS,
@@ -79,12 +95,19 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 import {
+  buildScheduledTaskUpsertInput,
   changeDraftProject,
+  draftFromAutomationRecipe,
   editDraft,
   parseIntervalMinutes,
+  preferredRecipeChannel,
   scheduledTaskDefaultModel,
   scheduleFromDraft,
   unbindDraftFromThread,
+  validateExtractRegex,
+  validateWatchUrl,
+  type DeliveryTargetChoice,
+  type ScheduleMode,
   type ScheduledTaskDraft as Draft,
 } from "./scheduledTaskDraft";
 import { settingsTargetsForProject } from "./settings-environment-filter.logic";
@@ -108,6 +131,7 @@ type ScheduledTaskRoutes = {
   SettingsScheduledTaskModel: undefined;
   SettingsScheduledTaskBranch: undefined;
   SettingsScheduledTaskThread: undefined;
+  SettingsMessagingGateways: { readonly environmentId: EnvironmentId };
 };
 
 const DAYS = [1, 2, 3, 4, 5, 6, 0].map((index) => ({ index }));
@@ -125,29 +149,131 @@ const THREAD_MODE_LABELS: Record<ScheduledTaskThreadMode, string> = {
   fresh_session: msg("One thread, fresh session"),
 };
 
+const DELIVERY_TARGET_OPTIONS: ReadonlyArray<{
+  readonly id: DeliveryTargetChoice;
+  readonly label: string;
+}> = [
+  { id: "in_app", label: msg("In-App only") },
+  { id: "whatsapp", label: msg("WhatsApp") },
+  { id: "telegram", label: msg("Telegram") },
+  { id: "discord", label: msg("Discord") },
+  { id: "slack", label: msg("Slack") },
+  { id: "obsidian_daily_log", label: msg("Obsidian Daily Note") },
+];
+
+const POWER_POLICY_OPTIONS: ReadonlyArray<{
+  readonly id: AutomationPowerPolicy;
+  readonly label: string;
+}> = [
+  { id: "always", label: msg("Always") },
+  { id: "skip_on_battery", label: msg("Skip on battery") },
+  { id: "pause_on_low_battery", label: msg("Pause on low battery") },
+];
+
+const MISSED_RUN_POLICY_OPTIONS: ReadonlyArray<{
+  readonly id: AutomationMissedRunPolicy;
+  readonly label: string;
+}> = [
+  { id: "skip", label: msg("Skip missed runs") },
+  { id: "catch_up_once", label: msg("Catch up once") },
+];
+
+const CRON_PRESETS: ReadonlyArray<{
+  readonly expression: string;
+  readonly label: string;
+}> = [
+  { expression: "0 8 * * *", label: msg("Daily 08:00") },
+  { expression: "0 9 * * 1-5", label: msg("Weekdays 09:00") },
+  { expression: "*/15 * * * *", label: msg("Every 15m") },
+  { expression: "0 20 * * 0", label: msg("Sun 20:00") },
+];
+
+function formatWatchTarget(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.pathname && parsed.pathname !== "/"
+      ? `${parsed.host}${parsed.pathname}`
+      : parsed.host;
+  } catch {
+    return rawUrl;
+  }
+}
+
 function describeSchedule(
   task: ScheduledTask,
   timeZone: string | undefined,
   resolve: MessageResolver,
   locale: string,
 ): string {
-  if (task.schedule.type === "webhook") return resolve(msg("On webhook"));
-  if (task.schedule.type === "once") {
-    const runAt = new Date(task.schedule.runAt);
-    return resolve(
-      msg`Once, ${{ date: formatRunAtDate(runAt) }} at ${{ time: formatRunAtTime(runAt) }}`,
-    );
+  switch (task.schedule.type) {
+    case "webhook":
+      return resolve(msg("On webhook"));
+    case "once": {
+      const runAt = new Date(task.schedule.runAt);
+      return resolve(
+        msg`Once, ${{ date: formatRunAtDate(runAt) }} at ${{ time: formatRunAtTime(runAt) }}`,
+      );
+    }
+    case "interval":
+      return formatScheduledTaskInterval(task.schedule.everyMs, resolve);
+    case "cron": {
+      const cronText = describeCronExpression(task.schedule.expression);
+      const zone = scheduleTimeZoneLabel(task.schedule.timeZone ?? timeZone, task.nextRunAt);
+      return zone === undefined ? cronText : resolve(msg`${{ cron: cronText }} ${{ zone }}`);
+    }
+    case "url_watch": {
+      const interval = formatScheduledTaskInterval(task.schedule.everyMs, resolve);
+      const target = formatWatchTarget(task.schedule.url);
+      return resolve(msg`Watch ${{ target }} · ${{ interval }}`);
+    }
+    case "digest": {
+      const zone = scheduleTimeZoneLabel(task.schedule.timeZone ?? timeZone, task.nextRunAt);
+      if (task.schedule.expression !== undefined) {
+        const cronText = describeCronExpression(task.schedule.expression);
+        return zone === undefined
+          ? resolve(msg`Digest · ${{ schedule: cronText }}`)
+          : resolve(msg`Digest · ${{ schedule: cronText }} ${{ zone }}`);
+      }
+      const days = task.schedule.weekdays?.length
+        ? repeatLabel(task.schedule.weekdays, resolve, locale)
+        : resolve(msg("Every day"));
+      const time = formatTime(task.schedule.timeOfDay ?? "09:00");
+      return zone === undefined
+        ? resolve(msg`Digest · ${{ days }} at ${{ time }}`)
+        : resolve(msg`Digest · ${{ days }} at ${{ time }} ${{ zone }}`);
+    }
+    case "fixed_time": {
+      const days = task.schedule.weekdays?.length
+        ? repeatLabel(task.schedule.weekdays, resolve, locale)
+        : resolve(msg("Every day"));
+      const zone = scheduleTimeZoneLabel(task.schedule.timeZone ?? timeZone, task.nextRunAt);
+      const time = formatTime(task.schedule.timeOfDay);
+      return zone === undefined
+        ? resolve(msg`${{ days }} at ${{ time }}`)
+        : resolve(msg`${{ days }} at ${{ time }} ${{ zone }}`);
+    }
   }
-  if (task.schedule.type === "interval")
-    return formatScheduledTaskInterval(task.schedule.everyMs, resolve);
-  const days = task.schedule.weekdays?.length
-    ? repeatLabel(task.schedule.weekdays, resolve, locale)
-    : resolve(msg("Every day"));
-  const zone = scheduleTimeZoneLabel(timeZone, task.nextRunAt);
-  const time = formatTime(task.schedule.timeOfDay);
-  return zone === undefined
-    ? resolve(msg`${{ days }} at ${{ time }}`)
-    : resolve(msg`${{ days }} at ${{ time }} ${{ zone }}`);
+}
+
+function deliveryBadgeLabel(task: ScheduledTask, resolve: MessageResolver): string | null {
+  const targets = task.delivery?.targets ?? [];
+  const channelTarget = targets.find((target) => target.kind === "channel");
+  if (channelTarget?.kind === "channel") {
+    switch (channelTarget.channel) {
+      case "whatsapp":
+        return resolve(msg("WhatsApp"));
+      case "telegram":
+        return resolve(msg("Telegram"));
+      case "discord":
+        return resolve(msg("Discord"));
+      case "slack":
+        return resolve(msg("Slack"));
+    }
+  }
+  if (targets.some((target) => target.kind === "obsidian_daily_log")) {
+    return resolve(msg("Obsidian"));
+  }
+  return null;
 }
 
 // A stored wall time names no date or zone, so format it in UTC where nothing can shift it.
@@ -167,6 +293,28 @@ function formatRunAtDate(value: Date): string {
 
 function formatRunAtTime(value: Date): string {
   return value.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
+function formatCronPreviewTimestamp(timestampMs: number, timeZone?: string): string {
+  const resolvedZone = timeZone?.trim();
+  try {
+    return new Date(timestampMs).toLocaleString([], {
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      ...(resolvedZone ? { timeZone: resolvedZone } : {}),
+    });
+  } catch {
+    return new Date(timestampMs).toLocaleString([], {
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    });
+  }
 }
 
 function timePickerValue(value: string): Date {
@@ -206,7 +354,9 @@ function FormField(props: {
   readonly label: string;
   readonly value: string;
   readonly onChange: (value: string) => void;
-  readonly keyboardType?: "decimal-pad" | "number-pad";
+  readonly keyboardType?: "decimal-pad" | "number-pad" | "url";
+  readonly autoCapitalize?: "none" | "sentences" | "words" | "characters";
+  readonly autoCorrect?: boolean;
   readonly disabled?: boolean;
   readonly placeholder?: string;
   readonly borderTop?: boolean;
@@ -225,10 +375,248 @@ function FormField(props: {
         onChangeText={props.onChange}
         textAlignVertical="center"
         keyboardType={props.keyboardType}
+        autoCapitalize={props.autoCapitalize}
+        autoCorrect={props.autoCorrect}
         placeholder={props.placeholder}
         placeholderTextColorClassName="accent-foreground-muted"
         className="min-h-8 font-sans text-base text-foreground"
       />
+    </View>
+  );
+}
+
+function recipeCategoryTone(recipe: AutomationRecipe, resolve: MessageResolver): StatusTone {
+  switch (recipe.category) {
+    case "digest":
+      return {
+        label: resolve(msg("Digest")),
+        pillClassName: "bg-adaptive-emerald-500-a12-a16",
+        textClassName: "text-adaptive-emerald-700-300",
+      };
+    case "backlog":
+      return {
+        label: resolve(msg("Backlog")),
+        pillClassName: "bg-update",
+        textClassName: "text-update-foreground",
+      };
+    case "security":
+      return {
+        label: resolve(msg("Security")),
+        pillClassName: "bg-warning",
+        textClassName: "text-warning-foreground",
+      };
+    case "memory":
+      return {
+        label: resolve(msg("Memory")),
+        pillClassName: "bg-subtle",
+        textClassName: "text-foreground-secondary",
+      };
+    case "monitor":
+      return {
+        label: resolve(msg("Monitor")),
+        pillClassName: "bg-update",
+        textClassName: "text-update-foreground",
+      };
+    case "ci":
+      return {
+        label: resolve(msg("CI")),
+        pillClassName: "bg-danger",
+        textClassName: "text-danger-foreground",
+      };
+  }
+}
+
+function describeRecipeSchedule(recipe: AutomationRecipe, resolve: MessageResolver): string {
+  const schedule = recipe.schedule;
+  if (!schedule) return resolve(msg("Event hook"));
+  switch (schedule.type) {
+    case "cron":
+      return describeCronExpression(schedule.expression);
+    case "digest":
+      return schedule.expression
+        ? describeCronExpression(schedule.expression)
+        : resolve(msg("Daily digest"));
+    case "url_watch":
+      return formatScheduledTaskInterval(schedule.everyMs, resolve);
+    case "interval":
+      return formatScheduledTaskInterval(schedule.everyMs, resolve);
+    case "fixed_time":
+      return formatTime(schedule.timeOfDay);
+  }
+}
+
+function AutomationRecipesStrip({
+  onSelectRecipe,
+}: {
+  readonly onSelectRecipe: (recipe: AutomationRecipe) => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const recipes = BUILTIN_AUTOMATION_RECIPES.filter(
+    (recipe) => recipe.kind === "scheduled_task" && recipe.schedule !== undefined,
+  );
+  if (recipes.length === 0) return null;
+  return (
+    <View className="gap-2.5">
+      <View className="flex-row items-center justify-between px-1">
+        <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
+          {gt`Recipes`}
+        </Text>
+        <Text textRole="caption" className="text-foreground-muted">
+          {gt`Tap to create in 2 taps`}
+        </Text>
+      </View>
+      <RNScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        className="-mx-5"
+        contentContainerClassName="gap-3 px-5"
+      >
+        {recipes.map((recipe) => {
+          const tone = recipeCategoryTone(recipe, m);
+          const scheduleSummary = describeRecipeSchedule(recipe, m);
+          const routesChannel = recipe.deliveryPolicy?.targetKinds.includes("channel");
+          const routesObsidian = recipe.deliveryPolicy?.targetKinds.includes("obsidian_daily_log");
+          return (
+            <Pressable
+              key={recipe.id}
+              accessibilityRole="button"
+              accessibilityLabel={gt`Use recipe: ${{ name: recipe.name }}`}
+              accessibilityHint={gt`Opens a new scheduled task pre-filled with this recipe`}
+              onPress={() => onSelectRecipe(recipe)}
+              className="w-[232px] justify-between gap-2.5 rounded-2xl border border-border-subtle bg-grouped-card p-3.5 active:opacity-75"
+            >
+              <View className="gap-2">
+                <View className="flex-row items-center justify-between gap-2">
+                  <StatusPill {...tone} size="compact" />
+                  <SymbolView
+                    name="arrow.up.right"
+                    size={13}
+                    tintColorClassName="accent-foreground-muted"
+                    type="monochrome"
+                  />
+                </View>
+                <Text
+                  textRole="body"
+                  className="font-t3-semibold text-foreground"
+                  numberOfLines={2}
+                >
+                  {recipe.name}
+                </Text>
+                <Text textRole="caption" className="text-foreground-muted" numberOfLines={2}>
+                  {recipe.description}
+                </Text>
+              </View>
+              <View className="flex-row items-center justify-between gap-2 border-t border-border-subtle pt-2">
+                <Text
+                  textRole="caption"
+                  className="min-w-0 flex-1 text-foreground-muted"
+                  numberOfLines={1}
+                >
+                  {scheduleSummary}
+                </Text>
+                {routesChannel ? (
+                  <Text
+                    textRole="caption"
+                    className="font-t3-medium text-primary-text"
+                    numberOfLines={1}
+                  >
+                    {gt`Channel`}
+                  </Text>
+                ) : routesObsidian ? (
+                  <Text
+                    textRole="caption"
+                    className="font-t3-medium text-foreground-secondary"
+                    numberOfLines={1}
+                  >
+                    {gt`Obsidian`}
+                  </Text>
+                ) : null}
+              </View>
+            </Pressable>
+          );
+        })}
+      </RNScrollView>
+    </View>
+  );
+}
+
+function CronPreviewDetails({
+  expression,
+  timeZone,
+  disabled,
+  onSelectPreset,
+}: {
+  readonly expression: string;
+  readonly timeZone?: string;
+  readonly disabled: boolean;
+  readonly onSelectPreset: (expression: string) => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const [now] = useState(Date.now);
+  const trimmed = expression.trim();
+  const cronError = trimmed
+    ? validateCronExpression(trimmed)
+    : gt`Enter a 5-field cron expression.`;
+  const nextRuns = cronError === null ? previewNextCronRuns(trimmed, 3, now, timeZone) : [];
+  const description = cronError === null ? describeCronExpression(trimmed) : null;
+  const zoneLabel = scheduleTimeZoneLabel(timeZone);
+
+  return (
+    <View className="gap-2.5 border-t border-border-subtle px-4 py-3">
+      <View className="flex-row flex-wrap gap-2">
+        {CRON_PRESETS.map((preset) => {
+          const selected = trimmed === preset.expression;
+          return (
+            <Pressable
+              key={preset.expression}
+              accessibilityRole="button"
+              accessibilityLabel={gt`Use cron preset ${{ preset: m(preset.label) }}`}
+              accessibilityState={{ selected, disabled }}
+              disabled={disabled}
+              onPress={() => onSelectPreset(preset.expression)}
+              className={
+                selected
+                  ? "rounded-2xl bg-primary px-3 py-1 active:opacity-70 disabled:opacity-45"
+                  : "rounded-2xl bg-subtle px-3 py-1 active:opacity-70 disabled:opacity-45"
+              }
+            >
+              <Text
+                textRole="caption"
+                className={selected ? "text-primary-foreground" : "text-foreground-muted"}
+              >
+                {m(preset.label)}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+      {cronError !== null ? (
+        <Text className="text-sm text-danger-foreground">{cronError}</Text>
+      ) : (
+        <View className="gap-1">
+          <Text className="text-sm font-t3-medium text-foreground">
+            {zoneLabel
+              ? gt`${{ summary: description ?? trimmed }} (${{ zone: zoneLabel }})`
+              : (description ?? trimmed)}
+          </Text>
+          {nextRuns.length > 0 ? (
+            <View className="gap-0.5">
+              <Text className="text-xs text-foreground-muted">{gt`Next runs:`}</Text>
+              {nextRuns.map((runMs) => (
+                <Text key={runMs} className="text-xs text-foreground-muted">
+                  {`• ${formatCronPreviewTimestamp(runMs, timeZone)}`}
+                </Text>
+              ))}
+            </View>
+          ) : (
+            <Text className="text-xs text-foreground-muted">
+              {gt`No upcoming run found in the next 4 years.`}
+            </Text>
+          )}
+        </View>
+      )}
     </View>
   );
 }
@@ -461,7 +849,7 @@ export function SettingsScheduledTasksRouteScreen() {
     selectedTargets,
     selectedProjectKey === null ? null : selectedGroup,
   );
-  const { startEditor, resetEditor } = useScheduledTaskEditor();
+  const { startEditor, resetEditor, draftForEnvironment } = useScheduledTaskEditor();
   const navigation = useNavigation<NativeStackNavigationProp<ScheduledTaskRoutes>>();
   const insets = useSafeAreaInsets();
   const environmentMenu = useSettingsEnvironmentMenu();
@@ -470,11 +858,34 @@ export function SettingsScheduledTasksRouteScreen() {
     resetEditor();
     navigation.navigate("SettingsScheduledTaskNew");
   };
+  const openMessagingGateways = () => {
+    const target = visibleEnvironments[0];
+    if (!target) return;
+    navigation.navigate("SettingsMessagingGateways", { environmentId: target.environmentId });
+  };
+  const startFromRecipe = (recipe: AutomationRecipe) => {
+    const target = visibleEnvironments[0];
+    if (!target) return;
+    const baseDraft = draftForEnvironment(target.environmentId);
+    const preferredChannel = preferredRecipeChannel(target.serverConfig);
+    startEditor({
+      environmentId: target.environmentId,
+      environmentLabel: target.label,
+      draft: draftFromAutomationRecipe(recipe, baseDraft, preferredChannel),
+    });
+    navigation.navigate("SettingsScheduledTaskNew");
+  };
 
   return (
     <SettingsScreen
       title={gt`Scheduled tasks`}
       actions={[
+        {
+          accessibilityLabel: gt`Manage channels`,
+          icon: "bubble.left.and.bubble.right",
+          disabled: visibleEnvironments.length === 0,
+          onPress: openMessagingGateways,
+        },
         {
           accessibilityLabel: gt`New task`,
           icon: "plus",
@@ -494,30 +905,33 @@ export function SettingsScheduledTasksRouteScreen() {
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         {visibleEnvironments.length > 0 ? (
-          visibleEnvironments.map((environment) => (
-            <EnvironmentTasks
-              key={environment.environmentId}
-              environment={environment}
-              now={now}
-              projectIds={
-                selectedProjectKey === null
-                  ? null
-                  : (selectedGroup?.members
-                      .filter(
-                        (member) => member.project.environmentId === environment.environmentId,
-                      )
-                      .map((member) => member.project.id) ?? [])
-              }
-              onEdit={(task) => {
-                startEditor({
-                  environmentId: environment.environmentId,
-                  environmentLabel: environment.label,
-                  draft: editDraft(task),
-                });
-                navigation.navigate("SettingsScheduledTaskEdit");
-              }}
-            />
-          ))
+          <>
+            <AutomationRecipesStrip onSelectRecipe={startFromRecipe} />
+            {visibleEnvironments.map((environment) => (
+              <EnvironmentTasks
+                key={environment.environmentId}
+                environment={environment}
+                now={now}
+                projectIds={
+                  selectedProjectKey === null
+                    ? null
+                    : (selectedGroup?.members
+                        .filter(
+                          (member) => member.project.environmentId === environment.environmentId,
+                        )
+                        .map((member) => member.project.id) ?? [])
+                }
+                onEdit={(task) => {
+                  startEditor({
+                    environmentId: environment.environmentId,
+                    environmentLabel: environment.label,
+                    draft: editDraft(task),
+                  });
+                  navigation.navigate("SettingsScheduledTaskEdit");
+                }}
+              />
+            ))}
+          </>
         ) : (
           <Text className="px-2 text-base text-foreground-muted">
             {availableTargets.length === 0
@@ -688,6 +1102,13 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
                         prompt: current.draft.prompt,
                         schedule: current.draft.schedule,
                         enabled: current.draft.enabled,
+                        allProjects: current.draft.allProjects,
+                        powerPolicy: current.draft.powerPolicy,
+                        missedRunPolicy: current.draft.missedRunPolicy,
+                        deliveryTarget: current.draft.deliveryTarget,
+                        deliveryFormat: current.draft.deliveryFormat,
+                        notifyOnlyOnAction: current.draft.notifyOnlyOnAction,
+                        suppressIfUnchanged: current.draft.suppressIfUnchanged,
                       },
                     },
               );
@@ -802,6 +1223,48 @@ function TaskForm({
   const offersOnce =
     config?.environment.capabilities.oneTimeSchedules === true ||
     draft.task?.schedule.type === "once";
+  const selectScheduleMode = (mode: ScheduleMode) => {
+    setTimePickerOpen(false);
+    setRunAtPicker(null);
+    setDraft((current) => ({
+      ...current,
+      prompt:
+        mode === "webhook" && !current.prompt.trim() ? DEFAULT_WEBHOOK_PROMPT : current.prompt,
+      schedule: {
+        ...current.schedule,
+        mode,
+        cronExpression:
+          mode === "digest" && !current.schedule.cronExpression.trim()
+            ? "0 8 * * *"
+            : current.schedule.cronExpression,
+        runAt:
+          mode === "once" && !current.schedule.runAt
+            ? new Date(Math.ceil(Date.now() / 3_600_000) * 3_600_000).toISOString()
+            : current.schedule.runAt,
+      },
+    }));
+  };
+  const showTimeAndRepeat =
+    draft.schedule.mode === "fixed_time" ||
+    (draft.schedule.mode === "digest" && draft.schedule.cronExpression.trim().length === 0);
+  const watchUrlError =
+    draft.schedule.mode === "url_watch" && draft.schedule.watchUrl.trim().length > 0
+      ? validateWatchUrl(draft.schedule.watchUrl, m)
+      : null;
+  const watchRegexError =
+    draft.schedule.mode === "url_watch"
+      ? validateExtractRegex(draft.schedule.watchExtractRegex, m)
+      : null;
+  const selectedDeliveryLabel =
+    m(DELIVERY_TARGET_OPTIONS.find((option) => option.id === draft.deliveryTarget)?.label ?? "") ||
+    gt`In-App only`;
+  const selectedPowerPolicyLabel =
+    m(POWER_POLICY_OPTIONS.find((option) => option.id === draft.powerPolicy)?.label ?? "") ||
+    gt`Always`;
+  const selectedMissedRunLabel =
+    m(
+      MISSED_RUN_POLICY_OPTIONS.find((option) => option.id === draft.missedRunPolicy)?.label ?? "",
+    ) || gt`Skip missed runs`;
   const offersThreadModes = config?.environment.capabilities.scheduledTaskThreadModes === true;
   const save = async () => {
     const current = readEditor();
@@ -841,6 +1304,41 @@ function TaskForm({
       );
       return;
     }
+    if (
+      draft.schedule.mode === "cron" &&
+      validateCronExpression(draft.schedule.cronExpression) !== null
+    ) {
+      Dialog.alert(
+        gt`Invalid cron expression`,
+        validateCronExpression(draft.schedule.cronExpression) ??
+          gt`Enter a valid 5-field cron expression.`,
+      );
+      return;
+    }
+    if (
+      draft.schedule.mode === "digest" &&
+      draft.schedule.cronExpression.trim().length > 0 &&
+      validateCronExpression(draft.schedule.cronExpression) !== null
+    ) {
+      Dialog.alert(
+        gt`Invalid cron expression`,
+        validateCronExpression(draft.schedule.cronExpression) ??
+          gt`Enter a valid 5-field cron expression.`,
+      );
+      return;
+    }
+    if (draft.schedule.mode === "url_watch") {
+      const urlError = validateWatchUrl(draft.schedule.watchUrl, m);
+      if (urlError !== null) {
+        Dialog.alert(gt`Invalid URL`, urlError);
+        return;
+      }
+      const regexError = validateExtractRegex(draft.schedule.watchExtractRegex, m);
+      if (regexError !== null) {
+        Dialog.alert(gt`Invalid regular expression`, regexError);
+        return;
+      }
+    }
     const parsedFilters = parseWebhookFilterDrafts(draft.schedule.filters, m);
     if (draft.schedule.mode === "webhook" && "error" in parsedFilters) {
       Dialog.alert(gt`Invalid filter`, parsedFilters.error);
@@ -871,33 +1369,17 @@ function TaskForm({
       Dialog.alert(gt`Project unavailable`, gt`Choose a project in this environment.`);
       return;
     }
-    const input: ScheduledTaskUpsertInput = {
-      ...(draft.task ? { id: draft.task.id, requireExisting: true } : {}),
-      title: draft.title.trim(),
-      prompt: draft.prompt.trim(),
+    const input: ScheduledTaskUpsertInput = buildScheduledTaskUpsertInput({
+      draft,
       projectId: draft.projectId,
       modelSelection: withImplicitFastModeSelection(draft.modelSelection, config?.providers ?? []),
       schedule,
-      enabled: draft.enabled,
-      threadId: draft.threadId,
-      ...(draft.threadId === null && draft.task?.threadId != null ? { unbindThread: true } : {}),
-      ...(offersThreadModes ? { threadMode: draft.threadMode } : {}),
-      workspaceStrategy:
-        draft.workspace === "root"
-          ? { type: "root" }
-          : draft.workspace === "existing_worktree"
-            ? { type: "existing_worktree", worktreePath: draft.checkoutPath.trim() }
-            : {
-                type: "worktree",
-                baseRef: worktreeBaseRef,
-                startFromOrigin: draft.startFromOrigin,
-              },
+      worktreeBaseRef,
+      offersThreadModes,
       // Tasks have no mode picker; a mode above the administrator's ceiling is refused.
       runtimeMode:
         clampManagedRuntimeMode(config?.managedPolicy, draft.runtimeMode) ?? draft.runtimeMode,
-      interactionMode: draft.task?.interactionMode ?? "default",
-      creationSource: draft.task?.creationSource ?? "mobile",
-    };
+    });
     submissionPending.current = true;
     setSaving(true);
     const result = await upsert({ environmentId, input });
@@ -1023,6 +1505,33 @@ function TaskForm({
               saving || dictationPending || environmentUnavailable || draft.threadId !== null
             }
           />
+          <SelectRow
+            label={gt`Scope`}
+            borderTop
+            value={draft.allProjects ? gt`All projects` : gt`Selected project`}
+            actions={[
+              {
+                id: "selected",
+                title: gt`Selected project`,
+                state: !draft.allProjects ? "on" : undefined,
+              },
+              {
+                id: "all",
+                title: gt`All projects`,
+                state: draft.allProjects ? "on" : undefined,
+              },
+            ]}
+            onSelect={(id) =>
+              setDraft((current) => ({
+                ...current,
+                allProjects: id === "all",
+                schedule: {
+                  ...current.schedule,
+                  digestIncludeProjects: id === "all" ? "all" : "task_project",
+                },
+              }))
+            }
+          />
         </SettingsSection>
 
         <SettingsSection
@@ -1138,8 +1647,8 @@ function TaskForm({
         </SettingsSection>
 
         <SettingsSection title={gt({ context: "noun, section heading" })`Schedule`}>
-          <View className="px-4 py-3">
-            <SegmentedControl
+          <View className="gap-2 px-4 py-3">
+            <SegmentedControl<ScheduleMode>
               variant="card"
               options={[
                 { value: "fixed_time", label: gt`At a time` },
@@ -1153,33 +1662,120 @@ function TaskForm({
                     ]
                   : []),
                 { value: "interval", label: gt`Interval` },
+                { value: "cron", label: gt`Cron` },
+              ]}
+              selected={draft.schedule.mode}
+              onSelect={selectScheduleMode}
+            />
+            <SegmentedControl<ScheduleMode>
+              variant="card"
+              size="compact"
+              options={[
+                { value: "digest", label: gt`Digest` },
+                { value: "url_watch", label: gt`URL Watch` },
                 ...(webhookDenial === undefined || draft.schedule.mode === "webhook"
                   ? [{ value: "webhook" as const, label: gt`On webhook` }]
                   : []),
               ]}
               selected={draft.schedule.mode}
-              onSelect={(mode) => {
-                setTimePickerOpen(false);
-                setRunAtPicker(null);
-                setDraft((current) => ({
-                  ...current,
-                  prompt:
-                    mode === "webhook" && !current.prompt.trim()
-                      ? DEFAULT_WEBHOOK_PROMPT
-                      : current.prompt,
-                  schedule: {
-                    ...current.schedule,
-                    mode,
-                    runAt:
-                      mode === "once" && !current.schedule.runAt
-                        ? new Date(Math.ceil(Date.now() / 3_600_000) * 3_600_000).toISOString()
-                        : current.schedule.runAt,
-                  },
-                }));
-              }}
+              onSelect={selectScheduleMode}
             />
           </View>
-          {draft.schedule.mode === "fixed_time" ? (
+          {draft.schedule.mode === "digest" ? (
+            <>
+              <SelectRow
+                label={gt`Projects`}
+                borderTop
+                value={
+                  draft.schedule.digestIncludeProjects === "all"
+                    ? gt`All projects`
+                    : gt`Selected project`
+                }
+                actions={[
+                  {
+                    id: "all",
+                    title: gt`All projects`,
+                    state: draft.schedule.digestIncludeProjects === "all" ? "on" : undefined,
+                  },
+                  {
+                    id: "task_project",
+                    title: gt`Selected project`,
+                    state:
+                      draft.schedule.digestIncludeProjects === "task_project" ? "on" : undefined,
+                  },
+                ]}
+                onSelect={(id) => {
+                  const includeProjects = id === "all" ? "all" : "task_project";
+                  setDraft((current) => ({
+                    ...current,
+                    allProjects: includeProjects === "all",
+                    schedule: {
+                      ...current.schedule,
+                      digestIncludeProjects: includeProjects,
+                    },
+                  }));
+                }}
+              />
+              <FormField
+                label={gt`Cron expression (optional)`}
+                value={draft.schedule.cronExpression}
+                placeholder="0 8 * * *"
+                autoCapitalize="none"
+                autoCorrect={false}
+                disabled={saving}
+                borderTop
+                onChange={(cronExpression) =>
+                  setDraft((current) => ({
+                    ...current,
+                    schedule: { ...current.schedule, cronExpression },
+                  }))
+                }
+              />
+              {draft.schedule.cronExpression.trim().length > 0 ? (
+                <CronPreviewDetails
+                  expression={draft.schedule.cronExpression}
+                  timeZone={draft.schedule.timeZone || tasks.data?.timeZone}
+                  disabled={saving}
+                  onSelectPreset={(cronExpression) =>
+                    setDraft((current) => ({
+                      ...current,
+                      schedule: { ...current.schedule, cronExpression },
+                    }))
+                  }
+                />
+              ) : null}
+            </>
+          ) : null}
+          {draft.schedule.mode === "cron" ? (
+            <>
+              <FormField
+                label={gt`Cron expression`}
+                value={draft.schedule.cronExpression}
+                placeholder="0 9 * * 1-5"
+                autoCapitalize="none"
+                autoCorrect={false}
+                disabled={saving}
+                borderTop
+                onChange={(cronExpression) =>
+                  setDraft((current) => ({
+                    ...current,
+                    schedule: { ...current.schedule, cronExpression },
+                  }))
+                }
+              />
+              <CronPreviewDetails
+                expression={draft.schedule.cronExpression}
+                timeZone={draft.schedule.timeZone || tasks.data?.timeZone}
+                disabled={saving}
+                onSelectPreset={(cronExpression) =>
+                  setDraft((current) => ({
+                    ...current,
+                    schedule: { ...current.schedule, cronExpression },
+                  }))
+                }
+              />
+            </>
+          ) : showTimeAndRepeat ? (
             <>
               <Pressable
                 accessibilityRole="button"
@@ -1407,7 +2003,110 @@ function TaskForm({
                 </T>
               </Text>
             </>
-          ) : (
+          ) : draft.schedule.mode === "url_watch" ? (
+            <>
+              <FormField
+                label={gt`URL to watch`}
+                value={draft.schedule.watchUrl}
+                placeholder="https://example.com/health"
+                keyboardType="url"
+                autoCapitalize="none"
+                autoCorrect={false}
+                disabled={saving}
+                borderTop
+                onChange={(watchUrl) =>
+                  setDraft((current) => ({
+                    ...current,
+                    schedule: { ...current.schedule, watchUrl },
+                  }))
+                }
+              />
+              {watchUrlError ? (
+                <Text className="px-4 pb-3 text-sm text-danger-foreground">{watchUrlError}</Text>
+              ) : null}
+              <FormField
+                label={gt`Check every (minutes)`}
+                value={draft.schedule.intervalMinutes}
+                keyboardType="decimal-pad"
+                disabled={saving}
+                borderTop
+                onChange={(intervalMinutes) =>
+                  setDraft((current) => ({
+                    ...current,
+                    schedule: { ...current.schedule, intervalMinutes },
+                  }))
+                }
+              />
+              {!(parseIntervalMinutes(draft.schedule.intervalMinutes) >= 1) ? (
+                <Text className="px-4 pb-3 text-sm text-danger-foreground">
+                  <T>Intervals must be at least 1 minute. Update this interval before saving.</T>
+                </Text>
+              ) : null}
+              <FormField
+                label={gt`JSON path (optional)`}
+                value={draft.schedule.watchExtractPath}
+                placeholder="status"
+                autoCapitalize="none"
+                autoCorrect={false}
+                disabled={saving}
+                borderTop
+                onChange={(watchExtractPath) =>
+                  setDraft((current) => ({
+                    ...current,
+                    schedule: { ...current.schedule, watchExtractPath },
+                  }))
+                }
+              />
+              <FormField
+                label={gt`Regex pattern (optional)`}
+                value={draft.schedule.watchExtractRegex}
+                placeholder="ok|healthy"
+                autoCapitalize="none"
+                autoCorrect={false}
+                disabled={saving}
+                borderTop
+                onChange={(watchExtractRegex) =>
+                  setDraft((current) => ({
+                    ...current,
+                    schedule: { ...current.schedule, watchExtractRegex },
+                  }))
+                }
+              />
+              {watchRegexError ? (
+                <Text className="px-4 pb-3 text-sm text-danger-foreground">{watchRegexError}</Text>
+              ) : null}
+              <SelectRow
+                label={gt`Alert trigger`}
+                borderTop
+                value={
+                  draft.schedule.watchAlertOnStatusChange
+                    ? gt`Status or value change`
+                    : gt`Every poll`
+                }
+                actions={[
+                  {
+                    id: "change",
+                    title: gt`Status or value change`,
+                    state: draft.schedule.watchAlertOnStatusChange ? "on" : undefined,
+                  },
+                  {
+                    id: "every",
+                    title: gt`Every poll`,
+                    state: !draft.schedule.watchAlertOnStatusChange ? "on" : undefined,
+                  },
+                ]}
+                onSelect={(id) =>
+                  setDraft((current) => ({
+                    ...current,
+                    schedule: {
+                      ...current.schedule,
+                      watchAlertOnStatusChange: id === "change",
+                    },
+                  }))
+                }
+              />
+            </>
+          ) : draft.schedule.mode === "interval" ? (
             <>
               <FormField
                 label={gt`Minutes between runs`}
@@ -1436,7 +2135,7 @@ function TaskForm({
                 </Text>
               ) : null}
             </>
-          )}
+          ) : null}
           <View className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3">
             <Text textRole="body" className="min-w-0 flex-1 text-foreground">
               {gt({ context: "switch label, whether the task runs" })`Enabled`}
@@ -1448,11 +2147,92 @@ function TaskForm({
             />
           </View>
         </SettingsSection>
-        {draft.schedule.mode === "fixed_time" ? (
+        {showTimeAndRepeat || draft.schedule.mode === "cron" || draft.schedule.mode === "digest" ? (
           <Text className="px-2 text-sm text-foreground-muted">
             <T>Time uses the environment's time zone, which may differ from your phone's.</T>
           </Text>
         ) : null}
+
+        <SettingsSection title={gt`Delivery`}>
+          <SelectRow
+            label={gt`Deliver result to`}
+            value={selectedDeliveryLabel}
+            actions={DELIVERY_TARGET_OPTIONS.map((option) => ({
+              id: option.id,
+              title: m(option.label),
+              state: draft.deliveryTarget === option.id ? "on" : undefined,
+            }))}
+            onSelect={(id) => {
+              const matched = DELIVERY_TARGET_OPTIONS.find((option) => option.id === id);
+              if (!matched) return;
+              setDraft((current) => ({ ...current, deliveryTarget: matched.id }));
+            }}
+          />
+          <View className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3">
+            <View className="min-w-0 flex-1 gap-0.5">
+              <Text textRole="body" className="text-foreground">
+                {gt`Only notify if actionable`}
+              </Text>
+              <Text className="text-xs text-foreground-muted">
+                {gt`Skip alerts when nothing needs your attention.`}
+              </Text>
+            </View>
+            <ThemedSwitch
+              accessibilityLabel={gt`Only notify if actionable`}
+              value={draft.notifyOnlyOnAction}
+              onValueChange={(notifyOnlyOnAction) =>
+                setDraft((current) => ({ ...current, notifyOnlyOnAction }))
+              }
+            />
+          </View>
+          <View className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3">
+            <View className="min-w-0 flex-1 gap-0.5">
+              <Text textRole="body" className="text-foreground">
+                {gt`Suppress if unchanged`}
+              </Text>
+              <Text className="text-xs text-foreground-muted">
+                {gt`Skip delivery when the result matches the previous run.`}
+              </Text>
+            </View>
+            <ThemedSwitch
+              accessibilityLabel={gt`Suppress if unchanged`}
+              value={draft.suppressIfUnchanged}
+              onValueChange={(suppressIfUnchanged) =>
+                setDraft((current) => ({ ...current, suppressIfUnchanged }))
+              }
+            />
+          </View>
+        </SettingsSection>
+
+        <SettingsSection title={gt`Policies`}>
+          <SelectRow
+            label={gt`Power policy`}
+            value={selectedPowerPolicyLabel}
+            actions={POWER_POLICY_OPTIONS.map((option) => ({
+              id: option.id,
+              title: m(option.label),
+              state: draft.powerPolicy === option.id ? "on" : undefined,
+            }))}
+            onSelect={(id) => {
+              const matched = POWER_POLICY_OPTIONS.find((option) => option.id === id);
+              if (matched) setDraft((current) => ({ ...current, powerPolicy: matched.id }));
+            }}
+          />
+          <SelectRow
+            label={gt`Missed runs`}
+            borderTop
+            value={selectedMissedRunLabel}
+            actions={MISSED_RUN_POLICY_OPTIONS.map((option) => ({
+              id: option.id,
+              title: m(option.label),
+              state: draft.missedRunPolicy === option.id ? "on" : undefined,
+            }))}
+            onSelect={(id) => {
+              const matched = MISSED_RUN_POLICY_OPTIONS.find((option) => option.id === id);
+              if (matched) setDraft((current) => ({ ...current, missedRunPolicy: matched.id }));
+            }}
+          />
+        </SettingsSection>
       </View>
       <Button
         tone="primary"
@@ -1649,107 +2429,162 @@ function EnvironmentTasks({
           {projectIds === null ? gt`No scheduled tasks yet.` : gt`No tasks in this project.`}
         </Text>
       ) : (
-        visibleTasks?.map((task, index) => (
-          <View
-            key={task.id}
-            className={
-              index === 0
-                ? "flex-row items-start gap-1 px-4 py-3"
-                : "flex-row items-start gap-1 border-t border-border-subtle px-4 py-3"
-            }
-          >
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt`Edit ${{ title: task.title }}`}
-              onPress={() => {
-                onEdit(task);
-              }}
-              className="min-w-0 flex-1 gap-1 active:opacity-70"
-            >
-              <Text textRole="body" className="text-foreground" numberOfLines={1}>
-                {task.title}
-              </Text>
-              <Text className="text-sm text-foreground-muted" numberOfLines={2}>
-                {!task.enabled
-                  ? gt`${{ schedule: describeSchedule(task, tasks.data?.timeZone, m, locale) }} · Paused`
-                  : task.nextRunAt
-                    ? gt`${{ schedule: describeSchedule(task, tasks.data?.timeZone, m, locale) }} · ${{ nextRun: formatNextScheduledTaskRun(task.nextRunAt, now, m) }}`
-                    : describeSchedule(task, tasks.data?.timeZone, m, locale)}
-              </Text>
-              {task.blockedByPolicy ? (
-                <Text className="text-sm text-foreground-muted" numberOfLines={2}>
-                  {task.blockedByPolicy}
-                </Text>
-              ) : null}
-              {task.lastRunError ? (
-                <Text className="text-sm text-danger-foreground" numberOfLines={2}>
-                  <T>
-                    Last run failed: <Var>{task.lastRunError}</Var>
-                  </T>
-                </Text>
-              ) : null}
-            </Pressable>
-            <Menu
-              actions={[
-                { id: "edit", title: gt`Edit` },
-                ...(task.threadId !== null && scheduledTaskThreadMode(task) !== "new_thread"
-                  ? [{ id: "thread", title: gt`Open thread` }]
-                  : []),
-                {
-                  id: "toggle",
-                  title: task.enabled ? gt`Pause` : gt`Resume`,
-                  attributes: { disabled: !canOperate },
-                },
-                ...(task.schedule.type === "webhook"
-                  ? []
-                  : [{ id: "run", title: gt`Run now`, attributes: { disabled: !canOperate } }]),
-                {
-                  id: "delete",
-                  title: gt`Delete`,
-                  attributes: { destructive: true, disabled: !canOperate },
-                },
-              ]}
-              onPressAction={({ nativeEvent }) => {
-                const action = nativeEvent.event;
-                if (action === "edit") {
-                  onEdit(task);
-                } else if (action === "thread" && task.threadId !== null) {
-                  selectDetail({
-                    name: "Thread",
-                    params: {
-                      environmentId: String(environmentId),
-                      threadId: String(task.threadId),
-                    },
-                  });
-                } else if (action === "delete") {
-                  Dialog.alert(gt`Delete task?`, task.title, [
-                    { text: gt`Cancel`, style: "cancel" },
-                    {
-                      text: gt`Delete`,
-                      style: "destructive",
-                      onPress: () => void act(task, "delete"),
-                    },
-                  ]);
-                } else if (action === "toggle" || action === "run") {
-                  void act(task, action);
-                }
-              }}
+        visibleTasks?.map((task, index) => {
+          const deliveryBadge = deliveryBadgeLabel(task, m);
+          return (
+            <View
+              key={task.id}
+              className={
+                index === 0
+                  ? "flex-row items-start gap-2 px-4 py-3"
+                  : "flex-row items-start gap-2 border-t border-border-subtle px-4 py-3"
+              }
             >
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={gt`Actions for ${{ title: task.title }}`}
-                className="h-11 w-11 items-center justify-center"
+                accessibilityLabel={gt`Edit ${{ title: task.title }}`}
+                onPress={() => {
+                  onEdit(task);
+                }}
+                className="min-w-0 flex-1 gap-1 active:opacity-70"
               >
-                <SymbolView
-                  name="ellipsis"
-                  size={18}
-                  tintColorClassName="accent-icon"
-                  type="monochrome"
-                />
+                <View className="flex-row items-center gap-2">
+                  <Text
+                    textRole="body"
+                    className="min-w-0 shrink text-foreground"
+                    numberOfLines={1}
+                  >
+                    {task.title}
+                  </Text>
+                  {deliveryBadge ? (
+                    <StatusPill
+                      label={deliveryBadge}
+                      pillClassName="bg-subtle"
+                      textClassName="text-foreground-secondary"
+                      size="compact"
+                    />
+                  ) : null}
+                </View>
+                <Text className="text-sm text-foreground-muted" numberOfLines={2}>
+                  {!task.enabled
+                    ? gt`${{ schedule: describeSchedule(task, tasks.data?.timeZone, m, locale) }} · Paused`
+                    : task.nextRunAt
+                      ? gt`${{ schedule: describeSchedule(task, tasks.data?.timeZone, m, locale) }} · ${{ nextRun: formatNextScheduledTaskRun(task.nextRunAt, now, m) }}`
+                      : describeSchedule(task, tasks.data?.timeZone, m, locale)}
+                </Text>
+                {task.blockedByPolicy ? (
+                  <Text className="text-sm text-foreground-muted" numberOfLines={2}>
+                    {task.blockedByPolicy}
+                  </Text>
+                ) : null}
+                {task.lastRunError ? (
+                  <Text className="text-sm text-danger-foreground" numberOfLines={2}>
+                    <T>
+                      Last run failed: <Var>{task.lastRunError}</Var>
+                    </T>
+                  </Text>
+                ) : null}
               </Pressable>
-            </Menu>
-          </View>
-        ))
+              <View className="flex-row items-center gap-1.5">
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    task.enabled
+                      ? gt`Pause ${{ title: task.title }}`
+                      : gt`Resume ${{ title: task.title }}`
+                  }
+                  disabled={!canOperate}
+                  hitSlop={4}
+                  onPress={() => void act(task, "toggle")}
+                  className="h-9 w-9 items-center justify-center rounded-full bg-subtle active:opacity-70 disabled:opacity-40"
+                >
+                  <SymbolView
+                    name={task.enabled ? "pause" : "play"}
+                    size={15}
+                    tintColorClassName={task.enabled ? "accent-icon" : "accent-primary"}
+                    type="monochrome"
+                  />
+                </Pressable>
+                {task.schedule.type === "webhook" ? null : (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={gt`Run ${{ title: task.title }} now`}
+                    disabled={!canOperate}
+                    hitSlop={4}
+                    onPress={() => void act(task, "run")}
+                    className="h-9 w-9 items-center justify-center rounded-full bg-subtle active:opacity-70 disabled:opacity-40"
+                  >
+                    <SymbolView
+                      name="bolt.circle"
+                      size={16}
+                      tintColorClassName="accent-icon"
+                      type="monochrome"
+                    />
+                  </Pressable>
+                )}
+                <Menu
+                  actions={[
+                    { id: "edit", title: gt`Edit` },
+                    ...(task.threadId !== null && scheduledTaskThreadMode(task) !== "new_thread"
+                      ? [{ id: "thread", title: gt`Open thread` }]
+                      : []),
+                    {
+                      id: "toggle",
+                      title: task.enabled ? gt`Pause` : gt`Resume`,
+                      attributes: { disabled: !canOperate },
+                    },
+                    ...(task.schedule.type === "webhook"
+                      ? []
+                      : [{ id: "run", title: gt`Run now`, attributes: { disabled: !canOperate } }]),
+                    {
+                      id: "delete",
+                      title: gt`Delete`,
+                      attributes: { destructive: true, disabled: !canOperate },
+                    },
+                  ]}
+                  onPressAction={({ nativeEvent }) => {
+                    const action = nativeEvent.event;
+                    if (action === "edit") {
+                      onEdit(task);
+                    } else if (action === "thread" && task.threadId !== null) {
+                      selectDetail({
+                        name: "Thread",
+                        params: {
+                          environmentId: String(environmentId),
+                          threadId: String(task.threadId),
+                        },
+                      });
+                    } else if (action === "delete") {
+                      Dialog.alert(gt`Delete task?`, task.title, [
+                        { text: gt`Cancel`, style: "cancel" },
+                        {
+                          text: gt`Delete`,
+                          style: "destructive",
+                          onPress: () => void act(task, "delete"),
+                        },
+                      ]);
+                    } else if (action === "toggle" || action === "run") {
+                      void act(task, action);
+                    }
+                  }}
+                >
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={gt`Actions for ${{ title: task.title }}`}
+                    className="h-9 w-9 items-center justify-center"
+                  >
+                    <SymbolView
+                      name="ellipsis"
+                      size={18}
+                      tintColorClassName="accent-icon"
+                      type="monochrome"
+                    />
+                  </Pressable>
+                </Menu>
+              </View>
+            </View>
+          );
+        })
       )}
     </SettingsSection>
   );

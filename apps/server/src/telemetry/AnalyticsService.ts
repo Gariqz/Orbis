@@ -12,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Random from "effect/Random";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
@@ -193,6 +194,7 @@ export const make = Effect.gen(function* () {
   >({ server: new Set(), client: new Set() });
   // The background flush and the shutdown flush must not send the same batch at once.
   const flushLock = yield* Semaphore.make(1);
+  const flushWakeup = yield* Queue.sliding<void>(1);
   const clientType = serverConfig.mode === "desktop" ? "desktop-app" : "cli-web-client";
   const hostPlatform = yield* HostProcess.Platform;
   const hostArchitecture = yield* HostProcess.Architecture;
@@ -378,6 +380,7 @@ export const make = Effect.gen(function* () {
           event,
         });
       }
+      yield* Queue.offer(flushWakeup, undefined);
       return true;
     },
   );
@@ -405,9 +408,23 @@ export const make = Effect.gen(function* () {
     ),
   );
 
-  yield* Effect.forever(Effect.sleep(FLUSH_INTERVAL_MS).pipe(Effect.andThen(flushWhenDue)), {
-    disableYield: true,
-  }).pipe(Effect.forkScoped);
+  const hasPendingWork = Effect.map(
+    Effect.all([Ref.get(bufferRef), Ref.get(deliveryRef)]),
+    ([buffer, delivery]) => buffer.length > 0 || delivery.failedBatch.length > 0,
+  );
+
+  yield* Effect.forever(
+    Effect.gen(function* () {
+      if (!(yield* hasPendingWork)) {
+        yield* Queue.take(flushWakeup);
+        return;
+      }
+      yield* Effect.sleep(FLUSH_INTERVAL_MS);
+      yield* Queue.clear(flushWakeup);
+      yield* flushWhenDue;
+    }),
+    { disableYield: true },
+  ).pipe(Effect.forkScoped);
 
   yield* Effect.addFinalizer(() =>
     flush.pipe(Effect.timeout(SHUTDOWN_FLUSH_TIMEOUT), Effect.ignore),

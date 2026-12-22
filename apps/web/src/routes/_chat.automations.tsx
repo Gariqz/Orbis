@@ -13,7 +13,13 @@ const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
 const decodeScheduledTaskId = Schema.decodeUnknownOption(ScheduledTaskId);
 const decodeThreadId = Schema.decodeUnknownOption(ThreadId);
 
-const AUTOMATION_TABS = new Set<AutomationsTab>(["schedules", "hooks", "backlog", "history"]);
+const AUTOMATION_TABS = new Set<AutomationsTab>([
+  "schedules",
+  "hooks",
+  "backlog",
+  "history",
+  "channels",
+]);
 
 function parseAutomationsTab(value: unknown): AutomationsTab | undefined {
   return typeof value === "string" && AUTOMATION_TABS.has(value as AutomationsTab)

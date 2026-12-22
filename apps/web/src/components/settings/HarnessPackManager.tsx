@@ -1,16 +1,30 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import { AuthSettingsWriteScope, type EnvironmentId } from "@t3tools/contracts";
 import {
+  BUILTIN_STARTER_PACKS,
   exportHarnessPack,
   mergeHarnessPackIntoSettings,
   parseHarnessPackJson,
+  validateRemoteHarnessPackUrl,
+  type HarnessPack,
 } from "@t3tools/shared/harnessPacks";
 import { msg, T, useGT, Var } from "gt-react";
-import { CheckIcon, CopyIcon, DownloadIcon, PackageIcon, UploadIcon } from "lucide-react";
-import { useRef, useState } from "react";
+import {
+  CheckIcon,
+  CopyIcon,
+  DownloadIcon,
+  EyeIcon,
+  GlobeIcon,
+  LayersIcon,
+  PackageIcon,
+  UploadIcon,
+} from "lucide-react";
+import { type DragEvent, useRef, useState } from "react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
+import { cn } from "../../lib/utils";
 import { usePrimaryEnvironmentId } from "../../state/environments";
+import { useEnvironmentScope } from "../../state/session";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -20,7 +34,32 @@ import { toastManager } from "../ui/toast";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
-const HARNESS_PACK_FILENAME = "orbis-harness-pack.json";
+const MAX_PACK_FILE_BYTES = 512_000;
+const REMOTE_FETCH_TIMEOUT_MS = 15_000;
+
+async function fetchRemoteHarnessPackResponse(url: string): Promise<Response> {
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), REMOTE_FETCH_TIMEOUT_MS);
+  try {
+    return await fetch(url, {
+      method: "GET",
+      credentials: "omit",
+      signal: controller.signal,
+    });
+  } finally {
+    window.clearTimeout(timeoutId);
+  }
+}
+
+function buildPackFilename(packName: string): string {
+  const slug = packName
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 64);
+  return `${slug || "orbis-harness-pack"}.orbis-pack.json`;
+}
 
 export function HarnessPackManager({
   environmentId,
@@ -53,11 +92,16 @@ function HarnessPackManagerContent({ environmentId }: { readonly environmentId: 
   const gt = useGT();
   const settings = useEnvironmentSettings(environmentId);
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
+  const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [packName, setPackName] = useState("Orbis Harness Pack");
   const [rawJson, setRawJson] = useState("");
   const [importMode, setImportMode] = useState<"merge" | "replace">("merge");
   const [fileError, setFileError] = useState<string | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const [remoteUrl, setRemoteUrl] = useState("");
+  const [urlError, setUrlError] = useState<string | null>(null);
+  const [isFetchingUrl, setIsFetchingUrl] = useState(false);
 
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     target: {
@@ -81,36 +125,40 @@ function HarnessPackManagerContent({ environmentId }: { readonly environmentId: 
     },
   });
 
+  const currentPackSlice = {
+    agentRoles: settings.agentRoles,
+    verificationGates: settings.verificationGates,
+    planBuildModelPair: settings.planBuildModelPair,
+    projectMemory: settings.projectMemory,
+    costBudget: settings.costBudget,
+    approvalGateway: settings.approvalGateway,
+    messagingGateways: settings.messagingGateways,
+  };
+
   const buildSerializedExport = () => {
     const pack = exportHarnessPack({
       name: packName,
-      settings: {
-        agentRoles: settings.agentRoles,
-        verificationGates: settings.verificationGates,
-        planBuildModelPair: settings.planBuildModelPair,
-        projectMemory: settings.projectMemory,
-        costBudget: settings.costBudget,
-        approvalGateway: settings.approvalGateway,
-      },
+      settings: currentPackSlice,
     });
     return JSON.stringify(pack, null, 2);
   };
 
   const handleDownloadPack = () => {
+    const filename = buildPackFilename(packName);
     const serialized = buildSerializedExport();
     const blob = new Blob([serialized], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = HARNESS_PACK_FILENAME;
+    link.download = filename;
     document.body.appendChild(link);
     link.click();
     link.remove();
     URL.revokeObjectURL(url);
     toastManager.add({
       type: "success",
-      title: gt`Downloaded ${HARNESS_PACK_FILENAME}`,
-      description: gt`Local vault paths and secrets were omitted from the exported file.`,
+      title: gt`Downloaded ${filename}`,
+      description: gt`Local vault paths, tokens, and channel bindings were omitted from the exported file.`,
     });
   };
 
@@ -118,52 +166,148 @@ function HarnessPackManagerContent({ environmentId }: { readonly environmentId: 
     copyToClipboard(buildSerializedExport(), undefined);
   };
 
-  const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file) return;
+  const loadPackFile = async (file: File) => {
+    if (file.size > MAX_PACK_FILE_BYTES) {
+      setFileError(gt`Selected file exceeds the 500 KB harness pack limit.`);
+      return;
+    }
     try {
       const content = await file.text();
       setFileError(null);
+      setUrlError(null);
       setRawJson(content);
     } catch {
       setFileError(gt`Could not read the selected JSON file.`);
     }
   };
 
-  const trimmedInput = rawJson.trim();
-  const parsedResult = trimmedInput.length > 0 ? parseHarnessPackJson(trimmedInput) : null;
+  const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    await loadPackFile(file);
+  };
 
-  const handleApplyPack = () => {
-    if (!parsedResult?.ok) return;
+  const handleDragEnter = (event: DragEvent<HTMLDivElement>) => {
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    setIsDragging(true);
+  };
+
+  const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    if (!isDragging) {
+      setIsDragging(true);
+    }
+  };
+
+  const handleDragLeave = (event: DragEvent<HTMLDivElement>) => {
+    if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+    setIsDragging(false);
+  };
+
+  const handleDrop = async (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setIsDragging(false);
+    const file = event.dataTransfer.files[0];
+    if (!file) return;
+    await loadPackFile(file);
+  };
+
+  const handleFetchRemoteUrl = async () => {
+    if (isFetchingUrl) return;
+    const validation = validateRemoteHarnessPackUrl(remoteUrl);
+    if (!validation.ok) {
+      setUrlError(validation.error);
+      return;
+    }
+
+    setIsFetchingUrl(true);
+    setUrlError(null);
+    setFileError(null);
+
+    try {
+      const response = await fetchRemoteHarnessPackResponse(validation.url);
+
+      if (response.url) {
+        const finalUrlCheck = validateRemoteHarnessPackUrl(response.url);
+        if (!finalUrlCheck.ok) {
+          setUrlError(finalUrlCheck.error);
+          setIsFetchingUrl(false);
+          return;
+        }
+      }
+
+      if (!response.ok) {
+        setUrlError(gt`Failed to fetch pack (HTTP ${response.status}).`);
+        setIsFetchingUrl(false);
+        return;
+      }
+
+      const contentLengthHeader = response.headers.get("content-length");
+      const contentLength = contentLengthHeader ? Number(contentLengthHeader) : Number.NaN;
+      if (Number.isFinite(contentLength) && contentLength > MAX_PACK_FILE_BYTES) {
+        setUrlError(gt`Remote harness pack exceeds the 500 KB maximum size.`);
+        setIsFetchingUrl(false);
+        return;
+      }
+
+      const content = await response.text();
+      const parsed = parseHarnessPackJson(content);
+      if (!parsed.ok) {
+        setUrlError(parsed.error);
+        setIsFetchingUrl(false);
+        return;
+      }
+
+      setRawJson(JSON.stringify(parsed.pack, null, 2));
+      toastManager.add({
+        type: "success",
+        title: gt`Loaded "${parsed.pack.name}"`,
+        description: gt`Review the pack summary below and choose Merge or Replace to apply.`,
+      });
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        setUrlError(gt`Request timed out while fetching the remote harness pack.`);
+      } else {
+        setUrlError(
+          gt`Could not fetch the remote URL. Ensure CORS is allowed and the URL serves raw JSON.`,
+        );
+      }
+    }
+    setIsFetchingUrl(false);
+  };
+
+  const applyPack = (pack: HarnessPack, mode: "merge" | "replace", clearEditor: boolean) => {
+    if (!canWriteSettings) return;
     const patch = mergeHarnessPackIntoSettings({
-      currentSettings: {
-        agentRoles: settings.agentRoles,
-        verificationGates: settings.verificationGates,
-        planBuildModelPair: settings.planBuildModelPair,
-        projectMemory: settings.projectMemory,
-        costBudget: settings.costBudget,
-        approvalGateway: settings.approvalGateway,
-      },
-      pack: parsedResult.pack,
-      mode: importMode,
+      currentSettings: currentPackSlice,
+      pack,
+      mode,
     });
-    const appliedName = parsedResult.pack.name;
     updateSettings(patch, {
       onSaved: () => {
-        setRawJson("");
-        setFileError(null);
+        if (clearEditor) {
+          setRawJson("");
+          setFileError(null);
+          setUrlError(null);
+        }
         toastManager.add({
           type: "success",
           title:
-            importMode === "merge"
-              ? gt`Merged "${appliedName}" into settings`
-              : gt`Replaced settings with "${appliedName}"`,
-          description: gt`Your local Obsidian vault path was preserved.`,
+            mode === "merge"
+              ? gt`Merged "${pack.name}" into settings`
+              : gt`Replaced settings with "${pack.name}"`,
+          description: gt`Your local Obsidian vault path, tokens, and channel bindings were preserved.`,
         });
       },
     });
   };
+
+  const trimmedInput = rawJson.trim();
+  const parsedResult = trimmedInput.length > 0 ? parseHarnessPackJson(trimmedInput) : null;
 
   return (
     <SettingsSection
@@ -172,8 +316,97 @@ function HarnessPackManagerContent({ environmentId }: { readonly environmentId: 
       icon={<PackageIcon className="size-4 text-muted-foreground" aria-hidden />}
     >
       <SettingsRow
+        serverScoped
+        settingKeys={[
+          "agentRoles",
+          "verificationGates",
+          "planBuildModelPair",
+          "projectMemory",
+          "costBudget",
+          "approvalGateway",
+          "messagingGateways",
+        ]}
+        title={gt`Starter packs`}
+        description={gt`Apply a curated, secret-free starter pack in one click to merge roles, gates, and memory defaults.`}
+      >
+        <div className="mt-2.5 grid grid-cols-1 gap-2.5 pb-1 sm:grid-cols-2">
+          {BUILTIN_STARTER_PACKS.map((starter) => {
+            const recipeCount = starter.automationRecipes?.length ?? 0;
+            return (
+              <div
+                key={starter.name}
+                className="flex flex-col justify-between gap-2.5 rounded-lg border border-border/80 bg-background/60 p-3"
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-sm font-medium text-foreground">
+                      <LayersIcon className="size-3.5 text-muted-foreground" aria-hidden />
+                      {starter.name}
+                    </span>
+                    {starter.costBudget?.enforceHardLimit ? (
+                      <Badge variant="warning" size="sm">
+                        <T>Hard cap</T>
+                      </Badge>
+                    ) : null}
+                  </div>
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    {starter.description}
+                  </p>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Badge variant="outline" size="sm">
+                      <T>
+                        <Var>{starter.agentRoles.length}</Var> roles
+                      </T>
+                    </Badge>
+                    <Badge variant="outline" size="sm">
+                      <T>
+                        <Var>{starter.verificationGates.commands.length}</Var> gates
+                      </T>
+                    </Badge>
+                    {recipeCount > 0 ? (
+                      <Badge variant="info" size="sm">
+                        <T>
+                          <Var>{recipeCount}</Var> recipes
+                        </T>
+                      </Badge>
+                    ) : null}
+                  </div>
+
+                  <div className="flex items-center justify-end gap-1.5 border-t border-border/50 pt-2">
+                    <Button
+                      size="xs"
+                      variant="ghost-muted"
+                      onClick={() => {
+                        setFileError(null);
+                        setUrlError(null);
+                        setRawJson(JSON.stringify(starter, null, 2));
+                      }}
+                    >
+                      <EyeIcon className="size-3" aria-hidden />
+                      <T>Preview</T>
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={!canWriteSettings}
+                      onClick={() => applyPack(starter, "merge", false)}
+                    >
+                      <T>Apply pack</T>
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </SettingsRow>
+
+      <SettingsRow
         title={gt`Export harness pack`}
-        description={gt`Share agent roles, verification gates, plan/build model pair, and instruction files. Local Obsidian vault paths and secrets are never included.`}
+        description={gt`Share agent roles, verification gates, plan/build model pair, and instruction files. Local vault paths, secrets, and channel bindings are never included.`}
         control={
           <div className="flex flex-wrap items-center gap-2">
             {isCopied ? (
@@ -188,7 +421,7 @@ function HarnessPackManagerContent({ environmentId }: { readonly environmentId: 
             </Button>
             <Button size="sm" variant="default" onClick={handleDownloadPack}>
               <DownloadIcon className="size-3.5" aria-hidden />
-              <T>Download</T>
+              <T>Download .orbis-pack.json</T>
             </Button>
           </div>
         }
@@ -217,15 +450,16 @@ function HarnessPackManagerContent({ environmentId }: { readonly environmentId: 
           "projectMemory",
           "costBudget",
           "approvalGateway",
+          "messagingGateways",
         ]}
         title={gt`Import harness pack`}
-        description={gt`Upload a .json pack file or paste JSON below to preview and merge or replace your harness configuration.`}
+        description={gt`Drop or upload a .orbis-pack.json file, fetch a public HTTPS or GitHub Gist raw URL, or paste JSON below.`}
         control={
           <div className="flex flex-wrap items-center gap-2">
             <input
               ref={fileInputRef}
               type="file"
-              accept=".json,application/json"
+              accept=".json,.orbis-pack.json,application/json"
               className="hidden"
               onChange={(event) => {
                 void handleFileChange(event);
@@ -233,29 +467,105 @@ function HarnessPackManagerContent({ environmentId }: { readonly environmentId: 
             />
             <Button size="sm" variant="outline" onClick={() => fileInputRef.current?.click()}>
               <UploadIcon className="size-3.5" aria-hidden />
-              <T>Upload .json</T>
+              <T>Upload .orbis-pack.json</T>
             </Button>
           </div>
         }
       >
         <div className="mt-2.5 space-y-3 pb-2">
-          <Textarea
-            size="sm"
-            rows={5}
-            aria-label={gt`Harness pack JSON`}
-            spellCheck={false}
-            placeholder={gt`Paste harness pack JSON here...`}
-            value={rawJson}
-            onChange={(event) => {
-              setFileError(null);
-              setRawJson(event.target.value);
+          <div
+            onDragEnter={handleDragEnter}
+            onDragOver={handleDragOver}
+            onDragLeave={handleDragLeave}
+            onDrop={(event) => {
+              void handleDrop(event);
             }}
-          />
+            className={cn(
+              "space-y-2 rounded-lg border border-dashed p-2.5 transition-colors",
+              isDragging ? "border-primary bg-primary/5" : "border-border/70 bg-muted/15",
+            )}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+              <span className="inline-flex items-center gap-1.5">
+                <UploadIcon className="size-3.5 shrink-0" aria-hidden />
+                {isDragging ? (
+                  <T>Drop pack file to load JSON</T>
+                ) : (
+                  <T>Drag and drop a .orbis-pack.json or .json file here, or paste JSON below.</T>
+                )}
+              </span>
+              <Button size="xs" variant="ghost-muted" onClick={() => fileInputRef.current?.click()}>
+                <T>Choose file</T>
+              </Button>
+            </div>
 
-          {fileError ? <p className="text-xs text-destructive-foreground">{fileError}</p> : null}
+            <Textarea
+              size="sm"
+              rows={5}
+              aria-label={gt`Harness pack JSON`}
+              spellCheck={false}
+              placeholder={gt`Paste harness pack JSON here...`}
+              value={rawJson}
+              onChange={(event) => {
+                setFileError(null);
+                setUrlError(null);
+                setRawJson(event.target.value);
+              }}
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="harness-pack-remote-url">
+              <T>Import from HTTPS or GitHub Gist raw URL</T>
+            </Label>
+            <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
+              <Input
+                id="harness-pack-remote-url"
+                size="sm"
+                type="url"
+                autoCapitalize="none"
+                spellCheck={false}
+                placeholder="https://gist.githubusercontent.com/.../raw/pack.orbis-pack.json"
+                value={remoteUrl}
+                onChange={(event) => {
+                  setUrlError(null);
+                  setRemoteUrl(event.target.value);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    void handleFetchRemoteUrl();
+                  }
+                }}
+              />
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={remoteUrl.trim().length === 0 || isFetchingUrl}
+                onClick={() => void handleFetchRemoteUrl()}
+              >
+                <GlobeIcon className="size-3.5" aria-hidden />
+                {isFetchingUrl ? <T>Fetching...</T> : <T>Fetch URL</T>}
+              </Button>
+            </div>
+          </div>
+
+          {fileError ? (
+            <p role="status" className="text-xs text-destructive-foreground">
+              {fileError}
+            </p>
+          ) : null}
+
+          {urlError ? (
+            <p role="status" className="text-xs text-destructive-foreground">
+              {urlError}
+            </p>
+          ) : null}
 
           {parsedResult && !parsedResult.ok ? (
-            <p className="text-xs text-destructive-foreground">{parsedResult.error}</p>
+            <p role="status" className="text-xs text-destructive-foreground">
+              {parsedResult.error}
+            </p>
           ) : null}
 
           {parsedResult?.ok ? (
@@ -288,6 +598,14 @@ function HarnessPackManagerContent({ environmentId }: { readonly environmentId: 
                       instruction files
                     </T>
                   </Badge>
+                  {parsedResult.pack.automationRecipes &&
+                  parsedResult.pack.automationRecipes.length > 0 ? (
+                    <Badge variant="info" size="default">
+                      <T>
+                        <Var>{parsedResult.pack.automationRecipes.length}</Var> recipes
+                      </T>
+                    </Badge>
+                  ) : null}
                 </div>
               </div>
 
@@ -329,11 +647,17 @@ function HarnessPackManagerContent({ environmentId }: { readonly environmentId: 
                     onClick={() => {
                       setRawJson("");
                       setFileError(null);
+                      setUrlError(null);
                     }}
                   >
                     <T>Clear</T>
                   </Button>
-                  <Button size="sm" variant="default" onClick={handleApplyPack}>
+                  <Button
+                    size="sm"
+                    variant="default"
+                    disabled={!canWriteSettings}
+                    onClick={() => applyPack(parsedResult.pack, importMode, true)}
+                  >
                     <T>Apply pack</T>
                   </Button>
                 </div>

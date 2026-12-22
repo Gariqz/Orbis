@@ -1,14 +1,26 @@
-import { EnvironmentId, type ScheduledTaskId, type ThreadId } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import {
+  AuthSettingsWriteScope,
+  EnvironmentId,
+  type MessagingGatewaysStatusResult,
+  type ScheduledTaskId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import type { AutomationRecipe } from "@t3tools/shared/harnessPacks";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { PlusIcon } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { isElectron } from "~/env";
 import { cn } from "~/lib/utils";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
+import { serverEnvironment } from "~/state/server";
+import { useEnvironmentScope } from "~/state/session";
+import { useAtomCommand } from "~/state/use-atom-command";
+import { ApprovalGatewaySettings } from "../settings/ApprovalGatewaySettings";
+import { MessagingGatewaysSettings } from "../settings/MessagingGatewaysSettings";
 import { ScheduledTasksSettings } from "../settings/ScheduledTasksSettings";
 import { SettingsScopeProvider } from "../settings/SettingsScopeContext";
 import { TaskBacklogPanel, type EventHookPrefill } from "../settings/TaskBacklogPanel";
@@ -23,8 +35,9 @@ import {
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { AutomationRecipesStrip } from "./AutomationRecipesStrip";
+import { BackgroundServiceCard } from "./BackgroundServiceCard";
 
-export type AutomationsTab = "schedules" | "hooks" | "backlog" | "history";
+export type AutomationsTab = "schedules" | "hooks" | "backlog" | "history" | "channels";
 
 export interface AutomationsSearch {
   readonly tab?: AutomationsTab | undefined;
@@ -57,6 +70,36 @@ export function AutomationsPage() {
   const [selectedRecipe, setSelectedRecipe] = useState<AutomationRecipe | null>(null);
   const [prefillHook, setPrefillHook] = useState<EventHookPrefill | null>(null);
   const [seenNewRoute, setSeenNewRoute] = useState(false);
+  const [gatewaysStatus, setGatewaysStatus] = useState<MessagingGatewaysStatusResult | null>(null);
+
+  const canReadGateways = useAtomValue(
+    serverEnvironment.gatewaysStatus.permissionAtom(selectedEnvironmentId ?? ("" as EnvironmentId)),
+  );
+  const canWriteSettings = useEnvironmentScope(
+    selectedEnvironmentId ?? null,
+    AuthSettingsWriteScope,
+  );
+  const fetchGatewaysStatus = useAtomCommand(serverEnvironment.gatewaysStatus, {
+    reportFailure: false,
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Fetches gateway status once on environment mount when Channels tab is not mounted so tab badge reflects connected count without polling.
+  useEffect(() => {
+    if (!selectedEnvironmentId || !canReadGateways || activeTab === "channels") return;
+    let cancelled = false;
+    void (async () => {
+      const result = await fetchGatewaysStatus({ environmentId: selectedEnvironmentId, input: {} });
+      if (!cancelled && result._tag === "Success") {
+        setGatewaysStatus(result.value);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, canReadGateways, fetchGatewaysStatus, selectedEnvironmentId]);
+
+  const connectedChannelCount =
+    gatewaysStatus?.channels.filter((channel) => channel.state === "connected").length ?? 0;
 
   if (search.new === true && !seenNewRoute) {
     setSeenNewRoute(true);
@@ -112,6 +155,7 @@ export function AutomationsPage() {
     { id: "hooks", label: gt`Event Hooks` },
     { id: "backlog", label: gt`Backlog Queue` },
     { id: "history", label: gt`Run History` },
+    { id: "channels", label: gt`Channels` },
   ];
 
   const focusTabByIndex = (nextIndex: number) => {
@@ -220,6 +264,14 @@ export function AutomationsPage() {
                       )}
                     >
                       <span>{tab.label}</span>
+                      {tab.id === "channels" && connectedChannelCount > 0 ? (
+                        <span
+                          aria-label={gt`${{ count: connectedChannelCount }} connected`}
+                          className="rounded-full bg-success/15 px-1.5 py-px text-3xs tabular-nums text-success-foreground"
+                        >
+                          {connectedChannelCount}
+                        </span>
+                      ) : null}
                     </button>
                   );
                 })}
@@ -287,8 +339,25 @@ export function AutomationsPage() {
                     />
                   </div>
                 ) : null}
+
+                {activeTab === "channels" ? (
+                  <div
+                    id={`${tabsId}-panel-channels`}
+                    role="tabpanel"
+                    aria-labelledby={`${tabsId}-tab-channels`}
+                    className="space-y-8"
+                  >
+                    <MessagingGatewaysSettings
+                      environmentId={selectedEnvironmentId ?? null}
+                      readOnly={!canWriteSettings}
+                      onStatusChange={setGatewaysStatus}
+                    />
+                    <ApprovalGatewaySettings environmentId={selectedEnvironmentId ?? null} />
+                  </div>
+                ) : null}
               </SettingsScopeProvider>
             </div>
+            <BackgroundServiceCard />
           </WorkspacePageContainer>
         </div>
       </div>

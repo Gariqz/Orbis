@@ -1,7 +1,9 @@
 # Security
 
-Report vulnerabilities to [security@t3.codes](mailto:security@t3.codes). The
-[security policy](.github/SECURITY.md) covers disclosure and safe harbor.
+Report vulnerabilities through
+[Orbis GitHub Security Advisories](https://github.com/Gariqz/Orbis/security/advisories/new).
+Please do not disclose security issues publicly until we have had a reasonable
+opportunity to investigate and remediate them.
 
 The rest of this file is for agents and maintainers auditing T3 Code or triaging
 reports. It defines who is trusted with what, which boundaries a real finding

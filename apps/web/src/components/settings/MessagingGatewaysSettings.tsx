@@ -1,7 +1,8 @@
-import { useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
+  AuthSettingsWriteScope,
   isSecretReference,
   type EnvironmentId,
   type MessagingGatewayActionKind,
@@ -16,9 +17,12 @@ import {
   MAX_GATEWAY_ALLOWLIST_ENTRIES,
   MAX_GATEWAY_IDENTIFIER_LENGTH,
   type MessagingGatewaysConfig,
+  type TimestampFormat,
 } from "@t3tools/contracts/settings";
 import { T, useGT, useMessages, Var } from "gt-react";
 import {
+  AlertTriangleIcon,
+  CheckCircle2Icon,
   KeyRoundIcon,
   MessageSquareIcon,
   PlusIcon,
@@ -28,25 +32,44 @@ import {
   ShieldAlertIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { use, useEffect, useRef, useState } from "react";
 
 import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { useProjects } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
+import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
+import { formatDateTimeTimestamp, formatFullTimestamp } from "../../timestampFormat";
+import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { QRCodeSvg } from "../ui/qr-code";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Skeleton } from "../ui/skeleton";
 import { Switch } from "../ui/switch";
+import { ChannelBindingsSection } from "./ChannelBindingsSection";
+import { useOptionalSettingsScope } from "./SettingsScopeContext";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
 const SECRET_MASK = "••••••";
 const AUTO_FIRST_PROJECT_VALUE = "__first__";
+const FAST_CONNECT_POLL_DELAY_MS = 600;
+const ACTIVE_STATUS_POLL_INTERVAL_MS = 2_500;
+
+type TokenDraftKey = "telegramBotToken" | "discordBotToken" | "slackBotToken" | "slackAppToken";
+
+type TokenDraftsState = Readonly<Record<TokenDraftKey, string | null>>;
+
+const EMPTY_TOKEN_DRAFTS: TokenDraftsState = {
+  telegramBotToken: null,
+  discordBotToken: null,
+  slackBotToken: null,
+  slackAppToken: null,
+};
 
 function isTokenConfigured(value: SettingsSecretValue | undefined): boolean {
   if (typeof value === "string") {
@@ -62,9 +85,8 @@ function statusBadgeVariant(
     case "connected":
       return "success";
     case "qr_ready":
-      return "info";
     case "connecting":
-      return "warning";
+      return "info";
     case "error":
       return "error";
     case "disconnected":
@@ -77,16 +99,23 @@ function GatewayTokenField({
   label,
   savedValue,
   placeholder,
-  onSave,
+  draft,
+  disabled = false,
+  onDraftChange,
+  onCommit,
+  onClear,
 }: {
   readonly id: string;
   readonly label: string;
   readonly savedValue: SettingsSecretValue;
   readonly placeholder: string;
-  readonly onSave: (nextValue: string) => void;
+  readonly draft: string | null;
+  readonly disabled?: boolean;
+  readonly onDraftChange: (nextDraft: string) => void;
+  readonly onCommit: () => void;
+  readonly onClear: () => void;
 }) {
   const gt = useGT();
-  const [draft, setDraft] = useState<string | null>(null);
   const configured = isTokenConfigured(savedValue);
   const resolvedPlaceholder =
     savedValue === SECRET_MASK
@@ -94,14 +123,6 @@ function GatewayTokenField({
       : isSecretReference(savedValue)
         ? gt`Managed by secret provider. Paste to replace`
         : placeholder;
-
-  const commitDraft = (rawValue: string) => {
-    const trimmed = rawValue.trim();
-    setDraft(null);
-    if (trimmed.length > 0) {
-      onSave(trimmed);
-    }
-  };
 
   return (
     <div className="space-y-1.5">
@@ -114,30 +135,24 @@ function GatewayTokenField({
           autoComplete="off"
           autoCapitalize="none"
           spellCheck={false}
+          disabled={disabled}
           placeholder={resolvedPlaceholder}
           value={draft ?? ""}
-          onChange={(event) => setDraft(event.target.value)}
-          onBlur={(event) => {
-            if (draft !== null) {
-              commitDraft(event.target.value);
+          onChange={(event) => onDraftChange(event.target.value)}
+          onBlur={() => {
+            if (!disabled) {
+              onCommit();
             }
           }}
           onKeyDown={(event) => {
-            if (event.key === "Enter") {
+            if (event.key === "Enter" && !disabled) {
               event.preventDefault();
-              commitDraft(event.currentTarget.value);
+              onCommit();
             }
           }}
         />
         {configured ? (
-          <Button
-            size="xs"
-            variant="ghost"
-            onClick={() => {
-              setDraft(null);
-              onSave("");
-            }}
-          >
+          <Button size="xs" variant="ghost" disabled={disabled} onClick={onClear}>
             <T>Clear</T>
           </Button>
         ) : null}
@@ -151,18 +166,21 @@ function AllowlistEditor({
   label,
   placeholder,
   entries,
+  disabled = false,
   onChange,
 }: {
   readonly id: string;
   readonly label: string;
   readonly placeholder: string;
   readonly entries: ReadonlyArray<string>;
+  readonly disabled?: boolean;
   readonly onChange: (next: ReadonlyArray<string>) => void;
 }) {
   const gt = useGT();
   const [draft, setDraft] = useState("");
   const trimmed = draft.trim().slice(0, MAX_GATEWAY_IDENTIFIER_LENGTH);
   const canAdd =
+    !disabled &&
     trimmed.length > 0 &&
     !entries.includes(trimmed) &&
     entries.length < MAX_GATEWAY_ALLOWLIST_ENTRIES;
@@ -184,6 +202,7 @@ function AllowlistEditor({
               <Button
                 size="icon-tiny"
                 variant="ghost-muted"
+                disabled={disabled}
                 aria-label={gt`Remove ${{ entry }}`}
                 onClick={() => onChange(entries.filter((candidate) => candidate !== entry))}
               >
@@ -206,7 +225,7 @@ function AllowlistEditor({
           maxLength={MAX_GATEWAY_IDENTIFIER_LENGTH}
           placeholder={placeholder}
           value={draft}
-          disabled={entries.length >= MAX_GATEWAY_ALLOWLIST_ENTRIES}
+          disabled={disabled || entries.length >= MAX_GATEWAY_ALLOWLIST_ENTRIES}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "Enter") {
@@ -245,10 +264,119 @@ function PairingCodeBanner({ pairingCode }: { readonly pairingCode: string | nul
   );
 }
 
+function ChannelActivityBadges({
+  status,
+  timestampFormat,
+}: {
+  readonly status: MessagingGatewayChannelStatus | undefined;
+  readonly timestampFormat: TimestampFormat;
+}) {
+  if (!status) return null;
+  const hasAny =
+    status.lastPairedAt !== null || status.lastInboundAt !== null || status.lastVerifiedAt !== null;
+  if (!hasAny) return null;
+
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {status.lastPairedAt ? (
+        <SharedTooltipTrigger
+          render={<Badge variant="outline" size="sm" />}
+          label={formatFullTimestamp(status.lastPairedAt, timestampFormat)}
+        >
+          <T>
+            Paired <Var>{formatDateTimeTimestamp(status.lastPairedAt, timestampFormat)}</Var>
+          </T>
+        </SharedTooltipTrigger>
+      ) : null}
+      {status.lastInboundAt ? (
+        <SharedTooltipTrigger
+          render={<Badge variant="outline" size="sm" />}
+          label={formatFullTimestamp(status.lastInboundAt, timestampFormat)}
+        >
+          <T>
+            Last message <Var>{formatDateTimeTimestamp(status.lastInboundAt, timestampFormat)}</Var>
+          </T>
+        </SharedTooltipTrigger>
+      ) : null}
+      {status.lastVerifiedAt ? (
+        <SharedTooltipTrigger
+          render={<Badge variant="success" size="sm" />}
+          label={formatFullTimestamp(status.lastVerifiedAt, timestampFormat)}
+        >
+          <T>
+            Verified <Var>{formatDateTimeTimestamp(status.lastVerifiedAt, timestampFormat)}</Var>
+          </T>
+        </SharedTooltipTrigger>
+      ) : null}
+    </div>
+  );
+}
+
+function ChannelSetupChecklist({
+  channel,
+  state,
+  status,
+  hasAllowlistEntry,
+}: {
+  readonly channel: MessagingGatewayChannel;
+  readonly state: MessagingGatewayConnectionState;
+  readonly status: MessagingGatewayChannelStatus | undefined;
+  readonly hasAllowlistEntry: boolean;
+}) {
+  const gt = useGT();
+  const isWhatsApp = channel === "whatsapp";
+  const step1Done = state === "connected" || (isWhatsApp && state === "qr_ready");
+  const step2Done = isWhatsApp
+    ? state === "connected" || status?.lastPairedAt != null
+    : status?.lastPairedAt != null || (status?.activeMappings ?? 0) > 0 || hasAllowlistEntry;
+  const step3Done = status?.lastVerifiedAt != null;
+
+  const steps = [
+    { number: "1", label: gt`Connect`, done: step1Done },
+    { number: "2", label: isWhatsApp ? gt`Scan QR` : gt`/pair`, done: step2Done },
+    { number: "3", label: gt`Send test`, done: step3Done },
+  ] as const;
+
+  return (
+    <ol
+      aria-label={gt`Channel setup steps`}
+      className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground"
+    >
+      {steps.map((step, index) => (
+        <li key={step.number} className="inline-flex items-center gap-1.5">
+          {index > 0 ? (
+            <span aria-hidden className="text-muted-foreground/50">
+              →
+            </span>
+          ) : null}
+          <span
+            className={
+              step.done
+                ? "inline-flex items-center gap-1 font-medium text-success-foreground"
+                : "inline-flex items-center gap-1"
+            }
+          >
+            {step.done ? (
+              <CheckCircle2Icon className="size-3 shrink-0" aria-hidden />
+            ) : (
+              <span className="font-mono text-2xs">{step.number}.</span>
+            )}
+            <span>{step.label}</span>
+          </span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 export function MessagingGatewaysSettings({
   environmentId,
+  readOnly = false,
+  onStatusChange,
 }: {
   readonly environmentId?: EnvironmentId | null;
+  readonly readOnly?: boolean;
+  readonly onStatusChange?: (status: MessagingGatewaysStatusResult | null) => void;
 } = {}) {
   const gt = useGT();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -269,16 +397,34 @@ export function MessagingGatewaysSettings({
     );
   }
 
-  return <MessagingGatewaysSettingsContent environmentId={targetEnvironmentId} />;
+  return (
+    <MessagingGatewaysSettingsContent
+      environmentId={targetEnvironmentId}
+      readOnly={readOnly}
+      onStatusChange={onStatusChange}
+    />
+  );
 }
 
 function MessagingGatewaysSettingsContent({
   environmentId,
+  readOnly,
+  onStatusChange,
 }: {
   readonly environmentId: EnvironmentId;
+  readonly readOnly: boolean;
+  readonly onStatusChange?: ((status: MessagingGatewaysStatusResult | null) => void) | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
+  const registry = use(RegistryContext);
+  const settingsScope = useOptionalSettingsScope();
+  const isProjectScope =
+    settingsScope !== null &&
+    (settingsScope.scope.kind === "project" || settingsScope.scope.kind === "checkout");
+  const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const effectiveReadOnly = readOnly || isProjectScope || !canWriteSettings;
+
   const settings = useEnvironmentSettings(environmentId);
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
   const allProjects = useProjects();
@@ -313,6 +459,24 @@ function MessagingGatewaysSettingsContent({
   const [channelFeedback, setChannelFeedback] = useState<
     Partial<Record<MessagingGatewayChannel, { readonly ok: boolean; readonly message: string }>>
   >({});
+  const [tokenDrafts, setTokenDrafts] = useState<TokenDraftsState>(EMPTY_TOKEN_DRAFTS);
+
+  const tokenDraftsRef = useRef<Record<TokenDraftKey, string | null>>({ ...EMPTY_TOKEN_DRAFTS });
+  const saveQueueRef = useRef<Promise<boolean>>(Promise.resolve(true));
+  const lastSavedConfigRef = useRef<MessagingGatewaysConfig | null>(null);
+  const pendingWriteCountRef = useRef(0);
+  const fastFetchTimerRef = useRef<number | null>(null);
+  const onStatusChangeRef = useRef(onStatusChange);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keeps latest optional status listener accessible from async callbacks without retriggering initial fetch.
+  useEffect(() => {
+    onStatusChangeRef.current = onStatusChange;
+  }, [onStatusChange]);
+
+  const publishStatusResult = (next: MessagingGatewaysStatusResult | null) => {
+    setStatusResult(next);
+    onStatusChangeRef.current?.(next);
+  };
 
   const statusByChannel: Partial<Record<MessagingGatewayChannel, MessagingGatewayChannelStatus>> =
     {};
@@ -328,6 +492,14 @@ function MessagingGatewaysSettingsContent({
     disconnected: gt`Disconnected`,
   };
 
+  const channelStateLabel = (
+    channel: MessagingGatewayChannel,
+    state: MessagingGatewayConnectionState,
+  ) =>
+    channel === "whatsapp" && state === "connecting"
+      ? gt`Starting WhatsApp session…`
+      : stateLabels[state];
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Loads live messaging gateway connection states from the server when opening settings.
   useEffect(() => {
     if (!canReadStatus) return;
@@ -337,6 +509,7 @@ function MessagingGatewaysSettingsContent({
       if (cancelled) return;
       if (result._tag === "Success") {
         setStatusResult(result.value);
+        onStatusChangeRef.current?.(result.value);
         setStatusError(null);
       } else {
         const failure = squashAtomCommandFailure(result);
@@ -348,6 +521,10 @@ function MessagingGatewaysSettingsContent({
     })();
     return () => {
       cancelled = true;
+      if (fastFetchTimerRef.current !== null) {
+        window.clearTimeout(fastFetchTimerRef.current);
+        fastFetchTimerRef.current = null;
+      }
     };
   }, [canReadStatus, environmentId, fetchGatewaysStatus, gt, m]);
 
@@ -358,25 +535,27 @@ function MessagingGatewaysSettingsContent({
     ) ??
       false);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Polls gateway connection and WhatsApp QR state from the server while connecting or awaiting scan.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Polls gateway connection and WhatsApp QR state at 2.5s only while connecting/qr_ready and visible.
   useEffect(() => {
     if (!shouldPollStatus) return;
     let cancelled = false;
     let trayHidden = false;
     let timer: number | null = null;
 
+    const isHidden = () => trayHidden || document.visibilityState !== "visible";
+
     const pollOnce = () => {
+      if (cancelled || isHidden()) return;
       void (async () => {
         const result = await fetchGatewaysStatus({ environmentId, input: {} });
         if (cancelled) return;
         if (result._tag === "Success") {
           setStatusResult(result.value);
+          onStatusChangeRef.current?.(result.value);
           setStatusError(null);
         }
       })();
     };
-
-    const isHidden = () => trayHidden || document.visibilityState === "hidden";
 
     const stopPolling = () => {
       if (timer !== null) {
@@ -387,7 +566,7 @@ function MessagingGatewaysSettingsContent({
 
     const startPolling = () => {
       if (isHidden() || timer !== null) return;
-      timer = window.setInterval(pollOnce, 3_000);
+      timer = window.setInterval(pollOnce, ACTIVE_STATUS_POLL_INTERVAL_MS);
     };
 
     const onVisibilityChange = () => {
@@ -426,12 +605,98 @@ function MessagingGatewaysSettingsContent({
     };
   }, [environmentId, fetchGatewaysStatus, shouldPollStatus]);
 
+  // Serializes writes against the latest atom/in-flight config so rapid onBlur + Connect clicks never race or clobber tokens.
+  const queueGatewaysUpdate = (
+    buildPatch: (base: MessagingGatewaysConfig) => Partial<MessagingGatewaysConfig>,
+  ): Promise<boolean> => {
+    pendingWriteCountRef.current += 1;
+    const runStep = async (): Promise<boolean> => {
+      const latestBase =
+        lastSavedConfigRef.current ??
+        registry.get(serverEnvironment.settingsValueAtom(environmentId))?.messagingGateways ??
+        config;
+      const nextConfig: MessagingGatewaysConfig = {
+        ...latestBase,
+        ...buildPatch(latestBase),
+      };
+      lastSavedConfigRef.current = nextConfig;
+      const saved = await new Promise<boolean>((resolve) => {
+        let settled = false;
+        const finish = (ok: boolean) => {
+          if (settled) return;
+          settled = true;
+          resolve(ok);
+        };
+        updateSettings(
+          { messagingGateways: nextConfig },
+          {
+            onSaved: () => finish(true),
+            onFailed: () => finish(false),
+          },
+        );
+      });
+      pendingWriteCountRef.current -= 1;
+      if (pendingWriteCountRef.current === 0) {
+        lastSavedConfigRef.current = null;
+      }
+      return saved;
+    };
+    const chained = saveQueueRef.current.then(runStep, runStep);
+    saveQueueRef.current = chained;
+    return chained;
+  };
+
   const updateGateways = (patch: Partial<MessagingGatewaysConfig>) => {
-    updateSettings({
-      messagingGateways: {
-        ...config,
-        ...patch,
-      },
+    if (effectiveReadOnly) return;
+    void queueGatewaysUpdate(() => patch);
+  };
+
+  const setTokenDraftValue = (key: TokenDraftKey, value: string | null) => {
+    tokenDraftsRef.current[key] = value;
+    setTokenDrafts((prev) => ({ ...prev, [key]: value }));
+  };
+
+  const takePendingTrimmedToken = (key: TokenDraftKey): string | null => {
+    const raw = tokenDraftsRef.current[key];
+    if (raw === null) return null;
+    tokenDraftsRef.current[key] = null;
+    setTokenDrafts((prev) => (prev[key] === null ? prev : { ...prev, [key]: null }));
+    const trimmed = raw.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  };
+
+  const commitTokenField = (key: TokenDraftKey) => {
+    if (effectiveReadOnly) return;
+    const trimmed = takePendingTrimmedToken(key);
+    if (trimmed === null) return;
+    void queueGatewaysUpdate((base) => {
+      switch (key) {
+        case "telegramBotToken":
+          return { telegram: { ...base.telegram, botToken: trimmed } };
+        case "discordBotToken":
+          return { discord: { ...base.discord, botToken: trimmed } };
+        case "slackBotToken":
+          return { slack: { ...base.slack, botToken: trimmed } };
+        case "slackAppToken":
+          return { slack: { ...base.slack, appToken: trimmed } };
+      }
+    });
+  };
+
+  const clearTokenField = (key: TokenDraftKey) => {
+    if (effectiveReadOnly) return;
+    setTokenDraftValue(key, null);
+    void queueGatewaysUpdate((base) => {
+      switch (key) {
+        case "telegramBotToken":
+          return { telegram: { ...base.telegram, botToken: "" } };
+        case "discordBotToken":
+          return { discord: { ...base.discord, botToken: "" } };
+        case "slackBotToken":
+          return { slack: { ...base.slack, botToken: "" } };
+        case "slackAppToken":
+          return { slack: { ...base.slack, appToken: "" } };
+      }
     });
   };
 
@@ -446,11 +711,30 @@ function MessagingGatewaysSettingsContent({
             candidate.channel === updatedStatus.channel ? updatedStatus : candidate,
           )
         : [...currentChannels, updatedStatus];
-      return {
+      const nextResult: MessagingGatewaysStatusResult = {
         channels: nextChannels,
         whatsappDriverInstalled: prev?.whatsappDriverInstalled ?? false,
       };
+      onStatusChangeRef.current?.(nextResult);
+      return nextResult;
     });
+  };
+
+  const scheduleFastConnectStatusFetch = () => {
+    if (!canReadStatus) return;
+    if (fastFetchTimerRef.current !== null) {
+      window.clearTimeout(fastFetchTimerRef.current);
+    }
+    fastFetchTimerRef.current = window.setTimeout(() => {
+      fastFetchTimerRef.current = null;
+      void (async () => {
+        const result = await fetchGatewaysStatus({ environmentId, input: {} });
+        if (result._tag === "Success") {
+          publishStatusResult(result.value);
+          setStatusError(null);
+        }
+      })();
+    }, FAST_CONNECT_POLL_DELAY_MS);
   };
 
   const handleRefreshStatus = async () => {
@@ -460,7 +744,7 @@ function MessagingGatewaysSettingsContent({
     const result = await fetchGatewaysStatus({ environmentId, input: {} });
     setStatusLoading(false);
     if (result._tag === "Success") {
-      setStatusResult(result.value);
+      publishStatusResult(result.value);
       return;
     }
     const failure = squashAtomCommandFailure(result);
@@ -474,9 +758,74 @@ function MessagingGatewaysSettingsContent({
     channel: MessagingGatewayChannel,
     action: MessagingGatewayActionKind,
   ) => {
-    if (!canRunAction || busyChannel !== null) return;
+    if (effectiveReadOnly || !canRunAction || busyChannel !== null) return;
     setBusyChannel(channel);
     setChannelFeedback((prev) => ({ ...prev, [channel]: undefined }));
+
+    if (action === "connect") {
+      const pendingTgToken =
+        channel === "telegram" ? takePendingTrimmedToken("telegramBotToken") : null;
+      const pendingDcToken =
+        channel === "discord" ? takePendingTrimmedToken("discordBotToken") : null;
+      const pendingSlBotToken =
+        channel === "slack" ? takePendingTrimmedToken("slackBotToken") : null;
+      const pendingSlAppToken =
+        channel === "slack" ? takePendingTrimmedToken("slackAppToken") : null;
+
+      const saved = await queueGatewaysUpdate((base) => {
+        switch (channel) {
+          case "telegram":
+            return {
+              enabled: true,
+              telegram: {
+                ...base.telegram,
+                enabled: true,
+                ...(pendingTgToken !== null ? { botToken: pendingTgToken } : {}),
+              },
+            };
+          case "discord":
+            return {
+              enabled: true,
+              discord: {
+                ...base.discord,
+                enabled: true,
+                ...(pendingDcToken !== null ? { botToken: pendingDcToken } : {}),
+              },
+            };
+          case "slack":
+            return {
+              enabled: true,
+              slack: {
+                ...base.slack,
+                enabled: true,
+                ...(pendingSlBotToken !== null ? { botToken: pendingSlBotToken } : {}),
+                ...(pendingSlAppToken !== null ? { appToken: pendingSlAppToken } : {}),
+              },
+            };
+          case "whatsapp":
+            return {
+              enabled: true,
+              whatsapp: {
+                ...base.whatsapp,
+                enabled: true,
+              },
+            };
+        }
+      });
+
+      if (!saved) {
+        setBusyChannel(null);
+        setChannelFeedback((prev) => ({
+          ...prev,
+          [channel]: {
+            ok: false,
+            message: gt`Could not save gateway settings before connecting.`,
+          },
+        }));
+        return;
+      }
+    }
+
     const result = await runGatewayAction({
       environmentId,
       input: { channel, action },
@@ -488,6 +837,12 @@ function MessagingGatewaysSettingsContent({
         ...prev,
         [channel]: { ok: result.value.ok, message: result.value.message },
       }));
+      if (
+        action === "connect" &&
+        (result.value.status.state === "connecting" || result.value.status.state === "qr_ready")
+      ) {
+        scheduleFastConnectStatusFetch();
+      }
       return;
     }
     const failure = squashAtomCommandFailure(result);
@@ -503,7 +858,7 @@ function MessagingGatewaysSettingsContent({
   };
 
   const handleSendTest = async (channel: MessagingGatewayChannel) => {
-    if (!canSendTest || busyChannel !== null) return;
+    if (effectiveReadOnly || !canSendTest || busyChannel !== null) return;
     setBusyChannel(channel);
     setChannelFeedback((prev) => ({ ...prev, [channel]: undefined }));
     const result = await sendGatewayTest({
@@ -553,6 +908,14 @@ function MessagingGatewaysSettingsContent({
   const slFeedback = channelFeedback.slack;
   const waFeedback = channelFeedback.whatsapp;
 
+  const hasPendingTgToken = (tokenDrafts.telegramBotToken?.trim().length ?? 0) > 0;
+  const hasPendingDcToken = (tokenDrafts.discordBotToken?.trim().length ?? 0) > 0;
+  const hasPendingSlToken =
+    (tokenDrafts.slackBotToken?.trim().length ?? 0) > 0 ||
+    (tokenDrafts.slackAppToken?.trim().length ?? 0) > 0;
+
+  const actionDisabled = effectiveReadOnly || !canRunAction || busyChannel !== null;
+
   return (
     <SettingsSection
       id="messaging-gateways"
@@ -578,6 +941,16 @@ function MessagingGatewaysSettingsContent({
         </div>
       ) : null}
 
+      {readOnly && !isProjectScope ? (
+        <div className="px-3 pt-2 sm:px-4">
+          <p role="status" className="text-xs text-muted-foreground">
+            <T>
+              Read-only access on this environment. Connect with write permissions to edit gateways.
+            </T>
+          </p>
+        </div>
+      ) : null}
+
       <SettingsRow
         serverScoped
         settingKeys={["messagingGateways"]}
@@ -586,6 +959,7 @@ function MessagingGatewaysSettingsContent({
         control={
           <Switch
             checked={config.enabled}
+            disabled={effectiveReadOnly}
             onCheckedChange={(checked) => updateGateways({ enabled: Boolean(checked) })}
             aria-label={gt`Enable messaging gateways`}
           />
@@ -601,6 +975,7 @@ function MessagingGatewaysSettingsContent({
           <div className="w-56 shrink-0">
             <Select
               value={selectedProjectValue}
+              disabled={effectiveReadOnly}
               onValueChange={(next) => {
                 if (next === AUTO_FIRST_PROJECT_VALUE) {
                   updateGateways({ defaultProjectId: null });
@@ -612,7 +987,11 @@ function MessagingGatewaysSettingsContent({
                 }
               }}
             >
-              <SelectTrigger size="sm" aria-label={gt`Default project`}>
+              <SelectTrigger
+                size="sm"
+                aria-label={gt`Default project`}
+                disabled={effectiveReadOnly}
+              >
                 <SelectValue>{selectedProjectTitle}</SelectValue>
               </SelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -638,6 +1017,7 @@ function MessagingGatewaysSettingsContent({
         control={
           <Switch
             checked={config.requireApprovalForRemoteTools}
+            disabled={effectiveReadOnly}
             onCheckedChange={(checked) =>
               updateGateways({ requireApprovalForRemoteTools: Boolean(checked) })
             }
@@ -647,6 +1027,7 @@ function MessagingGatewaysSettingsContent({
       />
 
       <SettingsRow
+        id="gateway-telegram"
         serverScoped
         settingKeys={["messagingGateways"]}
         title={
@@ -655,7 +1036,7 @@ function MessagingGatewaysSettingsContent({
               <T>Telegram</T>
             </span>
             <Badge variant={statusBadgeVariant(tgState)} size="sm">
-              {stateLabels[tgState]}
+              {channelStateLabel("telegram", tgState)}
             </Badge>
             {tgStatus?.accountLabel ? (
               <span className="font-mono text-xs text-muted-foreground">
@@ -668,6 +1049,7 @@ function MessagingGatewaysSettingsContent({
         control={
           <Switch
             checked={config.telegram.enabled}
+            disabled={effectiveReadOnly}
             onCheckedChange={(checked) =>
               updateGateways({
                 telegram: { ...config.telegram, enabled: Boolean(checked) },
@@ -678,23 +1060,33 @@ function MessagingGatewaysSettingsContent({
         }
       >
         <div className="mt-2.5 space-y-3 rounded-lg border border-border/70 bg-muted/20 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <ChannelSetupChecklist
+              channel="telegram"
+              state={tgState}
+              status={tgStatus}
+              hasAllowlistEntry={config.telegram.allowedChatIds.length > 0}
+            />
+            <ChannelActivityBadges status={tgStatus} timestampFormat={settings.timestampFormat} />
+          </div>
+
           <GatewayTokenField
             id="gateway-telegram-token"
             label={gt`Bot token`}
             savedValue={config.telegram.botToken}
             placeholder={gt`123456789:ABCdef...`}
-            onSave={(nextToken) =>
-              updateGateways({
-                telegram: { ...config.telegram, botToken: nextToken },
-              })
-            }
+            draft={tokenDrafts.telegramBotToken}
+            disabled={effectiveReadOnly}
+            onDraftChange={(next) => setTokenDraftValue("telegramBotToken", next)}
+            onCommit={() => commitTokenField("telegramBotToken")}
+            onClear={() => clearTokenField("telegramBotToken")}
           />
 
           <div className="flex flex-wrap items-center gap-2">
             <Button
               size="xs"
               variant="outline"
-              disabled={!canRunAction || busyChannel !== null}
+              disabled={actionDisabled}
               onClick={() =>
                 void handleChannelAction(
                   "telegram",
@@ -704,6 +1096,8 @@ function MessagingGatewaysSettingsContent({
             >
               {tgState === "connected" || tgState === "connecting" ? (
                 <T>Disconnect</T>
+              ) : hasPendingTgToken ? (
+                <T>Save & Connect</T>
               ) : (
                 <T>Connect</T>
               )}
@@ -711,7 +1105,7 @@ function MessagingGatewaysSettingsContent({
             <Button
               size="xs"
               variant="outline"
-              disabled={!canRunAction || busyChannel !== null}
+              disabled={actionDisabled}
               onClick={() => void handleChannelAction("telegram", "generate_pairing_code")}
             >
               <KeyRoundIcon className="size-3" aria-hidden />
@@ -720,7 +1114,9 @@ function MessagingGatewaysSettingsContent({
             <Button
               size="xs"
               variant="outline"
-              disabled={!canSendTest || busyChannel !== null || tgState !== "connected"}
+              disabled={
+                effectiveReadOnly || !canSendTest || busyChannel !== null || tgState !== "connected"
+              }
               onClick={() => void handleSendTest("telegram")}
             >
               <SendIcon className="size-3" aria-hidden />
@@ -735,6 +1131,7 @@ function MessagingGatewaysSettingsContent({
             label={gt`Allowed chat IDs`}
             placeholder={gt`e.g. 123456789`}
             entries={config.telegram.allowedChatIds}
+            disabled={effectiveReadOnly}
             onChange={(allowedChatIds) =>
               updateGateways({
                 telegram: { ...config.telegram, allowedChatIds: [...allowedChatIds] },
@@ -761,6 +1158,7 @@ function MessagingGatewaysSettingsContent({
       </SettingsRow>
 
       <SettingsRow
+        id="gateway-discord"
         serverScoped
         settingKeys={["messagingGateways"]}
         title={
@@ -769,7 +1167,7 @@ function MessagingGatewaysSettingsContent({
               <T>Discord</T>
             </span>
             <Badge variant={statusBadgeVariant(dcState)} size="sm">
-              {stateLabels[dcState]}
+              {channelStateLabel("discord", dcState)}
             </Badge>
             {dcStatus?.accountLabel ? (
               <span className="font-mono text-xs text-muted-foreground">
@@ -782,6 +1180,7 @@ function MessagingGatewaysSettingsContent({
         control={
           <Switch
             checked={config.discord.enabled}
+            disabled={effectiveReadOnly}
             onCheckedChange={(checked) =>
               updateGateways({
                 discord: { ...config.discord, enabled: Boolean(checked) },
@@ -792,23 +1191,36 @@ function MessagingGatewaysSettingsContent({
         }
       >
         <div className="mt-2.5 space-y-3 rounded-lg border border-border/70 bg-muted/20 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <ChannelSetupChecklist
+              channel="discord"
+              state={dcState}
+              status={dcStatus}
+              hasAllowlistEntry={
+                config.discord.allowedUserIds.length > 0 ||
+                config.discord.allowedChannelIds.length > 0
+              }
+            />
+            <ChannelActivityBadges status={dcStatus} timestampFormat={settings.timestampFormat} />
+          </div>
+
           <GatewayTokenField
             id="gateway-discord-token"
             label={gt`Bot token`}
             savedValue={config.discord.botToken}
             placeholder={gt`Discord bot token`}
-            onSave={(nextToken) =>
-              updateGateways({
-                discord: { ...config.discord, botToken: nextToken },
-              })
-            }
+            draft={tokenDrafts.discordBotToken}
+            disabled={effectiveReadOnly}
+            onDraftChange={(next) => setTokenDraftValue("discordBotToken", next)}
+            onCommit={() => commitTokenField("discordBotToken")}
+            onClear={() => clearTokenField("discordBotToken")}
           />
 
           <div className="flex flex-wrap items-center gap-2">
             <Button
               size="xs"
               variant="outline"
-              disabled={!canRunAction || busyChannel !== null}
+              disabled={actionDisabled}
               onClick={() =>
                 void handleChannelAction(
                   "discord",
@@ -818,6 +1230,8 @@ function MessagingGatewaysSettingsContent({
             >
               {dcState === "connected" || dcState === "connecting" ? (
                 <T>Disconnect</T>
+              ) : hasPendingDcToken ? (
+                <T>Save & Connect</T>
               ) : (
                 <T>Connect</T>
               )}
@@ -825,7 +1239,7 @@ function MessagingGatewaysSettingsContent({
             <Button
               size="xs"
               variant="outline"
-              disabled={!canRunAction || busyChannel !== null}
+              disabled={actionDisabled}
               onClick={() => void handleChannelAction("discord", "generate_pairing_code")}
             >
               <KeyRoundIcon className="size-3" aria-hidden />
@@ -834,7 +1248,9 @@ function MessagingGatewaysSettingsContent({
             <Button
               size="xs"
               variant="outline"
-              disabled={!canSendTest || busyChannel !== null || dcState !== "connected"}
+              disabled={
+                effectiveReadOnly || !canSendTest || busyChannel !== null || dcState !== "connected"
+              }
               onClick={() => void handleSendTest("discord")}
             >
               <SendIcon className="size-3" aria-hidden />
@@ -850,6 +1266,7 @@ function MessagingGatewaysSettingsContent({
               label={gt`Allowed user IDs`}
               placeholder={gt`e.g. 987654321012345678`}
               entries={config.discord.allowedUserIds}
+              disabled={effectiveReadOnly}
               onChange={(allowedUserIds) =>
                 updateGateways({
                   discord: { ...config.discord, allowedUserIds: [...allowedUserIds] },
@@ -861,6 +1278,7 @@ function MessagingGatewaysSettingsContent({
               label={gt`Allowed channel IDs`}
               placeholder={gt`e.g. 123456789012345678`}
               entries={config.discord.allowedChannelIds}
+              disabled={effectiveReadOnly}
               onChange={(allowedChannelIds) =>
                 updateGateways({
                   discord: { ...config.discord, allowedChannelIds: [...allowedChannelIds] },
@@ -888,6 +1306,7 @@ function MessagingGatewaysSettingsContent({
       </SettingsRow>
 
       <SettingsRow
+        id="gateway-slack"
         serverScoped
         settingKeys={["messagingGateways"]}
         title={
@@ -896,7 +1315,7 @@ function MessagingGatewaysSettingsContent({
               <T>Slack (Socket Mode)</T>
             </span>
             <Badge variant={statusBadgeVariant(slState)} size="sm">
-              {stateLabels[slState]}
+              {channelStateLabel("slack", slState)}
             </Badge>
             {slStatus?.accountLabel ? (
               <span className="font-mono text-xs text-muted-foreground">
@@ -909,6 +1328,7 @@ function MessagingGatewaysSettingsContent({
         control={
           <Switch
             checked={config.slack.enabled}
+            disabled={effectiveReadOnly}
             onCheckedChange={(checked) =>
               updateGateways({
                 slack: { ...config.slack, enabled: Boolean(checked) },
@@ -919,28 +1339,40 @@ function MessagingGatewaysSettingsContent({
         }
       >
         <div className="mt-2.5 space-y-3 rounded-lg border border-border/70 bg-muted/20 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <ChannelSetupChecklist
+              channel="slack"
+              state={slState}
+              status={slStatus}
+              hasAllowlistEntry={
+                config.slack.allowedUserIds.length > 0 || config.slack.allowedChannelIds.length > 0
+              }
+            />
+            <ChannelActivityBadges status={slStatus} timestampFormat={settings.timestampFormat} />
+          </div>
+
           <div className="grid gap-3 sm:grid-cols-2">
             <GatewayTokenField
               id="gateway-slack-bot-token"
               label={gt`Bot token`}
               savedValue={config.slack.botToken}
               placeholder={gt`xoxb-...`}
-              onSave={(nextToken) =>
-                updateGateways({
-                  slack: { ...config.slack, botToken: nextToken },
-                })
-              }
+              draft={tokenDrafts.slackBotToken}
+              disabled={effectiveReadOnly}
+              onDraftChange={(next) => setTokenDraftValue("slackBotToken", next)}
+              onCommit={() => commitTokenField("slackBotToken")}
+              onClear={() => clearTokenField("slackBotToken")}
             />
             <GatewayTokenField
               id="gateway-slack-app-token"
               label={gt`App token`}
               savedValue={config.slack.appToken}
               placeholder={gt`xapp-...`}
-              onSave={(nextToken) =>
-                updateGateways({
-                  slack: { ...config.slack, appToken: nextToken },
-                })
-              }
+              draft={tokenDrafts.slackAppToken}
+              disabled={effectiveReadOnly}
+              onDraftChange={(next) => setTokenDraftValue("slackAppToken", next)}
+              onCommit={() => commitTokenField("slackAppToken")}
+              onClear={() => clearTokenField("slackAppToken")}
             />
           </div>
 
@@ -948,7 +1380,7 @@ function MessagingGatewaysSettingsContent({
             <Button
               size="xs"
               variant="outline"
-              disabled={!canRunAction || busyChannel !== null}
+              disabled={actionDisabled}
               onClick={() =>
                 void handleChannelAction(
                   "slack",
@@ -958,6 +1390,8 @@ function MessagingGatewaysSettingsContent({
             >
               {slState === "connected" || slState === "connecting" ? (
                 <T>Disconnect</T>
+              ) : hasPendingSlToken ? (
+                <T>Save & Connect</T>
               ) : (
                 <T>Connect</T>
               )}
@@ -965,7 +1399,7 @@ function MessagingGatewaysSettingsContent({
             <Button
               size="xs"
               variant="outline"
-              disabled={!canRunAction || busyChannel !== null}
+              disabled={actionDisabled}
               onClick={() => void handleChannelAction("slack", "generate_pairing_code")}
             >
               <KeyRoundIcon className="size-3" aria-hidden />
@@ -974,7 +1408,9 @@ function MessagingGatewaysSettingsContent({
             <Button
               size="xs"
               variant="outline"
-              disabled={!canSendTest || busyChannel !== null || slState !== "connected"}
+              disabled={
+                effectiveReadOnly || !canSendTest || busyChannel !== null || slState !== "connected"
+              }
               onClick={() => void handleSendTest("slack")}
             >
               <SendIcon className="size-3" aria-hidden />
@@ -990,6 +1426,7 @@ function MessagingGatewaysSettingsContent({
               label={gt`Allowed user IDs`}
               placeholder={gt`e.g. U012ABCDEF`}
               entries={config.slack.allowedUserIds}
+              disabled={effectiveReadOnly}
               onChange={(allowedUserIds) =>
                 updateGateways({
                   slack: { ...config.slack, allowedUserIds: [...allowedUserIds] },
@@ -1001,6 +1438,7 @@ function MessagingGatewaysSettingsContent({
               label={gt`Allowed channel IDs`}
               placeholder={gt`e.g. C012ABCDEF`}
               entries={config.slack.allowedChannelIds}
+              disabled={effectiveReadOnly}
               onChange={(allowedChannelIds) =>
                 updateGateways({
                   slack: { ...config.slack, allowedChannelIds: [...allowedChannelIds] },
@@ -1028,6 +1466,7 @@ function MessagingGatewaysSettingsContent({
       </SettingsRow>
 
       <SettingsRow
+        id="gateway-whatsapp"
         serverScoped
         settingKeys={["messagingGateways"]}
         title={
@@ -1036,7 +1475,7 @@ function MessagingGatewaysSettingsContent({
               <T>WhatsApp (QR link)</T>
             </span>
             <Badge variant={statusBadgeVariant(waState)} size="sm">
-              {stateLabels[waState]}
+              {channelStateLabel("whatsapp", waState)}
             </Badge>
             {waStatus?.accountLabel ? (
               <span className="font-mono text-xs text-muted-foreground">
@@ -1049,6 +1488,7 @@ function MessagingGatewaysSettingsContent({
         control={
           <Switch
             checked={config.whatsapp.enabled}
+            disabled={effectiveReadOnly}
             onCheckedChange={(checked) =>
               updateGateways({
                 whatsapp: { ...config.whatsapp, enabled: Boolean(checked) },
@@ -1059,6 +1499,18 @@ function MessagingGatewaysSettingsContent({
         }
       >
         <div className="mt-2.5 space-y-3 rounded-lg border border-border/70 bg-muted/20 p-3 pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <ChannelSetupChecklist
+              channel="whatsapp"
+              state={waState}
+              status={waStatus}
+              hasAllowlistEntry={
+                config.whatsapp.selfChatOnly || config.whatsapp.allowedPhoneNumbers.length > 0
+              }
+            />
+            <ChannelActivityBadges status={waStatus} timestampFormat={settings.timestampFormat} />
+          </div>
+
           <Alert variant="warning" size="compact">
             <ShieldAlertIcon aria-hidden />
             <AlertTitle>
@@ -1073,12 +1525,29 @@ function MessagingGatewaysSettingsContent({
           </Alert>
 
           {statusResult && !statusResult.whatsappDriverInstalled ? (
-            <p className="text-xs text-muted-foreground">
-              <T>
-                The Baileys WhatsApp Web driver is not installed on this server; install it to
-                enable live QR pairing.
-              </T>
-            </p>
+            <Alert variant="warning" size="compact">
+              <AlertTriangleIcon aria-hidden />
+              <AlertTitle>
+                <T>WhatsApp driver not installed</T>
+              </AlertTitle>
+              <AlertDescription>
+                <T>
+                  Install the Baileys WhatsApp Web driver on this environment host to enable live QR
+                  pairing, then re-check status.
+                </T>
+              </AlertDescription>
+              <AlertAction>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={!canReadStatus || statusLoading}
+                  onClick={() => void handleRefreshStatus()}
+                >
+                  <RefreshCwIcon className="size-3" aria-hidden />
+                  <T>Re-check</T>
+                </Button>
+              </AlertAction>
+            </Alert>
           ) : null}
 
           <div className="flex items-center justify-between gap-4 rounded-md border border-border/60 bg-background/60 px-3 py-2">
@@ -1093,6 +1562,7 @@ function MessagingGatewaysSettingsContent({
             <Switch
               id="gateway-whatsapp-self-chat"
               checked={config.whatsapp.selfChatOnly}
+              disabled={effectiveReadOnly}
               onCheckedChange={(checked) =>
                 updateGateways({
                   whatsapp: { ...config.whatsapp, selfChatOnly: Boolean(checked) },
@@ -1108,6 +1578,7 @@ function MessagingGatewaysSettingsContent({
               label={gt`Allowed phone numbers`}
               placeholder={gt`e.g. +15551234567`}
               entries={config.whatsapp.allowedPhoneNumbers}
+              disabled={effectiveReadOnly}
               onChange={(allowedPhoneNumbers) =>
                 updateGateways({
                   whatsapp: { ...config.whatsapp, allowedPhoneNumbers: [...allowedPhoneNumbers] },
@@ -1120,7 +1591,7 @@ function MessagingGatewaysSettingsContent({
             <Button
               size="xs"
               variant="outline"
-              disabled={!canRunAction || busyChannel !== null}
+              disabled={actionDisabled}
               onClick={() =>
                 void handleChannelAction(
                   "whatsapp",
@@ -1140,7 +1611,7 @@ function MessagingGatewaysSettingsContent({
             <Button
               size="xs"
               variant="ghost-muted"
-              disabled={!canRunAction || busyChannel !== null}
+              disabled={actionDisabled}
               onClick={() => void handleChannelAction("whatsapp", "logout")}
             >
               <T>Log out</T>
@@ -1149,7 +1620,7 @@ function MessagingGatewaysSettingsContent({
               <Button
                 size="xs"
                 variant="outline"
-                disabled={!canSendTest || busyChannel !== null}
+                disabled={effectiveReadOnly || !canSendTest || busyChannel !== null}
                 onClick={() => void handleSendTest("whatsapp")}
               >
                 <SendIcon className="size-3" aria-hidden />
@@ -1171,6 +1642,21 @@ function MessagingGatewaysSettingsContent({
                 <T>Open WhatsApp on your phone → Linked Devices → Link a Device and scan.</T>
               </p>
             </div>
+          ) : waState === "connecting" ? (
+            <div className="space-y-1.5">
+              <div className="relative inline-flex size-[224px] items-center justify-center rounded-lg border border-border/70 bg-background/80 p-3">
+                <Skeleton shape="card" className="size-[200px]" />
+                <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 px-4 text-center">
+                  <QrCodeIcon className="size-6 text-muted-foreground/70" aria-hidden />
+                  <span className="text-xs font-medium text-muted-foreground">
+                    <T>Generating QR code…</T>
+                  </span>
+                </div>
+              </div>
+              <p role="status" className="text-xs text-muted-foreground">
+                <T>Starting WhatsApp session…</T>
+              </p>
+            </div>
           ) : null}
 
           {waStatus?.lastError ? (
@@ -1190,6 +1676,17 @@ function MessagingGatewaysSettingsContent({
           ) : null}
         </div>
       </SettingsRow>
+
+      <ChannelBindingsSection
+        gateways={config}
+        projects={environmentProjects.map((project) => ({
+          id: project.id,
+          title: project.title,
+        }))}
+        roles={settings.agentRoles ?? []}
+        onUpdateGateways={updateGateways}
+        readOnly={effectiveReadOnly}
+      />
     </SettingsSection>
   );
 }

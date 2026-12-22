@@ -1828,6 +1828,31 @@ export const MessagingGatewayChannel = Schema.Literals([
 export type MessagingGatewayChannel = typeof MessagingGatewayChannel.Type;
 export const MAX_GATEWAY_ALLOWLIST_ENTRIES = 32;
 export const MAX_GATEWAY_IDENTIFIER_LENGTH = 120;
+export const MAX_GATEWAY_CHANNEL_BINDINGS = 64;
+
+export const MessagingGatewayVoiceTranscriptionMode = Schema.Literals([
+  "auto",
+  "local",
+  "cloud",
+  "off",
+]);
+export type MessagingGatewayVoiceTranscriptionMode =
+  typeof MessagingGatewayVoiceTranscriptionMode.Type;
+
+export const MessagingGatewayChannelBinding = Schema.Struct({
+  id: TrimmedNonEmptyString.check(Schema.isMaxLength(80)),
+  channel: MessagingGatewayChannel,
+  conversationId: TrimmedNonEmptyString.check(Schema.isMaxLength(MAX_GATEWAY_IDENTIFIER_LENGTH)),
+  projectId: ProjectId,
+  defaultRoleId: Schema.NullOr(TrimmedNonEmptyString.check(Schema.isMaxLength(80))).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  useWorktree: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  label: Schema.NullOr(TrimmedNonEmptyString.check(Schema.isMaxLength(120))).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+});
+export type MessagingGatewayChannelBinding = typeof MessagingGatewayChannelBinding.Type;
 
 const GatewayAllowlist = Schema.Array(
   TrimmedNonEmptyString.check(Schema.isMaxLength(MAX_GATEWAY_IDENTIFIER_LENGTH)),
@@ -1870,6 +1895,13 @@ export const MessagingGatewaysConfig = Schema.Struct({
   requireApprovalForRemoteTools: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(true)),
   ),
+  streamingProgress: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  voiceTranscriptionMode: MessagingGatewayVoiceTranscriptionMode.pipe(
+    Schema.withDecodingDefault(Effect.succeed("auto" as const)),
+  ),
+  channelBindings: Schema.Array(MessagingGatewayChannelBinding)
+    .check(Schema.isMaxLength(MAX_GATEWAY_CHANNEL_BINDINGS))
+    .pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   telegram: TelegramGatewayConfig.pipe(
     Schema.withDecodingDefault(Effect.succeed(Schema.decodeSync(TelegramGatewayConfig)({}))),
   ),

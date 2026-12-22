@@ -36,6 +36,7 @@ import { runServiceLauncherCli } from "./cli/serviceLauncher.ts";
 import { speechWorkerCommand } from "./cli/speechWorker.ts";
 import { claudeHistoryCommand } from "./cli/claudeHistory.ts";
 import { sshHelperCommand } from "./cli/sshHelper.ts";
+import { daemonCommand } from "./cli/daemon.ts";
 import { serviceCommand } from "./cli/service.ts";
 import { servicePreflightCommand } from "./cli/servicePreflight.ts";
 import { themeCommand } from "./cli/theme.ts";
@@ -98,6 +99,7 @@ export const makeCli = ({ cloudEnabled = hasCloudPublicConfig } = {}) =>
       upCommand,
       statusCommand,
       serviceCommand,
+      daemonCommand,
       updateCommand,
       installCommand,
       uninstallCommand,

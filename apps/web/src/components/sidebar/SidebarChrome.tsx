@@ -6,7 +6,7 @@ import {
   SettingsIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
-import { T, useGT } from "gt-react";
+import { part, plural, T, useGT } from "gt-react";
 import { memo } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 
@@ -18,6 +18,7 @@ import {
   useCanNavigateHistory,
   type HistoryDirection,
 } from "../../navigationHistory";
+import { useServerConfigs } from "../../state/entities";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
@@ -210,10 +211,12 @@ function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
 function SidebarUtilityItem({
   icon,
   label,
+  tooltip,
   onClick,
 }: {
   icon: ReactNode;
   label: string;
+  tooltip?: string;
   onClick: () => void;
 }) {
   return (
@@ -224,7 +227,7 @@ function SidebarUtilityItem({
             {icon}
           </SidebarMenuButton>
         }
-        label={label}
+        label={tooltip ?? label}
       />
     </SidebarMenuItem>
   );
@@ -240,6 +243,29 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   });
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
+  const serverConfigs = useServerConfigs();
+  const enabledGatewayChannelCount = (() => {
+    let count = 0;
+    for (const serverConfig of serverConfigs.values()) {
+      const gateways = serverConfig.settings.messagingGateways;
+      if (!gateways?.enabled) continue;
+      if (gateways.telegram.enabled) count += 1;
+      if (gateways.discord.enabled) count += 1;
+      if (gateways.slack.enabled) count += 1;
+      if (gateways.whatsapp.enabled) count += 1;
+    }
+    return count;
+  })();
+  const automationsTooltip =
+    enabledGatewayChannelCount > 0
+      ? gt`Automations · ${plural(
+          { count: enabledGatewayChannelCount },
+          {
+            one: part`${{ count: enabledGatewayChannelCount }} gateway channel enabled`,
+            other: part`${{ count: enabledGatewayChannelCount }} gateway channels enabled`,
+          },
+        )}`
+      : gt`Automations`;
   const closeMobileSidebar = () => {
     if (isMobile) {
       setOpenMobile(false);
@@ -311,8 +337,19 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             />
           ) : null}
           <SidebarUtilityItem
-            icon={<CalendarClockIcon />}
+            icon={
+              <span className="relative inline-flex items-center justify-center">
+                <CalendarClockIcon />
+                {enabledGatewayChannelCount > 0 ? (
+                  <span
+                    aria-hidden
+                    className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-success ring-1 ring-sidebar"
+                  />
+                ) : null}
+              </span>
+            }
             label={gt`Automations`}
+            tooltip={automationsTooltip}
             onClick={handleAutomationsClick}
           />
           <SidebarUtilityItem

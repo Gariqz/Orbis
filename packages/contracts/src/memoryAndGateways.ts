@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
@@ -119,6 +120,13 @@ export const MessagingGatewayChannelStatus = Schema.Struct({
   lastError: Schema.NullOr(Schema.String),
   activeMappings: NonNegativeInt,
   updatedAt: Schema.String,
+  lastInboundAt: Schema.NullOr(Schema.String).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  lastPairedAt: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
+  lastVerifiedAt: Schema.NullOr(Schema.String).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
 });
 export type MessagingGatewayChannelStatus = typeof MessagingGatewayChannelStatus.Type;
 

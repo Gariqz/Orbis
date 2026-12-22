@@ -776,9 +776,15 @@ const layerSelfImprovingMemory = Layer.effectDiscard(
   }),
 ).pipe(Layer.provideMerge(SelfImprovingMemoryService.layer));
 
+const layerSpeechService = SpeechService.layer.pipe(
+  Layer.provide(layerServerSettings),
+  Layer.provide(SpeechModelStore.layer),
+);
+
 const layerApprovalGateway = ApprovalGatewayService.layer;
 const layerChannelGateway = ChannelGatewayService.layer.pipe(
   Layer.provideMerge(layerSelfImprovingMemory),
+  Layer.provide(layerSpeechService),
 );
 const layerVerificationLoop = VerificationLoopService.layer.pipe(
   Layer.provide(ProjectionStoreV2.layer),
@@ -1149,12 +1155,7 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provideMerge(PeerLinks.layer),
     ),
   ),
-  Layer.provide(
-    SpeechService.layer.pipe(
-      Layer.provide(layerServerSettings),
-      Layer.provide(SpeechModelStore.layer),
-    ),
-  ),
+  Layer.provide(layerSpeechService),
   Layer.provide(CloudSpeech.layer.pipe(Layer.provide(SecretResolver.layer))),
   Layer.provide(layerServerSettings),
   Layer.provide(PreviewAutomationBroker.layer),

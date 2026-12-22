@@ -4,7 +4,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import { AsyncResult } from "effect/reactivity";
 import {
-  ArrowRightIcon,
   ChevronDownIcon,
   Clock3Icon,
   CopyIcon,
@@ -108,6 +107,7 @@ import { readEnvironmentScope } from "~/state/session";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { EnvironmentRow, useEnvironmentTransportLabel } from "./EnvironmentRow";
 import { SettingsGroup } from "./SettingsGroup";
+import { MessagingGatewaysSettings } from "./MessagingGatewaysSettings";
 import { settingsScopeEnvironmentLabel, settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import {
   buildEmptyScheduledTaskDraft,
@@ -292,9 +292,8 @@ function gatewayStatusBadgeVariant(
     case "connected":
       return "success";
     case "qr_ready":
-      return "info";
     case "connecting":
-      return "warning";
+      return "info";
     case "error":
       return "error";
     case "disconnected":
@@ -1945,6 +1944,7 @@ function ScheduledTaskEditorForm({
   });
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
   const [advancedOpen, setAdvancedOpen] = useState(!collapseAdvancedExecution);
+  const [quickConnectOpen, setQuickConnectOpen] = useState(false);
   // Pinned first. The chosen project stays listed after it is archived.
   const projects = scopedProjects
     .filter(
@@ -3084,14 +3084,15 @@ function ScheduledTaskEditorForm({
                     <Badge variant={gatewayStatusBadgeVariant(selectedGatewayState)} size="sm">
                       {messages(GATEWAY_STATE_LABELS[selectedGatewayState])}
                     </Badge>
-                    <Link
-                      to="/settings/agent-roles"
-                      hash="messaging-gateways"
-                      className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      onClick={() => setQuickConnectOpen(true)}
                     >
+                      <MessageSquareIcon className="size-3" aria-hidden />
                       <T>Pair channel</T>
-                      <ArrowRightIcon className="size-3" aria-hidden />
-                    </Link>
+                    </Button>
                   </div>
                 ) : null}
               </div>
@@ -3444,6 +3445,33 @@ function ScheduledTaskEditorForm({
           {draft.editingId ? gt`Save task` : gt`Create task`}
         </Button>
       </DialogFooter>
+
+      <Dialog open={quickConnectOpen} onOpenChange={setQuickConnectOpen}>
+        <DialogPopup className="max-w-3xl">
+          <DialogHeader>
+            <DialogTitle>
+              <T>Connect messaging channel</T>
+            </DialogTitle>
+            <DialogDescription>
+              <T>
+                Connect or pair Telegram, Discord, Slack, or WhatsApp without losing your task
+                draft.
+              </T>
+            </DialogDescription>
+          </DialogHeader>
+          <DialogPanel>
+            <MessagingGatewaysSettings
+              environmentId={environmentId}
+              onStatusChange={setGatewaysStatus}
+            />
+          </DialogPanel>
+          <DialogFooter>
+            <DialogClose render={<Button variant="outline" size="sm" />}>
+              <T>Done</T>
+            </DialogClose>
+          </DialogFooter>
+        </DialogPopup>
+      </Dialog>
     </>
   );
 }

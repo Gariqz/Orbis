@@ -514,8 +514,25 @@ function AgentRolesSettings({
           aria-labelledby={`${tabsId}-tab-gateways`}
           className="space-y-8"
         >
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/20 px-4 py-3">
+            <div className="min-w-0 space-y-0.5">
+              <p className="text-xs font-medium text-foreground">
+                <T>Messaging Gateways moved to Connections</T>
+              </p>
+              <p className="text-xs text-muted-foreground">
+                <T>
+                  Configure Telegram, Discord, Slack, and WhatsApp channels directly from Settings →
+                  Connections.
+                </T>
+              </p>
+            </div>
+            <Button size="xs" variant="outline" render={<Link to="/settings/gateways" />}>
+              <T>Open in Settings → Connections</T>
+              <ArrowRightIcon className="size-3.5" aria-hidden />
+            </Button>
+          </div>
           <ApprovalGatewaySettings environmentId={environmentId} />
-          <MessagingGatewaysSettings environmentId={environmentId} />
+          <MessagingGatewaysSettings environmentId={environmentId} readOnly={readOnly} />
         </div>
       ) : null}
 

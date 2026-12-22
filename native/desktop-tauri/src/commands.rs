@@ -30,7 +30,8 @@ use crate::settings::{
 };
 use crate::updater::{
     check_github_release_update, download_release_asset, install_downloaded_asset,
-    TauriUpdateActionResult, TauriUpdateState, TauriUpdaterRuntime,
+    will_install_launch_atomic_swap, InstallAssetOutcome, TauriUpdateActionResult,
+    TauriUpdateState, TauriUpdaterRuntime,
 };
 use crate::vibrancy::{apply_macos_backdrop, apply_window_theme};
 
@@ -1061,6 +1062,40 @@ pub async fn install_update(
         }
     };
 
+    let updates_dir_for_check = updates_dir.clone();
+    let asset_path_for_check = asset_path.clone();
+    let will_launch_atomic = match tokio::task::spawn_blocking(move || {
+        will_install_launch_atomic_swap(&updates_dir_for_check, &asset_path_for_check)
+    })
+    .await
+    .map_err(|err| err.to_string())
+    .and_then(|res| res)
+    {
+        Ok(will_swap) => will_swap,
+        Err(err) => {
+            let error_state = {
+                let mut guard = state
+                    .updater
+                    .lock()
+                    .map_err(|_| "Update state mutex poisoned".to_string())?;
+                guard.mark_install_error(err)
+            };
+            let _ = app.emit("orbis:update-state", &error_state);
+            return Ok(TauriUpdateActionResult {
+                accepted: true,
+                completed: false,
+                state: error_state,
+            });
+        }
+    };
+
+    if will_launch_atomic {
+        state
+            .explicit_quit
+            .store(true, std::sync::atomic::Ordering::Release);
+        state.backend.shutdown().await;
+    }
+
     let install_result =
         tokio::task::spawn_blocking(move || install_downloaded_asset(&updates_dir, &asset_path))
             .await
@@ -1068,12 +1103,28 @@ pub async fn install_update(
             .and_then(|res| res);
 
     match install_result {
-        Ok(()) => Ok(TauriUpdateActionResult {
-            accepted: true,
-            completed: true,
-            state: current_state,
-        }),
+        Ok(outcome) => {
+            if outcome == InstallAssetOutcome::AtomicSwapLaunched {
+                app.exit(0);
+            } else if will_launch_atomic {
+                state
+                    .explicit_quit
+                    .store(false, std::sync::atomic::Ordering::Release);
+                let _ = restart_backend_if_enabled(&app, &state).await;
+            }
+            Ok(TauriUpdateActionResult {
+                accepted: true,
+                completed: true,
+                state: current_state,
+            })
+        }
         Err(err) => {
+            if will_launch_atomic {
+                state
+                    .explicit_quit
+                    .store(false, std::sync::atomic::Ordering::Release);
+                let _ = restart_backend_if_enabled(&app, &state).await;
+            }
             let error_state = {
                 let mut guard = state
                     .updater

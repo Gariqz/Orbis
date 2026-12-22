@@ -1,4 +1,8 @@
-import type { MessagingGatewayChannel, MessagingGatewaysConfig } from "@t3tools/contracts";
+import type {
+  MessagingGatewayChannel,
+  MessagingGatewayChannelBinding,
+  MessagingGatewaysConfig,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
 const PAIRING_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
@@ -8,6 +12,10 @@ export function normalizePhoneNumber(raw: string): string {
   const withoutJid = raw.trim().replace(/@(?:s\.whatsapp\.net|lid|g\.us)$/i, "");
   const withoutDevice = withoutJid.replace(/:\d+$/, "");
   return withoutDevice.replace(/[^0-9]/g, "");
+}
+
+function normalizeLid(raw: string): string {
+  return raw.trim().toLowerCase().replace(/@lid$/i, "").replace(/:\d+$/, "");
 }
 
 export type GatewayIncomingCommand =
@@ -340,6 +348,7 @@ export interface GatewaySenderIdentity {
   readonly userId?: string | null;
   readonly senderPhone?: string | null;
   readonly ownPhone?: string | null;
+  readonly ownLid?: string | null;
   readonly isFromMe?: boolean | undefined;
 }
 
@@ -401,10 +410,15 @@ export function isSenderAllowed(
         if (senderNorm.length > 0 && ownNorm.length > 0 && senderNorm !== ownNorm) {
           return false;
         }
-        // In self-chat mode, messages sent from the user's phone to a friend carry isFromMe=true
-        // with remoteJid pointing to the friend's JID; reject unless chatId is self or an opaque @lid.
-        const chatIsPhoneJid = chatIdLower.length > 0 && !chatIdLower.endsWith("@lid");
-        if (chatIsPhoneJid && ownNorm.length > 0) {
+        if (chatIdLower.endsWith("@lid")) {
+          const chatLidNorm = normalizeLid(chatIdLower);
+          const ownLidNorm = normalizeLid(sender.ownLid ?? "");
+          if (ownLidNorm.length === 0 || chatLidNorm !== ownLidNorm) {
+            return false;
+          }
+        } else if (chatIdLower.length > 0 && ownNorm.length > 0) {
+          // In self-chat mode, messages sent from the user's phone to a friend carry isFromMe=true
+          // with remoteJid pointing to the friend's JID; reject unless chatId matches ownPhone.
           const chatNorm = normalizePhoneNumber(sender.chatId ?? "");
           if (chatNorm.length > 0 && chatNorm !== ownNorm) {
             return false;
@@ -423,6 +437,47 @@ export function isSenderAllowed(
       });
     }
   }
+}
+
+export function resolveChannelProjectBinding(
+  bindings: ReadonlyArray<MessagingGatewayChannelBinding>,
+  channel: MessagingGatewayChannel,
+  conversationId: string,
+): MessagingGatewayChannelBinding | null {
+  const trimmedTarget = conversationId.trim();
+  if (trimmedTarget.length === 0) return null;
+
+  if (channel === "whatsapp") {
+    const targetLower = trimmedTarget.toLowerCase();
+    const targetPhone = normalizePhoneNumber(trimmedTarget);
+    const targetIsLid = targetLower.endsWith("@lid");
+    for (const binding of bindings) {
+      if (binding.channel !== "whatsapp") continue;
+      const entryTrimmed = binding.conversationId.trim();
+      if (entryTrimmed.length === 0) continue;
+      const entryLower = entryTrimmed.toLowerCase();
+      if (entryLower === targetLower) return binding;
+      if (targetIsLid && entryLower.endsWith("@lid")) {
+        if (normalizeLid(entryLower) === normalizeLid(targetLower)) return binding;
+        continue;
+      }
+      if (!targetIsLid && !entryLower.endsWith("@lid")) {
+        const entryPhone = normalizePhoneNumber(entryTrimmed);
+        if (targetPhone.length > 0 && entryPhone.length > 0 && entryPhone === targetPhone) {
+          return binding;
+        }
+      }
+    }
+    return null;
+  }
+
+  for (const binding of bindings) {
+    if (binding.channel !== channel) continue;
+    if (binding.conversationId.trim() === trimmedTarget) {
+      return binding;
+    }
+  }
+  return null;
 }
 
 export function generatePairingCode(): string {

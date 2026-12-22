@@ -86,6 +86,7 @@ pub struct TauriUpdaterRuntime {
     pub available_asset_name: Option<String>,
     pub available_checksum_url: Option<String>,
     pub available_checksum_name: Option<String>,
+    pub available_checksum_urls: Vec<String>,
     pub downloaded_path: Option<PathBuf>,
 }
 
@@ -97,6 +98,7 @@ impl TauriUpdaterRuntime {
             available_asset_name: None,
             available_checksum_url: None,
             available_checksum_name: None,
+            available_checksum_urls: Vec::new(),
             downloaded_path: None,
         }
     }
@@ -121,6 +123,19 @@ impl TauriUpdaterRuntime {
         asset: Option<ReleaseAssetInfo>,
         checksum_asset: Option<ReleaseAssetInfo>,
     ) -> TauriUpdateState {
+        self.apply_check_result_with_checksums(
+            next_state,
+            asset,
+            checksum_asset.into_iter().collect(),
+        )
+    }
+
+    pub fn apply_check_result_with_checksums(
+        &mut self,
+        next_state: TauriUpdateState,
+        asset: Option<ReleaseAssetInfo>,
+        checksum_candidates: Vec<ReleaseAssetInfo>,
+    ) -> TauriUpdateState {
         if next_state.status == "available" {
             let same_downloaded = self.state.status == "downloaded"
                 && self.state.downloaded_version.is_some()
@@ -135,13 +150,21 @@ impl TauriUpdaterRuntime {
                 self.available_asset_name = None;
             }
 
-            if let Some(checksum) = checksum_asset {
-                self.available_checksum_url = Some(checksum.browser_download_url);
-                self.available_checksum_name = Some(checksum.name);
-            } else {
-                self.available_checksum_url = None;
-                self.available_checksum_name = None;
+            let mut urls = Vec::new();
+            let mut primary_name = None;
+            for candidate in checksum_candidates {
+                let url = candidate.browser_download_url.trim().to_string();
+                if url.is_empty() || urls.contains(&url) {
+                    continue;
+                }
+                if primary_name.is_none() {
+                    primary_name = Some(candidate.name);
+                }
+                urls.push(url);
             }
+            self.available_checksum_url = urls.first().cloned();
+            self.available_checksum_name = primary_name;
+            self.available_checksum_urls = urls;
 
             if same_downloaded {
                 self.state.available_version = next_state.available_version;
@@ -162,6 +185,7 @@ impl TauriUpdaterRuntime {
                 self.available_asset_name = None;
                 self.available_checksum_url = None;
                 self.available_checksum_name = None;
+                self.available_checksum_urls.clear();
                 self.downloaded_path = None;
             }
         }
@@ -508,12 +532,12 @@ fn checksum_matches_arch(lower: &str, arch_norm: &str) -> Option<bool> {
     Some(matched)
 }
 
-pub fn select_checksum_asset(
+pub fn select_checksum_candidates(
     assets: &[ReleaseAssetInfo],
     os: &str,
     arch: &str,
     installer_name: Option<&str>,
-) -> Option<ReleaseAssetInfo> {
+) -> Vec<ReleaseAssetInfo> {
     let candidates: Vec<&ReleaseAssetInfo> = assets
         .iter()
         .filter(|asset| {
@@ -525,61 +549,87 @@ pub fn select_checksum_asset(
         .collect();
 
     if candidates.is_empty() {
-        return None;
+        return Vec::new();
     }
 
     let os_norm = os.trim().to_ascii_lowercase();
     let arch_norm = arch.trim().to_ascii_lowercase();
+    let mut ordered = Vec::new();
+    let mut seen_urls = std::collections::HashSet::new();
 
+    let mut push_unique = |asset: &ReleaseAssetInfo| {
+        if seen_urls.insert(asset.browser_download_url.trim().to_string()) {
+            ordered.push(asset.clone());
+        }
+    };
+
+    // 1. Installer stem prefix match (without conflicting OS or arch)
     if let Some(inst_stem) = installer_name
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(strip_installer_extension)
     {
         let stem_lower = inst_stem.to_ascii_lowercase();
-        if let Some(matched) = candidates.iter().find(|asset| {
+        for asset in &candidates {
             let lower = asset.name.trim().to_ascii_lowercase();
-            lower.starts_with(&stem_lower)
-        }) {
-            return Some((*matched).clone());
+            if lower.starts_with(&stem_lower)
+                && checksum_matches_os(&lower, &os_norm) != Some(false)
+                && checksum_matches_arch(&lower, &arch_norm) != Some(false)
+            {
+                push_unique(asset);
+            }
         }
     }
 
-    // Platform + arch specific `*SHA256SUMS.txt`
-    if let Some(matched) = candidates.iter().find(|asset| {
+    // 2. Platform + arch specific `*SHA256SUMS.txt`
+    for asset in &candidates {
         let lower = asset.name.trim().to_ascii_lowercase();
-        checksum_matches_os(&lower, &os_norm) == Some(true)
+        if checksum_matches_os(&lower, &os_norm) == Some(true)
             && checksum_matches_arch(&lower, &arch_norm) == Some(true)
-    }) {
-        return Some((*matched).clone());
+        {
+            push_unique(asset);
+        }
     }
 
-    // OS-specific `*SHA256SUMS.txt` (without conflicting arch)
-    if let Some(matched) = candidates.iter().find(|asset| {
+    // 3. OS-specific `*SHA256SUMS.txt` (without conflicting arch)
+    for asset in &candidates {
         let lower = asset.name.trim().to_ascii_lowercase();
-        checksum_matches_os(&lower, &os_norm) == Some(true)
+        if checksum_matches_os(&lower, &os_norm) == Some(true)
             && checksum_matches_arch(&lower, &arch_norm) != Some(false)
-    }) {
-        return Some((*matched).clone());
+        {
+            push_unique(asset);
+        }
     }
 
-    // Combined `SHA256SUMS.txt`
-    if let Some(matched) = candidates
-        .iter()
-        .find(|asset| asset.name.trim().eq_ignore_ascii_case("SHA256SUMS.txt"))
-    {
-        return Some((*matched).clone());
+    // 4. Combined `SHA256SUMS.txt`
+    for asset in &candidates {
+        if asset.name.trim().eq_ignore_ascii_case("SHA256SUMS.txt") {
+            push_unique(asset);
+        }
     }
 
-    // Any remaining `*SHA256SUMS.txt` without conflicting OS or arch
-    candidates
-        .iter()
-        .find(|asset| {
-            let lower = asset.name.trim().to_ascii_lowercase();
-            checksum_matches_os(&lower, &os_norm) != Some(false)
-                && checksum_matches_arch(&lower, &arch_norm) != Some(false)
-        })
-        .map(|asset| (*asset).clone())
+    // 5. Any remaining `*SHA256SUMS.txt` without conflicting OS or arch
+    for asset in &candidates {
+        let lower = asset.name.trim().to_ascii_lowercase();
+        if checksum_matches_os(&lower, &os_norm) != Some(false)
+            && checksum_matches_arch(&lower, &arch_norm) != Some(false)
+        {
+            push_unique(asset);
+        }
+    }
+
+    ordered
+}
+
+pub fn select_checksum_asset(
+    assets: &[ReleaseAssetInfo],
+    os: &str,
+    arch: &str,
+    installer_name: Option<&str>,
+) -> Option<ReleaseAssetInfo> {
+    select_checksum_candidates(assets, os, arch, installer_name)
+        .into_iter()
+        .next()
 }
 
 fn is_valid_sha256_hex(raw: &str) -> bool {
@@ -909,18 +959,11 @@ pub async fn check_github_release_update(
     }
 }
 
-async fn fetch_expected_sha256(
+async fn fetch_checksum_text(
     client: &reqwest::Client,
-    raw_checksum_url: Option<&str>,
-    asset_filename: &str,
+    checksum_url_str: &str,
     user_agent: &str,
 ) -> Result<String, String> {
-    let checksum_url_str = raw_checksum_url
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| {
-            "Release is missing a required SHA256SUMS.txt checksum asset".to_string()
-        })?;
     let validated_checksum_url = validate_download_url(checksum_url_str)?;
 
     let mut response = client
@@ -959,12 +1002,68 @@ async fn fetch_expected_sha256(
         buf.extend_from_slice(&chunk);
     }
 
-    let sums_text = String::from_utf8(buf)
-        .map_err(|err| format!("SHA256SUMS.txt is not valid UTF-8: {err}"))?;
+    String::from_utf8(buf).map_err(|err| format!("SHA256SUMS.txt is not valid UTF-8: {err}"))
+}
 
-    parse_sha256_for_asset(&sums_text, asset_filename).ok_or_else(|| {
-        format!("Checksum for '{asset_filename}' was not found in SHA256SUMS.txt")
+async fn resolve_expected_sha256_from_candidates_with<F, Fut>(
+    checksum_urls: &[&str],
+    asset_filename: &str,
+    mut fetch_text: F,
+) -> Result<String, String>
+where
+    F: FnMut(String) -> Fut,
+    Fut: std::future::Future<Output = Result<String, String>>,
+{
+    let mut unique_urls = Vec::new();
+    for raw_url in checksum_urls {
+        let trimmed = raw_url.trim();
+        if !trimmed.is_empty() && !unique_urls.iter().any(|existing| existing == trimmed) {
+            unique_urls.push(trimmed.to_string());
+        }
+    }
+
+    if unique_urls.is_empty() {
+        return Err("Release is missing a required SHA256SUMS.txt checksum asset".to_string());
+    }
+
+    let mut last_err = None;
+    for url in unique_urls {
+        match fetch_text(url).await {
+            Ok(sums_text) => {
+                if let Some(hash) = parse_sha256_for_asset(&sums_text, asset_filename) {
+                    return Ok(hash);
+                }
+                last_err = Some(format!(
+                    "Checksum for '{asset_filename}' was not found in SHA256SUMS.txt"
+                ));
+            }
+            Err(err) => {
+                last_err = Some(err);
+            }
+        }
+    }
+
+    Err(last_err
+        .unwrap_or_else(|| "Release is missing a required SHA256SUMS.txt checksum asset".to_string()))
+}
+
+pub async fn fetch_expected_sha256_from_candidates(
+    client: &reqwest::Client,
+    checksum_urls: &[&str],
+    asset_filename: &str,
+    user_agent: &str,
+) -> Result<String, String> {
+    for raw_url in checksum_urls {
+        let trimmed = raw_url.trim();
+        if !trimmed.is_empty() {
+            validate_download_url(trimmed)?;
+        }
+    }
+
+    resolve_expected_sha256_from_candidates_with(checksum_urls, asset_filename, |url| async move {
+        fetch_checksum_text(client, &url, user_agent).await
     })
+    .await
 }
 
 pub async fn download_release_asset<F>(
@@ -972,6 +1071,35 @@ pub async fn download_release_asset<F>(
     raw_url: &str,
     raw_filename: &str,
     raw_checksum_url: Option<&str>,
+    current_version: &str,
+    updates_dir: &Path,
+    on_progress: F,
+) -> Result<PathBuf, String>
+where
+    F: FnMut(f64),
+{
+    let checksum_candidates: Vec<&str> = raw_checksum_url
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .into_iter()
+        .collect();
+    download_release_asset_with_checksums(
+        client,
+        raw_url,
+        raw_filename,
+        &checksum_candidates,
+        current_version,
+        updates_dir,
+        on_progress,
+    )
+    .await
+}
+
+pub async fn download_release_asset_with_checksums<F>(
+    client: &reqwest::Client,
+    raw_url: &str,
+    raw_filename: &str,
+    checksum_urls: &[&str],
     current_version: &str,
     updates_dir: &Path,
     mut on_progress: F,
@@ -985,7 +1113,8 @@ where
 
     let user_agent = format!("Orbis-Desktop/{}", normalize_version(current_version));
     let expected_sha256 =
-        fetch_expected_sha256(client, raw_checksum_url, &safe_filename, &user_agent).await?;
+        fetch_expected_sha256_from_candidates(client, checksum_urls, &safe_filename, &user_agent)
+            .await?;
 
     std::fs::create_dir_all(updates_dir)
         .map_err(|err| format!("Failed to create updates directory: {err}"))?;
@@ -1504,6 +1633,45 @@ pub fn will_install_launch_atomic_swap(
     }
 }
 
+fn ps_single_quote_escape(raw: &str) -> String {
+    raw.replace('\'', "''")
+}
+
+pub fn build_windows_delayed_installer_command_args(
+    current_pid: u32,
+    installer_path: &Path,
+    is_msi: bool,
+) -> Result<Vec<String>, String> {
+    if current_pid == 0 {
+        return Err("Current process PID must be non-zero".to_string());
+    }
+
+    let path_str = installer_path
+        .to_str()
+        .filter(|s| !s.is_empty() && !s.contains('\0'))
+        .ok_or_else(|| "Installer path must be valid UTF-8 without NUL bytes".to_string())?;
+
+    let escaped_path = ps_single_quote_escape(path_str);
+    let launch_cmd = if is_msi {
+        format!("Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/i', '{escaped_path}')")
+    } else {
+        format!("Start-Process -FilePath '{escaped_path}' -ArgumentList '/S'")
+    };
+
+    let script = format!(
+        "for ($i = 0; $i -lt 100; $i++) {{ if (-not (Get-Process -Id {current_pid} -ErrorAction SilentlyContinue)) {{ break }}; Start-Sleep -Milliseconds 200 }}; {launch_cmd}"
+    );
+
+    Ok(vec![
+        "-NoProfile".to_string(),
+        "-NonInteractive".to_string(),
+        "-WindowStyle".to_string(),
+        "Hidden".to_string(),
+        "-Command".to_string(),
+        script,
+    ])
+}
+
 pub fn install_downloaded_asset(
     updates_dir: &Path,
     asset_path: &Path,
@@ -1545,28 +1713,22 @@ pub fn install_downloaded_asset(
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-        if has_ascii_extension(&verified_path, "exe") {
-            std::process::Command::new(&verified_path)
-                .arg("/S")
+        let is_exe = has_ascii_extension(&verified_path, "exe");
+        let is_msi = has_ascii_extension(&verified_path, "msi");
+        if is_exe || is_msi {
+            let args = build_windows_delayed_installer_command_args(
+                std::process::id(),
+                &verified_path,
+                is_msi,
+            )?;
+            std::process::Command::new("powershell.exe")
+                .args(&args)
                 .creation_flags(CREATE_NO_WINDOW)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()
                 .map_err(|err| format!("Failed to launch Windows update installer: {err}"))?;
-            return Ok(InstallAssetOutcome::AtomicSwapLaunched);
-        }
-
-        if has_ascii_extension(&verified_path, "msi") {
-            std::process::Command::new("msiexec")
-                .arg("/i")
-                .arg(&verified_path)
-                .creation_flags(CREATE_NO_WINDOW)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .map_err(|err| format!("Failed to launch Windows MSI installer: {err}"))?;
             return Ok(InstallAssetOutcome::AtomicSwapLaunched);
         }
 
@@ -2248,5 +2410,163 @@ mod tests {
         assert_eq!(appimage_mode, 0o755);
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn build_windows_delayed_installer_command_args_builds_exe_and_msi_and_escapes_quotes() {
+        let exe_path = Path::new(r"C:\Users\O'Connor\AppData\Local\Orbis Updates\Orbis_0.1.17_x64-setup.exe");
+        let exe_args = build_windows_delayed_installer_command_args(4242, exe_path, false)
+            .expect("valid exe path should succeed");
+        assert_eq!(
+            &exe_args[..5],
+            &[
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+            ]
+        );
+        let exe_script = &exe_args[5];
+        assert!(exe_script.contains("for ($i = 0; $i -lt 100; $i++)"));
+        assert!(exe_script.contains("Get-Process -Id 4242 -ErrorAction SilentlyContinue"));
+        assert!(exe_script.contains("Start-Sleep -Milliseconds 200"));
+        assert!(exe_script.contains(
+            r"Start-Process -FilePath 'C:\Users\O''Connor\AppData\Local\Orbis Updates\Orbis_0.1.17_x64-setup.exe' -ArgumentList '/S'"
+        ));
+
+        let msi_path = Path::new(r"C:\Users\O'Connor\Orbis Setup\Orbis_0.1.17_x64_en-US.msi");
+        let msi_args = build_windows_delayed_installer_command_args(9001, msi_path, true)
+            .expect("valid msi path should succeed");
+        let msi_script = &msi_args[5];
+        assert!(msi_script.contains("Get-Process -Id 9001 -ErrorAction SilentlyContinue"));
+        assert!(msi_script.contains(
+            r"Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/i', 'C:\Users\O''Connor\Orbis Setup\Orbis_0.1.17_x64_en-US.msi')"
+        ));
+
+        assert!(build_windows_delayed_installer_command_args(0, exe_path, false).is_err());
+        assert!(build_windows_delayed_installer_command_args(123, Path::new(""), false).is_err());
+        assert!(
+            build_windows_delayed_installer_command_args(123, Path::new("bad\0path.exe"), false)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn select_checksum_candidates_orders_dedups_and_excludes_conflicting_os_arch() {
+        let dup_url = "https://github.com/Gariqz/Orbis/releases/download/v0.1.17/windows-x64-SHA256SUMS.txt";
+        let assets = vec![
+            make_asset("Orbis-Rust-0.1.17-SHA256SUMS.txt"),
+            make_asset("SHA256SUMS.txt"),
+            make_asset("windows-SHA256SUMS.txt"),
+            ReleaseAssetInfo {
+                name: "windows-x64-SHA256SUMS.txt".to_string(),
+                browser_download_url: dup_url.to_string(),
+                size: 1024,
+            },
+            ReleaseAssetInfo {
+                name: "windows-x64-duplicate-SHA256SUMS.txt".to_string(),
+                browser_download_url: dup_url.to_string(),
+                size: 1024,
+            },
+            make_asset("Orbis_0.1.17_x64-SHA256SUMS.txt"),
+            make_asset("windows-arm64-SHA256SUMS.txt"),
+            make_asset("linux-x64-SHA256SUMS.txt"),
+            make_asset("macos-arm64-SHA256SUMS.txt"),
+        ];
+
+        let ordered = select_checksum_candidates(
+            &assets,
+            "windows",
+            "x64",
+            Some("Orbis_0.1.17_x64-setup.exe"),
+        );
+        let names: Vec<&str> = ordered.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec![
+                "Orbis_0.1.17_x64-SHA256SUMS.txt",
+                "windows-x64-SHA256SUMS.txt",
+                "windows-SHA256SUMS.txt",
+                "SHA256SUMS.txt",
+                "Orbis-Rust-0.1.17-SHA256SUMS.txt",
+            ]
+        );
+    }
+
+    #[test]
+    fn runtime_stores_checksum_candidates_and_resolves_fallback_sha256() {
+        let mut runtime = TauriUpdaterRuntime::initial("0.1.16", "x64");
+        let parsed_state = TauriUpdateState {
+            status: "available".to_string(),
+            available_version: Some("0.1.17".to_string()),
+            ..TauriUpdateState::initial("0.1.16", "x64")
+        };
+        let installer = make_asset("Orbis_0.1.17_x64-setup.exe");
+        let candidates = vec![
+            make_asset("windows-x64-SHA256SUMS.txt"),
+            make_asset("SHA256SUMS.txt"),
+        ];
+        runtime.apply_check_result_with_checksums(parsed_state, Some(installer), candidates);
+        assert_eq!(
+            runtime.available_checksum_url.as_deref(),
+            Some("https://github.com/Gariqz/Orbis/releases/download/v0.1.14/windows-x64-SHA256SUMS.txt")
+        );
+        assert_eq!(runtime.available_checksum_urls.len(), 2);
+
+        let rt = tokio::runtime::Runtime::new().expect("create tokio runtime");
+        let expected_hash = "b".repeat(64);
+        let urls = [
+            "https://github.com/Gariqz/Orbis/releases/download/v0.1.17/windows-x64-SHA256SUMS.txt",
+            "https://github.com/Gariqz/Orbis/releases/download/v0.1.17/SHA256SUMS.txt",
+        ];
+
+        // First checksum file returns 404 -> falls back to combined SHA256SUMS.txt
+        let resolved = rt
+            .block_on(resolve_expected_sha256_from_candidates_with(
+                &urls,
+                "Orbis_0.1.17_x64-setup.exe",
+                |url| {
+                    let hash = expected_hash.clone();
+                    async move {
+                        if url.ends_with("windows-x64-SHA256SUMS.txt") {
+                            Err("Failed to fetch SHA256SUMS.txt (HTTP 404)".to_string())
+                        } else {
+                            Ok(format!("{hash}  Orbis_0.1.17_x64-setup.exe\n"))
+                        }
+                    }
+                },
+            ))
+            .expect("should fall back to second checksum asset");
+        assert_eq!(resolved, expected_hash);
+
+        // First checksum file lacks target asset -> falls back to second checksum asset
+        let resolved_missing_entry = rt
+            .block_on(resolve_expected_sha256_from_candidates_with(
+                &urls,
+                "Orbis_0.1.17_x64-setup.exe",
+                |url| {
+                    let hash = expected_hash.clone();
+                    async move {
+                        if url.ends_with("windows-x64-SHA256SUMS.txt") {
+                            Ok(format!("{}  other-file.exe\n", "c".repeat(64)))
+                        } else {
+                            Ok(format!("{hash}  Orbis_0.1.17_x64-setup.exe\n"))
+                        }
+                    }
+                },
+            ))
+            .expect("should fall back when first checksum file omits target");
+        assert_eq!(resolved_missing_entry, expected_hash);
+
+        // Empty candidates fail cleanly
+        assert!(
+            rt.block_on(resolve_expected_sha256_from_candidates_with(
+                &[],
+                "Orbis_0.1.17_x64-setup.exe",
+                |_| async { Ok(String::new()) },
+            ))
+            .is_err()
+        );
     }
 }

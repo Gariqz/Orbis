@@ -33,8 +33,9 @@
 
 Prebuilt desktop installers are published on [GitHub Releases](https://github.com/Gariqz/Orbis/releases/latest):
 
-- **Windows (x64 — Lightweight `.exe`):** `Orbis-Rust-<version>-x64-setup.exe` — Rust Tauri v2 + native WebView2 + bundled self-contained Node runtime with LZMA per-user NSIS installer (no Node.js pre-install or admin UAC required; unsigned builds may show Windows SmartScreen **More info → Run anyway**).
-- **macOS (Apple Silicon):** `Orbis-Rust-<version>-arm64.dmg` (lightweight Rust Tauri v2 shell).
+- **Windows (`x64` &amp; `arm64` — Lightweight `.exe`):** `Orbis-Rust-<version>-<arch>-setup.exe` — Rust Tauri v2 shell with self-contained Node.js and an embedded WebView2 bootstrapper (`zlib`-compressed per-user NSIS installer; no Node.js pre-install or admin UAC required; unsigned builds may show Windows SmartScreen **More info → Run anyway**).
+- **macOS (Apple Silicon):** `Orbis-Rust-<version>-arm64.dmg` — lightweight Rust Tauri v2 shell with an interactive drag-to-Applications installer and self-contained Node.js.
+- **macOS Gatekeeper (unsigned community builds without Apple Developer ID notarization):** run `xattr -cr /Applications/Orbis.app` or allow it in _System Settings → Privacy & Security → Open Anyway_.
 
 ---
 

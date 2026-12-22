@@ -396,17 +396,6 @@ const makeLayer = (
           }
         }
 
-        const threadDepthRows = yield* sql<{ readonly hook_chain_depth: number | null }>`
-          SELECT hook_chain_depth
-          FROM projection_threads
-          WHERE thread_id = ${threadId}
-          LIMIT 1
-        `.pipe(Effect.orElseSucceed(() => []));
-        if ((threadDepthRows[0]?.hook_chain_depth ?? 0) > 0) {
-          trackBoundedSet(hookLaunchedThreadIds, threadId, MAX_TRACKED_HOOK_IDS);
-          return true;
-        }
-
         return false;
       });
 

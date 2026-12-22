@@ -1,4 +1,10 @@
-import { DEFAULT_MESSAGING_GATEWAYS, type MessagingGatewaysConfig } from "@t3tools/contracts";
+import {
+  DEFAULT_MESSAGING_GATEWAYS,
+  type MessagingGatewayChannelBinding,
+  type MessagingGatewaysConfig,
+  ProjectId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -11,6 +17,7 @@ import {
   normalizePhoneNumber,
   parseGatewayIncomingCommand,
   parseReminderSpec,
+  resolveChannelProjectBinding,
 } from "./messagingGateways.ts";
 
 function makeConfig(overrides: Partial<MessagingGatewaysConfig> = {}): MessagingGatewaysConfig {
@@ -392,6 +399,120 @@ describe("isSenderAllowed", () => {
         senderPhone: "15559990000",
       }),
     ).toBe(false);
+  });
+
+  it("rejects third-party @lid DMs in WhatsApp selfChatOnly unless chatId matches normalized ownLid", () => {
+    const selfOnly = makeConfig({
+      whatsapp: { enabled: true, selfChatOnly: true, allowedPhoneNumbers: [] },
+    });
+
+    // Missing or null ownLid must reject even when isFromMe=true and senderPhone matches ownPhone.
+    expect(
+      isSenderAllowed("whatsapp", selfOnly, {
+        isFromMe: true,
+        chatId: "99887766554433@lid",
+        senderPhone: "15551234567",
+        ownPhone: "15551234567",
+        ownLid: null,
+      }),
+    ).toBe(false);
+
+    // Mismatched third-party @lid must reject.
+    expect(
+      isSenderAllowed("whatsapp", selfOnly, {
+        isFromMe: true,
+        chatId: "99887766554433:0@lid",
+        senderPhone: "15551234567",
+        ownPhone: "15551234567",
+        ownLid: "11223344556677:1@lid",
+      }),
+    ).toBe(false);
+
+    // Matching ownLid (ignoring device suffix and casing) must be allowed.
+    expect(
+      isSenderAllowed("whatsapp", selfOnly, {
+        isFromMe: true,
+        chatId: "11223344556677:2@LID",
+        senderPhone: "15551234567",
+        ownPhone: "15551234567",
+        ownLid: " 11223344556677:0@lid ",
+      }),
+    ).toBe(true);
+  });
+});
+
+describe("resolveChannelProjectBinding", () => {
+  const bindings: ReadonlyArray<MessagingGatewayChannelBinding> = [
+    {
+      id: TrimmedNonEmptyString.make("bind-tg"),
+      channel: "telegram",
+      conversationId: TrimmedNonEmptyString.make("-100123456"),
+      projectId: ProjectId.make("proj-tg"),
+      defaultRoleId: null,
+      useWorktree: false,
+      label: null,
+    },
+    {
+      id: TrimmedNonEmptyString.make("bind-dc"),
+      channel: "discord",
+      conversationId: TrimmedNonEmptyString.make("987654321"),
+      projectId: ProjectId.make("proj-dc"),
+      defaultRoleId: null,
+      useWorktree: true,
+      label: null,
+    },
+    {
+      id: TrimmedNonEmptyString.make("bind-sl"),
+      channel: "slack",
+      conversationId: TrimmedNonEmptyString.make("C01AbCdEf"),
+      projectId: ProjectId.make("proj-sl"),
+      defaultRoleId: null,
+      useWorktree: false,
+      label: null,
+    },
+    {
+      id: TrimmedNonEmptyString.make("bind-wa-phone"),
+      channel: "whatsapp",
+      conversationId: TrimmedNonEmptyString.make("+1 (555) 123-4567"),
+      projectId: ProjectId.make("proj-wa"),
+      defaultRoleId: null,
+      useWorktree: true,
+      label: null,
+    },
+    {
+      id: TrimmedNonEmptyString.make("bind-wa-lid"),
+      channel: "whatsapp",
+      conversationId: TrimmedNonEmptyString.make("445566778899@lid"),
+      projectId: ProjectId.make("proj-wa-lid"),
+      defaultRoleId: null,
+      useWorktree: false,
+      label: null,
+    },
+  ];
+
+  it("matches exact trimmed IDs for Telegram, Discord, and Slack", () => {
+    expect(resolveChannelProjectBinding(bindings, "telegram", " -100123456 ")?.id).toBe("bind-tg");
+    expect(resolveChannelProjectBinding(bindings, "discord", "987654321")?.id).toBe("bind-dc");
+    expect(resolveChannelProjectBinding(bindings, "slack", "C01AbCdEf")?.id).toBe("bind-sl");
+    // Slack IDs are case-sensitive; wrong casing or channel does not match.
+    expect(resolveChannelProjectBinding(bindings, "slack", "c01abcdef")).toBeNull();
+    expect(resolveChannelProjectBinding(bindings, "discord", "-100123456")).toBeNull();
+    expect(resolveChannelProjectBinding(bindings, "telegram", "   ")).toBeNull();
+  });
+
+  it("matches normalized phone/JID and @lid identifiers for WhatsApp", () => {
+    expect(
+      resolveChannelProjectBinding(bindings, "whatsapp", "15551234567@s.whatsapp.net")?.projectId,
+    ).toBe("proj-wa");
+    expect(
+      resolveChannelProjectBinding(bindings, "whatsapp", "15551234567:2@S.WHATSAPP.NET")?.projectId,
+    ).toBe("proj-wa");
+    expect(
+      resolveChannelProjectBinding(bindings, "whatsapp", "445566778899:3@LID")?.projectId,
+    ).toBe("proj-wa-lid");
+    expect(
+      resolveChannelProjectBinding(bindings, "whatsapp", "15559990000@s.whatsapp.net"),
+    ).toBeNull();
   });
 });
 

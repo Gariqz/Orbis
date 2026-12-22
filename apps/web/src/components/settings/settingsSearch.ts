@@ -36,6 +36,7 @@ export type SettingsPath =
   | "/settings/source-control"
   | "/settings/worktrees"
   | "/settings/connections"
+  | "/settings/gateways"
   | "/settings/access"
   | "/settings/secrets"
   | "/settings/maintenance"
@@ -115,6 +116,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/source-control": msg("Source control & issues"),
   "/settings/worktrees": msg("Worktrees"),
   "/settings/connections": msg("Environments"),
+  "/settings/gateways": msg("Messaging gateways"),
   "/settings/access": msg("Sharing & access"),
   "/settings/secrets": msg("Secrets"),
   "/settings/maintenance": msg("Maintenance"),
@@ -169,7 +171,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   },
   {
     heading: msg("Connections"),
-    paths: ["/settings/connections", "/settings/access", "/settings/secrets"],
+    paths: ["/settings/connections", "/settings/gateways", "/settings/access", "/settings/secrets"],
   },
   {
     heading: msg("More"),
@@ -1226,34 +1228,20 @@ export const SETTINGS_SEARCH_ITEMS = [
     providerSettingsOnly: true,
   },
   {
-    id: "remote-gateways",
-    title: msg("Remote Gateways"),
-    to: "/settings/agent-roles",
-    targetId: "messaging-gateways",
-    searchTerms: [
-      msg(
-        "pair channel whatsapp telegram discord slack qr code bot messaging notifications delivery",
-      ),
-    ],
-    providerSettingsOnly: true,
-  },
-  {
     id: "approval-gateway",
     title: msg("Remote approval gateway"),
-    to: "/settings/agent-roles",
+    to: "/settings/gateways",
     searchTerms: [msg("remote gateways approval webhook ntfy discord slack high risk permissions")],
-    providerSettingsOnly: true,
   },
   {
     id: "messaging-gateways",
     title: msg("Messaging gateways"),
-    to: "/settings/agent-roles",
+    to: "/settings/gateways",
     searchTerms: [
       msg(
-        "remote gateways pair channel telegram whatsapp discord slack bot qr messaging notifications",
+        "remote gateways pair channel whatsapp telegram discord slack qr code bot messaging notifications delivery",
       ),
     ],
-    providerSettingsOnly: true,
   },
   {
     id: "project-memory",
@@ -1722,6 +1710,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/source-control": "environment-defaults",
   "/settings/worktrees": "project-defaults",
   "/settings/connections": "connections",
+  "/settings/gateways": null,
   "/settings/access": "connections",
   "/settings/secrets": null,
   "/settings/scheduled-tasks": null,

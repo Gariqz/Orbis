@@ -83,6 +83,7 @@ jobs:
               items.append({"os": "ubuntu-24.04", "target": "linux-x64", "rust_target": "x86_64-unknown-linux-gnu"})
           if p in ("all", "windows", "windows-lite"):
               items.append({"os": "windows-latest", "target": "windows-x64", "rust_target": "x86_64-pc-windows-msvc"})
+              items.append({"os": "windows-11-arm", "target": "windows-arm64", "rust_target": "aarch64-pc-windows-msvc"})
           print(json.dumps({"include": items}, separators=(",", ":")), "true" if items else "false")
           ')
 
@@ -247,7 +248,7 @@ jobs:
         uses: ./.github/actions/setup-ci-deps
 
       - name: Normalize Vite+ PATH for Windows shells
-        if: matrix.target == 'windows-x64'
+        if: startsWith(matrix.target, 'windows-')
         shell: bash
         run: |
           set -euo pipefail
@@ -262,7 +263,7 @@ jobs:
         run: cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml
 
       - name: Build web, server bundle, and stage Tauri resources (Linux & Windows)
-        if: matrix.target == 'linux-x64' || matrix.target == 'windows-x64'
+        if: matrix.target == 'linux-x64' || startsWith(matrix.target, 'windows-')
         shell: bash
         env:
           T3CODE_WEB_SOURCEMAP: "0"
@@ -285,12 +286,13 @@ jobs:
           (cd native/desktop-tauri && vp dlx @tauri-apps/cli@2 build --bundles appimage,deb)
 
       - name: Build and collect Tauri bundles (Windows)
-        if: matrix.target == 'windows-x64'
+        if: startsWith(matrix.target, 'windows-')
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $vpCmd = if ($env:VP_BIN) { $env:VP_BIN } else { "vp" }
           $bundles = "${{ needs.prepare.outputs.windows_tauri_bundles }}"
+          $arch = if ("${{ matrix.target }}" -eq "windows-arm64") { "arm64" } else { "x64" }
           Push-Location native/desktop-tauri
           try {
             & $vpCmd dlx @tauri-apps/cli@2 build --bundles $bundles
@@ -307,7 +309,7 @@ jobs:
           if (-not $nsisInstaller) {
             throw "Missing NSIS setup installer in native/desktop-tauri/target/release/bundle/nsis"
           }
-          $nsisOut = "release/Orbis-Rust-$version-x64-setup.exe"
+          $nsisOut = "release/Orbis-Rust-$version-$arch-setup.exe"
           Copy-Item -Path $nsisInstaller.FullName -Destination $nsisOut -Force
           $nsisSizeMiB = [math]::Round((Get-Item $nsisOut).Length / 1MB, 2)
           Write-Host "Collected NSIS installer: $nsisOut ($nsisSizeMiB MiB)"
@@ -316,7 +318,7 @@ jobs:
             if (-not $msiInstaller) {
               throw "Missing MSI installer in native/desktop-tauri/target/release/bundle/msi"
             }
-            Copy-Item -Path $msiInstaller.FullName -Destination "release/Orbis-Rust-$version-x64.msi" -Force
+            Copy-Item -Path $msiInstaller.FullName -Destination "release/Orbis-Rust-$version-$arch.msi" -Force
           }
 
       - name: Upload Tauri macOS artifacts
@@ -338,7 +340,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload Tauri Windows artifacts
-        if: matrix.target == 'windows-x64'
+        if: startsWith(matrix.target, 'windows-')
         uses: actions/upload-artifact@v4
         with:
           name: orbis-tauri-${{ matrix.target }}

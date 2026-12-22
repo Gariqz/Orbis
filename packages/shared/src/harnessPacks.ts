@@ -4,6 +4,7 @@ import {
   AutomationPowerPolicy,
   AutomationPreCheckConfig,
   CostBudgetConfig,
+  DEFAULT_AGENT_ROLES,
   EventHookKind,
   MAX_AGENT_ROLES,
   MAX_PROJECT_MEMORY_INSTRUCTION_FILES,
@@ -30,6 +31,7 @@ import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
 import { normalizeAgentRoleId } from "./agentRoles.ts";
+import { isBlockedPrivateOrMetadataUrl } from "./autonomyPolicy.ts";
 import { redactMemorySecrets } from "./selfImprovingMemory.ts";
 
 export const ORBIS_HARNESS_PACK_VERSION = 1 as const;
@@ -374,11 +376,14 @@ function extractProjectMemoryOptionsForExport(
 }
 
 function cloneMessagingGatewaysForExport(config: MessagingGatewaysConfig): MessagingGatewaysConfig {
-  // Never export bot/app tokens, local project IDs, or personal allowlist identifiers.
+  // Never export bot/app tokens, local project IDs, allowlists, or per-chat bindings.
   return {
     enabled: config.enabled,
     defaultProjectId: null,
     requireApprovalForRemoteTools: config.requireApprovalForRemoteTools,
+    streamingProgress: config.streamingProgress,
+    voiceTranscriptionMode: config.voiceTranscriptionMode,
+    channelBindings: [],
     telegram: {
       enabled: config.telegram.enabled,
       botToken: "",
@@ -862,6 +867,11 @@ function mergeMessagingGatewaysPreservingSecrets(
     requireApprovalForRemoteTools: adopt
       ? incoming.requireApprovalForRemoteTools
       : current.requireApprovalForRemoteTools,
+    streamingProgress: adopt ? incoming.streamingProgress : current.streamingProgress,
+    voiceTranscriptionMode: adopt
+      ? incoming.voiceTranscriptionMode
+      : current.voiceTranscriptionMode,
+    channelBindings: current.channelBindings.map((binding) => ({ ...binding })),
     telegram: {
       enabled: adopt
         ? incoming.telegram.enabled
@@ -999,3 +1009,248 @@ export function mergeHarnessPackIntoSettings(input: {
       : {}),
   };
 }
+
+/** Validates remote HTTPS harness pack URLs against embedded credentials and private/loopback/metadata SSRF targets. */
+export function validateRemoteHarnessPackUrl(
+  rawUrl: string,
+): { readonly ok: true; readonly url: string } | { readonly ok: false; readonly error: string } {
+  const trimmed = rawUrl.trim();
+  if (trimmed.length === 0) {
+    return { ok: false, error: "Enter an HTTPS URL to import a harness pack." };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, error: "Enter a valid HTTPS URL." };
+  }
+
+  if (parsed.protocol !== "https:") {
+    return { ok: false, error: "Only HTTPS URLs are allowed for remote harness packs." };
+  }
+
+  if (parsed.username !== "" || parsed.password !== "" || /^https:\/\/[^/?#]*@/i.test(trimmed)) {
+    return { ok: false, error: "Remote harness pack URLs must not include embedded credentials." };
+  }
+
+  if (isBlockedPrivateOrMetadataUrl(parsed.toString(), false)) {
+    return { ok: false, error: "Private, loopback, and cloud metadata URLs are blocked." };
+  }
+
+  return { ok: true, url: parsed.toString() };
+}
+
+function selectStarterRoles(roleIds: ReadonlyArray<string>): ReadonlyArray<AgentRoleConfig> {
+  const wanted = new Set(roleIds);
+  return DEFAULT_AGENT_ROLES.filter((role) => wanted.has(role.id)).map(cloneAgentRole);
+}
+
+function selectStarterRecipes(recipeIds: ReadonlyArray<string>): ReadonlyArray<AutomationRecipe> {
+  const wanted = new Set(recipeIds);
+  return BUILTIN_AUTOMATION_RECIPES.filter((recipe) => wanted.has(recipe.id));
+}
+
+const STARTER_PACK_EXPORTED_AT = "2026-12-01T00:00:00.000Z";
+
+export const BUILTIN_STARTER_PACKS: ReadonlyArray<HarnessPack> = [
+  exportHarnessPack({
+    name: "Solo Fast",
+    description:
+      "Fast solo coding setup with coder, debugger, and reviewer roles, lightweight typecheck/test gates, and no spend cap.",
+    nowIso: STARTER_PACK_EXPORTED_AT,
+    settings: {
+      agentRoles: selectStarterRoles(["coder", "debugger", "reviewer"]),
+      verificationGates: {
+        enabled: true,
+        autoRunAfterBuild: false,
+        maxAutoFixRetries: 2,
+        commands: [
+          { id: "typecheck", label: "Typecheck", command: "npm run typecheck", enabled: true },
+          { id: "test", label: "Test", command: "npm test", enabled: true },
+        ],
+      },
+      planBuildModelPair: { enabled: false, planModel: null, buildModel: null },
+      projectMemory: {
+        enabled: true,
+        autoInjectOnNewThread: true,
+        obsidianVaultPath: "",
+        instructionFiles: ["AGENTS.md", "CLAUDE.md"],
+        selfImproveMode: "off",
+        autoRetrieveContext: true,
+        maxRetrievedChars: 2400,
+        redactSecrets: true,
+      },
+      costBudget: {
+        enabled: false,
+        monthlySoftLimitUsd: null,
+        monthlyHardLimitUsd: null,
+        warningThresholdPercent: 80,
+        enforceHardLimit: false,
+      },
+      approvalGateway: {
+        enabled: false,
+        webhookUrl: "",
+        webhookFormat: "generic-json",
+        minRiskLevel: "high",
+        requireConfirmForHighRisk: true,
+      },
+    },
+  }),
+  exportHarnessPack({
+    name: "Fullstack Verified",
+    description:
+      "Auto-verify after builds across typecheck, lint, test, and build gates with budget alerts and high-risk confirmations.",
+    nowIso: STARTER_PACK_EXPORTED_AT,
+    automationRecipes: selectStarterRecipes(["api-health-watch"]),
+    settings: {
+      agentRoles: selectStarterRoles([
+        "architect",
+        "coder",
+        "debugger",
+        "ui-ux",
+        "reviewer",
+        "tester",
+      ]),
+      verificationGates: {
+        enabled: true,
+        autoRunAfterBuild: true,
+        maxAutoFixRetries: 2,
+        commands: [
+          { id: "typecheck", label: "Typecheck", command: "npm run typecheck", enabled: true },
+          { id: "lint", label: "Lint", command: "npm run lint", enabled: true },
+          { id: "test", label: "Test", command: "npm test", enabled: true },
+          { id: "build", label: "Build", command: "npm run build", enabled: true },
+        ],
+      },
+      planBuildModelPair: { enabled: false, planModel: null, buildModel: null },
+      projectMemory: {
+        enabled: true,
+        autoInjectOnNewThread: true,
+        obsidianVaultPath: "",
+        instructionFiles: ["AGENTS.md", "CLAUDE.md", "DESIGN.md"],
+        selfImproveMode: "review-queue",
+        autoRetrieveContext: true,
+        maxRetrievedChars: 3200,
+        minTurnsBeforeConsolidate: 2,
+        redactSecrets: true,
+      },
+      costBudget: {
+        enabled: true,
+        monthlySoftLimitUsd: 50,
+        monthlyHardLimitUsd: 100,
+        warningThresholdPercent: 80,
+        enforceHardLimit: false,
+      },
+      approvalGateway: {
+        enabled: true,
+        webhookUrl: "",
+        webhookFormat: "generic-json",
+        minRiskLevel: "high",
+        requireConfirmForHighRisk: true,
+      },
+    },
+  }),
+  exportHarnessPack({
+    name: "PR & CI Autopilot",
+    description:
+      "Automated morning PR digests, CI failure auto-fixer, and weekly security audits with enforced spend limits.",
+    nowIso: STARTER_PACK_EXPORTED_AT,
+    automationRecipes: selectStarterRecipes([
+      "morning-brief-digest",
+      "ci-failure-autofixer",
+      "weekly-security-audit",
+    ]),
+    settings: {
+      agentRoles: selectStarterRoles([
+        "architect",
+        "coder",
+        "debugger",
+        "security",
+        "reviewer",
+        "tester",
+      ]),
+      verificationGates: {
+        enabled: true,
+        autoRunAfterBuild: true,
+        maxAutoFixRetries: 3,
+        commands: [
+          { id: "typecheck", label: "Typecheck", command: "npm run typecheck", enabled: true },
+          { id: "lint", label: "Lint", command: "npm run lint", enabled: true },
+          { id: "test", label: "Test", command: "npm test", enabled: true },
+          { id: "build", label: "Build", command: "npm run build", enabled: true },
+        ],
+      },
+      planBuildModelPair: { enabled: false, planModel: null, buildModel: null },
+      projectMemory: {
+        enabled: true,
+        autoInjectOnNewThread: true,
+        obsidianVaultPath: "",
+        instructionFiles: ["AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md"],
+        selfImproveMode: "review-queue",
+        autoRetrieveContext: true,
+        maxRetrievedChars: 3600,
+        minTurnsBeforeConsolidate: 2,
+        redactSecrets: true,
+      },
+      costBudget: {
+        enabled: true,
+        monthlySoftLimitUsd: 40,
+        monthlyHardLimitUsd: 80,
+        warningThresholdPercent: 80,
+        enforceHardLimit: true,
+      },
+      approvalGateway: {
+        enabled: true,
+        webhookUrl: "",
+        webhookFormat: "generic-json",
+        minRiskLevel: "medium",
+        requireConfirmForHighRisk: true,
+      },
+    },
+  }),
+  exportHarnessPack({
+    name: "Obsidian Researcher",
+    description:
+      "Research-first roles, secret-redacted project memory retrieval, and weekly Obsidian knowledge synthesis.",
+    nowIso: STARTER_PACK_EXPORTED_AT,
+    automationRecipes: selectStarterRecipes(["obsidian-weekly-synthesis"]),
+    settings: {
+      agentRoles: selectStarterRoles(["architect", "researcher", "reviewer", "docs-writer"]),
+      verificationGates: {
+        enabled: true,
+        autoRunAfterBuild: false,
+        maxAutoFixRetries: 1,
+        commands: [
+          { id: "typecheck", label: "Typecheck", command: "npm run typecheck", enabled: true },
+        ],
+      },
+      planBuildModelPair: { enabled: false, planModel: null, buildModel: null },
+      projectMemory: {
+        enabled: true,
+        autoInjectOnNewThread: true,
+        obsidianVaultPath: "",
+        instructionFiles: ["AGENTS.md", "CLAUDE.md", "README.md"],
+        selfImproveMode: "auto-apply",
+        autoRetrieveContext: true,
+        maxRetrievedChars: 4800,
+        minTurnsBeforeConsolidate: 2,
+        redactSecrets: true,
+      },
+      costBudget: {
+        enabled: true,
+        monthlySoftLimitUsd: 25,
+        monthlyHardLimitUsd: 60,
+        warningThresholdPercent: 80,
+        enforceHardLimit: false,
+      },
+      approvalGateway: {
+        enabled: false,
+        webhookUrl: "",
+        webhookFormat: "generic-json",
+        minRiskLevel: "high",
+        requireConfirmForHighRisk: true,
+      },
+    },
+  }),
+];

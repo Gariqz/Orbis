@@ -638,6 +638,9 @@ describe("harness upgrade settings defaults", () => {
       enabled: false,
       defaultProjectId: null,
       requireApprovalForRemoteTools: true,
+      streamingProgress: true,
+      voiceTranscriptionMode: "auto",
+      channelBindings: [],
       telegram: { enabled: false, botToken: "", allowedChatIds: [] },
       discord: { enabled: false, botToken: "", allowedChannelIds: [], allowedUserIds: [] },
       slack: {

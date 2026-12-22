@@ -85,6 +85,7 @@ import {
   MessageSquareIcon,
   PaletteIcon,
   PlusIcon,
+  QrCodeIcon,
   RotateCcwIcon,
   SettingsIcon,
   ShieldAlertIcon,
@@ -2102,6 +2103,51 @@ function OpenCommandPaletteDialog(props: {
     icon: <PlusIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       await navigate({ to: "/automations", search: { new: true } });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:automations-channels",
+    searchTerms: [
+      "channels",
+      "gateways",
+      "messaging",
+      "telegram",
+      "discord",
+      "slack",
+      "whatsapp",
+      "automations",
+    ],
+    title: gt`Open Channels & Gateways`,
+    icon: <MessageSquareIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/automations", search: { tab: "channels" } });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:connect-whatsapp-qr",
+    searchTerms: [
+      "whatsapp",
+      "qr",
+      "connect",
+      "pair",
+      "messaging",
+      "gateways",
+      "phone",
+      "linked devices",
+    ],
+    title: gt`Connect WhatsApp (QR)`,
+    icon: <QrCodeIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({
+        to: "/settings/gateways",
+        hash: "gateway-whatsapp",
+        replace: pathname === "/settings/gateways",
+        hashScrollIntoView: false,
+      });
     },
   });
 

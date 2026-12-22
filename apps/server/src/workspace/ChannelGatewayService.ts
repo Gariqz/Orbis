@@ -1,10 +1,15 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Constant-time pairing code verification uses node:crypto SHA-256 + timingSafeEqual.
+// @effect-diagnostics nodeBuiltinImport:off -- Constant-time pairing code verification uses node:crypto and non-executing Baileys driver probe uses node:fs/node:module/node:path/node:url.
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeModule from "node:module";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 import {
   type ChatAttachment,
   ChatAttachmentId,
   CommandId,
   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+  isSecretReference,
   MAX_GATEWAY_ALLOWLIST_ENTRIES,
   MessageId,
   type MessagingGatewayActionInput,
@@ -15,6 +20,7 @@ import {
   MessagingGatewayError,
   type MessagingGatewaysStatusResult,
   type MessagingGatewayTestMessageInput,
+  type OrchestrationV2DomainEvent,
   ProjectId,
   type RunId,
   RuntimeRequestId,
@@ -22,6 +28,7 @@ import {
   type ScheduledTaskSchedule,
   type ServerSettings as ServerSettingsData,
   settingsSecretLiteral,
+  type SettingsSecretValue,
   ThreadId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
@@ -52,6 +59,7 @@ import {
   normalizePhoneNumber,
   parseGatewayIncomingCommand,
   parseReminderSpec,
+  resolveChannelProjectBinding,
 } from "@t3tools/shared/messagingGateways";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
@@ -102,7 +110,9 @@ import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts
 import * as TaskBacklogService from "../scheduledTasks/TaskBacklogService.ts";
 import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { decodeAudioTo16kMonoFloat32Pcm } from "../speech/audioDecode.ts";
 import * as CloudSpeech from "../speech/CloudSpeech.ts";
+import * as SpeechService from "../speech/SpeechService.ts";
 import * as SelfImprovingMemoryService from "./SelfImprovingMemoryService.ts";
 import * as VerificationRunner from "./VerificationRunner.ts";
 
@@ -137,6 +147,52 @@ const RECONNECT_MIN_DELAY_MS = 2_000;
 const RECONNECT_MAX_DELAY_MS = 60_000;
 const TELEGRAM_ALLOWED_UPDATES_PARAM = encodeURIComponent('["message","callback_query"]');
 const FATAL_DISCORD_CLOSE_CODES = new Set([4004, 4010, 4011, 4012, 4013, 4014]);
+const TELEGRAM_CALLBACK_TEXT_MAX_CHARS = 200;
+const SLACK_BLOCK_SECTION_TEXT_MAX_CHARS = 3000;
+const STREAMING_TYPING_INTERVAL_MS = 8_000;
+const STREAMING_EDIT_DEBOUNCE_MS = 1_800;
+const MAX_STREAMING_EDITS_PER_RUN = 15;
+
+let cachedWhatsAppDriverInstalled: boolean | undefined;
+
+function probeWhatsAppDriverInstalled(): boolean {
+  if (cachedWhatsAppDriverInstalled !== undefined) {
+    return cachedWhatsAppDriverInstalled;
+  }
+  let installed = false;
+  try {
+    const bundledWasmPath = NodeURL.fileURLToPath(new URL("./wasm/simd.wasm", import.meta.url));
+    if (NodeFS.existsSync(bundledWasmPath)) {
+      installed = true;
+    }
+  } catch {
+    // Ignore URL resolution errors in non-file environments.
+  }
+  if (!installed) {
+    try {
+      const req = NodeModule.createRequire(import.meta.url);
+      try {
+        const directWasm = req.resolve("@whiskeysockets/baileys-core/dist/wasm/simd.wasm");
+        if (NodeFS.existsSync(directWasm)) {
+          installed = true;
+        }
+      } catch {
+        const baileysPkg = req.resolve("@whiskeysockets/baileys/package.json");
+        const coreEntry = NodeModule.createRequire(baileysPkg).resolve(
+          "@whiskeysockets/baileys-core",
+        );
+        const wasmPath = NodePath.join(NodePath.dirname(coreEntry), "wasm", "simd.wasm");
+        if (NodeFS.existsSync(wasmPath)) {
+          installed = true;
+        }
+      }
+    } catch {
+      // Baileys driver package is not installed.
+    }
+  }
+  cachedWhatsAppDriverInstalled = installed;
+  return installed;
+}
 
 const decodeUnknownJsonOption = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 const encodeUnknownJson = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
@@ -180,6 +236,42 @@ export interface BaileysMediaPayload {
   readonly fileLength?: number | string | { readonly low?: number } | null | undefined;
 }
 
+export interface BaileysMessageContent {
+  readonly conversation?: string | null | undefined;
+  readonly extendedTextMessage?: { readonly text?: string | null | undefined } | null | undefined;
+  readonly audioMessage?: BaileysMediaPayload | null | undefined;
+  readonly imageMessage?: BaileysMediaPayload | null | undefined;
+  readonly documentMessage?: BaileysMediaPayload | null | undefined;
+  readonly ephemeralMessage?:
+    | { readonly message?: BaileysMessageContent | null | undefined }
+    | null
+    | undefined;
+  readonly viewOnceMessage?:
+    | { readonly message?: BaileysMessageContent | null | undefined }
+    | null
+    | undefined;
+  readonly viewOnceMessageV2?:
+    | { readonly message?: BaileysMessageContent | null | undefined }
+    | null
+    | undefined;
+  readonly viewOnceMessageV2Extension?:
+    | { readonly message?: BaileysMessageContent | null | undefined }
+    | null
+    | undefined;
+  readonly editedMessage?:
+    | { readonly message?: BaileysMessageContent | null | undefined }
+    | null
+    | undefined;
+  readonly deviceSentMessage?:
+    | { readonly message?: BaileysMessageContent | null | undefined }
+    | null
+    | undefined;
+  readonly protocolMessage?:
+    | { readonly editedMessage?: BaileysMessageContent | null | undefined }
+    | null
+    | undefined;
+}
+
 export interface BaileysIncomingMessage {
   readonly key?:
     | {
@@ -189,19 +281,7 @@ export interface BaileysIncomingMessage {
         readonly fromMe?: boolean | null | undefined;
       }
     | undefined;
-  readonly message?:
-    | {
-        readonly conversation?: string | null | undefined;
-        readonly extendedTextMessage?:
-          | { readonly text?: string | null | undefined }
-          | null
-          | undefined;
-        readonly audioMessage?: BaileysMediaPayload | null | undefined;
-        readonly imageMessage?: BaileysMediaPayload | null | undefined;
-        readonly documentMessage?: BaileysMediaPayload | null | undefined;
-      }
-    | null
-    | undefined;
+  readonly message?: BaileysMessageContent | null | undefined;
 }
 
 export interface BaileysMessagesUpsert {
@@ -210,7 +290,13 @@ export interface BaileysMessagesUpsert {
 }
 
 export interface BaileysSocketLike {
-  readonly user?: { readonly id?: string; readonly name?: string } | undefined;
+  readonly user?:
+    | {
+        readonly id?: string;
+        readonly lid?: string;
+        readonly name?: string;
+      }
+    | undefined;
   readonly ev: {
     on(event: "connection.update", listener: (update: BaileysConnectionUpdate) => void): void;
     on(event: "creds.update", listener: () => void): void;
@@ -230,6 +316,7 @@ export interface BaileysSocketLike {
 export interface BaileysModuleLike {
   readonly default?: (config: unknown) => BaileysSocketLike;
   readonly makeWASocket?: (config: unknown) => BaileysSocketLike;
+  readonly makeCacheableSignalKeyStore?: (store: unknown, logger?: unknown) => unknown;
   readonly useMultiFileAuthState: (folder: string) => Promise<{
     readonly state: unknown;
     readonly saveCreds: () => Promise<void>;
@@ -241,6 +328,10 @@ export interface BaileysModuleLike {
   ) => Promise<Uint8Array>;
   readonly DisconnectReason?: {
     readonly loggedOut?: number;
+    readonly forbidden?: number;
+    readonly multideviceMismatch?: number;
+    readonly connectionReplaced?: number;
+    readonly badSession?: number;
   };
 }
 
@@ -311,6 +402,12 @@ export interface BridgeDispatcher {
     readonly threadId: ThreadId;
     readonly runId: RunId;
   }) => Effect.Effect<string | null, MessagingGatewayError>;
+  readonly readRunFailureDetail?:
+    | ((input: {
+        readonly threadId: ThreadId;
+        readonly runId: RunId;
+      }) => Effect.Effect<string | null, MessagingGatewayError>)
+    | undefined;
   readonly interruptThread?:
     | ((input: {
         readonly threadId: ThreadId;
@@ -431,6 +528,7 @@ export interface ChannelGatewayTestOptions {
   readonly hooks?: GatewayBridgeHooks | undefined;
   readonly speechTranscriber?: SpeechTranscriber | undefined;
   readonly whatsappDriverInstalled?: boolean | undefined;
+  readonly domainEvents?: Stream.Stream<OrchestrationV2DomainEvent> | undefined;
 }
 
 interface RecentThreadEntry {
@@ -454,6 +552,7 @@ interface ConversationBinding {
 interface GatewayPersistedState {
   readonly telegramOffset: number;
   readonly recentWhatsAppMessageIds: ReadonlyArray<string>;
+  readonly sentWhatsAppMessageIds?: ReadonlyArray<string>;
 }
 
 interface GatewayInboundMedia {
@@ -473,6 +572,9 @@ interface ChannelRuntimeState {
   qrCode: string | null;
   lastError: string | null;
   updatedAt: string;
+  lastInboundAt: string | null;
+  lastPairedAt: string | null;
+  lastVerifiedAt: string | null;
   userStopped: boolean;
   configKey: string;
   fiber: Fiber.Fiber<void, never> | null;
@@ -597,16 +699,6 @@ function errorMessage(error: unknown): string {
   return "Unknown error";
 }
 
-function configuredSecrets(settings: ServerSettingsData): ReadonlyArray<string> {
-  const gw = settings.messagingGateways;
-  return [
-    settingsSecretLiteral(gw.telegram.botToken),
-    settingsSecretLiteral(gw.discord.botToken),
-    settingsSecretLiteral(gw.slack.botToken),
-    settingsSecretLiteral(gw.slack.appToken),
-  ];
-}
-
 function appendAllowlistUnique(
   current: ReadonlyArray<string>,
   value: string | null | undefined,
@@ -663,30 +755,91 @@ function extractMessageEventData(event: unknown): string | null {
   return null;
 }
 
-function buildChannelConfigKey(
-  channel: MessagingGatewayChannel,
-  settings: ServerSettingsData,
+function secretConfigKeyPart(
+  raw: SettingsSecretValue | undefined,
+  resolved: string | null,
 ): string {
-  const gw = settings.messagingGateways;
-  switch (channel) {
-    case "telegram":
-      return `${gw.enabled}:${gw.telegram.enabled}:${settingsSecretLiteral(gw.telegram.botToken)}`;
-    case "discord":
-      return `${gw.enabled}:${gw.discord.enabled}:${settingsSecretLiteral(gw.discord.botToken)}`;
-    case "slack":
-      return `${gw.enabled}:${gw.slack.enabled}:${settingsSecretLiteral(gw.slack.botToken)}:${settingsSecretLiteral(gw.slack.appToken)}`;
-    case "whatsapp":
-      return `${gw.enabled}:${gw.whatsapp.enabled}`;
+  const rawKey = isSecretReference(raw)
+    ? `ref:${raw.provider}:${raw.reference}`
+    : `lit:${raw ?? ""}`;
+  if (resolved !== null && resolved.length > 0) {
+    const digest = NodeCrypto.createHash("sha256").update(resolved).digest("hex").slice(0, 16);
+    return `${rawKey}:${digest}`;
   }
+  return rawKey;
 }
 
 function trackBoundedSet(set: Set<string>, value: string, maxSize: number): void {
-  if (set.has(value)) return;
+  if (set.has(value)) {
+    set.delete(value);
+    set.add(value);
+    return;
+  }
   if (set.size >= maxSize) {
     const oldest = set.values().next().value;
     if (oldest !== undefined) set.delete(oldest);
   }
   set.add(value);
+}
+
+function unwrapWhatsAppMessage(
+  raw: BaileysMessageContent | null | undefined,
+): BaileysMessageContent | null | undefined {
+  let current = raw;
+  for (let depth = 0; depth < 8 && current != null; depth += 1) {
+    const next =
+      current.ephemeralMessage?.message ??
+      current.viewOnceMessage?.message ??
+      current.viewOnceMessageV2?.message ??
+      current.viewOnceMessageV2Extension?.message ??
+      current.editedMessage?.message ??
+      current.deviceSentMessage?.message ??
+      current.protocolMessage?.editedMessage;
+    if (next == null) break;
+    current = next;
+  }
+  return current;
+}
+
+function formatTelegramConversationId(chatId: string, messageThreadId?: number): string {
+  if (
+    typeof messageThreadId === "number" &&
+    Number.isInteger(messageThreadId) &&
+    messageThreadId > 0
+  ) {
+    return `${chatId}:topic:${messageThreadId}`;
+  }
+  return chatId;
+}
+
+function parseTelegramConversationTarget(conversationId: string): {
+  readonly chatId: string;
+  readonly messageThreadId?: number;
+} {
+  const match = /^(.+):topic:(\d+)$/.exec(conversationId);
+  if (match !== null) {
+    const messageThreadId = Number.parseInt(match[2]!, 10);
+    if (Number.isSafeInteger(messageThreadId) && messageThreadId > 0) {
+      return { chatId: match[1]!, messageThreadId };
+    }
+  }
+  return { chatId: conversationId };
+}
+
+function formatSlackConversationId(channelId: string, threadTs?: string): string {
+  const trimmed = threadTs?.trim() ?? "";
+  return trimmed.length > 0 ? `${channelId}:thread:${trimmed}` : channelId;
+}
+
+function parseSlackConversationTarget(conversationId: string): {
+  readonly channel: string;
+  readonly threadTs?: string;
+} {
+  const match = /^(.+):thread:([^:]+)$/.exec(conversationId);
+  if (match !== null) {
+    return { channel: match[1]!, threadTs: match[2]! };
+  }
+  return { channel: conversationId };
 }
 
 function formatThreadTitle(text: string): string {
@@ -1170,11 +1323,45 @@ function makeProductionBridge(input: {
             message.runId === replyInput.runId &&
             message.text.trim().length > 0,
         );
-        if (matchingRun !== undefined) return matchingRun.text;
+        if (replyInput.runId != null && String(replyInput.runId).length > 0) {
+          return matchingRun?.text ?? null;
+        }
         const latest = records.messages.findLast(
           (message) => message.role === "assistant" && message.text.trim().length > 0,
         );
         return latest?.text ?? null;
+      },
+    ),
+    readRunFailureDetail: Effect.fn("ChannelGatewayService.bridge.readRunFailureDetail")(
+      function* (failureInput) {
+        if (Option.isNone(input.threadsOpt)) {
+          return null;
+        }
+        const threads = input.threadsOpt.value;
+        const records = yield* threads
+          .getThreadRecords(failureInput.threadId, ["turnItems"], {
+            runIds: [failureInput.runId],
+            turnItemTypes: ["error"],
+          })
+          .pipe(Effect.orElseSucceed(() => null));
+        const errorItem = records?.turnItems.findLast(
+          (item) =>
+            item.type === "error" && (item.runId === null || item.runId === failureInput.runId),
+        );
+        if (errorItem?.type === "error") {
+          const msg = errorItem.failure.message.trim();
+          const title = errorItem.title?.trim() ?? "";
+          if (msg.length > 0 && title.length > 0 && !msg.includes(title)) {
+            return `${title}: ${msg}`;
+          }
+          if (msg.length > 0) return msg;
+          if (title.length > 0) return title;
+        }
+        const shell = yield* threads
+          .getThreadShell(failureInput.threadId)
+          .pipe(Effect.orElseSucceed(() => null));
+        const shellError = shell?.lastError?.trim();
+        return shellError && shellError.length > 0 ? shellError : null;
       },
     ),
     interruptThread: Effect.fn("ChannelGatewayService.bridge.interruptThread")(
@@ -1312,16 +1499,18 @@ function makeProductionBridge(input: {
           })
           .pipe(Effect.orElseSucceed(() => null));
         if (records === null) return null;
-        const approvalItem = records.turnItems.find(
+        const approvalItem = records.turnItems?.find(
           (item) => item.type === "approval_request" && item.requestId === reqInput.requestId,
         );
-        const runtimeRequest = records.runtimeRequests.find((req) => req.id === reqInput.requestId);
-        const relatedCommand = records.turnItems.findLast(
+        const runtimeRequest = records.runtimeRequests?.find(
+          (req) => req.id === reqInput.requestId,
+        );
+        const relatedCommand = records.turnItems?.findLast(
           (item) =>
             item.type === "command_execution" &&
             (approvalItem === undefined || item.nodeId === approvalItem.nodeId),
         );
-        const relatedFile = records.turnItems.findLast(
+        const relatedFile = records.turnItems?.findLast(
           (item) =>
             item.type === "file_change" &&
             (approvalItem === undefined || item.nodeId === approvalItem.nodeId),
@@ -1612,6 +1801,7 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
   const gitWorkflowOpt = yield* Effect.serviceOption(GitWorkflowService.GitWorkflowService);
   const verificationRunnerOpt = yield* Effect.serviceOption(VerificationRunner.VerificationRunner);
   const cloudSpeechOpt = yield* Effect.serviceOption(CloudSpeech.CloudSpeech);
+  const speechServiceOpt = yield* Effect.serviceOption(SpeechService.SpeechService);
   const secretResolverOpt = yield* Effect.serviceOption(SecretResolver.SecretResolver);
   const scheduledTaskOpt = yield* Effect.serviceOption(ScheduledTaskService.ScheduledTaskService);
   const taskBacklogOpt = yield* Effect.serviceOption(TaskBacklogService.TaskBacklogService);
@@ -1635,7 +1825,63 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
     });
   const whatsappLoader = options.whatsappLoader ?? defaultWhatsAppLoader;
   const webSocketFactory = options.webSocketFactory ?? createDefaultWebSocket;
-  const whatsappDriverInstalled = options.whatsappDriverInstalled ?? true;
+  const whatsappDriverInstalled = options.whatsappDriverInstalled ?? probeWhatsAppDriverInstalled();
+
+  const resolveGatewaySecret = Effect.fnUntraced(function* (
+    value: SettingsSecretValue | undefined,
+  ): Effect.fn.Return<string, MessagingGatewayError> {
+    if (value === undefined) return "";
+    if (Option.isSome(secretResolverOpt)) {
+      const resolved = yield* requireSettingsSecret(secretResolverOpt.value, value).pipe(
+        Effect.mapError(
+          (cause) =>
+            new MessagingGatewayError({
+              message: errorMessage(cause),
+            }),
+        ),
+      );
+      return resolved.trim();
+    }
+    return settingsSecretLiteral(value).trim();
+  });
+
+  const resolveConfiguredSecrets = Effect.fnUntraced(function* (settings: ServerSettingsData) {
+    const gw = settings.messagingGateways;
+    const raw = [gw.telegram.botToken, gw.discord.botToken, gw.slack.botToken, gw.slack.appToken];
+    return yield* Effect.forEach(raw, (entry) =>
+      resolveGatewaySecret(entry).pipe(Effect.orElseSucceed(() => settingsSecretLiteral(entry))),
+    );
+  });
+
+  const buildChannelConfigKey = Effect.fnUntraced(function* (
+    channel: MessagingGatewayChannel,
+    settings: ServerSettingsData,
+  ) {
+    const gw = settings.messagingGateways;
+    switch (channel) {
+      case "telegram": {
+        const resolved = yield* resolveGatewaySecret(gw.telegram.botToken).pipe(
+          Effect.orElseSucceed(() => null),
+        );
+        return `${gw.enabled}:${gw.telegram.enabled}:${secretConfigKeyPart(gw.telegram.botToken, resolved)}`;
+      }
+      case "discord": {
+        const resolved = yield* resolveGatewaySecret(gw.discord.botToken).pipe(
+          Effect.orElseSucceed(() => null),
+        );
+        return `${gw.enabled}:${gw.discord.enabled}:${secretConfigKeyPart(gw.discord.botToken, resolved)}`;
+      }
+      case "slack": {
+        const [botResolved, appResolved] = yield* Effect.all([
+          resolveGatewaySecret(gw.slack.botToken).pipe(Effect.orElseSucceed(() => null)),
+          resolveGatewaySecret(gw.slack.appToken).pipe(Effect.orElseSucceed(() => null)),
+        ]);
+        return `${gw.enabled}:${gw.slack.enabled}:${secretConfigKeyPart(gw.slack.botToken, botResolved)}:${secretConfigKeyPart(gw.slack.appToken, appResolved)}`;
+      }
+      case "whatsapp":
+        return `${gw.enabled}:${gw.whatsapp.enabled}`;
+    }
+  });
 
   const bindings = new Map<string, ConversationBinding>();
   const threadOrigins = new Map<string, GatewayThreadOrigin>();
@@ -1644,17 +1890,28 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
   const bindingsLock = yield* Semaphore.make(1);
   const stateLock = yield* Semaphore.make(1);
   const outboxLock = yield* Semaphore.make(1);
-  yield* Effect.addFinalizer(() =>
-    bindingsLock
-      .withPermits(1)(Effect.void)
-      .pipe(
-        Effect.andThen(stateLock.withPermits(1)(Effect.void)),
-        Effect.andThen(outboxLock.withPermits(1)(Effect.void)),
-        Effect.ignore,
-      ),
+  const channelOpLocks = new Map<MessagingGatewayChannel, Semaphore.Semaphore>(
+    yield* Effect.forEach(CHANNELS, (channel) =>
+      Semaphore.make(1).pipe(Effect.map((sem) => [channel, sem] as const)),
+    ),
   );
+  const pendingStateWrites = new Set<Fiber.Fiber<unknown, unknown>>();
   const serviceScope = yield* Scope.make();
+  // Close serviceScope last (LIFO) after awaiting in-flight state writes and locks.
   yield* Effect.addFinalizer(() => Scope.close(serviceScope, Exit.void));
+  yield* Effect.addFinalizer(() =>
+    Effect.forEach([...pendingStateWrites], (fiber) => Fiber.await(fiber), { discard: true }).pipe(
+      Effect.andThen(bindingsLock.withPermits(1)(Effect.void)),
+      Effect.andThen(stateLock.withPermits(1)(Effect.void)),
+      Effect.andThen(outboxLock.withPermits(1)(Effect.void)),
+      Effect.andThen(
+        Effect.forEach(CHANNELS, (channel) =>
+          channelOpLocks.get(channel)!.withPermits(1)(Effect.void),
+        ),
+      ),
+      Effect.ignore,
+    ),
+  );
   const gatewaysDir = path.join(serverConfig.stateDir, "gateways");
   const bindingsPath = path.join(gatewaysDir, "bindings.json");
   const statePath = path.join(gatewaysDir, "state.json");
@@ -1668,6 +1925,23 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
   >();
   const pendingRequestByThread = new Map<ThreadId, RuntimeRequestId>();
   const threadByPendingRequest = new Map<RuntimeRequestId, ThreadId>();
+  interface ActiveRunStreamState {
+    readonly channel: MessagingGatewayChannel;
+    readonly conversationId: string;
+    threadId: ThreadId;
+    runId: RunId | null;
+    placeholderMessageId: string | null;
+    placeholderChannelId: string | null;
+    editsMade: number;
+    latestText: string;
+    hasAssistantText: boolean;
+    dirty: boolean;
+    debounceFiber: Fiber.Fiber<void, never> | null;
+    typingFiber: Fiber.Fiber<void, never> | null;
+    retryAfterUntilMs: number;
+    settled: boolean;
+  }
+  const activeRuns = new Map<ThreadId, Map<string, ActiveRunStreamState>>();
   const sentWhatsAppIds = new Set<string>();
   const recentWhatsAppInboundIds = new Set<string>();
   const seenSlackEventIds = new Set<string>();
@@ -1682,6 +1956,9 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
         qrCode: null,
         lastError: null,
         updatedAt: initialIso,
+        lastInboundAt: null,
+        lastPairedAt: null,
+        lastVerifiedAt: null,
         userStopped: false,
         configKey: "",
         fiber: null,
@@ -1691,9 +1968,16 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
   );
 
   let whatsappSocket: BaileysSocketLike | null = null;
+  let activeWhatsAppFlushCreds: (() => Promise<void>) | null = null;
   let bindingsLoaded = false;
   let stateLoaded = false;
   let persistedTelegramOffset = 0;
+  const channelActionEpochs = new Map<MessagingGatewayChannel, number>(
+    CHANNELS.map((channel) => [channel, 0]),
+  );
+  const bumpChannelActionEpoch = (channel: MessagingGatewayChannel): void => {
+    channelActionEpochs.set(channel, (channelActionEpochs.get(channel) ?? 0) + 1);
+  };
 
   const stateQueue =
     yield* Queue.unbounded<Extract<GatewayQueueEvent, { readonly kind: "channel_state" }>>();
@@ -1871,12 +2155,20 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
         }
       }
     }
+    if (Array.isArray(record.sentWhatsAppMessageIds)) {
+      for (const id of record.sentWhatsAppMessageIds) {
+        if (typeof id === "string" && id.length > 0) {
+          trackBoundedSet(sentWhatsAppIds, id, MAX_TRACKED_OUTBOUND_IDS);
+        }
+      }
+    }
   });
 
   const saveState = Effect.fn("ChannelGatewayService.saveState")(function* () {
     const payload = yield* encodeUnknownJsonPretty({
       telegramOffset: persistedTelegramOffset,
       recentWhatsAppMessageIds: [...recentWhatsAppInboundIds],
+      sentWhatsAppMessageIds: [...sentWhatsAppIds],
     } satisfies GatewayPersistedState).pipe(
       Effect.mapError(
         (cause) =>
@@ -1922,6 +2214,21 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
           yield* loadState();
           for (const id of ids) {
             trackBoundedSet(recentWhatsAppInboundIds, id, MAX_RECENT_WHATSAPP_INBOUND_IDS);
+          }
+          yield* saveState();
+        }),
+      );
+    },
+  );
+
+  const persistWhatsAppOutboundIds = Effect.fn("ChannelGatewayService.persistWhatsAppOutboundIds")(
+    function* (ids: ReadonlyArray<string>) {
+      if (ids.length === 0) return;
+      yield* stateLock.withPermits(1)(
+        Effect.gen(function* () {
+          yield* loadState();
+          for (const id of ids) {
+            trackBoundedSet(sentWhatsAppIds, id, MAX_TRACKED_OUTBOUND_IDS);
           }
           yield* saveState();
         }),
@@ -1995,14 +2302,25 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
       readonly accountLabel?: string | null | undefined;
       readonly qrCode?: string | null | undefined;
       readonly lastError?: string | null | undefined;
+      readonly lastInboundAt?: string | null | undefined;
+      readonly lastPairedAt?: string | null | undefined;
+      readonly lastVerifiedAt?: string | null | undefined;
     },
   ) {
     const current = channelStates.get(channel)!;
+    const timestamp = yield* nowIso();
     if (patch.state !== undefined) current.state = patch.state;
     if (patch.accountLabel !== undefined) current.accountLabel = patch.accountLabel;
     if (patch.qrCode !== undefined) current.qrCode = patch.qrCode;
     if (patch.lastError !== undefined) current.lastError = patch.lastError;
-    current.updatedAt = yield* nowIso();
+    if (patch.lastInboundAt !== undefined) current.lastInboundAt = patch.lastInboundAt;
+    if (patch.lastPairedAt !== undefined) current.lastPairedAt = patch.lastPairedAt;
+    if (patch.lastVerifiedAt !== undefined) {
+      current.lastVerifiedAt = patch.lastVerifiedAt;
+    } else if (patch.state === "connected") {
+      current.lastVerifiedAt = timestamp;
+    }
+    current.updatedAt = timestamp;
   });
 
   const buildChannelStatus = Effect.fnUntraced(function* (
@@ -2037,22 +2355,34 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
       lastError: runtime.lastError,
       activeMappings,
       updatedAt: runtime.updatedAt,
+      lastInboundAt: runtime.lastInboundAt,
+      lastPairedAt: runtime.lastPairedAt,
+      lastVerifiedAt: runtime.lastVerifiedAt,
     };
   });
 
   const executeJsonHttp = Effect.fn("ChannelGatewayService.executeJsonHttp")(function* (input: {
-    readonly method: "GET" | "POST";
+    readonly method: "GET" | "POST" | "PATCH";
     readonly url: string;
     readonly headers?: Readonly<Record<string, string>> | undefined;
     readonly body?: unknown;
     readonly timeoutMs?: number | undefined;
     readonly secrets: ReadonlyArray<string>;
   }): Effect.fn.Return<
-    { readonly status: number; readonly json: unknown; readonly rawText: string },
+    {
+      readonly status: number;
+      readonly headers: Readonly<Record<string, string | undefined>>;
+      readonly json: unknown;
+      readonly rawText: string;
+    },
     MessagingGatewayError
   > {
     let request =
-      input.method === "GET" ? HttpClientRequest.get(input.url) : HttpClientRequest.post(input.url);
+      input.method === "GET"
+        ? HttpClientRequest.get(input.url)
+        : input.method === "PATCH"
+          ? HttpClientRequest.patch(input.url)
+          : HttpClientRequest.post(input.url);
     if (input.headers !== undefined) {
       request = request.pipe(HttpClientRequest.setHeaders(input.headers));
     }
@@ -2072,7 +2402,11 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
     const responseResult = yield* Effect.gen(function* () {
       const response = yield* httpClient.execute(request);
       const rawText = yield* response.text;
-      return { status: response.status, rawText };
+      return {
+        status: response.status,
+        headers: response.headers as Readonly<Record<string, string | undefined>>,
+        rawText,
+      };
     }).pipe(
       Effect.timeoutOption(timeoutMs),
       Effect.mapError((cause) => {
@@ -2091,11 +2425,16 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
       return yield* err;
     }
 
-    const { status, rawText } = responseResult.value;
+    const { status, headers, rawText } = responseResult.value;
     const parsed =
       rawText.trim().length > 0 ? Option.getOrNull(decodeUnknownJsonOption(rawText)) : null;
-    return { status, json: parsed, rawText };
+    return { status, headers, json: parsed, rawText };
   });
+
+  interface SentMessageRef {
+    readonly messageId?: string | undefined;
+    readonly channelId?: string | undefined;
+  }
 
   const sendChannelChunk = Effect.fn("ChannelGatewayService.sendChannelChunk")(function* (input: {
     readonly channel: MessagingGatewayChannel;
@@ -2103,22 +2442,26 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
     readonly text: string;
     readonly settings: ServerSettingsData;
     readonly inlineActions?: ReadonlyArray<GatewayInlineAction> | undefined;
-  }): Effect.fn.Return<void, MessagingGatewayError> {
-    const secrets = configuredSecrets(input.settings);
+  }): Effect.fn.Return<SentMessageRef | undefined, MessagingGatewayError> {
+    const secrets = yield* resolveConfiguredSecrets(input.settings);
     const gw = input.settings.messagingGateways;
     const actions = input.inlineActions;
 
     switch (input.channel) {
       case "telegram": {
-        const token = settingsSecretLiteral(gw.telegram.botToken).trim();
+        const token = yield* resolveGatewaySecret(gw.telegram.botToken);
         if (token.length === 0) {
           return yield* new MessagingGatewayError({
             message: "Telegram bot token is not configured.",
           });
         }
+        const target = parseTelegramConversationTarget(input.conversationId);
         const payload: Record<string, unknown> = {
-          chat_id: input.conversationId,
+          chat_id: target.chatId,
           text: input.text,
+          ...(target.messageThreadId !== undefined
+            ? { message_thread_id: target.messageThreadId }
+            : {}),
         };
         if (actions !== undefined && actions.length > 0) {
           payload.reply_markup = {
@@ -2136,7 +2479,11 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
           body: payload,
           secrets,
         });
-        const body = res.json as { readonly ok?: boolean; readonly description?: string } | null;
+        const body = res.json as {
+          readonly ok?: boolean;
+          readonly description?: string;
+          readonly result?: { readonly message_id?: number };
+        } | null;
         if (res.status < 200 || res.status >= 300 || body?.ok === false) {
           const detail = sanitizeGatewayError(
             body?.description ?? `Telegram HTTP ${res.status}`,
@@ -2148,11 +2495,13 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
           }
           return yield* err;
         }
-        return;
+        const messageId =
+          typeof body?.result?.message_id === "number" ? String(body.result.message_id) : undefined;
+        return messageId !== undefined ? { messageId } : undefined;
       }
 
       case "discord": {
-        const token = settingsSecretLiteral(gw.discord.botToken).trim();
+        const token = yield* resolveGatewaySecret(gw.discord.botToken);
         if (token.length === 0) {
           return yield* new MessagingGatewayError({
             message: "Discord bot token is not configured.",
@@ -2185,8 +2534,8 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
           body: payload,
           secrets,
         });
+        const body = res.json as { readonly id?: string; readonly message?: string } | null;
         if (res.status < 200 || res.status >= 300) {
-          const body = res.json as { readonly message?: string } | null;
           const err = new MessagingGatewayError({
             message: sanitizeGatewayError(body?.message ?? `Discord HTTP ${res.status}`, secrets),
           });
@@ -2195,25 +2544,32 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
           }
           return yield* err;
         }
-        return;
+        const messageId = typeof body?.id === "string" && body.id.length > 0 ? body.id : undefined;
+        return messageId !== undefined ? { messageId } : undefined;
       }
 
       case "slack": {
-        const token = settingsSecretLiteral(gw.slack.botToken).trim();
+        const token = yield* resolveGatewaySecret(gw.slack.botToken);
         if (token.length === 0) {
           return yield* new MessagingGatewayError({
             message: "Slack bot token is not configured.",
           });
         }
+        const target = parseSlackConversationTarget(input.conversationId);
         const bodyPayload: Record<string, unknown> = {
-          channel: input.conversationId,
+          channel: target.channel,
           text: input.text,
+          ...(target.threadTs !== undefined ? { thread_ts: target.threadTs } : {}),
         };
         if (actions !== undefined && actions.length > 0) {
+          const sectionText =
+            input.text.length > SLACK_BLOCK_SECTION_TEXT_MAX_CHARS
+              ? `${input.text.slice(0, SLACK_BLOCK_SECTION_TEXT_MAX_CHARS - 3)}...`
+              : input.text;
           bodyPayload.blocks = [
             {
               type: "section",
-              text: { type: "mrkdwn", text: input.text },
+              text: { type: "mrkdwn", text: sectionText },
             },
             {
               type: "actions",
@@ -2223,7 +2579,7 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
                   colonIdx >= 0 ? action.callbackData.slice(colonIdx + 1) : action.callbackData;
                 return {
                   type: "button",
-                  text: { type: "plain_text", text: action.label },
+                  text: { type: "plain_text", text: action.label.slice(0, 75) },
                   ...(action.callbackData.startsWith("approve:")
                     ? { style: "primary" }
                     : action.callbackData.startsWith("deny:")
@@ -2243,7 +2599,12 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
           body: bodyPayload,
           secrets,
         });
-        const body = res.json as { readonly ok?: boolean; readonly error?: string } | null;
+        const body = res.json as {
+          readonly ok?: boolean;
+          readonly error?: string;
+          readonly ts?: string;
+          readonly channel?: string;
+        } | null;
         if (res.status < 200 || res.status >= 300 || body?.ok === false) {
           const err = new MessagingGatewayError({
             message: sanitizeGatewayError(body?.error ?? `Slack HTTP ${res.status}`, secrets),
@@ -2259,7 +2620,12 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
           }
           return yield* err;
         }
-        return;
+        const messageId = typeof body?.ts === "string" && body.ts.length > 0 ? body.ts : undefined;
+        const channelId =
+          typeof body?.channel === "string" && body.channel.length > 0
+            ? body.channel
+            : target.channel;
+        return messageId !== undefined ? { messageId, channelId } : undefined;
       }
 
       case "whatsapp": {
@@ -2293,11 +2659,204 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
         // Track before returning so a synchronous or immediate self-chat upsert echo is ignored.
         if (typeof sentId === "string" && sentId.length > 0) {
           trackBoundedSet(sentWhatsAppIds, sentId, MAX_TRACKED_OUTBOUND_IDS);
+          const writeFiber = yield* persistWhatsAppOutboundIds([sentId]).pipe(
+            Effect.ignore,
+            Effect.forkIn(serviceScope),
+          );
+          pendingStateWrites.add(writeFiber);
+          yield* Fiber.await(writeFiber).pipe(
+            Effect.ensuring(Effect.sync(() => pendingStateWrites.delete(writeFiber))),
+            Effect.ignore,
+            Effect.forkIn(serviceScope),
+          );
         }
-        return;
+        return undefined;
       }
     }
   });
+
+  const parseRetryAfterMs = (
+    bodyRetryAfterSeconds: unknown,
+    headerValue: string | undefined,
+  ): number => {
+    if (
+      typeof bodyRetryAfterSeconds === "number" &&
+      Number.isFinite(bodyRetryAfterSeconds) &&
+      bodyRetryAfterSeconds > 0
+    ) {
+      return Math.max(500, Math.min(120_000, Math.ceil(bodyRetryAfterSeconds * 1000)));
+    }
+    if (headerValue !== undefined) {
+      const parsed = Number.parseFloat(headerValue);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        return Math.max(500, Math.min(120_000, Math.ceil(parsed * 1000)));
+      }
+    }
+    return 5_000;
+  };
+
+  type EditMessageOutcome =
+    | { readonly ok: true }
+    | { readonly ok: false; readonly retryAfterMs?: number | undefined; readonly fatal: boolean };
+
+  const editChannelMessage = Effect.fn("ChannelGatewayService.editChannelMessage")(
+    function* (input: {
+      readonly channel: MessagingGatewayChannel;
+      readonly conversationId: string;
+      readonly messageId: string;
+      readonly placeholderChannelId?: string | null | undefined;
+      readonly text: string;
+      readonly settings: ServerSettingsData;
+    }): Effect.fn.Return<EditMessageOutcome> {
+      const secrets = yield* resolveConfiguredSecrets(input.settings);
+      const gw = input.settings.messagingGateways;
+
+      switch (input.channel) {
+        case "telegram": {
+          const token = yield* resolveGatewaySecret(gw.telegram.botToken).pipe(
+            Effect.orElseSucceed(() => ""),
+          );
+          const messageIdNum = Number.parseInt(input.messageId, 10);
+          if (token.length === 0 || !Number.isSafeInteger(messageIdNum)) {
+            return { ok: false, fatal: true };
+          }
+          const target = parseTelegramConversationTarget(input.conversationId);
+          const res = yield* executeJsonHttp({
+            method: "POST",
+            url: `https://api.telegram.org/bot${token}/editMessageText`,
+            body: {
+              chat_id: target.chatId,
+              message_id: messageIdNum,
+              text: input.text,
+            },
+            secrets,
+          }).pipe(
+            Effect.map((response) => ({ ok: true as const, response })),
+            Effect.orElseSucceed(() => ({ ok: false as const })),
+          );
+          if (!res.ok) return { ok: false, fatal: false };
+          const body = res.response.json as {
+            readonly ok?: boolean;
+            readonly error_code?: number;
+            readonly description?: string;
+            readonly parameters?: { readonly retry_after?: number };
+          } | null;
+          if (res.response.status === 429 || body?.error_code === 429) {
+            return {
+              ok: false,
+              retryAfterMs: parseRetryAfterMs(
+                body?.parameters?.retry_after,
+                res.response.headers["retry-after"],
+              ),
+              fatal: false,
+            };
+          }
+          if (
+            body?.ok === false &&
+            typeof body.description === "string" &&
+            body.description.toLowerCase().includes("message is not modified")
+          ) {
+            return { ok: true };
+          }
+          if (res.response.status < 200 || res.response.status >= 300 || body?.ok === false) {
+            return {
+              ok: false,
+              fatal: res.response.status >= 400 && res.response.status < 500,
+            };
+          }
+          return { ok: true };
+        }
+
+        case "discord": {
+          const token = yield* resolveGatewaySecret(gw.discord.botToken).pipe(
+            Effect.orElseSucceed(() => ""),
+          );
+          if (token.length === 0 || input.messageId.length === 0) {
+            return { ok: false, fatal: true };
+          }
+          const res = yield* executeJsonHttp({
+            method: "PATCH",
+            url: `https://discord.com/api/v10/channels/${encodeURIComponent(input.conversationId)}/messages/${encodeURIComponent(input.messageId)}`,
+            headers: { Authorization: `Bot ${token}` },
+            body: { content: input.text },
+            secrets,
+          }).pipe(
+            Effect.map((response) => ({ ok: true as const, response })),
+            Effect.orElseSucceed(() => ({ ok: false as const })),
+          );
+          if (!res.ok) return { ok: false, fatal: false };
+          if (res.response.status === 429) {
+            const body = res.response.json as { readonly retry_after?: number } | null;
+            return {
+              ok: false,
+              retryAfterMs: parseRetryAfterMs(
+                body?.retry_after,
+                res.response.headers["retry-after"],
+              ),
+              fatal: false,
+            };
+          }
+          if (res.response.status < 200 || res.response.status >= 300) {
+            return {
+              ok: false,
+              fatal: res.response.status >= 400 && res.response.status < 500,
+            };
+          }
+          return { ok: true };
+        }
+
+        case "slack": {
+          const token = yield* resolveGatewaySecret(gw.slack.botToken).pipe(
+            Effect.orElseSucceed(() => ""),
+          );
+          if (token.length === 0 || input.messageId.length === 0) {
+            return { ok: false, fatal: true };
+          }
+          const target = parseSlackConversationTarget(input.conversationId);
+          const res = yield* executeJsonHttp({
+            method: "POST",
+            url: "https://slack.com/api/chat.update",
+            headers: { Authorization: `Bearer ${token}` },
+            body: {
+              channel: input.placeholderChannelId ?? target.channel,
+              ts: input.messageId,
+              text: input.text,
+            },
+            secrets,
+          }).pipe(
+            Effect.map((response) => ({ ok: true as const, response })),
+            Effect.orElseSucceed(() => ({ ok: false as const })),
+          );
+          if (!res.ok) return { ok: false, fatal: false };
+          const body = res.response.json as {
+            readonly ok?: boolean;
+            readonly error?: string;
+            readonly retry_after?: number;
+          } | null;
+          if (res.response.status === 429 || body?.error === "ratelimited") {
+            return {
+              ok: false,
+              retryAfterMs: parseRetryAfterMs(
+                body?.retry_after,
+                res.response.headers["retry-after"],
+              ),
+              fatal: false,
+            };
+          }
+          if (res.response.status < 200 || res.response.status >= 300 || body?.ok === false) {
+            return {
+              ok: false,
+              fatal: res.response.status >= 400 && res.response.status < 500,
+            };
+          }
+          return { ok: true };
+        }
+
+        case "whatsapp":
+          return { ok: false, fatal: true };
+      }
+    },
+  );
 
   const sendOutboundText = Effect.fn("ChannelGatewayService.sendOutboundText")(function* (input: {
     readonly channel: MessagingGatewayChannel;
@@ -2305,7 +2864,7 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
     readonly text: string;
     readonly approvalRequestId?: RuntimeRequestId | undefined;
     readonly inlineActions?: ReadonlyArray<GatewayInlineAction> | undefined;
-  }): Effect.fn.Return<void, MessagingGatewayError> {
+  }): Effect.fn.Return<SentMessageRef | undefined, MessagingGatewayError> {
     const settings = yield* serverSettings.getSettings.pipe(
       Effect.mapError(
         () => new MessagingGatewayError({ message: "Could not read server settings." }),
@@ -2322,9 +2881,10 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
               { label: "Deny", callbackData: `deny:${input.approvalRequestId}` },
             ]
           : undefined;
+    let lastSent: SentMessageRef | undefined;
     for (let index = 0; index < chunks.length; index += 1) {
       const isLast = index === chunks.length - 1;
-      yield* sendChannelChunk({
+      lastSent = yield* sendChannelChunk({
         channel: input.channel,
         conversationId: input.conversationId,
         text: chunks[index]!,
@@ -2332,6 +2892,7 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
         ...(isLast && effectiveActions !== undefined ? { inlineActions: effectiveActions } : {}),
       });
     }
+    return lastSent;
   });
 
   const buildThreadDeepLink = Effect.fnUntraced(function* (
@@ -2651,22 +3212,33 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
     conversationId: string,
     settings: ServerSettingsData,
   ) {
-    const secrets = configuredSecrets(settings);
+    const secrets = yield* resolveConfiguredSecrets(settings);
     const gw = settings.messagingGateways;
     switch (channel) {
       case "telegram": {
-        const token = settingsSecretLiteral(gw.telegram.botToken).trim();
+        const token = yield* resolveGatewaySecret(gw.telegram.botToken).pipe(
+          Effect.orElseSucceed(() => ""),
+        );
         if (token.length === 0) return;
+        const target = parseTelegramConversationTarget(conversationId);
         yield* executeJsonHttp({
           method: "POST",
           url: `https://api.telegram.org/bot${token}/sendChatAction`,
-          body: { chat_id: conversationId, action: "typing" },
+          body: {
+            chat_id: target.chatId,
+            action: "typing",
+            ...(target.messageThreadId !== undefined
+              ? { message_thread_id: target.messageThreadId }
+              : {}),
+          },
           secrets,
         }).pipe(Effect.catchCause(() => Effect.void));
         return;
       }
       case "discord": {
-        const token = settingsSecretLiteral(gw.discord.botToken).trim();
+        const token = yield* resolveGatewaySecret(gw.discord.botToken).pipe(
+          Effect.orElseSucceed(() => ""),
+        );
         if (token.length === 0) return;
         yield* executeJsonHttp({
           method: "POST",
@@ -2796,9 +3368,9 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
       return media.inlineBytes;
     }
 
-    const secrets = configuredSecrets(settings);
+    const secrets = yield* resolveConfiguredSecrets(settings);
     if (channel === "telegram" && media.telegramFileId !== undefined) {
-      const token = settingsSecretLiteral(settings.messagingGateways.telegram.botToken).trim();
+      const token = yield* resolveGatewaySecret(settings.messagingGateways.telegram.botToken);
       if (token.length === 0) {
         return yield* new MessagingGatewayError({
           message: "Telegram bot token is not configured.",
@@ -2874,10 +3446,14 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
       const parsedSafe = parseUrl(safeUrl);
       const isSlackHost =
         parsedSafe !== null && isSlackOutboundHostname(normalizeHostname(parsedSafe.hostname));
-      const headers =
+      const slackToken =
         channel === "slack" && isSlackHost
+          ? yield* resolveGatewaySecret(settings.messagingGateways.slack.botToken)
+          : "";
+      const headers =
+        channel === "slack" && isSlackHost && slackToken.length > 0
           ? {
-              Authorization: `Bearer ${settingsSecretLiteral(settings.messagingGateways.slack.botToken).trim()}`,
+              Authorization: `Bearer ${slackToken}`,
             }
           : undefined;
       return yield* downloadBoundedBytes({
@@ -2901,6 +3477,9 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
     const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
     if (settings === null) return null;
 
+    const mode = settings.messagingGateways.voiceTranscriptionMode;
+    if (mode === "off") return null;
+
     const resolveCred = Effect.fnUntraced(function* (
       source: ServerSettingsData["cloudSpeechCredentials"]["openai"],
     ) {
@@ -2918,6 +3497,99 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
     const xaiKey = yield* resolveCred(settings.cloudSpeechCredentials.xai);
     const selectedProvider = openaiKey ? "openai" : xaiKey ? "xai" : null;
     const selectedKey = openaiKey ?? xaiKey;
+    const normalizedMime = audioInput.mimeType.trim().toLowerCase().split(";", 1)[0] ?? "";
+
+    const cloudConfiguredViaService =
+      selectedProvider === null && Option.isSome(cloudSpeechOpt) && normalizedMime === "audio/pcm"
+        ? yield* cloudSpeechOpt.value.configured.pipe(
+            Effect.map((keys) => Boolean(keys.openai || keys.xai)),
+            Effect.orElseSucceed(() => false),
+          )
+        : false;
+    const hasCloudConfigured =
+      (selectedProvider !== null && selectedKey !== null) || cloudConfiguredViaService;
+
+    const tryLocalSpeech = Effect.fnUntraced(function* (): Effect.fn.Return<{
+      readonly available: boolean;
+      readonly text: string | null;
+      readonly error?: MessagingGatewayError | undefined;
+      readonly sizeError?: boolean | undefined;
+    }> {
+      if (Option.isNone(speechServiceOpt)) {
+        return { available: false, text: null };
+      }
+      const speechService = speechServiceOpt.value;
+      const statusOpt = yield* speechService.status.pipe(Effect.option);
+      if (
+        Option.isNone(statusOpt) ||
+        !statusOpt.value.supported ||
+        statusOpt.value.state === "missing-model"
+      ) {
+        return { available: false, text: null };
+      }
+
+      let pcmBytes: Uint8Array;
+      if (normalizedMime === "audio/pcm") {
+        pcmBytes = audioInput.bytes;
+      } else {
+        const decoded = yield* decodeAudioTo16kMonoFloat32Pcm(
+          audioInput.bytes,
+          audioInput.mimeType,
+        ).pipe(
+          Effect.map((pcm) => ({ ok: true as const, pcm })),
+          Effect.catch((err) => Effect.succeed({ ok: false as const, err })),
+        );
+        if (!decoded.ok) {
+          return {
+            available: true,
+            text: null,
+            sizeError:
+              decoded.err.reason === "input_too_large" || decoded.err.reason === "output_too_large",
+            error: new MessagingGatewayError({ message: decoded.err.message }),
+          };
+        }
+        pcmBytes = decoded.pcm;
+      }
+
+      const transcribed = yield* speechService
+        .transcribe(pcmBytes, {
+          ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+          speechCustomWords: settings.speechProjectCustomWords,
+        })
+        .pipe(
+          Effect.map((text) => ({ ok: true as const, text: text.trim() })),
+          Effect.catch((cause) =>
+            Effect.succeed({
+              ok: false as const,
+              error: new MessagingGatewayError({
+                message: `Local speech transcription failed: ${errorMessage(cause)}`,
+              }),
+            }),
+          ),
+        );
+      if (!transcribed.ok) {
+        return { available: true, text: null, error: transcribed.error };
+      }
+      return {
+        available: true,
+        text: transcribed.text.length > 0 ? transcribed.text : null,
+      };
+    });
+
+    if (mode === "local" || mode === "auto") {
+      const localResult = yield* tryLocalSpeech();
+      if (localResult.text !== null) {
+        return localResult.text;
+      }
+      if (localResult.error !== undefined) {
+        if (mode === "local" || localResult.sizeError || !hasCloudConfigured) {
+          return yield* localResult.error;
+        }
+      }
+      if (mode === "local") {
+        return null;
+      }
+    }
 
     if (selectedProvider !== null && selectedKey !== null) {
       const endpoint =
@@ -2966,7 +3638,7 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
         : null;
     }
 
-    if (Option.isSome(cloudSpeechOpt) && audioInput.mimeType.toLowerCase() === "audio/pcm") {
+    if (Option.isSome(cloudSpeechOpt) && normalizedMime === "audio/pcm") {
       const configuredKeys = yield* cloudSpeechOpt.value.configured.pipe(
         Effect.orElseSucceed(() => ({ openai: false, xai: false, openrouter: false })),
       );
@@ -3077,21 +3749,319 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
     conversationId: string,
     text: string,
     approvalRequestId?: RuntimeRequestId,
-  ) {
-    yield* sendOutboundText({
+  ): Effect.fn.Return<SentMessageRef | undefined> {
+    return yield* sendOutboundText({
       channel,
       conversationId,
       text,
       ...(approvalRequestId !== undefined ? { approvalRequestId } : {}),
     }).pipe(
       Effect.catch((error) =>
-        Effect.logWarning("Failed to send gateway message", {
-          channel,
-          reason: error.message,
+        Effect.gen(function* () {
+          yield* Effect.logWarning("Failed to send gateway message", {
+            channel,
+            reason: error.message,
+          });
+          return undefined;
         }),
       ),
     );
   });
+
+  const clipStreamingText = (text: string, channel: MessagingGatewayChannel): string => {
+    const limit = CHANNEL_MAX_CHARS[channel];
+    if (text.length <= limit) return text;
+    return `${text.slice(0, Math.max(0, limit - 3))}...`;
+  };
+
+  const stopRunStreamState = Effect.fnUntraced(function* (state: ActiveRunStreamState) {
+    state.settled = true;
+    if (state.typingFiber !== null) {
+      const typingFiber = state.typingFiber;
+      state.typingFiber = null;
+      yield* Fiber.interrupt(typingFiber);
+    }
+    if (state.debounceFiber !== null) {
+      const debounceFiber = state.debounceFiber;
+      state.debounceFiber = null;
+      yield* Fiber.interrupt(debounceFiber);
+    }
+  });
+
+  const stopActiveRunForConversation = Effect.fnUntraced(function* (
+    channel: MessagingGatewayChannel,
+    conversationId: string,
+    threadId?: ThreadId | null,
+  ) {
+    const mapKey = bindingMapKey(channel, conversationId);
+    if (threadId !== undefined && threadId !== null) {
+      const perThread = activeRuns.get(threadId);
+      const existing = perThread?.get(mapKey);
+      if (existing !== undefined) {
+        perThread!.delete(mapKey);
+        if (perThread!.size === 0) activeRuns.delete(threadId);
+        yield* stopRunStreamState(existing);
+      }
+      return;
+    }
+    for (const [tid, perThread] of activeRuns) {
+      const existing = perThread.get(mapKey);
+      if (existing !== undefined) {
+        perThread.delete(mapKey);
+        if (perThread.size === 0) activeRuns.delete(tid);
+        yield* stopRunStreamState(existing);
+      }
+    }
+  });
+
+  const stopActiveRunsForThread = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const perThread = activeRuns.get(threadId);
+    if (perThread === undefined) return undefined;
+    activeRuns.delete(threadId);
+    for (const state of perThread.values()) {
+      yield* stopRunStreamState(state);
+    }
+    return perThread;
+  });
+
+  const startActiveRunStream = Effect.fn("ChannelGatewayService.startActiveRunStream")(
+    function* (input: {
+      readonly channel: MessagingGatewayChannel;
+      readonly conversationId: string;
+      readonly threadId: ThreadId;
+      readonly runId: RunId | null;
+      readonly placeholder: SentMessageRef | undefined;
+      readonly settings: ServerSettingsData;
+    }) {
+      yield* stopActiveRunForConversation(input.channel, input.conversationId);
+      const state: ActiveRunStreamState = {
+        channel: input.channel,
+        conversationId: input.conversationId,
+        threadId: input.threadId,
+        runId: input.runId,
+        placeholderMessageId: input.placeholder?.messageId ?? null,
+        placeholderChannelId: input.placeholder?.channelId ?? null,
+        editsMade: 0,
+        latestText: "",
+        hasAssistantText: false,
+        dirty: false,
+        debounceFiber: null,
+        typingFiber: null,
+        retryAfterUntilMs: 0,
+        settled: false,
+      };
+      let perThread = activeRuns.get(input.threadId);
+      if (perThread === undefined) {
+        perThread = new Map();
+        activeRuns.set(input.threadId, perThread);
+      }
+      perThread.set(bindingMapKey(input.channel, input.conversationId), state);
+
+      if (
+        input.settings.messagingGateways.streamingProgress &&
+        (input.channel === "telegram" ||
+          input.channel === "discord" ||
+          input.channel === "whatsapp")
+      ) {
+        state.typingFiber = yield* Effect.gen(function* () {
+          while (!state.settled) {
+            yield* Effect.sleep(Duration.millis(STREAMING_TYPING_INTERVAL_MS));
+            if (state.settled) break;
+            const latestSettings = yield* serverSettings.getSettings.pipe(
+              Effect.orElseSucceed(() => input.settings),
+            );
+            if (!latestSettings.messagingGateways.streamingProgress || state.settled) break;
+            const runtime = channelStates.get(input.channel);
+            if (runtime?.state !== "connected") continue;
+            yield* sendTypingPulse(input.channel, input.conversationId, latestSettings);
+          }
+        }).pipe(Effect.ignoreCause, Effect.forkIn(serviceScope));
+      }
+      return state;
+    },
+  );
+
+  const scheduleStreamingEditFlush = Effect.fnUntraced(function* (
+    state: ActiveRunStreamState,
+    delayMs: number,
+  ): Effect.fn.Return<void> {
+    if (
+      state.settled ||
+      state.editsMade >= MAX_STREAMING_EDITS_PER_RUN ||
+      state.debounceFiber !== null
+    ) {
+      return;
+    }
+    const fiber = yield* Effect.gen(function* () {
+      yield* Effect.sleep(Duration.millis(Math.max(0, delayMs)));
+      state.debounceFiber = null;
+      if (state.settled || !state.dirty || state.editsMade >= MAX_STREAMING_EDITS_PER_RUN) {
+        return;
+      }
+      const latestSettings = yield* serverSettings.getSettings.pipe(
+        Effect.orElseSucceed(() => null),
+      );
+      if (latestSettings === null || !latestSettings.messagingGateways.streamingProgress) {
+        return;
+      }
+      const runtime = channelStates.get(state.channel);
+      if (runtime?.state !== "connected") {
+        return;
+      }
+      const nowMs = yield* Clock.currentTimeMillis;
+      if (state.retryAfterUntilMs > nowMs) {
+        yield* scheduleStreamingEditFlush(state, state.retryAfterUntilMs - nowMs);
+        return;
+      }
+
+      const textToSend = state.latestText;
+      state.dirty = false;
+
+      if (state.placeholderMessageId === null) {
+        const posted = yield* sendChannelChunk({
+          channel: state.channel,
+          conversationId: state.conversationId,
+          text: textToSend,
+          settings: latestSettings,
+        }).pipe(Effect.option, Effect.map(Option.getOrUndefined));
+        if (posted?.messageId !== undefined) {
+          state.placeholderMessageId = posted.messageId;
+          state.placeholderChannelId = posted.channelId ?? null;
+          state.editsMade += 1;
+        }
+      } else {
+        const editRes = yield* editChannelMessage({
+          channel: state.channel,
+          conversationId: state.conversationId,
+          messageId: state.placeholderMessageId,
+          placeholderChannelId: state.placeholderChannelId,
+          text: textToSend,
+          settings: latestSettings,
+        });
+        if (editRes.ok) {
+          state.editsMade += 1;
+        } else if (editRes.retryAfterMs !== undefined && !state.settled) {
+          state.dirty = true;
+          const retryAt = (yield* Clock.currentTimeMillis) + editRes.retryAfterMs;
+          state.retryAfterUntilMs = Math.max(state.retryAfterUntilMs, retryAt);
+          yield* scheduleStreamingEditFlush(state, editRes.retryAfterMs);
+          return;
+        }
+      }
+
+      if (state.dirty && !state.settled && state.editsMade < MAX_STREAMING_EDITS_PER_RUN) {
+        yield* scheduleStreamingEditFlush(state, STREAMING_EDIT_DEBOUNCE_MS);
+      }
+    }).pipe(Effect.ignoreCause, Effect.forkIn(serviceScope));
+    state.debounceFiber = fiber;
+  });
+
+  const extractStreamingProgress = (
+    event: OrchestrationV2DomainEvent,
+  ): {
+    readonly threadId: ThreadId;
+    readonly runId: RunId | null;
+    readonly text: string;
+    readonly isAssistantText: boolean;
+  } | null => {
+    switch (event.type) {
+      case "message.updated": {
+        if (event.payload.role !== "assistant") return null;
+        const text = event.payload.text.trim();
+        if (text.length === 0) return null;
+        return {
+          threadId: event.threadId,
+          runId: event.payload.runId,
+          text,
+          isAssistantText: true,
+        };
+      }
+      case "turn-item.updated": {
+        const item = event.payload;
+        switch (item.type) {
+          case "assistant_message": {
+            const text = item.text.trim();
+            if (text.length === 0) return null;
+            return {
+              threadId: event.threadId,
+              runId: item.runId,
+              text,
+              isAssistantText: true,
+            };
+          }
+          case "command_execution": {
+            const cmd = item.input.trim().split(/\r?\n/, 1)[0]?.slice(0, 120) ?? "";
+            if (cmd.length === 0) return null;
+            return {
+              threadId: event.threadId,
+              runId: item.runId,
+              text: `Running command: ${cmd}`,
+              isAssistantText: false,
+            };
+          }
+          case "file_change":
+            return {
+              threadId: event.threadId,
+              runId: item.runId,
+              text: `Editing ${item.fileName}...`,
+              isAssistantText: false,
+            };
+          case "subagent": {
+            const progress = item.progress?.trim() ?? "";
+            if (progress.length === 0) return null;
+            return {
+              threadId: event.threadId,
+              runId: item.runId,
+              text: progress,
+              isAssistantText: false,
+            };
+          }
+          default:
+            return null;
+        }
+      }
+      default:
+        return null;
+    }
+  };
+
+  const handleDomainProgressEvent = Effect.fn("ChannelGatewayService.handleDomainProgressEvent")(
+    function* (event: OrchestrationV2DomainEvent) {
+      const progress = extractStreamingProgress(event);
+      if (progress === null) return;
+      const perThread = activeRuns.get(progress.threadId);
+      if (perThread === undefined || perThread.size === 0) return;
+
+      const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
+      if (settings === null || !settings.messagingGateways.streamingProgress) return;
+      const nowMs = yield* Clock.currentTimeMillis;
+
+      for (const state of perThread.values()) {
+        if (state.settled || state.channel === "whatsapp") continue;
+        if (state.runId !== null && progress.runId !== null && progress.runId !== state.runId) {
+          continue;
+        }
+        if (state.runId === null && progress.runId !== null) {
+          state.runId = progress.runId;
+        }
+        if (!progress.isAssistantText && state.hasAssistantText) {
+          continue;
+        }
+        if (progress.isAssistantText) {
+          state.hasAssistantText = true;
+        }
+        const redacted = clipStreamingText(redactMemorySecrets(progress.text), state.channel);
+        if (redacted.length === 0 || redacted === state.latestText) continue;
+        state.latestText = redacted;
+        state.dirty = true;
+        if (state.editsMade >= MAX_STREAMING_EDITS_PER_RUN || state.debounceFiber !== null) {
+          continue;
+        }
+        const retryWaitMs = Math.max(0, state.retryAfterUntilMs - nowMs);
+        yield* scheduleStreamingEditFlush(state, Math.max(STREAMING_EDIT_DEBOUNCE_MS, retryWaitMs));
+      }
+    },
+  );
 
   const handleApprovalDecision = Effect.fn("ChannelGatewayService.handleApprovalDecision")(
     function* (input: {
@@ -3323,6 +4293,12 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
       return;
     }
 
+    const pairedAt = yield* nowIso();
+    yield* setChannelState(input.channel, {
+      lastPairedAt: pairedAt,
+      lastInboundAt: pairedAt,
+    });
+
     yield* replyQuietly(
       input.channel,
       input.conversationId,
@@ -3437,9 +4413,33 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
         return;
       }
 
+      yield* setChannelState(input.channel, { lastInboundAt: yield* nowIso() });
       yield* loadBindings();
       const key = bindingMapKey(input.channel, input.conversationId);
       const existingBinding = bindings.get(key);
+      const channelProjectBinding =
+        resolveChannelProjectBinding(
+          settings.messagingGateways.channelBindings,
+          input.channel,
+          input.conversationId,
+        ) ??
+        (input.channel === "telegram" &&
+        input.sender.chatId &&
+        input.sender.chatId !== input.conversationId
+          ? resolveChannelProjectBinding(
+              settings.messagingGateways.channelBindings,
+              input.channel,
+              input.sender.chatId,
+            )
+          : input.channel === "slack" &&
+              input.sender.channelId &&
+              input.sender.channelId !== input.conversationId
+            ? resolveChannelProjectBinding(
+                settings.messagingGateways.channelBindings,
+                input.channel,
+                input.sender.channelId,
+              )
+            : null);
 
       const archiveCurrentThread = (
         binding: ConversationBinding | undefined,
@@ -3494,8 +4494,12 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
             const status = yield* buildChannelStatus(input.channel, settings);
             const threadLine = existingBinding?.threadId ?? "none";
             const projectLine =
-              existingBinding?.projectId ?? settings.messagingGateways.defaultProjectId ?? "auto";
-            const worktreeLine = existingBinding?.useWorktree ? "on" : "off";
+              channelProjectBinding?.projectId ??
+              existingBinding?.projectId ??
+              settings.messagingGateways.defaultProjectId ??
+              "auto";
+            const worktreeLine =
+              (existingBinding?.useWorktree ?? channelProjectBinding?.useWorktree) ? "on" : "off";
             yield* replyQuietly(
               input.channel,
               input.conversationId,
@@ -3505,6 +4509,7 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
           }
 
           case "new_thread": {
+            yield* stopActiveRunForConversation(input.channel, input.conversationId);
             const updatedAt = yield* nowIso();
             let projectId = existingBinding?.projectId ?? null;
             if (existingBinding?.threadId && projectId === null) {
@@ -3651,6 +4656,7 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
               }
             }
 
+            yield* stopActiveRunForConversation(input.channel, input.conversationId);
             yield* upsertBinding({
               channel: input.channel,
               conversationId: input.conversationId,
@@ -3875,6 +4881,7 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
               return;
             }
             const updatedAt = yield* nowIso();
+            yield* stopActiveRunForConversation(input.channel, input.conversationId);
             const recentThreads = archiveCurrentThread(existingBinding, updatedAt);
             yield* upsertBinding({
               channel: input.channel,
@@ -3967,6 +4974,7 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
               return;
             }
             const projectId =
+              channelProjectBinding?.projectId ??
               existingBinding?.projectId ??
               settings.messagingGateways.defaultProjectId ??
               undefined;
@@ -4198,6 +5206,7 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
                   return;
                 }
                 const projectId =
+                  channelProjectBinding?.projectId ??
                   existingBinding?.projectId ??
                   settings.messagingGateways.defaultProjectId ??
                   undefined;
@@ -4344,6 +5353,9 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
           .listProjects()
           .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<GatewayProjectSummary>));
         targetProject =
+          (channelProjectBinding?.projectId
+            ? projects.find((project) => project.id === channelProjectBinding.projectId)
+            : undefined) ??
           (existingBinding?.projectId
             ? projects.find((project) => project.id === existingBinding.projectId)
             : undefined) ??
@@ -4430,11 +5442,16 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
         rawText.length === 0 &&
         attachments.length === 0
       ) {
-        yield* replyQuietly(
-          input.channel,
-          input.conversationId,
-          "Voice note received, but speech transcription is not configured. Configure a cloud speech key in Settings to enable voice transcription.",
-        );
+        const mode = settings.messagingGateways.voiceTranscriptionMode;
+        const setupHint =
+          mode === "off"
+            ? "Voice note received, but voice speech transcription is turned off in Settings."
+            : mode === "local"
+              ? "Voice note received, but local speech transcription is not ready. Install a local speech model in Settings -> Speech (and ensure ffmpeg is available for compressed audio), or switch mode to auto."
+              : mode === "cloud"
+                ? "Voice note received, but cloud speech transcription is not configured. Add an OpenAI or xAI speech key in Settings -> Speech, or switch mode to auto."
+                : "Voice note received, but speech transcription is not configured. Install a local speech model or configure an OpenAI/xAI cloud speech key in Settings -> Speech to enable voice transcription.";
+        yield* replyQuietly(input.channel, input.conversationId, setupHint);
         return;
       }
 
@@ -4473,7 +5490,9 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
         );
         expandedText = buildGoalAutopilotPrompt({
           objective: framedObjective,
-          useWorktree: parsedGoal.useWorktree || Boolean(existingBinding?.useWorktree),
+          useWorktree:
+            parsedGoal.useWorktree ||
+            Boolean(existingBinding?.useWorktree ?? channelProjectBinding?.useWorktree),
           skipVerification: parsedGoal.skipVerification,
           maxRetriesOverride: parsedGoal.maxRetriesOverride,
           distributed: parsedGoal.distributed,
@@ -4502,7 +5521,12 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
               : frameRemoteChannelMessage(input.channel, senderLabel, effectiveRawText);
         }
       } else {
-        expandedText = frameRemoteChannelMessage(input.channel, senderLabel, effectiveRawText);
+        const defaultRole = channelProjectBinding?.defaultRoleId
+          ? findConfiguredAgentRole(settings.agentRoles, channelProjectBinding.defaultRoleId)
+          : undefined;
+        const framed = frameRemoteChannelMessage(input.channel, senderLabel, effectiveRawText);
+        expandedText =
+          defaultRole !== undefined ? buildRoleScopedPrompt(framed, defaultRole) : framed;
       }
 
       if (boundThreadId !== null && existingProjectId !== null) {
@@ -4525,11 +5549,20 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
           Effect.ignore,
         );
 
-        yield* replyQuietly(
+        const ackRef = yield* replyQuietly(
           input.channel,
           input.conversationId,
           "Sent to active thread. Working on it...",
         );
+
+        const streamState = yield* startActiveRunStream({
+          channel: input.channel,
+          conversationId: input.conversationId,
+          threadId: boundThreadId,
+          runId: null,
+          placeholder: ackRef,
+          settings,
+        });
 
         const sent = yield* bridge
           .sendToThread({
@@ -4543,11 +5576,14 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
               : {}),
           })
           .pipe(
-            Effect.as({ ok: true as const }),
+            Effect.map((res) => ({ ok: true as const, runId: res.runId })),
             Effect.catch((error) => Effect.succeed({ ok: false as const, message: error.message })),
           );
         if (!sent.ok) {
+          yield* stopActiveRunForConversation(input.channel, input.conversationId, boundThreadId);
           yield* replyQuietly(input.channel, input.conversationId, sent.message);
+        } else if (sent.runId !== null) {
+          streamState.runId = sent.runId;
         }
         return;
       }
@@ -4588,11 +5624,20 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
         targetThreadId,
       ).pipe(Effect.ignore);
 
-      yield* replyQuietly(
+      const ackRef = yield* replyQuietly(
         input.channel,
         input.conversationId,
         `Started new thread (${threadTitle}). Working on it...`,
       );
+
+      yield* startActiveRunStream({
+        channel: input.channel,
+        conversationId: input.conversationId,
+        threadId: targetThreadId,
+        runId: null,
+        placeholder: ackRef,
+        settings,
+      });
 
       const launched = yield* bridge
         .launchThread({
@@ -4602,7 +5647,9 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
           title: threadTitle,
           settings,
           attachments,
-          useWorktree: Boolean(existingBinding?.useWorktree || goalUseWorktree),
+          useWorktree: Boolean(
+            (existingBinding?.useWorktree ?? channelProjectBinding?.useWorktree) || goalUseWorktree,
+          ),
         })
         .pipe(
           Effect.map((res) => ({ ok: true as const, threadId: res.threadId })),
@@ -4610,6 +5657,7 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
         );
 
       if (!launched.ok) {
+        yield* stopActiveRunForConversation(input.channel, input.conversationId, targetThreadId);
         yield* upsertBinding({
           channel: input.channel,
           conversationId: input.conversationId,
@@ -4629,6 +5677,25 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
       }
 
       if (launched.threadId !== targetThreadId) {
+        const previousPerThread = activeRuns.get(targetThreadId);
+        if (previousPerThread !== undefined) {
+          activeRuns.delete(targetThreadId);
+          const mapKey = bindingMapKey(input.channel, input.conversationId);
+          const movedState = previousPerThread.get(mapKey);
+          if (movedState !== undefined) {
+            previousPerThread.delete(mapKey);
+            let nextPerThread = activeRuns.get(launched.threadId);
+            if (nextPerThread === undefined) {
+              nextPerThread = new Map();
+              activeRuns.set(launched.threadId, nextPerThread);
+            }
+            movedState.threadId = launched.threadId;
+            nextPerThread.set(mapKey, movedState);
+          }
+          if (previousPerThread.size > 0) {
+            activeRuns.set(targetThreadId, previousPerThread);
+          }
+        }
         yield* upsertBinding(
           {
             channel: input.channel,
@@ -4681,9 +5748,14 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
       case "telegram_callback": {
         const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
         if (settings === null) return;
-        const token = settingsSecretLiteral(settings.messagingGateways.telegram.botToken).trim();
-        const secrets = configuredSecrets(settings);
+        const token = yield* resolveGatewaySecret(
+          settings.messagingGateways.telegram.botToken,
+        ).pipe(Effect.orElseSucceed(() => ""));
+        const secrets = yield* resolveConfiguredSecrets(settings);
         const allowed = isSenderAllowed("telegram", settings.messagingGateways, event.sender);
+        if (allowed) {
+          yield* setChannelState("telegram", { lastInboundAt: yield* nowIso() });
+        }
         const callbackReply = allowed
           ? yield* handleCallbackAction({
               channel: "telegram",
@@ -4691,16 +5763,17 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
               actionData: event.data,
             })
           : "Unauthorized.";
+        const answerText =
+          callbackReply.length > TELEGRAM_CALLBACK_TEXT_MAX_CHARS
+            ? `${callbackReply.slice(0, TELEGRAM_CALLBACK_TEXT_MAX_CHARS - 3)}...`
+            : callbackReply;
         if (token.length > 0) {
           yield* executeJsonHttp({
             method: "POST",
             url: `https://api.telegram.org/bot${token}/answerCallbackQuery`,
-            body: { callback_query_id: event.callbackQueryId, text: callbackReply },
+            body: { callback_query_id: event.callbackQueryId, text: answerText },
             secrets,
           }).pipe(Effect.ignore);
-        }
-        if (allowed) {
-          yield* replyQuietly("telegram", event.conversationId, callbackReply);
         }
         return;
       }
@@ -4708,9 +5781,14 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
       case "discord_interaction": {
         const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
         if (settings === null) return;
-        const token = settingsSecretLiteral(settings.messagingGateways.discord.botToken).trim();
-        const secrets = configuredSecrets(settings);
+        const token = yield* resolveGatewaySecret(settings.messagingGateways.discord.botToken).pipe(
+          Effect.orElseSucceed(() => ""),
+        );
+        const secrets = yield* resolveConfiguredSecrets(settings);
         const allowed = isSenderAllowed("discord", settings.messagingGateways, event.sender);
+        if (allowed) {
+          yield* setChannelState("discord", { lastInboundAt: yield* nowIso() });
+        }
         const reply = allowed
           ? yield* handleCallbackAction({
               channel: "discord",
@@ -4739,8 +5817,11 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
       case "slack_interaction": {
         const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
         if (settings === null) return;
-        const secrets = configuredSecrets(settings);
+        const secrets = yield* resolveConfiguredSecrets(settings);
         const allowed = isSenderAllowed("slack", settings.messagingGateways, event.sender);
+        if (allowed) {
+          yield* setChannelState("slack", { lastInboundAt: yield* nowIso() });
+        }
         const reply = allowed
           ? yield* handleCallbackAction({
               channel: "slack",
@@ -4825,6 +5906,14 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
   ) {
     const runtime = channelStates.get(channel)!;
     runtime.userStopped = optionsStop.userStopped;
+    if (channel === "whatsapp" && activeWhatsAppFlushCreds !== null) {
+      const flushCreds = activeWhatsAppFlushCreds;
+      activeWhatsAppFlushCreds = null;
+      yield* Effect.tryPromise({
+        try: () => flushCreds(),
+        catch: () => undefined,
+      }).pipe(Effect.ignore);
+    }
     if (runtime.closeHandle !== null) {
       const closeHandle = runtime.closeHandle;
       runtime.closeHandle = null;
@@ -4857,10 +5946,15 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
     secrets: ReadonlyArray<string>,
   ) {
     yield* loadState();
-    const runFork = Effect.runForkWith(yield* Effect.context<never>());
     let offset = persistedTelegramOffset;
     let reconnectAttempt = 0;
     const runtime = channelStates.get("telegram")!;
+    yield* executeJsonHttp({
+      method: "POST",
+      url: `https://api.telegram.org/bot${token}/deleteWebhook?drop_pending_updates=false`,
+      secrets,
+    }).pipe(Effect.ignore);
+
     while (!runtime.userStopped) {
       const url =
         `https://api.telegram.org/bot${token}/getUpdates` +
@@ -4894,6 +5988,7 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
           readonly message?: {
             readonly chat: { readonly id: number | string };
             readonly from?: { readonly id: number | string; readonly is_bot?: boolean };
+            readonly message_thread_id?: number;
             readonly text?: string;
             readonly caption?: string;
             readonly voice?: {
@@ -4921,13 +6016,23 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
           readonly callback_query?: {
             readonly id: string;
             readonly from: { readonly id: number | string };
-            readonly message?: { readonly chat?: { readonly id: number | string } };
+            readonly message?: {
+              readonly chat?: { readonly id: number | string };
+              readonly message_thread_id?: number;
+            };
             readonly data?: string;
           };
         }>;
       } | null;
 
       if (pollResult.res.status < 200 || pollResult.res.status >= 300 || body?.ok === false) {
+        if (pollResult.res.status === 409) {
+          yield* executeJsonHttp({
+            method: "POST",
+            url: `https://api.telegram.org/bot${token}/deleteWebhook?drop_pending_updates=false`,
+            secrets,
+          }).pipe(Effect.ignore);
+        }
         yield* setChannelState("telegram", {
           state: "error",
           lastError: sanitizeGatewayError(
@@ -4954,6 +6059,7 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
         if (update.message && update.message.from?.is_bot !== true) {
           const msg = update.message;
           const chatId = String(msg.chat.id);
+          const conversationId = formatTelegramConversationId(chatId, msg.message_thread_id);
           const userId = msg.from !== undefined ? String(msg.from.id) : null;
           const text = msg.text ?? msg.caption ?? "";
           const media: Array<GatewayInboundMedia> = [];
@@ -5005,7 +6111,7 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
             enqueueGatewayEvent({
               kind: "incoming_message",
               channel: "telegram",
-              conversationId: chatId,
+              conversationId,
               sender: { chatId, userId },
               text,
               ...(media.length > 0 ? { media } : {}),
@@ -5017,10 +6123,14 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
             update.callback_query.message?.chat?.id !== undefined
               ? String(update.callback_query.message.chat.id)
               : String(update.callback_query.from.id);
+          const conversationId = formatTelegramConversationId(
+            chatId,
+            update.callback_query.message?.message_thread_id,
+          );
           enqueueGatewayEvent({
             kind: "telegram_callback",
             callbackQueryId: update.callback_query.id,
-            conversationId: chatId,
+            conversationId,
             sender: { chatId, userId: String(update.callback_query.from.id) },
             data: update.callback_query.data ?? "",
           });
@@ -5028,7 +6138,7 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
       }
 
       if (offset > previousOffset) {
-        runFork(persistTelegramOffset(offset).pipe(Effect.ignore));
+        yield* persistTelegramOffset(offset).pipe(Effect.ignore);
       }
       if (updates.length === 0) {
         yield* Effect.yieldNow;
@@ -5183,16 +6293,20 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
   const runDiscordLoop = Effect.fn("ChannelGatewayService.runDiscordLoop")(function* (
     botToken: string,
     secrets: ReadonlyArray<string>,
+    initialBotUserId: string | null = null,
   ) {
     const runtime = channelStates.get("discord")!;
     const runFork = Effect.runForkWith(yield* Effect.context<never>());
     let sessionId: string | null = null;
     let lastSeq: number | null = null;
     let resumeGatewayUrl: string | null = null;
+    let botUserId: string | null = initialBotUserId;
     let reconnectAttempt = 0;
 
     while (!runtime.userStopped) {
       let heartbeatStarted = false;
+      let awaitingHeartbeatAck = false;
+      let lastHeartbeatAckAt: number | null = null;
       const wsUrl =
         sessionId !== null && lastSeq !== null && resumeGatewayUrl !== null
           ? resumeGatewayUrl
@@ -5225,18 +6339,21 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
                 : 41_250;
             if (!heartbeatStarted) {
               heartbeatStarted = true;
+              // @effect-diagnostics-next-line globalRandom:off -- Non-cryptographic Discord heartbeat jitter per gateway spec.
+              const initialJitterMs = Math.floor(intervalMs * Math.random());
               runFork(
-                Effect.sleep(Duration.millis(intervalMs)).pipe(
-                  Effect.andThen(
-                    Effect.sync(() => {
-                      if (ws.readyState === 1) {
-                        ws.send(encodeUnknownJsonSync({ op: 1, d: lastSeq }));
-                      }
-                    }),
-                  ),
-                  Effect.forever,
-                  Effect.forkIn(sessionScope),
-                ),
+                Effect.gen(function* () {
+                  yield* Effect.sleep(Duration.millis(initialJitterMs));
+                  while (ws.readyState === 1) {
+                    if (awaitingHeartbeatAck) {
+                      ws.close(4000, "Heartbeat ACK missed");
+                      break;
+                    }
+                    awaitingHeartbeatAck = true;
+                    ws.send(encodeUnknownJsonSync({ op: 1, d: lastSeq }));
+                    yield* Effect.sleep(Duration.millis(intervalMs));
+                  }
+                }).pipe(Effect.forkIn(sessionScope)),
               );
             }
             if (sessionId !== null && lastSeq !== null) {
@@ -5265,6 +6382,12 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
             return;
           }
 
+          if (frame.op === 11) {
+            awaitingHeartbeatAck = false;
+            lastHeartbeatAckAt = performance.now();
+            return;
+          }
+
           if (frame.op === 1) {
             ws.send(JSON.stringify({ op: 1, d: lastSeq }));
             return;
@@ -5287,6 +6410,7 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
 
           if (frame.op === 0 && frame.t === "READY") {
             reconnectAttempt = 0;
+            void lastHeartbeatAckAt;
             if (typeof dataObj?.session_id === "string" && dataObj.session_id.length > 0) {
               sessionId = dataObj.session_id;
             }
@@ -5296,7 +6420,12 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
             ) {
               resumeGatewayUrl = `${dataObj.resume_gateway_url}?v=10&encoding=json`;
             }
-            const user = dataObj?.user as { readonly username?: string } | undefined;
+            const user = dataObj?.user as
+              | { readonly id?: string; readonly username?: string }
+              | undefined;
+            if (typeof user?.id === "string" && user.id.length > 0) {
+              botUserId = user.id;
+            }
             enqueueGatewayEvent({
               kind: "channel_state",
               channel: "discord",
@@ -5325,7 +6454,24 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
             if (author?.bot === true) return;
             const channelId = dataObj.channel_id !== undefined ? String(dataObj.channel_id) : "";
             const userId = author?.id !== undefined ? String(author.id) : null;
-            const content = typeof dataObj.content === "string" ? dataObj.content : "";
+            const isGuildMessage = dataObj.guild_id !== undefined && dataObj.guild_id !== null;
+            let content = typeof dataObj.content === "string" ? dataObj.content : "";
+            if (isGuildMessage) {
+              if (botUserId === null) return;
+              const escapedId = botUserId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+              const mentionCheck = new RegExp(`<@!?${escapedId}>`);
+              const mentions = Array.isArray(dataObj.mentions) ? dataObj.mentions : [];
+              const mentionedInList = mentions.some(
+                (entry) =>
+                  entry !== null &&
+                  typeof entry === "object" &&
+                  (entry as { readonly id?: unknown }).id === botUserId,
+              );
+              if (!mentionedInList && !mentionCheck.test(content)) {
+                return;
+              }
+              content = content.replace(new RegExp(`<@!?${escapedId}>\\s*`, "g"), "").trim();
+            }
             const media: Array<GatewayInboundMedia> = [];
             if (Array.isArray(dataObj.attachments)) {
               for (const rawAtt of dataObj.attachments) {
@@ -5410,6 +6556,7 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
     appToken: string,
     initialWsUrl: string,
     secrets: ReadonlyArray<string>,
+    botUserId: string | null = null,
   ) {
     const runtime = channelStates.get("slack")!;
     let nextWsUrl: string | null = initialWsUrl;
@@ -5418,6 +6565,7 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
     while (!runtime.userStopped) {
       let wsUrl = nextWsUrl;
       nextWsUrl = null;
+      let immediateReconnect = false;
       if (wsUrl === null) {
         const openRes = yield* executeJsonHttp({
           method: "POST",
@@ -5459,24 +6607,18 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
         channel: "slack",
         wsUrl,
         secrets,
-        onOpen: () => {
-          reconnectAttempt = 0;
-          enqueueGatewayEvent({
-            kind: "channel_state",
-            channel: "slack",
-            state: "connected",
-            lastError: null,
-          });
-        },
         onMessage: (ws, payload) => {
           if (payload === null || typeof payload !== "object") return;
           const envelope = payload as {
             readonly envelope_id?: string;
             readonly type?: string;
+            readonly reason?: string;
             readonly payload?: {
               readonly type?: string;
               readonly user?: { readonly id?: string };
               readonly channel?: { readonly id?: string };
+              readonly container?: { readonly thread_ts?: string };
+              readonly message?: { readonly thread_ts?: string };
               readonly response_url?: string;
               readonly actions?: ReadonlyArray<{
                 readonly action_id?: string;
@@ -5490,6 +6632,7 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
                 readonly user?: string;
                 readonly text?: string;
                 readonly ts?: string;
+                readonly thread_ts?: string;
                 readonly files?: ReadonlyArray<{
                   readonly name?: string;
                   readonly title?: string;
@@ -5517,18 +6660,28 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
             return;
           }
           if (envelope.type === "disconnect") {
+            if (envelope.reason === "refresh_requested") {
+              immediateReconnect = true;
+              reconnectAttempt = 0;
+            }
             ws.close(1000, "Slack disconnect requested");
             return;
           }
           if (envelope.type === "interactive" && envelope.payload?.type === "block_actions") {
             const channelId = envelope.payload.channel?.id ?? "";
             const userId = envelope.payload.user?.id ?? null;
+            if (botUserId !== null && userId === botUserId) {
+              return;
+            }
+            const threadTs =
+              envelope.payload.container?.thread_ts ?? envelope.payload.message?.thread_ts;
+            const conversationId = formatSlackConversationId(channelId, threadTs);
             const action = envelope.payload.actions?.[0];
             const actionId = action?.action_id ?? (action?.value ? `approve:${action.value}` : "");
             if (channelId.length > 0 && actionId.length > 0) {
               enqueueGatewayEvent({
                 kind: "slack_interaction",
-                conversationId: channelId,
+                conversationId,
                 sender: { channelId, userId },
                 actionId,
                 responseUrl: envelope.payload.response_url,
@@ -5541,8 +6694,13 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
           if (
             event === undefined ||
             event.bot_id !== undefined ||
-            event.subtype === "bot_message"
+            event.subtype === "bot_message" ||
+            event.subtype === "message_changed" ||
+            event.subtype === "message_deleted"
           ) {
+            return;
+          }
+          if (botUserId !== null && event.user === botUserId) {
             return;
           }
           if (event.type !== "message" && event.type !== "app_mention") {
@@ -5582,10 +6740,11 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
 
           if (text.trim().length === 0 && media.length === 0) return;
 
+          const conversationId = formatSlackConversationId(channelId, event.thread_ts);
           enqueueGatewayEvent({
             kind: "incoming_message",
             channel: "slack",
-            conversationId: channelId,
+            conversationId,
             sender: { channelId, userId },
             text,
             ...(media.length > 0 ? { media } : {}),
@@ -5594,11 +6753,17 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
       });
 
       if (result.outcome === "stopped" || runtime.userStopped) break;
+      if (immediateReconnect) {
+        yield* Effect.yieldNow;
+        continue;
+      }
       yield* Effect.sleep(Duration.millis(computeReconnectDelayMs(reconnectAttempt++)));
     }
   });
 
-  const startWhatsAppSocket = Effect.fn("ChannelGatewayService.startWhatsAppSocket")(function* () {
+  const startWhatsAppSocket = Effect.fn("ChannelGatewayService.startWhatsAppSocket")(function* (
+    onOpen?: () => void,
+  ) {
     yield* loadState();
     const runtime = channelStates.get("whatsapp")!;
     const runFork = Effect.runForkWith(yield* Effect.context<never>());
@@ -5620,10 +6785,23 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
         if (typeof socketFactory !== "function") {
           throw new Error("Baileys makeWASocket export is missing.");
         }
+        const logger = createSilentBaileysLogger();
+        const rawAuthState = auth.state as
+          | { readonly creds?: unknown; readonly keys?: unknown }
+          | undefined;
+        const authState =
+          rawAuthState !== null &&
+          typeof rawAuthState === "object" &&
+          rawAuthState.keys !== undefined
+            ? {
+                ...rawAuthState,
+                keys:
+                  mod.makeCacheableSignalKeyStore?.(rawAuthState.keys, logger) ?? rawAuthState.keys,
+              }
+            : auth.state;
         const sock = socketFactory({
-          auth: auth.state,
-          printQRInTerminal: false,
-          logger: createSilentBaileysLogger(),
+          auth: authState,
+          logger,
           syncFullHistory: false,
           markOnlineOnConnect: false,
         });
@@ -5638,24 +6816,56 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
     const { mod, auth, sock } = loaded;
     whatsappSocket = sock;
     activeWhatsAppDownloadMedia = mod.downloadMediaMessage ?? null;
-    const loggedOutCode = mod.DisconnectReason?.loggedOut ?? 401;
+    const terminalDisconnectReasons = new Map<number, string>([
+      [
+        mod.DisconnectReason?.loggedOut ?? 401,
+        "WhatsApp session logged out. Re-link by scanning a new QR code.",
+      ],
+      [
+        mod.DisconnectReason?.forbidden ?? 403,
+        "WhatsApp connection forbidden (403). Check account status or re-link.",
+      ],
+      [
+        mod.DisconnectReason?.multideviceMismatch ?? 411,
+        "WhatsApp multi-device mismatch (411). Re-link WhatsApp in Settings.",
+      ],
+      [
+        mod.DisconnectReason?.connectionReplaced ?? 440,
+        "WhatsApp connection replaced by another session (440).",
+      ],
+      [
+        mod.DisconnectReason?.badSession ?? 500,
+        "WhatsApp session corrupted (500). Log out and re-link via QR code.",
+      ],
+    ]);
 
     const closeSignal = yield* Deferred.make<"reconnect" | "stop">();
     const resolveCloseSignal = (outcome: "reconnect" | "stop") => {
       Deferred.doneUnsafe(closeSignal, Exit.succeed(outcome));
     };
 
+    let pendingCredsSave: Promise<void> = Promise.resolve();
+    const flushCredsSave = async () => {
+      await pendingCredsSave.catch(() => {});
+    };
+    activeWhatsAppFlushCreds = flushCredsSave;
+
     runtime.closeHandle = () => {
-      try {
-        void sock.end?.(undefined);
-      } catch {
-        // Ignore teardown errors.
-      }
-      resolveCloseSignal("stop");
+      void flushCredsSave().finally(() => {
+        try {
+          void sock.end?.(undefined);
+        } catch {
+          // Ignore teardown errors.
+        }
+        resolveCloseSignal("stop");
+      });
     };
 
     sock.ev.on("creds.update", () => {
-      void auth.saveCreds().catch(() => {});
+      pendingCredsSave = pendingCredsSave
+        .catch(() => {})
+        .then(() => auth.saveCreds())
+        .catch(() => {});
     });
 
     sock.ev.on("connection.update", (update) => {
@@ -5676,6 +6886,7 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
         });
       }
       if (update.connection === "open") {
+        onOpen?.();
         const ownDigits = normalizePhoneNumber(sock.user?.id ?? "");
         const label = sock.user?.name || (ownDigits.length > 0 ? `+${ownDigits}` : "WhatsApp");
         enqueueGatewayEvent({
@@ -5688,21 +6899,33 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
         });
       }
       if (update.connection === "close") {
-        const statusCode = (
-          update.lastDisconnect?.error as
-            | { readonly output?: { readonly statusCode?: number } }
-            | undefined
-        )?.output?.statusCode;
-        const isLoggedOut = statusCode === loggedOutCode;
-        if (runtime.userStopped || isLoggedOut) {
+        const errObj = update.lastDisconnect?.error as
+          | { readonly output?: { readonly statusCode?: number }; readonly statusCode?: number }
+          | undefined;
+        const statusCode = errObj?.output?.statusCode ?? errObj?.statusCode;
+        const terminalMessage =
+          typeof statusCode === "number" ? terminalDisconnectReasons.get(statusCode) : undefined;
+        if (runtime.userStopped) {
           enqueueGatewayEvent({
             kind: "channel_state",
             channel: "whatsapp",
             state: "disconnected",
             qrCode: null,
-            lastError: isLoggedOut && !runtime.userStopped ? "WhatsApp session logged out." : null,
+            lastError: null,
           });
-          resolveCloseSignal("stop");
+          void flushCredsSave().finally(() => resolveCloseSignal("stop"));
+        } else if (terminalMessage !== undefined) {
+          runtime.userStopped = true;
+          whatsappSocket = null;
+          activeWhatsAppDownloadMedia = null;
+          enqueueGatewayEvent({
+            kind: "channel_state",
+            channel: "whatsapp",
+            state: "error",
+            qrCode: null,
+            lastError: terminalMessage,
+          });
+          void flushCredsSave().finally(() => resolveCloseSignal("stop"));
         } else {
           enqueueGatewayEvent({
             kind: "channel_state",
@@ -5710,7 +6933,7 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
             state: "connecting",
             qrCode: null,
           });
-          resolveCloseSignal("reconnect");
+          void flushCredsSave().finally(() => resolveCloseSignal("reconnect"));
         }
       }
     });
@@ -5735,37 +6958,40 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
         ) {
           continue;
         }
+        const unwrapped = unwrapWhatsAppMessage(msg.message);
+        const unwrappedMsg: BaileysIncomingMessage =
+          unwrapped != null && unwrapped !== msg.message ? { ...msg, message: unwrapped } : msg;
         const text =
-          msg.message?.conversation ??
-          msg.message?.extendedTextMessage?.text ??
-          msg.message?.imageMessage?.caption ??
-          msg.message?.documentMessage?.caption ??
+          unwrapped?.conversation ??
+          unwrapped?.extendedTextMessage?.text ??
+          unwrapped?.imageMessage?.caption ??
+          unwrapped?.documentMessage?.caption ??
           "";
         const media: Array<GatewayInboundMedia> = [];
-        if (msg.message?.audioMessage) {
-          const audio = msg.message.audioMessage;
+        if (unwrapped?.audioMessage) {
+          const audio = unwrapped.audioMessage;
           media.push({
             kind: "audio",
             fileName: audio.fileName ?? "voice.ogg",
             mimeType: audio.mimetype ?? "audio/ogg",
             sizeBytes: parseBaileysFileLength(audio.fileLength),
             downloadUrl: audio.url ?? undefined,
-            whatsappMessage: msg,
+            whatsappMessage: unwrappedMsg,
           });
         }
-        if (msg.message?.imageMessage) {
-          const image = msg.message.imageMessage;
+        if (unwrapped?.imageMessage) {
+          const image = unwrapped.imageMessage;
           media.push({
             kind: "image",
             fileName: image.fileName ?? "image.jpg",
             mimeType: image.mimetype ?? "image/jpeg",
             sizeBytes: parseBaileysFileLength(image.fileLength),
             downloadUrl: image.url ?? undefined,
-            whatsappMessage: msg,
+            whatsappMessage: unwrappedMsg,
           });
         }
-        if (msg.message?.documentMessage) {
-          const doc = msg.message.documentMessage;
+        if (unwrapped?.documentMessage) {
+          const doc = unwrapped.documentMessage;
           const docName = doc.fileName ?? doc.title ?? "document.bin";
           const docMime = doc.mimetype ?? "application/octet-stream";
           media.push({
@@ -5774,13 +7000,14 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
             mimeType: docMime,
             sizeBytes: parseBaileysFileLength(doc.fileLength),
             downloadUrl: doc.url ?? undefined,
-            whatsappMessage: msg,
+            whatsappMessage: unwrappedMsg,
           });
         }
         if (text.trim().length === 0 && media.length === 0) continue;
 
         const isFromMe = Boolean(msg.key?.fromMe);
         const ownPhone = sock.user?.id ?? null;
+        const ownLid = sock.user?.lid ?? null;
         const senderPhone = isFromMe
           ? (ownPhone ?? remoteJid)
           : (msg.key?.remoteJidAlt ?? remoteJid);
@@ -5793,6 +7020,7 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
             chatId: remoteJid,
             senderPhone,
             ownPhone,
+            ownLid,
             isFromMe,
           },
           text,
@@ -5815,8 +7043,8 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
     yield* stopChannel(channel, { userStopped: false });
     const runtime = channelStates.get(channel)!;
     runtime.userStopped = false;
-    runtime.configKey = buildChannelConfigKey(channel, settings);
-    const secrets = configuredSecrets(settings);
+    runtime.configKey = yield* buildChannelConfigKey(channel, settings);
+    const secrets = yield* resolveConfiguredSecrets(settings);
 
     yield* setChannelState(channel, {
       state: "connecting",
@@ -5826,7 +7054,16 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
 
     switch (channel) {
       case "telegram": {
-        const token = settingsSecretLiteral(settings.messagingGateways.telegram.botToken).trim();
+        const token = yield* resolveGatewaySecret(
+          settings.messagingGateways.telegram.botToken,
+        ).pipe(
+          Effect.tapError((error) =>
+            setChannelState(channel, {
+              state: "error",
+              lastError: sanitizeGatewayError(error.message, secrets),
+            }),
+          ),
+        );
         if (token.length === 0) {
           const message = "Telegram bot token is required.";
           yield* setChannelState(channel, { state: "error", lastError: message });
@@ -5881,7 +7118,14 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
       }
 
       case "discord": {
-        const token = settingsSecretLiteral(settings.messagingGateways.discord.botToken).trim();
+        const token = yield* resolveGatewaySecret(settings.messagingGateways.discord.botToken).pipe(
+          Effect.tapError((error) =>
+            setChannelState(channel, {
+              state: "error",
+              lastError: sanitizeGatewayError(error.message, secrets),
+            }),
+          ),
+        );
         if (token.length === 0) {
           const message = "Discord bot token is required.";
           yield* setChannelState(channel, { state: "error", lastError: message });
@@ -5914,8 +7158,14 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
           return yield* new MessagingGatewayError({ message });
         }
         const label = body?.username ? `@${body.username}` : (body?.id ?? "Discord Bot");
-        yield* setChannelState(channel, { accountLabel: label, lastError: null });
-        runtime.fiber = yield* runDiscordLoop(token, secrets).pipe(
+        const initialBotUserId =
+          typeof body?.id === "string" && body.id.length > 0 ? body.id : null;
+        yield* setChannelState(channel, {
+          accountLabel: label,
+          lastError: null,
+          lastVerifiedAt: yield* nowIso(),
+        });
+        runtime.fiber = yield* runDiscordLoop(token, secrets, initialBotUserId).pipe(
           Effect.catchCause((cause) =>
             Cause.hasInterruptsOnly(cause)
               ? Effect.void
@@ -5930,8 +7180,17 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
       }
 
       case "slack": {
-        const botToken = settingsSecretLiteral(settings.messagingGateways.slack.botToken).trim();
-        const appToken = settingsSecretLiteral(settings.messagingGateways.slack.appToken).trim();
+        const [botToken, appToken] = yield* Effect.all([
+          resolveGatewaySecret(settings.messagingGateways.slack.botToken),
+          resolveGatewaySecret(settings.messagingGateways.slack.appToken),
+        ]).pipe(
+          Effect.tapError((error) =>
+            setChannelState(channel, {
+              state: "error",
+              lastError: sanitizeGatewayError(error.message, secrets),
+            }),
+          ),
+        );
         if (botToken.length === 0 || appToken.length === 0) {
           const message = "Slack bot token and app-level token are required.";
           yield* setChannelState(channel, { state: "error", lastError: message });
@@ -5953,6 +7212,7 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
         const authBody = authRes.json as {
           readonly ok?: boolean;
           readonly user?: string;
+          readonly user_id?: string;
           readonly team?: string;
           readonly error?: string;
         } | null;
@@ -5999,8 +7259,16 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
         const label = authBody.team
           ? `${authBody.user ?? "Slack"} (${authBody.team})`
           : (authBody.user ?? "Slack Bot");
-        yield* setChannelState(channel, { accountLabel: label, lastError: null });
-        runtime.fiber = yield* runSlackLoop(appToken, openBody.url, secrets).pipe(
+        const botUserId =
+          typeof authBody.user_id === "string" && authBody.user_id.length > 0
+            ? authBody.user_id
+            : null;
+        yield* setChannelState(channel, {
+          accountLabel: label,
+          lastError: null,
+          lastVerifiedAt: yield* nowIso(),
+        });
+        runtime.fiber = yield* runSlackLoop(appToken, openBody.url, secrets, botUserId).pipe(
           Effect.catchCause((cause) =>
             Cause.hasInterruptsOnly(cause)
               ? Effect.void
@@ -6015,19 +7283,36 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
       }
 
       case "whatsapp": {
-        const firstClose = yield* startWhatsAppSocket().pipe(
+        let whatsappReconnectAttempt = 0;
+        const firstClose = yield* startWhatsAppSocket(() => {
+          whatsappReconnectAttempt = 0;
+        }).pipe(
           Effect.tapError((error) =>
             setChannelState("whatsapp", { state: "error", lastError: error.message }),
           ),
         );
         runtime.fiber = yield* Effect.gen(function* () {
-          let reconnectAttempt = 0;
           let outcome = yield* Deferred.await(firstClose);
           while (outcome === "reconnect" && !runtime.userStopped) {
-            yield* Effect.sleep(Duration.millis(computeReconnectDelayMs(reconnectAttempt++)));
+            yield* Effect.sleep(
+              Duration.millis(computeReconnectDelayMs(whatsappReconnectAttempt++)),
+            );
             if (runtime.userStopped) break;
-            const nextClose = yield* startWhatsAppSocket();
-            outcome = yield* Deferred.await(nextClose);
+            const nextResult = yield* startWhatsAppSocket(() => {
+              whatsappReconnectAttempt = 0;
+            }).pipe(
+              Effect.map((signal) => ({ ok: true as const, signal })),
+              Effect.catch((error) => Effect.succeed({ ok: false as const, error })),
+            );
+            if (!nextResult.ok) {
+              yield* setChannelState("whatsapp", {
+                state: "error",
+                lastError: nextResult.error.message,
+              });
+              outcome = "reconnect";
+              continue;
+            }
+            outcome = yield* Deferred.await(nextResult.signal);
           }
         }).pipe(
           Effect.catchCause((cause) =>
@@ -6047,41 +7332,71 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
 
   const reconcileSettings = Effect.fn("ChannelGatewayService.reconcileSettings")(function* (
     settings: ServerSettingsData,
+    expectedActionEpochs?: ReadonlyMap<MessagingGatewayChannel, number>,
   ) {
     const anyChannelEnabled =
       settings.messagingGateways.enabled &&
       CHANNELS.some((channel) => settings.messagingGateways[channel].enabled);
     if (!anyChannelEnabled) {
       for (const channel of CHANNELS) {
-        const runtime = channelStates.get(channel)!;
-        if (runtime.fiber !== null || runtime.state !== "disconnected") {
-          yield* stopChannel(channel, { userStopped: false });
-        }
-        runtime.configKey = buildChannelConfigKey(channel, settings);
+        yield* channelOpLocks.get(channel)!.withPermits(1)(
+          Effect.gen(function* () {
+            if (
+              expectedActionEpochs !== undefined &&
+              channelActionEpochs.get(channel) !== expectedActionEpochs.get(channel)
+            ) {
+              return;
+            }
+            const runtime = channelStates.get(channel)!;
+            if (runtime.fiber !== null || runtime.state !== "disconnected") {
+              yield* stopChannel(channel, { userStopped: false });
+            }
+            runtime.configKey = yield* buildChannelConfigKey(channel, settings);
+          }),
+        );
       }
-      yield* stopQueueConsumers();
+      const stillAnyActive = CHANNELS.some((channel) => {
+        const runtime = channelStates.get(channel)!;
+        return runtime.fiber !== null || runtime.state !== "disconnected";
+      });
+      if (!stillAnyActive) {
+        yield* stopQueueConsumers();
+      }
       return;
     }
 
     yield* ensureQueueConsumersStarted();
     for (const channel of CHANNELS) {
-      const shouldRun =
-        settings.messagingGateways.enabled && settings.messagingGateways[channel].enabled;
-      const runtime = channelStates.get(channel)!;
-      const nextConfigKey = buildChannelConfigKey(channel, settings);
-      if (!shouldRun) {
-        if (runtime.fiber !== null || runtime.state !== "disconnected") {
-          yield* stopChannel(channel, { userStopped: false });
-        }
-        runtime.configKey = nextConfigKey;
-        continue;
-      }
-      if (runtime.userStopped && runtime.configKey === nextConfigKey) {
-        continue;
-      }
-      if (runtime.fiber === null || runtime.configKey !== nextConfigKey) {
-        yield* connectChannel(channel, settings).pipe(Effect.ignore);
-      }
+      yield* channelOpLocks.get(channel)!.withPermits(1)(
+        Effect.gen(function* () {
+          if (
+            expectedActionEpochs !== undefined &&
+            channelActionEpochs.get(channel) !== expectedActionEpochs.get(channel)
+          ) {
+            return;
+          }
+          const shouldRun =
+            settings.messagingGateways.enabled && settings.messagingGateways[channel].enabled;
+          const runtime = channelStates.get(channel)!;
+          const nextConfigKey = yield* buildChannelConfigKey(channel, settings);
+          if (!shouldRun) {
+            if (runtime.fiber !== null || runtime.state !== "disconnected") {
+              yield* stopChannel(channel, { userStopped: false });
+            }
+            runtime.configKey = nextConfigKey;
+            return;
+          }
+          if (runtime.userStopped && runtime.configKey === nextConfigKey) {
+            return;
+          }
+          if (runtime.state === "error" && runtime.configKey === nextConfigKey) {
+            return;
+          }
+          if (runtime.fiber === null || runtime.configKey !== nextConfigKey) {
+            yield* connectChannel(channel, settings).pipe(Effect.ignore);
+          }
+        }),
+      );
     }
   });
 
@@ -6128,16 +7443,54 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
       }
 
       case "connect": {
-        yield* connectChannel(input.channel, settings);
-        const status = yield* buildChannelStatus(input.channel, settings);
-        return {
-          ok: true,
-          message: `Connected ${input.channel} gateway.`,
-          status,
-        };
+        return yield* channelOpLocks.get(input.channel)!.withPermits(1)(
+          Effect.gen(function* () {
+            bumpChannelActionEpoch(input.channel);
+            const runtime = channelStates.get(input.channel)!;
+            runtime.userStopped = false;
+            const gw = settings.messagingGateways;
+            let effectiveSettings = settings;
+            if (!gw.enabled || !gw[input.channel].enabled) {
+              effectiveSettings = yield* serverSettings
+                .updateSettings({
+                  messagingGateways: {
+                    ...gw,
+                    enabled: true,
+                    [input.channel]: {
+                      ...gw[input.channel],
+                      enabled: true,
+                    },
+                  },
+                })
+                .pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new MessagingGatewayError({
+                        message: `Failed to persist gateway settings: ${errorMessage(cause)}`,
+                      }),
+                  ),
+                );
+            }
+            yield* connectChannel(input.channel, effectiveSettings);
+            const status = yield* buildChannelStatus(input.channel, effectiveSettings);
+            if (input.channel === "whatsapp" && status.state === "connecting") {
+              return {
+                ok: true,
+                message: "Starting WhatsApp session: waiting for QR code...",
+                status,
+              };
+            }
+            return {
+              ok: true,
+              message: `Connected ${input.channel} gateway.`,
+              status,
+            };
+          }),
+        );
       }
 
       case "disconnect": {
+        bumpChannelActionEpoch(input.channel);
         yield* stopChannel(input.channel, { userStopped: true });
         const status = yield* buildChannelStatus(input.channel, settings);
         return {
@@ -6148,6 +7501,7 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
       }
 
       case "logout": {
+        bumpChannelActionEpoch(input.channel);
         if (input.channel === "whatsapp") {
           const activeSocket = whatsappSocket;
           channelStates.get("whatsapp")!.userStopped = true;
@@ -6210,6 +7564,7 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
       conversationId: targetId,
       text,
     });
+    yield* setChannelState(input.channel, { lastVerifiedAt: yield* nowIso() });
 
     const status = yield* buildChannelStatus(input.channel, settings);
     return {
@@ -6258,17 +7613,26 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
     }
 
     const gw = settings.messagingGateways;
-    if (
-      (input.channel === "telegram" &&
-        settingsSecretLiteral(gw.telegram.botToken).trim().length === 0) ||
-      (input.channel === "discord" &&
-        settingsSecretLiteral(gw.discord.botToken).trim().length === 0) ||
-      (input.channel === "slack" && settingsSecretLiteral(gw.slack.botToken).trim().length === 0)
-    ) {
-      return {
-        delivered: false,
-        error: `${input.channel} bot token is not configured.`,
-      };
+    if (input.channel !== "whatsapp") {
+      const tokenCheck = yield* resolveGatewaySecret(
+        input.channel === "telegram"
+          ? gw.telegram.botToken
+          : input.channel === "discord"
+            ? gw.discord.botToken
+            : gw.slack.botToken,
+      ).pipe(
+        Effect.map((token) => ({ ok: true as const, empty: token.length === 0 })),
+        Effect.catch((err) => Effect.succeed({ ok: false as const, error: err.message })),
+      );
+      if (!tokenCheck.ok) {
+        return { delivered: false, error: tokenCheck.error };
+      }
+      if (tokenCheck.empty) {
+        return {
+          delivered: false,
+          error: `${input.channel} bot token is not configured.`,
+        };
+      }
     }
 
     const runtime = channelStates.get(input.channel)!;
@@ -6342,6 +7706,17 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
     });
 
   const startRuntime: ChannelGatewayService["Service"]["startRuntime"] = Effect.gen(function* () {
+    const initialSettings = yield* serverSettings.getSettings.pipe(
+      Effect.orElseSucceed(() => null),
+    );
+    const anyInitialChannelEnabled =
+      initialSettings !== null &&
+      initialSettings.messagingGateways.enabled &&
+      CHANNELS.some((channel) => initialSettings.messagingGateways[channel].enabled);
+    if (anyInitialChannelEnabled) {
+      yield* loadBindings();
+    }
+
     const milestoneEvents = yield* milestoneHub.subscribe({
       types: ["thread.run_settled", "thread.needs_input", "thread.input_resolved"],
     });
@@ -6359,6 +7734,8 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
             threadByPendingRequest.delete(event.requestId);
             return;
           }
+
+          yield* loadBindings();
 
           if (event.type === "thread.needs_input") {
             if (event.kind !== "approval") return;
@@ -6422,17 +7799,31 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
                 requestId: event.requestId,
                 supportsButtons,
               });
-              yield* replyQuietly(
-                binding.channel,
-                binding.conversationId,
-                prompt,
-                supportsButtons ? event.requestId : undefined,
-              );
+              const delivery = yield* deliverMessage({
+                channel: binding.channel,
+                conversationId: binding.conversationId,
+                text: prompt,
+                ...(supportsButtons
+                  ? {
+                      inlineActions: [
+                        { label: "Approve", callbackData: `approve:${event.requestId}` },
+                        { label: "Deny", callbackData: `deny:${event.requestId}` },
+                      ],
+                    }
+                  : {}),
+              });
+              if (!delivery.delivered && !delivery.queued && delivery.error) {
+                yield* Effect.logWarning("Failed to deliver approval prompt", {
+                  channel: binding.channel,
+                  reason: delivery.error,
+                });
+              }
             }
             return;
           }
 
           if (event.type === "thread.run_settled") {
+            const stoppedStreams = yield* stopActiveRunsForThread(threadId);
             const matching = [...bindings.values()].filter(
               (binding) => binding.threadId === threadId,
             );
@@ -6441,21 +7832,97 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
             const replyText = yield* bridge
               .readLatestAssistantReply({ threadId, runId: event.runId })
               .pipe(Effect.orElseSucceed(() => null));
-            const rawMessage =
-              replyText !== null && replyText.trim().length > 0
-                ? replyText
-                : event.outcome === "completed"
-                  ? null
-                  : `Run ended (${event.outcome}).`;
+            let rawMessage: string | null =
+              replyText !== null && replyText.trim().length > 0 ? replyText : null;
+            if (event.outcome !== "completed") {
+              const failureDetail =
+                bridge.readRunFailureDetail !== undefined
+                  ? yield* bridge
+                      .readRunFailureDetail({ threadId, runId: event.runId })
+                      .pipe(Effect.orElseSucceed(() => null))
+                  : null;
+              const trimmedDetail = failureDetail?.trim() ?? "";
+              if (rawMessage === null) {
+                rawMessage =
+                  trimmedDetail.length > 0
+                    ? `Run ended (${event.outcome}): ${trimmedDetail}`
+                    : `Run ended (${event.outcome}).`;
+              } else if (trimmedDetail.length > 0) {
+                rawMessage = `${rawMessage}\n\n[Run ${event.outcome}: ${trimmedDetail}]`;
+              }
+            }
             if (rawMessage === null) return;
             const message = redactMemorySecrets(rawMessage);
+            const settledSettings = yield* serverSettings.getSettings.pipe(
+              Effect.orElseSucceed(() => null),
+            );
+            const nowMs = yield* Clock.currentTimeMillis;
 
             for (const binding of matching) {
-              yield* replyQuietly(binding.channel, binding.conversationId, message);
+              const streamState = stoppedStreams?.get(
+                bindingMapKey(binding.channel, binding.conversationId),
+              );
+              const canEditFinal =
+                streamState !== undefined &&
+                streamState.editsMade > 0 &&
+                streamState.placeholderMessageId !== null &&
+                (binding.channel === "telegram" ||
+                  binding.channel === "discord" ||
+                  binding.channel === "slack") &&
+                message.length <= CHANNEL_MAX_CHARS[binding.channel] &&
+                settledSettings !== null &&
+                channelStates.get(binding.channel)?.state === "connected" &&
+                streamState.retryAfterUntilMs <= nowMs;
+
+              if (canEditFinal) {
+                const edited = yield* editChannelMessage({
+                  channel: binding.channel,
+                  conversationId: binding.conversationId,
+                  messageId: streamState.placeholderMessageId!,
+                  placeholderChannelId: streamState.placeholderChannelId,
+                  text: message,
+                  settings: settledSettings,
+                });
+                if (edited.ok) {
+                  continue;
+                }
+              }
+
+              const delivery = yield* deliverMessage({
+                channel: binding.channel,
+                conversationId: binding.conversationId,
+                text: message,
+              });
+              if (!delivery.delivered && !delivery.queued && delivery.error) {
+                yield* Effect.logWarning("Failed to deliver run settled reply", {
+                  channel: binding.channel,
+                  reason: delivery.error,
+                });
+              }
             }
           }
         }),
       ),
+      Effect.forkScoped,
+    );
+
+    const domainEventsStream =
+      options.domainEvents ??
+      (Option.isSome(threadsOpt)
+        ? Stream.unwrap(
+            Effect.try({
+              try: () => threadsOpt.value.streamDomainEvents,
+              catch: (cause) =>
+                new MessagingGatewayError({
+                  message: cause instanceof Error ? cause.message : String(cause),
+                }),
+            }).pipe(Effect.orElseSucceed(() => Stream.empty)),
+          )
+        : Stream.empty);
+
+    yield* domainEventsStream.pipe(
+      Stream.runForEach((event) => handleDomainProgressEvent(event).pipe(Effect.ignoreCause)),
+      Effect.ignoreCause,
       Effect.forkScoped,
     );
 
@@ -6465,11 +7932,13 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
       Effect.forkScoped,
     );
 
-    const initialSettings = yield* serverSettings.getSettings.pipe(
-      Effect.orElseSucceed(() => null),
-    );
     if (initialSettings !== null) {
-      yield* reconcileSettings(initialSettings);
+      const startupEpochSnapshot = new Map(channelActionEpochs);
+      yield* serverSettings.getSettings.pipe(
+        Effect.flatMap((latestSettings) => reconcileSettings(latestSettings, startupEpochSnapshot)),
+        Effect.ignore,
+        Effect.forkIn(serviceScope),
+      );
     }
   }).pipe(Effect.withSpan("ChannelGatewayService.startRuntime"));
 

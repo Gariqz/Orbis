@@ -15,11 +15,13 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   AutomationRecipe,
   BUILTIN_AUTOMATION_RECIPES,
+  BUILTIN_STARTER_PACKS,
   ORBIS_HARNESS_PACK_VERSION,
   exportHarnessPack,
   mergeHarnessPackIntoSettings,
   parseHarnessPackJson,
   sanitizeAutomationRecipeForExport,
+  validateRemoteHarnessPackUrl,
   type HarnessPackSettingsSlice,
 } from "./harnessPacks.ts";
 
@@ -818,6 +820,19 @@ describe("mergeHarnessPackIntoSettings", () => {
         enabled: true,
         defaultProjectId: "proj-local-1" as ProjectId,
         requireApprovalForRemoteTools: true,
+        streamingProgress: true,
+        voiceTranscriptionMode: "local",
+        channelBindings: [
+          {
+            id: "binding-secret-1",
+            channel: "telegram",
+            conversationId: "999888777",
+            projectId: "proj-local-1" as ProjectId,
+            defaultRoleId: "coder",
+            useWorktree: true,
+            label: "Private Ops Chat",
+          },
+        ],
         telegram: {
           enabled: true,
           botToken: "123456:TG_SUPER_SECRET_TOKEN",
@@ -861,6 +876,9 @@ describe("mergeHarnessPackIntoSettings", () => {
       enabled: true,
       defaultProjectId: null,
       requireApprovalForRemoteTools: true,
+      streamingProgress: true,
+      voiceTranscriptionMode: "local",
+      channelBindings: [],
       telegram: { enabled: true, botToken: "", allowedChatIds: [] },
       discord: { enabled: true, botToken: "", allowedChannelIds: [], allowedUserIds: [] },
       slack: {
@@ -882,6 +900,8 @@ describe("mergeHarnessPackIntoSettings", () => {
     expect(serialized).not.toContain("+15550001111");
     expect(serialized).not.toContain("999888777");
     expect(serialized).not.toContain("proj-local-1");
+    expect(serialized).not.toContain("binding-secret-1");
+    expect(serialized).not.toContain("Private Ops Chat");
 
     const parsed = parseHarnessPackJson(serialized);
     expect(parsed).toEqual({ ok: true, pack: exported });
@@ -890,6 +910,17 @@ describe("mergeHarnessPackIntoSettings", () => {
       ...exported,
       messagingGateways: {
         ...exported.messagingGateways,
+        channelBindings: [
+          {
+            id: "tampered-binding",
+            channel: "slack",
+            conversationId: "C99999",
+            projectId: "proj-leaked",
+            defaultRoleId: null,
+            useWorktree: false,
+            label: "Leaked",
+          },
+        ],
         telegram: { enabled: true, botToken: "LEAKED_TG", allowedChatIds: ["111"] },
         discord: {
           enabled: true,
@@ -909,6 +940,7 @@ describe("mergeHarnessPackIntoSettings", () => {
     const parsedTampered = parseHarnessPackJson(tampered);
     expect(parsedTampered.ok).toBe(true);
     if (parsedTampered.ok) {
+      expect(parsedTampered.pack.messagingGateways?.channelBindings).toEqual([]);
       expect(parsedTampered.pack.messagingGateways?.telegram.botToken).toBe("");
       expect(parsedTampered.pack.messagingGateways?.discord.botToken).toBe("");
       expect(parsedTampered.pack.messagingGateways?.slack.botToken).toBe("");
@@ -916,7 +948,7 @@ describe("mergeHarnessPackIntoSettings", () => {
     }
   });
 
-  it("preserves local messagingGateways tokens, allowlists, and vault path on merge and replace", () => {
+  it("preserves local messagingGateways tokens, allowlists, bindings, and vault path on merge and replace", () => {
     const localSettings = makeSettings({
       projectMemory: {
         enabled: true,
@@ -933,6 +965,19 @@ describe("mergeHarnessPackIntoSettings", () => {
         enabled: false,
         defaultProjectId: "local-project" as ProjectId,
         requireApprovalForRemoteTools: false,
+        streamingProgress: false,
+        voiceTranscriptionMode: "off",
+        channelBindings: [
+          {
+            id: "local-binding-1",
+            channel: "discord",
+            conversationId: "local-dc-chan",
+            projectId: "local-project" as ProjectId,
+            defaultRoleId: "reviewer",
+            useWorktree: true,
+            label: "Local Review Channel",
+          },
+        ],
         telegram: {
           enabled: false,
           botToken: "local-tg-token",
@@ -977,6 +1022,19 @@ describe("mergeHarnessPackIntoSettings", () => {
           enabled: true,
           defaultProjectId: "foreign-project" as ProjectId,
           requireApprovalForRemoteTools: true,
+          streamingProgress: true,
+          voiceTranscriptionMode: "cloud",
+          channelBindings: [
+            {
+              id: "foreign-binding",
+              channel: "slack",
+              conversationId: "sl-c",
+              projectId: "foreign-project" as ProjectId,
+              defaultRoleId: null,
+              useWorktree: false,
+              label: "Foreign",
+            },
+          ],
           telegram: { enabled: true, botToken: "foreign-tg", allowedChatIds: ["999"] },
           discord: {
             enabled: true,
@@ -1020,6 +1078,19 @@ describe("mergeHarnessPackIntoSettings", () => {
       enabled: true,
       defaultProjectId: "local-project",
       requireApprovalForRemoteTools: true,
+      streamingProgress: true,
+      voiceTranscriptionMode: "cloud",
+      channelBindings: [
+        {
+          id: "local-binding-1",
+          channel: "discord",
+          conversationId: "local-dc-chan",
+          projectId: "local-project",
+          defaultRoleId: "reviewer",
+          useWorktree: true,
+          label: "Local Review Channel",
+        },
+      ],
       telegram: {
         enabled: true,
         botToken: "local-tg-token",
@@ -1057,6 +1128,17 @@ describe("mergeHarnessPackIntoSettings", () => {
     expect(replaced.messagingGateways?.slack.botToken).toBe("local-slack-bot");
     expect(replaced.messagingGateways?.slack.appToken).toBe("local-slack-app");
     expect(replaced.messagingGateways?.defaultProjectId).toBe("local-project");
+    expect(replaced.messagingGateways?.channelBindings).toEqual([
+      {
+        id: "local-binding-1",
+        channel: "discord",
+        conversationId: "local-dc-chan",
+        projectId: "local-project",
+        defaultRoleId: "reviewer",
+        useWorktree: true,
+        label: "Local Review Channel",
+      },
+    ]);
   });
 });
 
@@ -1303,6 +1385,69 @@ describe("automationRecipes and BUILTIN_AUTOMATION_RECIPES", () => {
     expect(parsedLegacy.ok).toBe(true);
     if (parsedLegacy.ok) {
       expect(parsedLegacy.pack.automationRecipes).toBeUndefined();
+    }
+  });
+});
+
+describe("BUILTIN_STARTER_PACKS", () => {
+  it("provides 4 secret-free curated starter packs that parse cleanly", () => {
+    expect(BUILTIN_STARTER_PACKS.map((pack) => pack.name)).toEqual([
+      "Solo Fast",
+      "Fullstack Verified",
+      "PR & CI Autopilot",
+      "Obsidian Researcher",
+    ]);
+
+    for (const starter of BUILTIN_STARTER_PACKS) {
+      const serialized = JSON.stringify(starter);
+      const parsed = parseHarnessPackJson(serialized);
+      expect(parsed).toEqual({ ok: true, pack: starter });
+      expect(starter.approvalGateway?.webhookUrl ?? "").toBe("");
+      expect(serialized).not.toContain("obsidianVaultPath");
+    }
+  });
+});
+
+describe("validateRemoteHarnessPackUrl", () => {
+  it("allows valid public HTTPS and GitHub Gist raw URLs", () => {
+    expect(
+      validateRemoteHarnessPackUrl(
+        "https://gist.githubusercontent.com/alice/12345/raw/team.orbis-pack.json",
+      ),
+    ).toEqual({
+      ok: true,
+      url: "https://gist.githubusercontent.com/alice/12345/raw/team.orbis-pack.json",
+    });
+    expect(validateRemoteHarnessPackUrl("  https://example.com/packs/default.json  ")).toEqual({
+      ok: true,
+      url: "https://example.com/packs/default.json",
+    });
+  });
+
+  it("blocks http:, embedded credentials, loopback, private IPs, and cloud metadata endpoints", () => {
+    const blockedUrls = [
+      "",
+      "not-a-url",
+      "http://example.com/pack.json",
+      "file:///etc/passwd",
+      "https://user:secret@example.com/pack.json",
+      "https://token@gist.githubusercontent.com/alice/123/raw/pack.json",
+      "https://@example.com/pack.json",
+      "https://localhost/pack.json",
+      "https://127.0.0.1:8443/pack.json",
+      "https://[::1]/pack.json",
+      "https://10.0.0.5/pack.json",
+      "https://172.16.10.2/pack.json",
+      "https://192.168.1.20/pack.json",
+      "https://[fc00::1]/pack.json",
+      "https://[fe80::1]/pack.json",
+      "https://169.254.169.254/latest/meta-data/",
+      "https://[::ffff:169.254.169.254]/latest/meta-data/",
+      "https://metadata.google.internal/computeMetadata/v1/",
+    ];
+
+    for (const candidate of blockedUrls) {
+      expect(validateRemoteHarnessPackUrl(candidate).ok).toBe(false);
     }
   });
 });

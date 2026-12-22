@@ -148,6 +148,17 @@ for (const entry of NodeFS.readdirSync(serverDistSrc, { withFileTypes: true })) 
   );
 }
 
+const serverWasmSrc = NodePath.join(serverDistSrc, "wasm");
+const serverSimdWasmSrc = NodePath.join(serverWasmSrc, "simd.wasm");
+if (!NodeFS.existsSync(serverSimdWasmSrc)) {
+  throw new Error(
+    `Missing Baileys WASM asset at ${serverSimdWasmSrc}. Rebuild apps/server before staging Tauri resources.`,
+  );
+}
+if (NodeFS.existsSync(serverWasmSrc)) {
+  NodeFS.cpSync(serverWasmSrc, NodePath.join(serverDistDest, "wasm"), { recursive: true });
+}
+
 const monitorBinaryName = platform === "win32" ? "t3-resource-monitor.exe" : "t3-resource-monitor";
 const monitorTargetDir = NodePath.join(repoRoot, "native", "resource-monitor", "target");
 const monitorCandidates = [

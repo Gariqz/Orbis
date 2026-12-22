@@ -2264,6 +2264,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         "simlockDeviceHosts.[].agentToken",
         "usageLimitSources.*.managementKey",
         "textGenerators.*.apiKey",
+        "messagingGateways.telegram.botToken",
+        "messagingGateways.discord.botToken",
+        "messagingGateways.slack.botToken",
+        "messagingGateways.slack.appToken",
       ]);
     }),
   );
@@ -4196,6 +4200,9 @@ it.effect("stores messagingGateways tokens in ServerSecretStore, redacts, and pr
         enabled: true,
         defaultProjectId: null,
         requireApprovalForRemoteTools: true,
+        streamingProgress: true,
+        voiceTranscriptionMode: "auto",
+        channelBindings: [],
         telegram: {
           enabled: true,
           botToken: "123456:tg-secret-token",

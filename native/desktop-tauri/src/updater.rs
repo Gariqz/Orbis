@@ -17,6 +17,15 @@ pub const MAX_UPDATE_DOWNLOAD_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_CHECKSUM_DOWNLOAD_BYTES: u64 = 1024 * 1024;
 const MAX_ASSET_FILENAME_CHARS: usize = 160;
 const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(200);
+pub const EXPECTED_MACOS_BUNDLE_ID: &str = "com.t3tools.t3code.tauri";
+const MACOS_DEFAULT_APP_PATH: &str = "/Applications/Orbis.app";
+const MACOS_APPLICATIONS_DIR: &str = "/Applications";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstallAssetOutcome {
+    AtomicSwapLaunched,
+    ExternalInstallerOpened,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -1109,27 +1118,418 @@ pub fn validate_downloaded_asset_path(
     Ok(canonical_asset)
 }
 
-pub fn install_downloaded_asset(updates_dir: &Path, asset_path: &Path) -> Result<(), String> {
+pub fn shell_quote(raw: &str) -> String {
+    let mut quoted = String::with_capacity(raw.len() + 2);
+    quoted.push('\'');
+    for ch in raw.chars() {
+        if ch == '\'' {
+            quoted.push_str("'\"'\"'");
+        } else {
+            quoted.push(ch);
+        }
+    }
+    quoted.push('\'');
+    quoted
+}
+
+pub fn resolve_macos_target_app_from_exe(current_exe: Option<&Path>) -> PathBuf {
+    if let Some(exe) = current_exe {
+        for ancestor in exe.ancestors() {
+            if ancestor
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
+                && ancestor.starts_with(MACOS_APPLICATIONS_DIR)
+                && ancestor != Path::new(MACOS_APPLICATIONS_DIR)
+            {
+                return ancestor.to_path_buf();
+            }
+        }
+    }
+    PathBuf::from(MACOS_DEFAULT_APP_PATH)
+}
+
+pub fn build_macos_dmg_swap_script(
+    dmg_path: &Path,
+    target_app_path: &Path,
+    current_pid: u32,
+    expected_bundle_id: &str,
+) -> Result<String, String> {
+    if current_pid == 0 {
+        return Err("Current process PID must be non-zero".to_string());
+    }
+
+    let trimmed_bundle_id = expected_bundle_id.trim();
+    if trimmed_bundle_id.is_empty()
+        || trimmed_bundle_id.contains('\0')
+        || trimmed_bundle_id.chars().any(char::is_whitespace)
+    {
+        return Err("Expected macOS bundle identifier is invalid".to_string());
+    }
+
+    let dmg_str = dmg_path
+        .to_str()
+        .filter(|s| !s.is_empty() && !s.contains('\0'))
+        .ok_or_else(|| "DMG path must be valid UTF-8 without NUL bytes".to_string())?;
+
+    let target_str = target_app_path
+        .to_str()
+        .filter(|s| !s.is_empty() && !s.contains('\0'))
+        .ok_or_else(|| "Target app path must be valid UTF-8 without NUL bytes".to_string())?;
+
+    let is_app_bundle = target_app_path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("app"));
+    if !is_app_bundle {
+        return Err("Target app path must end with .app".to_string());
+    }
+
+    let target_parent = target_app_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .ok_or_else(|| "Target app path must have a parent directory".to_string())?;
+    let rollback_path = target_parent.join(".orbis-rollback.app");
+    let rollback_str = rollback_path
+        .to_str()
+        .filter(|s| !s.contains('\0'))
+        .ok_or_else(|| "Rollback app path is invalid".to_string())?;
+
+    let quoted_dmg = shell_quote(dmg_str);
+    let quoted_target = shell_quote(target_str);
+    let quoted_rollback = shell_quote(rollback_str);
+    let quoted_bundle_id = shell_quote(trimmed_bundle_id);
+
+    Ok(format!(
+        "#!/bin/sh\n\
+         set -u\n\
+         \n\
+         DMG_PATH={quoted_dmg}\n\
+         TARGET_APP={quoted_target}\n\
+         ROLLBACK_APP={quoted_rollback}\n\
+         EXPECTED_BUNDLE_ID={quoted_bundle_id}\n\
+         APP_PID={current_pid}\n\
+         SELF_SCRIPT=\"$0\"\n\
+         MOUNT_POINT=\"\"\n\
+         MOVED_TO_ROLLBACK=0\n\
+         SWAP_COMMITTED=0\n\
+         \n\
+         cleanup() {{\n\
+           if [ \"$MOVED_TO_ROLLBACK\" -eq 1 ] && [ \"$SWAP_COMMITTED\" -eq 0 ] && [ -e \"$ROLLBACK_APP\" ]; then\n\
+             /bin/rm -rf -- \"$TARGET_APP\" >/dev/null 2>&1 || true\n\
+             /bin/mv -f -- \"$ROLLBACK_APP\" \"$TARGET_APP\" >/dev/null 2>&1 || true\n\
+           fi\n\
+           if [ -n \"$MOUNT_POINT\" ] && [ -d \"$MOUNT_POINT\" ]; then\n\
+             /usr/bin/hdiutil detach \"$MOUNT_POINT\" -quiet >/dev/null 2>&1 || /usr/bin/hdiutil detach -force \"$MOUNT_POINT\" -quiet >/dev/null 2>&1 || true\n\
+             /bin/rmdir \"$MOUNT_POINT\" >/dev/null 2>&1 || true\n\
+           fi\n\
+           /bin/rm -f -- \"$SELF_SCRIPT\" >/dev/null 2>&1 || true\n\
+         }}\n\
+         trap cleanup EXIT INT TERM\n\
+         \n\
+         WAIT_ITER=0\n\
+         while /bin/kill -0 \"$APP_PID\" >/dev/null 2>&1; do\n\
+           if [ \"$WAIT_ITER\" -ge 100 ]; then\n\
+             exit 1\n\
+           fi\n\
+           WAIT_ITER=$((WAIT_ITER + 1))\n\
+           /bin/sleep 0.2\n\
+         done\n\
+         \n\
+         MOUNT_POINT=$(/usr/bin/mktemp -d \"${{TMPDIR:-/tmp}}/orbis-dmg-mount.XXXXXX\") || exit 1\n\
+         if ! /usr/bin/hdiutil attach -nobrowse -readonly -mountpoint \"$MOUNT_POINT\" \"$DMG_PATH\" >/dev/null 2>&1; then\n\
+           exit 1\n\
+         fi\n\
+         \n\
+         SOURCE_APP=\"\"\n\
+         if [ -d \"$MOUNT_POINT/Orbis.app\" ]; then\n\
+           SOURCE_APP=\"$MOUNT_POINT/Orbis.app\"\n\
+         else\n\
+           for CANDIDATE in \"$MOUNT_POINT\"/*.app; do\n\
+             if [ -d \"$CANDIDATE\" ]; then\n\
+               SOURCE_APP=\"$CANDIDATE\"\n\
+               break\n\
+             fi\n\
+           done\n\
+         fi\n\
+         if [ -z \"$SOURCE_APP\" ] || [ ! -d \"$SOURCE_APP\" ]; then\n\
+           exit 1\n\
+         fi\n\
+         \n\
+         BUNDLE_ID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' \"$SOURCE_APP/Contents/Info.plist\" 2>/dev/null || true)\n\
+         if [ \"$BUNDLE_ID\" != \"$EXPECTED_BUNDLE_ID\" ]; then\n\
+           exit 1\n\
+         fi\n\
+         \n\
+         if [ -e \"$ROLLBACK_APP\" ]; then\n\
+           /bin/rm -rf -- \"$ROLLBACK_APP\" || exit 1\n\
+         fi\n\
+         if [ -e \"$TARGET_APP\" ]; then\n\
+           if ! /bin/mv -f -- \"$TARGET_APP\" \"$ROLLBACK_APP\"; then\n\
+             exit 1\n\
+           fi\n\
+           MOVED_TO_ROLLBACK=1\n\
+         fi\n\
+         \n\
+         if ! /usr/bin/ditto \"$SOURCE_APP\" \"$TARGET_APP\"; then\n\
+           /bin/rm -rf -- \"$TARGET_APP\" >/dev/null 2>&1 || true\n\
+           if [ \"$MOVED_TO_ROLLBACK\" -eq 1 ] && [ -e \"$ROLLBACK_APP\" ]; then\n\
+             /bin/mv -f -- \"$ROLLBACK_APP\" \"$TARGET_APP\" >/dev/null 2>&1 || true\n\
+           fi\n\
+           exit 1\n\
+         fi\n\
+         \n\
+         /usr/bin/xattr -dr com.apple.quarantine \"$TARGET_APP\" >/dev/null 2>&1 || true\n\
+         SWAP_COMMITTED=1\n\
+         \n\
+         if [ \"$MOVED_TO_ROLLBACK\" -eq 1 ] && [ -e \"$ROLLBACK_APP\" ]; then\n\
+           /bin/rm -rf -- \"$ROLLBACK_APP\" >/dev/null 2>&1 || true\n\
+         fi\n\
+         \n\
+         /usr/bin/hdiutil detach \"$MOUNT_POINT\" -quiet >/dev/null 2>&1 || /usr/bin/hdiutil detach -force \"$MOUNT_POINT\" -quiet >/dev/null 2>&1 || true\n\
+         /bin/rmdir \"$MOUNT_POINT\" >/dev/null 2>&1 || true\n\
+         MOUNT_POINT=\"\"\n\
+         \n\
+         /usr/bin/open -a \"$TARGET_APP\" >/dev/null 2>&1 || /usr/bin/open \"$TARGET_APP\" >/dev/null 2>&1 || true\n"
+    ))
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn probe_dir_writable(dir: &Path) -> bool {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    if !dir.is_dir() {
+        return false;
+    }
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let probe = dir.join(format!(".orbis-write-probe-{}-{nanos}", std::process::id()));
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&probe)
+    {
+        Ok(file) => {
+            drop(file);
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+#[cfg(any(target_os = "macos", all(unix, test)))]
+fn write_executable_script_0700(path: &Path, contents: &str) -> Result<(), String> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
+    let _ = std::fs::remove_file(path);
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o700)
+        .open(path)
+        .map_err(|err| format!("Failed to create update swap script: {err}"))?;
+    file.write_all(contents.as_bytes())
+        .map_err(|err| format!("Failed to write update swap script: {err}"))?;
+    file.flush()
+        .map_err(|err| format!("Failed to flush update swap script: {err}"))?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
+        .map_err(|err| format!("Failed to set permissions on update swap script: {err}"))?;
+    Ok(())
+}
+
+#[cfg(any(target_os = "linux", all(unix, test)))]
+fn replace_file_atomically_0755(source_path: &Path, target_path: &Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let parent = target_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .ok_or_else(|| "Target binary path has no parent directory".to_string())?;
+    if !parent.is_dir() {
+        return Err("Target binary directory does not exist".to_string());
+    }
+
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let staged_path = parent.join(format!(
+        ".orbis-update-{}-{nanos}.tmp",
+        std::process::id()
+    ));
+
+    if let Err(err) = std::fs::copy(source_path, &staged_path) {
+        let _ = std::fs::remove_file(&staged_path);
+        return Err(format!("Failed to stage update binary: {err}"));
+    }
+    if let Err(err) =
+        std::fs::set_permissions(&staged_path, std::fs::Permissions::from_mode(0o755))
+    {
+        let _ = std::fs::remove_file(&staged_path);
+        return Err(format!("Failed to mark update binary executable: {err}"));
+    }
+    if let Err(err) = std::fs::rename(&staged_path, target_path) {
+        let _ = std::fs::remove_file(&staged_path);
+        return Err(format!("Failed to replace target binary: {err}"));
+    }
+    Ok(())
+}
+
+fn has_ascii_extension(path: &Path, ext: &str) -> bool {
+    path.extension()
+        .and_then(|value| value.to_str())
+        .is_some_and(|value| value.eq_ignore_ascii_case(ext))
+}
+
+#[cfg(target_os = "macos")]
+fn is_macos_app_target_writable(target_app_path: &Path) -> bool {
+    let Some(parent) = target_app_path.parent() else {
+        return false;
+    };
+    if !probe_dir_writable(parent) {
+        return false;
+    }
+    if target_app_path.exists() {
+        let probe_target = if target_app_path.join("Contents").is_dir() {
+            target_app_path.join("Contents")
+        } else {
+            target_app_path.to_path_buf()
+        };
+        return probe_dir_writable(&probe_target);
+    }
+    true
+}
+
+#[cfg(target_os = "macos")]
+fn open_macos_external_installer(asset_path: &Path) -> Result<InstallAssetOutcome, String> {
+    let status = std::process::Command::new("open")
+        .arg(asset_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|err| format!("Failed to launch update installer: {err}"))?;
+    if status.success() {
+        Ok(InstallAssetOutcome::ExternalInstallerOpened)
+    } else {
+        Err(format!("Update installer exited with status {status}"))
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn install_macos_dmg_atomic(dmg_path: &Path) -> Result<InstallAssetOutcome, String> {
+    if !has_ascii_extension(dmg_path, "dmg") {
+        return open_macos_external_installer(dmg_path);
+    }
+
+    let exe_path = std::env::current_exe().ok();
+    let target_app_path = resolve_macos_target_app_from_exe(exe_path.as_deref());
+    if !is_macos_app_target_writable(&target_app_path) {
+        return open_macos_external_installer(dmg_path);
+    }
+
+    let current_pid = std::process::id();
+    let script_contents = build_macos_dmg_swap_script(
+        dmg_path,
+        &target_app_path,
+        current_pid,
+        EXPECTED_MACOS_BUNDLE_ID,
+    )?;
+
+    let script_path = std::env::temp_dir().join(format!("orbis-apply-update-{current_pid}.sh"));
+    write_executable_script_0700(&script_path, &script_contents)?;
+
+    std::process::Command::new("/bin/sh")
+        .arg(&script_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|err| {
+            let _ = std::fs::remove_file(&script_path);
+            format!("Failed to launch macOS update swap script: {err}")
+        })?;
+
+    Ok(InstallAssetOutcome::AtomicSwapLaunched)
+}
+
+#[cfg(target_os = "linux")]
+fn resolve_writable_linux_appimage_target() -> Option<PathBuf> {
+    let raw = std::env::var_os("APPIMAGE").filter(|v| !v.is_empty())?;
+    let target = PathBuf::from(raw);
+    let parent = target.parent()?;
+    if probe_dir_writable(parent) {
+        Some(target)
+    } else {
+        None
+    }
+}
+
+pub fn will_install_launch_atomic_swap(
+    updates_dir: &Path,
+    asset_path: &Path,
+) -> Result<bool, String> {
     let verified_path = validate_downloaded_asset_path(updates_dir, asset_path)?;
 
     #[cfg(target_os = "macos")]
     {
-        let status = std::process::Command::new("open")
-            .arg(&verified_path)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map_err(|err| format!("Failed to launch update installer: {err}"))?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(format!("Update installer exited with status {status}"))
+        if !has_ascii_extension(&verified_path, "dmg") {
+            return Ok(false);
         }
+        let exe_path = std::env::current_exe().ok();
+        let target_app_path = resolve_macos_target_app_from_exe(exe_path.as_deref());
+        Ok(is_macos_app_target_writable(&target_app_path))
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        Ok(has_ascii_extension(&verified_path, "exe")
+            || has_ascii_extension(&verified_path, "msi"))
     }
 
     #[cfg(target_os = "linux")]
     {
+        Ok(has_ascii_extension(&verified_path, "appimage")
+            && resolve_writable_linux_appimage_target().is_some())
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    {
+        let _ = verified_path;
+        Ok(false)
+    }
+}
+
+pub fn install_downloaded_asset(
+    updates_dir: &Path,
+    asset_path: &Path,
+) -> Result<InstallAssetOutcome, String> {
+    let verified_path = validate_downloaded_asset_path(updates_dir, asset_path)?;
+
+    #[cfg(target_os = "macos")]
+    {
+        install_macos_dmg_atomic(&verified_path)
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        if has_ascii_extension(&verified_path, "appimage")
+            && let Some(target_appimage) = resolve_writable_linux_appimage_target()
+        {
+            replace_file_atomically_0755(&verified_path, &target_appimage)?;
+            std::process::Command::new(&target_appimage)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|err| format!("Failed to relaunch updated AppImage: {err}"))?;
+            return Ok(InstallAssetOutcome::AtomicSwapLaunched);
+        }
+
         std::process::Command::new("xdg-open")
             .arg(&verified_path)
             .stdin(Stdio::null())
@@ -1137,23 +1537,49 @@ pub fn install_downloaded_asset(updates_dir: &Path, asset_path: &Path) -> Result
             .stderr(Stdio::null())
             .spawn()
             .map_err(|err| format!("Failed to launch update installer: {err}"))?;
-        Ok(())
+        Ok(InstallAssetOutcome::ExternalInstallerOpened)
     }
 
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+        if has_ascii_extension(&verified_path, "exe") {
+            std::process::Command::new(&verified_path)
+                .arg("/S")
+                .creation_flags(CREATE_NO_WINDOW)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|err| format!("Failed to launch Windows update installer: {err}"))?;
+            return Ok(InstallAssetOutcome::AtomicSwapLaunched);
+        }
+
+        if has_ascii_extension(&verified_path, "msi") {
+            std::process::Command::new("msiexec")
+                .arg("/i")
+                .arg(&verified_path)
+                .creation_flags(CREATE_NO_WINDOW)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|err| format!("Failed to launch Windows MSI installer: {err}"))?;
+            return Ok(InstallAssetOutcome::AtomicSwapLaunched);
+        }
 
         std::process::Command::new("cmd")
             .args(["/C", "start", ""])
             .arg(&verified_path)
-            .creation_flags(0x0800_0000)
+            .creation_flags(CREATE_NO_WINDOW)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
             .map_err(|err| format!("Failed to launch update installer: {err}"))?;
-        Ok(())
+        Ok(InstallAssetOutcome::ExternalInstallerOpened)
     }
 
     #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
@@ -1592,5 +2018,235 @@ mod tests {
         let err = verify_bytes_sha256(tampered, &expected).unwrap_err();
         assert!(err.contains("checksum verification failed"));
         assert!(verify_sha256_digest("not-hex", &expected).is_err());
+    }
+
+    #[test]
+    fn shell_quote_escapes_single_quotes_and_metacharacters() {
+        assert_eq!(shell_quote("/Applications/Orbis.app"), "'/Applications/Orbis.app'");
+        assert_eq!(
+            shell_quote("/tmp/Orbis's $HOME/$(whoami)`id`;rm.dmg"),
+            "'/tmp/Orbis'\"'\"'s $HOME/$(whoami)`id`;rm.dmg'"
+        );
+    }
+
+    #[test]
+    fn build_macos_dmg_swap_script_quotes_paths_and_verifies_bundle_id() {
+        let dmg_path = PathBuf::from("/tmp/Orbis's $TEST/Orbis-Rust-0.1.15-arm64.dmg");
+        let target_app = PathBuf::from("/Applications/Orbis's App.app");
+        let script = build_macos_dmg_swap_script(
+            &dmg_path,
+            &target_app,
+            4242,
+            EXPECTED_MACOS_BUNDLE_ID,
+        )
+        .expect("valid swap script inputs should succeed");
+
+        assert!(script.starts_with("#!/bin/sh\n"));
+        assert!(script.contains("APP_PID=4242\n"));
+        assert!(script.contains(
+            "DMG_PATH='/tmp/Orbis'\"'\"'s $TEST/Orbis-Rust-0.1.15-arm64.dmg'"
+        ));
+        assert!(script.contains("TARGET_APP='/Applications/Orbis'\"'\"'s App.app'"));
+        assert!(script.contains("ROLLBACK_APP='/Applications/.orbis-rollback.app'"));
+        assert!(script.contains("EXPECTED_BUNDLE_ID='com.t3tools.t3code.tauri'"));
+        assert!(script.contains("/usr/bin/hdiutil attach -nobrowse -readonly -mountpoint"));
+        assert!(script.contains(
+            "/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' \"$SOURCE_APP/Contents/Info.plist\""
+        ));
+        assert!(script.contains("if [ \"$BUNDLE_ID\" != \"$EXPECTED_BUNDLE_ID\" ]; then"));
+        assert!(script.contains("/usr/bin/ditto \"$SOURCE_APP\" \"$TARGET_APP\""));
+        assert!(script.contains("/usr/bin/xattr -dr com.apple.quarantine \"$TARGET_APP\""));
+        assert!(script.contains("/usr/bin/open -a \"$TARGET_APP\""));
+        assert!(script.contains("/bin/rm -f -- \"$SELF_SCRIPT\""));
+
+        #[cfg(unix)]
+        {
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("system time after unix epoch")
+                .as_nanos();
+            let check_path = std::env::temp_dir().join(format!(
+                "orbis-script-syntax-check-{}-{nanos}.sh",
+                std::process::id()
+            ));
+            write_executable_script_0700(&check_path, &script)
+                .expect("should write executable script");
+            let status = std::process::Command::new("/bin/sh")
+                .arg("-n")
+                .arg(&check_path)
+                .status()
+                .expect("sh -n should execute");
+            let _ = std::fs::remove_file(&check_path);
+            assert!(status.success(), "generated swap script must pass sh -n");
+        }
+    }
+
+    #[test]
+    fn build_macos_dmg_swap_script_includes_rollback_restore_and_cleanup() {
+        let script = build_macos_dmg_swap_script(
+            Path::new("/tmp/updates/Orbis.dmg"),
+            Path::new("/Applications/Orbis.app"),
+            999,
+            EXPECTED_MACOS_BUNDLE_ID,
+        )
+        .expect("script should build");
+
+        assert!(script.contains("MOVED_TO_ROLLBACK=0"));
+        assert!(script.contains("SWAP_COMMITTED=0"));
+        assert!(script.contains("/bin/mv -f -- \"$TARGET_APP\" \"$ROLLBACK_APP\""));
+        assert!(script.contains(
+            "if [ \"$MOVED_TO_ROLLBACK\" -eq 1 ] && [ \"$SWAP_COMMITTED\" -eq 0 ] && [ -e \"$ROLLBACK_APP\" ]; then"
+        ));
+        assert!(script.contains("/bin/mv -f -- \"$ROLLBACK_APP\" \"$TARGET_APP\""));
+        assert!(script.contains("SWAP_COMMITTED=1"));
+        assert!(script.contains("/bin/rm -rf -- \"$ROLLBACK_APP\""));
+    }
+
+    #[test]
+    fn build_macos_dmg_swap_script_rejects_invalid_inputs() {
+        assert!(
+            build_macos_dmg_swap_script(
+                Path::new("/tmp/Orbis.dmg"),
+                Path::new("/Applications/Orbis.app"),
+                0,
+                EXPECTED_MACOS_BUNDLE_ID,
+            )
+            .is_err()
+        );
+        assert!(
+            build_macos_dmg_swap_script(
+                Path::new("/tmp/Orbis.dmg"),
+                Path::new("/Applications/Orbis.app"),
+                123,
+                "   ",
+            )
+            .is_err()
+        );
+        assert!(
+            build_macos_dmg_swap_script(
+                Path::new("/tmp/Orbis.dmg"),
+                Path::new("/Applications/Orbis.app"),
+                123,
+                "com.t3tools.t3code.tauri; rm -rf /",
+            )
+            .is_err()
+        );
+        assert!(
+            build_macos_dmg_swap_script(
+                Path::new("/tmp/Orbis.dmg"),
+                Path::new("/Applications/Orbis"),
+                123,
+                EXPECTED_MACOS_BUNDLE_ID,
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn resolve_macos_target_app_from_exe_handles_applications_and_dev_paths() {
+        assert_eq!(
+            resolve_macos_target_app_from_exe(Some(Path::new(
+                "/Applications/Orbis.app/Contents/MacOS/Orbis"
+            ))),
+            PathBuf::from("/Applications/Orbis.app")
+        );
+        assert_eq!(
+            resolve_macos_target_app_from_exe(Some(Path::new(
+                "/Applications/Dev/Orbis Beta.app/Contents/MacOS/orbis"
+            ))),
+            PathBuf::from("/Applications/Dev/Orbis Beta.app")
+        );
+        assert_eq!(
+            resolve_macos_target_app_from_exe(Some(Path::new("/tmp/target/debug/orbis"))),
+            PathBuf::from("/Applications/Orbis.app")
+        );
+        assert_eq!(
+            resolve_macos_target_app_from_exe(None),
+            PathBuf::from("/Applications/Orbis.app")
+        );
+    }
+
+    #[test]
+    fn install_downloaded_asset_rejects_invalid_or_outside_paths() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system time after unix epoch")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "orbis-updater-validate-test-{}-{nanos}",
+            std::process::id()
+        ));
+        let updates_dir = root.join("updates");
+        let outside_dir = root.join("outside");
+        std::fs::create_dir_all(&updates_dir).expect("create updates dir");
+        std::fs::create_dir_all(&outside_dir).expect("create outside dir");
+
+        let outside_file = outside_dir.join("Orbis-0.1.15.dmg");
+        std::fs::write(&outside_file, b"dmg-bytes").expect("write outside file");
+
+        assert!(install_downloaded_asset(&updates_dir, &outside_file).is_err());
+        assert!(will_install_launch_atomic_swap(&updates_dir, &outside_file).is_err());
+        assert!(
+            install_downloaded_asset(&updates_dir, &updates_dir.join("../outside/Orbis-0.1.15.dmg"))
+                .is_err()
+        );
+        assert!(
+            install_downloaded_asset(&updates_dir, &updates_dir.join("missing.dmg")).is_err()
+        );
+        assert!(
+            install_downloaded_asset(&updates_dir, &updates_dir.join("bad name.dmg")).is_err()
+        );
+
+        #[cfg(unix)]
+        {
+            let link_path = updates_dir.join("Orbis-link.dmg");
+            std::os::unix::fs::symlink(&outside_file, &link_path).expect("create symlink");
+            assert!(install_downloaded_asset(&updates_dir, &link_path).is_err());
+            assert!(will_install_launch_atomic_swap(&updates_dir, &link_path).is_err());
+        }
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_helpers_set_permissions_and_replace_file_atomically() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system time after unix epoch")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "orbis-updater-unix-test-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&root).expect("create temp root");
+
+        let script_path = root.join("orbis-apply-update-test.sh");
+        write_executable_script_0700(&script_path, "#!/bin/sh\nexit 0\n")
+            .expect("write script");
+        let script_mode = std::fs::metadata(&script_path)
+            .expect("script metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(script_mode, 0o700);
+
+        let source = root.join("new.AppImage");
+        let target = root.join("Orbis.AppImage");
+        std::fs::write(&source, b"new-appimage").expect("write source");
+        std::fs::write(&target, b"old-appimage").expect("write target");
+
+        replace_file_atomically_0755(&source, &target).expect("atomic replace should succeed");
+        assert_eq!(std::fs::read(&target).expect("read target"), b"new-appimage");
+        let appimage_mode = std::fs::metadata(&target)
+            .expect("target metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(appimage_mode, 0o755);
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

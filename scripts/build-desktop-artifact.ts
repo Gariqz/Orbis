@@ -580,6 +580,7 @@ const DesktopBuildInputArtifact = Schema.Literals([
   "desktop-resources",
   "server-dist",
   "bundled-server-client",
+  "bundled-server-wasm",
 ]);
 type DesktopBuildInputArtifact = typeof DesktopBuildInputArtifact.Type;
 const desktopBuildInputArtifactNames = {
@@ -587,6 +588,7 @@ const desktopBuildInputArtifactNames = {
   "desktop-resources": "desktopResources",
   "server-dist": "serverDist",
   "bundled-server-client": "bundled server client",
+  "bundled-server-wasm": "bundled server WASM asset",
 } satisfies Record<DesktopBuildInputArtifact, string>;
 
 /** Effect is always inlined; absence signals externalized dependencies beyond the sidecar runtime closure. */
@@ -3832,6 +3834,16 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       artifactPath: bundledClientEntry,
       buildCommand: "vp run build:desktop",
     });
+  }
+  for (const wasmFile of ["simd.wasm", "nosimd.wasm"] as const) {
+    const bundledWasmAsset = path.join(distDirs.serverDist, "wasm", wasmFile);
+    if (!(yield* fs.exists(bundledWasmAsset))) {
+      return yield* new MissingDesktopBuildInputError({
+        artifact: "bundled-server-wasm",
+        artifactPath: bundledWasmAsset,
+        buildCommand: "vp run build:desktop",
+      });
+    }
   }
 
   const webAssetBrand = resolveDesktopWebAssetBrand(appVersion);

@@ -1,7 +1,12 @@
 import * as Schema from "effect/Schema";
-import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { NonNegativeInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 const FILESYSTEM_PATH_MAX_LENGTH = 512;
+const PEER_FILE_PATH_MAX_LENGTH = 4096;
+export const PEER_FILES_SEARCH_DEFAULT_LIMIT = 50;
+export const PEER_FILES_SEARCH_MAX_LIMIT = 200;
+export const PEER_FILES_READ_DEFAULT_MAX_BYTES = 32_768;
+export const PEER_FILES_READ_MAX_BYTES = 65_536;
 
 export const FILESYSTEM_METADATA_BATCH_LIMIT = 64;
 
@@ -89,3 +94,80 @@ export class FilesystemBrowseError extends Schema.TaggedError<FilesystemBrowseEr
     } as any);
   }
 }
+
+export const PeerFileEntry = Schema.Struct({
+  name: Schema.String,
+  relativePath: Schema.String,
+  projectId: ProjectId,
+  isDirectory: Schema.Boolean,
+  sizeBytes: NonNegativeInt,
+  modifiedAt: Schema.NullOr(Schema.String),
+});
+export type PeerFileEntry = typeof PeerFileEntry.Type;
+
+export const PeerFilesListInput = Schema.Struct({
+  projectId: ProjectId,
+  relativeDir: Schema.optional(Schema.String),
+});
+export type PeerFilesListInput = typeof PeerFilesListInput.Type;
+
+export const PeerFilesListResult = Schema.Struct({
+  projectId: ProjectId,
+  relativeDir: Schema.String,
+  entries: Schema.Array(PeerFileEntry),
+});
+export type PeerFilesListResult = typeof PeerFilesListResult.Type;
+
+export const PeerFilesSearchInput = Schema.Struct({
+  query: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
+  projectId: Schema.optional(ProjectId),
+  limit: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: PEER_FILES_SEARCH_MAX_LIMIT })),
+  ),
+});
+export type PeerFilesSearchInput = typeof PeerFilesSearchInput.Type;
+
+export const PeerFilesSearchResult = Schema.Struct({
+  entries: Schema.Array(PeerFileEntry),
+  truncated: Schema.Boolean,
+});
+export type PeerFilesSearchResult = typeof PeerFilesSearchResult.Type;
+
+export const PeerFilesReadInput = Schema.Struct({
+  projectId: ProjectId,
+  relativePath: TrimmedNonEmptyString.check(Schema.isMaxLength(PEER_FILE_PATH_MAX_LENGTH)),
+  maxBytes: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: PEER_FILES_READ_MAX_BYTES })),
+  ),
+});
+export type PeerFilesReadInput = typeof PeerFilesReadInput.Type;
+
+export const PeerFilesReadResult = Schema.Struct({
+  projectId: ProjectId,
+  relativePath: Schema.String,
+  content: Schema.String,
+  sizeBytes: NonNegativeInt,
+  truncated: Schema.Boolean,
+});
+export type PeerFilesReadResult = typeof PeerFilesReadResult.Type;
+
+export const PeerFilesTransferInput = Schema.Struct({
+  sourceProjectId: ProjectId,
+  sourceRelativePath: TrimmedNonEmptyString.check(Schema.isMaxLength(PEER_FILE_PATH_MAX_LENGTH)),
+  targetProjectId: ProjectId,
+  targetRelativeDir: Schema.optional(Schema.String),
+  overwrite: Schema.optional(Schema.Boolean),
+});
+export type PeerFilesTransferInput = typeof PeerFilesTransferInput.Type;
+
+export const PeerFilesTransferResult = Schema.Struct({
+  targetProjectId: ProjectId,
+  targetRelativePath: Schema.String,
+  sizeBytes: NonNegativeInt,
+});
+export type PeerFilesTransferResult = typeof PeerFilesTransferResult.Type;
+
+export class PeerFileError extends Schema.TaggedError<PeerFileError>()("PeerFileError", {
+  message: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
+}) {}

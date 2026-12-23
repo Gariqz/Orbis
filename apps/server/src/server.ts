@@ -128,6 +128,7 @@ import * as McpHttpServer from "./mcp/McpHttpServer.ts";
 import * as PeerForwarding from "./peer/PeerForwarding.ts";
 import * as RemoteDelegation from "./peer/RemoteDelegation.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
+import * as PeerFileService from "./peer/PeerFileService.ts";
 import * as PeerClientPairingHttp from "./peer/http.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as HandoffGit from "./peer/handoff/HandoffGit.ts";
@@ -182,6 +183,7 @@ import * as TaskFolderStore from "./workspace/TaskFolderStore.ts";
 import * as KnownWorkspaces from "./workspace/KnownWorkspaces.ts";
 import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
 import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
+import * as WorkspaceUpload from "./workspace/WorkspaceUpload.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import * as VcsAutomaticFetchInterval from "./vcs/VcsAutomaticFetchInterval.ts";
 import * as VcsDriverRegistry from "./vcs/VcsDriverRegistry.ts";
@@ -882,7 +884,11 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ReplayMarkers.layer,
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),
 )
-  .pipe(Layer.provideMerge(Layer.mergeAll(LifeCaptureService.layer, OsControlService.layer)))
+  .pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(LifeCaptureService.layer, OsControlService.layer, PeerFileService.layer),
+    ),
+  )
   .pipe(
     Layer.provideMerge(layerOrchestrationApplication),
     // One hub, which the feeders above and the workflow store inside the runtime publish to.
@@ -1114,6 +1120,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerStaticAndDevRoute,
     layerAutomationsPauseRoute,
     CaptureHttp.layer,
+    WorkspaceUpload.layer,
     Ws.layer,
     speechStreamRouteLayer,
   ),

@@ -1,4 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { m } from "~/i18n/messages";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
@@ -6,33 +7,57 @@ import type {
   ContextMenuItem as TreeContextMenuItem,
   ContextMenuOpenContext as TreeContextMenuOpenContext,
 } from "@pierre/trees";
-import type { ContextMenuSource, EnvironmentId, ProjectEntry } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  type ContextMenuSource,
+  type DesktopDroppedEntryInfo,
+  type EnvironmentId,
+  type ProjectEntry,
+  type ProjectId,
+} from "@t3tools/contracts";
 import { FileTree, useFileTree, useFileTreeSearch, useFileTreeSelector } from "@pierre/trees/react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { AtomRegistry } from "effect/reactivity";
 import * as Cause from "effect/Cause";
-import { T, useGT, useMessages } from "gt-react";
-import { ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react";
-import { type Ref, useEffect, useEffectEvent, useRef, useState } from "react";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import { msg, part, plural, T, useGT, useMessages } from "gt-react";
+import { ChevronsDownUpIcon, ChevronsUpDownIcon, UploadIcon } from "lucide-react";
+import { type DragEvent, type Ref, useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { resolveAssetUrl } from "~/assets/assetUrls";
 import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupInput } from "~/components/ui/input-group";
 import { toastManager } from "~/components/ui/toast";
 import { useComposerHandleContext } from "~/composerHandleContext";
+import { connectionAtomRuntime } from "~/connection/runtime";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useTheme } from "~/hooks/useTheme";
 import { useWorkspaceMutationRefresh } from "~/hooks/useWorkspaceMutationRefresh";
 import { useFileContextMenu, type FileContextMenuAction } from "~/fileContextMenu";
 import { readLocalApi } from "~/localApi";
+import {
+  droppedEntriesToBrowserFiles,
+  dropPathBaseName,
+  isPointInsideRect,
+  type NativeDragDropDetail,
+  resolveNativeDropDirectories,
+  resolveNativeDropFiles,
+} from "~/lib/nativeDragDrop";
 import { T3_PIERRE_ICONS } from "~/pierre-icons";
 import {
   PIERRE_TREE_UNSAFE_CSS,
   pierreTreeStyle,
   titleClippedPierreTreeRow,
 } from "~/pierre-tree-theme";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { readProjects, readThreadShells } from "~/state/entities";
+import { readEnvironmentScope, readPreparedConnection } from "~/state/session";
 
+import { splitTransferredFiles } from "../chat/workspaceFileDrop";
 import { joinHostPath } from "./filePath";
 import { isMarkdownPreviewFile } from "./filePreviewMode";
 import { createFileTreeDragMentionController } from "./fileTreeDragMention";
@@ -57,6 +82,7 @@ interface FileBrowserPanelProps {
   environmentId: EnvironmentId;
   cwd: string;
   projectName: string;
+  projectId?: ProjectId | undefined;
   selectedPath: string | null;
   selectedPathRevealId: number;
   onOpenFile: (relativePath: string) => void;
@@ -67,6 +93,286 @@ interface FileBrowserPanelProps {
   onRefreshSelectedFile?: () => void;
   workspaceMutationId: string | null;
   answersPanelFind?: boolean;
+}
+
+const MAX_WORKSPACE_UPLOAD_BYTES = 50 * 1024 * 1024;
+const ASCII_HEADER_VALUE_PATTERN = /^[\x20-\x7e]+$/;
+
+function isExternalFileDrag(event: DragEvent): boolean {
+  return event.dataTransfer.types.includes("Files");
+}
+
+function normalizeDirectoryPath(path: string): string {
+  const trimmed = path.trim();
+  if (trimmed === "/" || trimmed === "\\") return trimmed;
+  return trimmed.replace(/[/\\]+$/, "");
+}
+
+function resolveUploadTarget(input: {
+  readonly environmentId: EnvironmentId;
+  readonly cwd: string;
+  readonly projectId?: ProjectId | undefined;
+  readonly hostFolder: boolean;
+}): { readonly projectId: ProjectId; readonly relativeDir?: string } | null {
+  const projects = readProjects();
+  const normalizedCwd = normalizeDirectoryPath(input.cwd);
+  const matchedProject =
+    input.projectId !== undefined
+      ? projects.find(
+          (project) =>
+            project.environmentId === input.environmentId && project.id === input.projectId,
+        )
+      : projects.find(
+          (project) =>
+            project.environmentId === input.environmentId &&
+            normalizeDirectoryPath(project.workspaceRoot) === normalizedCwd,
+        );
+
+  if (matchedProject) {
+    const root = normalizeDirectoryPath(matchedProject.workspaceRoot);
+    if (normalizedCwd.startsWith(`${root}/`) || normalizedCwd.startsWith(`${root}\\`)) {
+      const relativeDir = normalizedCwd.slice(root.length + 1).replace(/\\/g, "/");
+      return relativeDir.length > 0
+        ? { projectId: matchedProject.id, relativeDir }
+        : { projectId: matchedProject.id };
+    }
+    return { projectId: matchedProject.id };
+  }
+  if (input.projectId !== undefined) {
+    return { projectId: input.projectId };
+  }
+  if (input.hostFolder) {
+    return null;
+  }
+  const threadMatch = readThreadShells().find(
+    (thread) =>
+      thread.environmentId === input.environmentId &&
+      thread.worktreePath !== null &&
+      normalizeDirectoryPath(thread.worktreePath) === normalizedCwd,
+  );
+  return threadMatch ? { projectId: threadMatch.projectId } : null;
+}
+
+function parseUploadErrorBody(body: string): string | null {
+  try {
+    const parsed = JSON.parse(body) as { readonly message?: unknown };
+    return typeof parsed.message === "string" && parsed.message.trim().length > 0
+      ? parsed.message.trim()
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+async function readUploadErrorMessage(response: Response): Promise<string> {
+  const body = await response.text().catch(() => "");
+  return (
+    parseUploadErrorBody(body) ?? m(msg`Upload rejected (${{ status: String(response.status) }})`)
+  );
+}
+
+async function resolveProjectUploadRequest(
+  connection: NonNullable<ReturnType<typeof readPreparedConnection>>,
+): Promise<{
+  readonly url: string;
+  readonly headers: Record<string, string>;
+  readonly credentials: RequestCredentials;
+}> {
+  const url =
+    resolveAssetUrl(connection.httpBaseUrl, "/api/projects/upload") ??
+    new URL("/api/projects/upload", connection.httpBaseUrl).toString();
+  const auth = connection.httpAuthorization;
+  if (auth === null) {
+    return { url, headers: {}, credentials: "include" };
+  }
+  if (auth._tag === "Bearer") {
+    return {
+      url,
+      headers: { Authorization: `Bearer ${auth.token}` },
+      credentials: "omit",
+    };
+  }
+  const proof = await Effect.runPromise(
+    AtomRegistry.getResult(appAtomRegistry, connectionAtomRuntime).pipe(
+      Effect.flatMap((context) =>
+        Effect.provide(
+          Effect.flatMap(Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner), (signer) => {
+            if (Option.isNone(signer)) {
+              return Effect.succeed<string | null>(null);
+            }
+            return signer.value
+              .createProof({
+                method: "POST",
+                url,
+                accessToken: auth.accessToken,
+              })
+              .pipe(Effect.map((value): string | null => value));
+          }),
+          context,
+        ),
+      ),
+    ),
+  );
+  if (proof === null) {
+    throw new Error(m(msg("Could not authorize the upload request.")));
+  }
+  return {
+    url,
+    headers: {
+      Authorization: `DPoP ${auth.accessToken}`,
+      DPoP: proof,
+    },
+    credentials: "omit",
+  };
+}
+
+interface ProjectUploadBatchResult {
+  readonly uploadedNames: string[];
+  readonly failedNames: string[];
+  readonly firstError: string | null;
+}
+
+async function uploadBrowserFilesToProject(input: {
+  readonly connection: NonNullable<ReturnType<typeof readPreparedConnection>>;
+  readonly projectId: ProjectId;
+  readonly relativeDir?: string;
+  readonly files: ReadonlyArray<File>;
+}): Promise<ProjectUploadBatchResult> {
+  const uploadedNames: string[] = [];
+  const failedNames: string[] = [];
+  let firstError: string | null = null;
+
+  for (const file of input.files) {
+    if (file.size > MAX_WORKSPACE_UPLOAD_BYTES) {
+      failedNames.push(file.name);
+      firstError ??= m(msg`'${{ name: file.name }}' exceeds the 50 MB upload limit.`);
+      continue;
+    }
+    try {
+      const auth = await resolveProjectUploadRequest(input.connection);
+      const formData = new FormData();
+      formData.append("projectId", input.projectId);
+      if (input.relativeDir) {
+        formData.append("relativeDir", input.relativeDir);
+      }
+      formData.append("file", file, file.name);
+      const response = await fetch(auth.url, {
+        method: "POST",
+        headers: auth.headers,
+        credentials: auth.credentials,
+        body: formData,
+      });
+      if (!response.ok) {
+        const errorMessage = await readUploadErrorMessage(response);
+        failedNames.push(file.name);
+        firstError ??= errorMessage;
+        continue;
+      }
+      uploadedNames.push(file.name);
+    } catch (error) {
+      failedNames.push(file.name);
+      firstError ??= thrownErrorMessage(error, m) ?? m(msg("Upload failed."));
+    }
+  }
+
+  return { uploadedNames, failedNames, firstError };
+}
+
+async function uploadNativeDropEntriesToProject(input: {
+  readonly connection: NonNullable<ReturnType<typeof readPreparedConnection>>;
+  readonly projectId: ProjectId;
+  readonly relativeDir?: string;
+  readonly dropId: string;
+  readonly entries: ReadonlyArray<string | DesktopDroppedEntryInfo>;
+  readonly bridge: NonNullable<Window["desktopBridge"]>;
+}): Promise<ProjectUploadBatchResult> {
+  const uploadedNames: string[] = [];
+  const failedNames: string[] = [];
+  let firstError: string | null = null;
+  const browserFallbackEntries: Array<string | DesktopDroppedEntryInfo> = [];
+
+  for (const item of input.entries) {
+    const filePath = typeof item === "string" ? item : item.path;
+    const name =
+      typeof item === "string" ? dropPathBaseName(item) : item.name || dropPathBaseName(item.path);
+    if (typeof item !== "string" && item.isDirectory) {
+      continue;
+    }
+    if (typeof item !== "string" && item.sizeBytes > MAX_WORKSPACE_UPLOAD_BYTES) {
+      failedNames.push(name);
+      firstError ??= m(msg`'${{ name }}' exceeds the 50 MB upload limit.`);
+      continue;
+    }
+    const canUseDirectUpload =
+      typeof input.bridge.uploadDroppedFile === "function" &&
+      input.connection.httpAuthorization !== null &&
+      ASCII_HEADER_VALUE_PATTERN.test(name) &&
+      (!input.relativeDir || ASCII_HEADER_VALUE_PATTERN.test(input.relativeDir));
+
+    if (!canUseDirectUpload) {
+      browserFallbackEntries.push(item);
+      continue;
+    }
+
+    try {
+      const auth = await resolveProjectUploadRequest(input.connection);
+      const result = await input.bridge.uploadDroppedFile!({
+        dropId: input.dropId,
+        filePath,
+        uploadUrl: auth.url,
+        method: "POST",
+        headers: {
+          ...auth.headers,
+          "x-orbis-project-id": input.projectId,
+          "x-orbis-file-name": name,
+          ...(input.relativeDir ? { "x-orbis-relative-dir": input.relativeDir } : {}),
+          "content-type":
+            typeof item === "string"
+              ? "application/octet-stream"
+              : item.mimeType || "application/octet-stream",
+        },
+      });
+      if (result.status < 200 || result.status >= 300) {
+        failedNames.push(name);
+        firstError ??=
+          parseUploadErrorBody(result.body) ??
+          m(msg`Upload rejected (${{ status: String(result.status) }})`);
+        continue;
+      }
+      uploadedNames.push(name);
+    } catch (error) {
+      failedNames.push(name);
+      firstError ??= thrownErrorMessage(error, m) ?? m(msg("Upload failed."));
+    }
+  }
+
+  if (browserFallbackEntries.length > 0) {
+    const { files, skipped } = await droppedEntriesToBrowserFiles(
+      input.dropId,
+      browserFallbackEntries,
+      input.bridge,
+    );
+    for (const entry of skipped) {
+      failedNames.push(entry.name);
+      firstError ??=
+        entry.reason === "too-large"
+          ? m(msg`'${{ name: entry.name }}' exceeds the 32 MB drop read limit.`)
+          : m(msg`Could not read '${{ name: entry.name }}'.`);
+    }
+    if (files.length > 0) {
+      const fallbackResult = await uploadBrowserFilesToProject({
+        connection: input.connection,
+        projectId: input.projectId,
+        ...(input.relativeDir ? { relativeDir: input.relativeDir } : {}),
+        files,
+      });
+      uploadedNames.push(...fallbackResult.uploadedNames);
+      failedNames.push(...fallbackResult.failedNames);
+      firstError ??= fallbackResult.firstError;
+    }
+  }
+
+  return { uploadedNames, failedNames, firstError };
 }
 
 function treePath(entry: ProjectEntry): string {
@@ -174,6 +480,7 @@ export default function FileBrowserPanel({
   environmentId,
   cwd,
   projectName,
+  projectId,
   selectedPath,
   selectedPathRevealId,
   onOpenFile,
@@ -535,6 +842,172 @@ export default function FileBrowserPanel({
     resourceKey: `files:${environmentId}:${cwd}`,
   });
 
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const [isFileDragActive, setIsFileDragActive] = useState(false);
+  const nativeDragHasFilesRef = useRef(false);
+
+  const isInsidePanel = (x: unknown, y: unknown) => {
+    const panel = panelRef.current;
+    if (!isPointInsideRect(x, y, panel?.getBoundingClientRect())) {
+      return false;
+    }
+    if (typeof document !== "undefined" && typeof x === "number" && typeof y === "number") {
+      const hit = document.elementFromPoint(x, y);
+      if (hit !== null && !panel?.contains(hit)) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const resolveUploadContext = () => {
+    if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not upload files`,
+        description: gt`This connection cannot upload files to the project.`,
+      });
+      return null;
+    }
+    const target = resolveUploadTarget({
+      environmentId,
+      cwd,
+      projectId,
+      hostFolder,
+    });
+    if (!target) {
+      toastManager.add({
+        type: "info",
+        title: gt`Open a project directory to upload files`,
+        description: gt`Files can only be dropped into a project workspace.`,
+      });
+      return null;
+    }
+    const connection = readPreparedConnection(environmentId);
+    if (!connection) {
+      toastManager.add({
+        type: "error",
+        title: gt`The environment is not connected`,
+        description: gt`Reconnect to the environment and try again.`,
+      });
+      return null;
+    }
+    return { target, connection };
+  };
+
+  const reportUploadResult = (result: ProjectUploadBatchResult, skippedFoldersCount = 0) => {
+    const uploadedCount = result.uploadedNames.length;
+    const failedCount = result.failedNames.length;
+    if (uploadedCount > 0) {
+      handleRefresh();
+      const totalCount = uploadedCount + failedCount + skippedFoldersCount;
+      if (failedCount === 0 && skippedFoldersCount === 0) {
+        toastManager.add({
+          type: "success",
+          title:
+            uploadedCount === 1
+              ? gt`Uploaded "${{ name: result.uploadedNames[0]! }}"`
+              : gt`${plural(
+                  { count: uploadedCount },
+                  {
+                    one: part`Uploaded ${{ count: uploadedCount }} file`,
+                    other: part`Uploaded ${{ count: uploadedCount }} files`,
+                  },
+                )}`,
+        });
+      } else {
+        toastManager.add({
+          type: "warning",
+          title: gt`Uploaded ${{ uploadedCount }} of ${{ totalCount }} files`,
+          ...(result.firstError ? { description: result.firstError } : {}),
+        });
+      }
+      return;
+    }
+    if (failedCount > 0) {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not upload files`,
+        ...(result.firstError ? { description: result.firstError } : {}),
+      });
+    } else if (skippedFoldersCount > 0) {
+      toastManager.add({
+        type: "info",
+        title: gt`Only files can be uploaded here`,
+        description: gt`Drop individual files to upload them to this project.`,
+      });
+    }
+  };
+
+  const handleNativeDragDrop = useStableCallback((event: Event) => {
+    const detail = (event as CustomEvent<NativeDragDropDetail>).detail;
+    if (!detail || typeof detail !== "object") return;
+    const dropFiles = resolveNativeDropFiles(detail);
+    const dropDirectories = resolveNativeDropDirectories(detail);
+    switch (detail.kind) {
+      case "enter": {
+        nativeDragHasFilesRef.current = dropFiles.length > 0;
+        setIsFileDragActive(nativeDragHasFilesRef.current && isInsidePanel(detail.x, detail.y));
+        break;
+      }
+      case "over": {
+        setIsFileDragActive(nativeDragHasFilesRef.current && isInsidePanel(detail.x, detail.y));
+        break;
+      }
+      case "leave": {
+        nativeDragHasFilesRef.current = false;
+        setIsFileDragActive(false);
+        break;
+      }
+      case "drop": {
+        nativeDragHasFilesRef.current = false;
+        setIsFileDragActive(false);
+        if (!isInsidePanel(detail.x, detail.y)) break;
+        if (dropFiles.length === 0) {
+          if (dropDirectories.length > 0) {
+            toastManager.add({
+              type: "info",
+              title: gt`Only files can be uploaded here`,
+              description: gt`Drop individual files to upload them to this project.`,
+            });
+          }
+          break;
+        }
+        const bridge = window.desktopBridge;
+        if (!detail.dropId || !bridge) break;
+        const context = resolveUploadContext();
+        if (!context) break;
+        void uploadNativeDropEntriesToProject({
+          connection: context.connection,
+          projectId: context.target.projectId,
+          ...(context.target.relativeDir ? { relativeDir: context.target.relativeDir } : {}),
+          dropId: detail.dropId,
+          entries: dropFiles,
+          bridge,
+        }).then((result) => reportUploadResult(result, dropDirectories.length));
+        break;
+      }
+    }
+  });
+
+  const hasDesktopBridge = typeof window !== "undefined" && window.desktopBridge !== undefined;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to native Tauri window drag-drop events forwarded by tauriBridge.js
+  useEffect(() => {
+    if (!hasDesktopBridge) return;
+    window.addEventListener("orbis:native-drag-drop", handleNativeDragDrop);
+    return () => {
+      window.removeEventListener("orbis:native-drag-drop", handleNativeDragDrop);
+    };
+  }, [hasDesktopBridge, handleNativeDragDrop]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears file drop highlight when an HTML5 drag ends outside the panel
+  useEffect(() => {
+    if (!isFileDragActive) return;
+    const clearDrag = () => setIsFileDragActive(false);
+    window.addEventListener("dragend", clearDrag);
+    return () => window.removeEventListener("dragend", clearDrag);
+  }, [isFileDragActive]);
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies tree path changes to the imperative Pierre tree model as a reset or batch update
   useEffect(() => {
     if (!ready) return;
@@ -637,8 +1110,62 @@ export default function FileBrowserPanel({
 
   return (
     <div
-      className="flex min-h-0 flex-1 flex-col bg-background"
+      ref={panelRef}
+      className="relative flex min-h-0 flex-1 flex-col bg-background"
       data-file-browser-panel={`${environmentId}:${cwd}`}
+      onDragEnter={(event) => {
+        if (!isExternalFileDrag(event)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (
+          event.relatedTarget !== null &&
+          event.currentTarget.contains(event.relatedTarget as Node)
+        )
+          return;
+        setIsFileDragActive(true);
+      }}
+      onDragOver={(event) => {
+        if (!isExternalFileDrag(event)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        event.dataTransfer.dropEffect = "copy";
+        setIsFileDragActive(true);
+      }}
+      onDragLeave={(event) => {
+        if (!isExternalFileDrag(event)) return;
+        event.preventDefault();
+        if (
+          event.relatedTarget !== null &&
+          event.currentTarget.contains(event.relatedTarget as Node)
+        )
+          return;
+        setIsFileDragActive(false);
+      }}
+      onDrop={(event) => {
+        if (!isExternalFileDrag(event)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        setIsFileDragActive(false);
+        const { files, folders } = splitTransferredFiles(event.dataTransfer);
+        if (files.length === 0) {
+          if (folders.length > 0) {
+            toastManager.add({
+              type: "info",
+              title: gt`Only files can be uploaded here`,
+              description: gt`Drop individual files to upload them to this project.`,
+            });
+          }
+          return;
+        }
+        const context = resolveUploadContext();
+        if (!context) return;
+        void uploadBrowserFilesToProject({
+          connection: context.connection,
+          projectId: context.target.projectId,
+          ...(context.target.relativeDir ? { relativeDir: context.target.relativeDir } : {}),
+          files,
+        }).then((result) => reportUploadResult(result, folders.length));
+      }}
       // Capture runs before the tree's shadow-internal row handler opens the menu.
       onContextMenuCapture={(event) => {
         contextMenuPointerRef.current = {
@@ -772,6 +1299,18 @@ export default function FileBrowserPanel({
           onPointerOver={titleClippedPierreTreeRow}
         />
       )}
+      {isFileDragActive ? (
+        <div
+          aria-hidden="true"
+          data-file-browser-drop-overlay="true"
+          className="pointer-events-none absolute inset-1.5 z-30 flex flex-col items-center justify-center gap-1.5 rounded-lg border-2 border-dashed border-primary/60 bg-background/90 px-4 text-center"
+        >
+          <UploadIcon className="size-5 text-primary" />
+          <span className="text-xs font-medium text-foreground">
+            <T>Drop files to upload</T>
+          </span>
+        </div>
+      ) : null}
     </div>
   );
 }

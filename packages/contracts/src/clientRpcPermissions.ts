@@ -47,6 +47,10 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.serverEventHooksList]: AuthOrchestrationReadScope,
   [WS_METHODS.serverEventHooksUpsert]: AuthOrchestrationOperateScope,
   [WS_METHODS.serverEventHooksDelete]: AuthOrchestrationOperateScope,
+  [WS_METHODS.serverPeerFilesList]: AuthOrchestrationReadScope,
+  [WS_METHODS.serverPeerFilesSearch]: AuthOrchestrationReadScope,
+  [WS_METHODS.serverPeerFilesRead]: AuthOrchestrationReadScope,
+  [WS_METHODS.serverPeerFilesTransfer]: AuthOrchestrationOperateScope,
   // Restarts the server, as an update does.
   [WS_METHODS.serverReclaimDatabaseSpace]: AuthEnvironmentMaintainScope,
   [WS_METHODS.serverCheckOtlpEndpoint]: AuthSettingsWriteScope,

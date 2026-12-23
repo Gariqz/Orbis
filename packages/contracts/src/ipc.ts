@@ -1286,6 +1286,36 @@ export interface DesktopBridge {
   getOsControlStatus?: () => Promise<DesktopOsControlStatus>;
   openOsPermissionPane?: (pane: string) => Promise<boolean>;
   abortOsControl?: () => Promise<DesktopOsControlStatus>;
+  /** Desktop Tauri dropped-file grant read & upload IPC. */
+  readDroppedFileBytes?: (dropId: string, filePath: string) => Promise<DesktopDroppedFileBytes>;
+  uploadDroppedFile?: (input: {
+    readonly dropId: string;
+    readonly filePath: string;
+    readonly uploadUrl: string;
+    readonly method?: "PUT" | "POST";
+    readonly headers?: Readonly<Record<string, string>>;
+  }) => Promise<DesktopDropUploadResult>;
+}
+
+export interface DesktopDroppedEntryInfo {
+  readonly path: string;
+  readonly name: string;
+  readonly sizeBytes: number;
+  readonly mimeType: string;
+  readonly isDirectory: boolean;
+}
+
+export interface DesktopDroppedFileBytes {
+  readonly path: string;
+  readonly name: string;
+  readonly mimeType: string;
+  readonly sizeBytes: number;
+  readonly bytesBase64: string;
+}
+
+export interface DesktopDropUploadResult {
+  readonly status: number;
+  readonly body: string;
 }
 
 export interface DesktopOsControlStatus {

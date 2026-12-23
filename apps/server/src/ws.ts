@@ -13,6 +13,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import { listAgentTools } from "./mcp/resolveAgentTools.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
+import * as PeerFileService from "./peer/PeerFileService.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
@@ -113,6 +114,7 @@ import {
   RpcClientId,
   EnvironmentAuthorizationError,
   LifeCaptureError,
+  PeerFileError,
   ThreadId,
   type TerminalMetadataStreamEvent,
   type PullRequestRef,
@@ -1649,6 +1651,7 @@ export const layerWsRpc = (
       const taskBacklogOpt = yield* Effect.serviceOption(TaskBacklogService.TaskBacklogService);
       const eventHooksOpt = yield* Effect.serviceOption(EventHookService.EventHookService);
       const lifeCaptureOpt = yield* Effect.serviceOption(LifeCaptureService.LifeCaptureService);
+      const peerFilesOpt = yield* Effect.serviceOption(PeerFileService.PeerFileService);
       const costBudgetGuard = yield* Effect.serviceOption(CostBudgetGuard.CostBudgetGuard);
       const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -3037,6 +3040,30 @@ export const layerWsRpc = (
                 new LifeCaptureError({ message: "Life capture service is unavailable." }),
               ),
             onSome: (service) => service.move(input),
+          }),
+        [WS_METHODS.serverPeerFilesList]: (input) =>
+          Option.match(peerFilesOpt, {
+            onNone: () =>
+              Effect.fail(new PeerFileError({ message: "Peer file service is unavailable." })),
+            onSome: (service) => service.list(input),
+          }),
+        [WS_METHODS.serverPeerFilesSearch]: (input) =>
+          Option.match(peerFilesOpt, {
+            onNone: () =>
+              Effect.fail(new PeerFileError({ message: "Peer file service is unavailable." })),
+            onSome: (service) => service.search(input),
+          }),
+        [WS_METHODS.serverPeerFilesRead]: (input) =>
+          Option.match(peerFilesOpt, {
+            onNone: () =>
+              Effect.fail(new PeerFileError({ message: "Peer file service is unavailable." })),
+            onSome: (service) => service.read(input),
+          }),
+        [WS_METHODS.serverPeerFilesTransfer]: (input) =>
+          Option.match(peerFilesOpt, {
+            onNone: () =>
+              Effect.fail(new PeerFileError({ message: "Peer file service is unavailable." })),
+            onSome: (service) => service.transfer(input),
           }),
         [WS_METHODS.serverGatewaysStatus]: (_input) => channelGateway.getStatus,
         [WS_METHODS.serverGatewaysAction]: (input) => channelGateway.performAction(input),

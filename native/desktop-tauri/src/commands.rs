@@ -467,6 +467,34 @@ pub async fn read_media(
 }
 
 #[tauri::command]
+pub async fn read_dropped_file_bytes(
+    registry: State<'_, crate::drop_files::DropGrantRegistry>,
+    drop_id: String,
+    file_path: String,
+) -> Result<crate::drop_files::DroppedFileBytes, String> {
+    let registry = registry.inner().clone();
+    tokio::task::spawn_blocking(move || registry.read_granted_file_bytes(&drop_id, &file_path))
+        .await
+        .map_err(|err| format!("Failed to read dropped file: {err}"))?
+}
+
+#[tauri::command]
+pub async fn upload_dropped_file(
+    registry: State<'_, crate::drop_files::DropGrantRegistry>,
+    drop_id: String,
+    file_path: String,
+    upload_url: String,
+    method: Option<String>,
+    headers: Option<std::collections::HashMap<String, String>>,
+) -> Result<crate::drop_files::DropUploadResult, String> {
+    let method = method.unwrap_or_else(|| "PUT".to_string());
+    let headers = headers.unwrap_or_default();
+    registry
+        .upload_granted_file(&drop_id, &file_path, &upload_url, &method, &headers)
+        .await
+}
+
+#[tauri::command]
 pub fn reveal_window(app: AppHandle) {
     crate::reveal_main_window(&app);
 }

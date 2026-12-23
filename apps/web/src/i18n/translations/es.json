@@ -6353,6 +6353,16 @@
   "696b026b87e24dcc": "El cuadro de mensaje no está listo",
   "01988d83c978dcb0": "Prueba a citar la selección cuando se resuelva la conexión o la entrada pendiente.",
   "b10f802fa3f8a882": "Prueba a responder cuando se resuelva la conexión o la entrada pendiente.",
+  "a58e8b550533ca9a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["No se pudo adjuntar ", ["count"], " archivo"],
+        "other": ["No se pudieron adjuntar ", ["count"], " archivos"]
+      }
+    ]
+  ],
   "837993cecee361ca": "Conversación",
   "8199deb7ae65312b": "Hilo principal",
   "0e6e50ef4a7327bf": "Paso de la ejecución del flujo de trabajo",
@@ -12337,6 +12347,11 @@
   "1156c17fac334260": "Esta carpeta ya no está disponible.",
   "8a671ec441369708": "Falló la actualización. Reintentar",
   "cc8f45525edb6ab4": "No se muestran algunas entradas del espacio de trabajo.",
+  "4fa5404769ee7ef5": "No se pudo autorizar la solicitud de carga.",
+  "79174ad70355f910": ["'", ["name"], "' supera el límite de carga de 50 MB."],
+  "3fa4ded6d6e015ff": "Error al subir.",
+  "2fa4a46e2eefd18e": ["'", ["name"], "' supera el límite de lectura de 32 MB al soltar archivos."],
+  "dc7e5a6180d4c3c2": ["No se pudo leer '", ["name"], "'."],
   "b1ea9792207b9ce6": "Actualizar archivos del espacio de trabajo",
   "56d3f4a265db57b9": "Actualizando…",
   "17b6d4a362afabc4": "Actualizar archivos",
@@ -12347,12 +12362,32 @@
   "95acc5776c80a51d": "Abre un chat para este proyecto y vuelve a intentarlo.",
   "b5c3bd0f05b3cde3": "El chat no está listo para aceptar entradas ahora mismo.",
   "da538f16f19de0d3": "Cargando…",
+  "8e13bd78750b3f9b": "No se pudieron subir los archivos",
+  "c28c76f15935e4dc": "Esta conexión no puede subir archivos al proyecto.",
+  "b115abc37af3a4c1": "Abre un directorio de proyecto para subir archivos",
+  "f41e3c20fdfd0e10": "Solo se pueden soltar archivos dentro de un espacio de trabajo de proyecto.",
+  "461f46432724f983": "El entorno no está conectado",
+  "87df0100e561e3a6": ["Subido \"", ["name"], "\""],
+  "13bc5f14f2098ed2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se subió ", ["count"], " archivo"],
+        "other": ["Se subieron ", ["count"], " archivos"]
+      }
+    ]
+  ],
+  "5abdf8776b17ed1a": ["Se subieron ", ["uploadedCount"], " de ", ["totalCount"], " archivos"],
+  "55ca415ab927e13c": "Aquí solo se pueden subir archivos",
+  "6d810a2d5de546c0": "Suelta archivos individuales para subirlos a este proyecto.",
   "4a60f865b23293c1": ["Buscar archivos de ", ["projectName"]],
   "2a318dcf1e4415f9": [["error"], " Haz clic para reintentarlo."],
   "2610f6db57c5e312": ["Archivos de ", ["projectName"]],
   "bb60a3700a8053c6": "Hay más coincidencias. Afina la búsqueda.",
   "ffe1f2305d0a274d": "Cargando archivos…",
   "723d88a5fa7e2fdd": "No hay archivos que coincidan.",
+  "f0cb43ec71b87881": "Suelta archivos para subirlos",
   "4f35510f82831e79": "Explorador de archivos",
   "6e121d73fc197357": "Cambiar el tamaño del explorador de archivos",
   "d4f11bddd5433567": "Contraseña del archivo",

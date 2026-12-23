@@ -145,14 +145,21 @@ function isDngFile(file: Pick<File, "name" | "type">): boolean {
   );
 }
 
+const MAX_ATTACHMENT_MIME_TYPE_LENGTH = 100;
+
 export function composerFileAttachmentMimeType(file: Pick<File, "name" | "type">): string {
   // Downstream image detection uses MIME, even for attachments staged as files.
   if (isDngFile(file)) return "image/x-adobe-dng";
   if (isSvgAttachment({ name: file.name, mimeType: file.type })) return "image/svg+xml";
-  return (
-    videoMimeType({ name: file.name, mimeType: file.type }) ??
-    (file.type || "application/octet-stream")
-  );
+  const video = videoMimeType({ name: file.name, mimeType: file.type });
+  if (video) return video;
+  const trimmed = file.type.trim();
+  if (trimmed.length === 0) return "application/octet-stream";
+  if (trimmed.length <= MAX_ATTACHMENT_MIME_TYPE_LENGTH) return trimmed;
+  const baseType = trimmed.split(";", 1)[0]?.trim() ?? "";
+  return baseType.length > 0 && baseType.length <= MAX_ATTACHMENT_MIME_TYPE_LENGTH
+    ? baseType
+    : "application/octet-stream";
 }
 
 export function classifyComposerAttachmentFile(

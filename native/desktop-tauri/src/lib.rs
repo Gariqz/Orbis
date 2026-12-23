@@ -2,6 +2,7 @@ mod autostart;
 mod backend;
 mod commands;
 mod deeplink;
+mod drop_files;
 mod menu;
 mod notifications;
 mod os_control;
@@ -192,6 +193,7 @@ fn attach_main_window_events(app: &AppHandle, window: &WebviewWindow) {
             match drag_event {
                 DragDropEvent::Enter { paths, position } => {
                     let (dirs, files) = classify_dropped_paths(paths);
+                    let entries = drop_files::DropGrantRegistry::inspect_entries(paths);
                     let (x, y) = physical_to_logical(position.x, position.y, scale);
                     let _ = window_for_events.emit(
                         "orbis:native-drag-drop",
@@ -199,6 +201,7 @@ fn attach_main_window_events(app: &AppHandle, window: &WebviewWindow) {
                             "kind": "enter",
                             "directories": dirs,
                             "files": files,
+                            "entries": entries,
                             "x": x,
                             "y": y,
                         }),
@@ -217,13 +220,24 @@ fn attach_main_window_events(app: &AppHandle, window: &WebviewWindow) {
                 }
                 DragDropEvent::Drop { paths, position } => {
                     let (dirs, files) = classify_dropped_paths(paths);
+                    let (drop_id, entries) = app_for_events
+                        .try_state::<drop_files::DropGrantRegistry>()
+                        .map(|registry| registry.mint_grant(paths))
+                        .unwrap_or_else(|| {
+                            (
+                                String::new(),
+                                drop_files::DropGrantRegistry::inspect_entries(paths),
+                            )
+                        });
                     let (x, y) = physical_to_logical(position.x, position.y, scale);
                     let _ = window_for_events.emit(
                         "orbis:native-drag-drop",
                         json!({
                             "kind": "drop",
+                            "dropId": drop_id,
                             "directories": dirs,
                             "files": files,
+                            "entries": entries,
                             "x": x,
                             "y": y,
                         }),
@@ -976,6 +990,7 @@ pub fn run() {
             );
             app.manage(os_control_state);
             app.manage(voice_controller);
+            app.manage(drop_files::DropGrantRegistry::default());
 
             let handle_for_voice = app.handle().clone();
             tauri::async_runtime::spawn_blocking(move || {
@@ -1072,6 +1087,8 @@ pub fn run() {
             commands::open_external,
             commands::open_system_settings,
             commands::read_media,
+            commands::read_dropped_file_bytes,
+            commands::upload_dropped_file,
             commands::reveal_window,
             commands::sync_html_fullscreen,
             commands::get_window_fullscreen_state,

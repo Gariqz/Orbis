@@ -7070,6 +7070,18 @@
   "696b026b87e24dcc": "Kompozytor nie jest gotowy",
   "01988d83c978dcb0": "Spróbuj zacytować zaznaczenie po rozwiązaniu problemu z połączeniem lub oczekującymi danymi.",
   "b10f802fa3f8a882": "Spróbuj odpowiedzieć po rozwiązaniu problemu z połączeniem lub oczekującymi danymi.",
+  "a58e8b550533ca9a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Nie udało się dołączyć ", ["count"], " pliku"],
+        "few": ["Nie udało się dołączyć ", ["count"], " plików"],
+        "many": ["Nie udało się dołączyć ", ["count"], " plików"],
+        "other": ["Nie udało się dołączyć ", ["count"], " pliku"]
+      }
+    ]
+  ],
   "837993cecee361ca": "Rozmowa",
   "8199deb7ae65312b": "Wątek nadrzędny",
   "0e6e50ef4a7327bf": "Krok uruchomienia przepływu pracy",
@@ -13373,6 +13385,11 @@
   "1156c17fac334260": "Ten folder nie jest już dostępny.",
   "8a671ec441369708": "Odświeżenie nie powiodło się. Ponów próbę",
   "cc8f45525edb6ab4": "Niektóre wpisy obszaru roboczego nie są wyświetlane.",
+  "4fa5404769ee7ef5": "Nie udało się autoryzować żądania przesłania.",
+  "79174ad70355f910": ["'", ["name"], "' przekracza limit przesyłania 50 MB."],
+  "3fa4ded6d6e015ff": "Przesyłanie nie powiodło się.",
+  "2fa4a46e2eefd18e": ["'", ["name"], "' przekracza limit odczytu upuszczonych plików 32 MB."],
+  "dc7e5a6180d4c3c2": ["Nie można odczytać pliku '", ["name"], "'."],
   "b1ea9792207b9ce6": "Odśwież pliki obszaru roboczego",
   "56d3f4a265db57b9": "Odświeżanie…",
   "17b6d4a362afabc4": "Odśwież pliki",
@@ -13383,12 +13400,34 @@
   "95acc5776c80a51d": "Otwórz czat dla tego projektu i spróbuj ponownie.",
   "b5c3bd0f05b3cde3": "Czat nie jest teraz gotowy do przyjmowania danych wejściowych.",
   "da538f16f19de0d3": "Wczytywanie…",
+  "8e13bd78750b3f9b": "Nie udało się przesłać plików",
+  "c28c76f15935e4dc": "To połączenie nie może przesyłać plików do projektu.",
+  "b115abc37af3a4c1": "Otwórz katalog projektu, aby przesłać pliki",
+  "f41e3c20fdfd0e10": "Pliki można upuszczać tylko w obszarze roboczym projektu.",
+  "461f46432724f983": "Środowisko nie jest połączone",
+  "87df0100e561e3a6": ["Przesłano „", ["name"], "”"],
+  "13bc5f14f2098ed2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Przesłano ", ["count"], " plik"],
+        "few": ["Przesłano ", ["count"], " pliki"],
+        "many": ["Przesłano ", ["count"], " plików"],
+        "other": ["Przesłano ", ["count"], " pliku"]
+      }
+    ]
+  ],
+  "5abdf8776b17ed1a": ["Przesłano ", ["uploadedCount"], " z ", ["totalCount"], " plików"],
+  "55ca415ab927e13c": "Tutaj można przesyłać tylko pliki",
+  "6d810a2d5de546c0": "Upuść pojedyncze pliki, aby przesłać je do tego projektu.",
   "4a60f865b23293c1": ["Szukaj plików ", ["projectName"]],
   "2a318dcf1e4415f9": [["error"], " Kliknij, aby ponowić próbę."],
   "2610f6db57c5e312": ["Pliki ", ["projectName"]],
   "bb60a3700a8053c6": "Dostępnych jest więcej wyników. Doprecyzuj wyszukiwanie.",
   "ffe1f2305d0a274d": "Wczytywanie plików…",
   "723d88a5fa7e2fdd": "Brak pasujących plików.",
+  "f0cb43ec71b87881": "Upuść pliki, aby je przesłać",
   "4f35510f82831e79": "Eksplorator plików",
   "6e121d73fc197357": "Zmień rozmiar eksploratora plików",
   "d4f11bddd5433567": "Hasło pliku",

@@ -9,6 +9,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import {
   buildEdgeSsml,
+  buildEdgeTtsWsUrl,
   detectSpeechLanguage,
   escapeXmlForSsml,
   makeLayerForTest,
@@ -133,6 +134,19 @@ describe("TtsService pure helpers", () => {
     expect(ssml).toBe(
       "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='id-ID'><voice name='id-ID-GadisNeural'>Halo &amp; selamat &lt;pagi&gt;</voice></speak>",
     );
+
+    const wsUrl = new URL(buildEdgeTtsWsUrl(1_700_000_123_456, "abc123"));
+    expect(wsUrl.searchParams.get("TrustedClientToken")).toBe("6A5AA1D4EAFF4E9FB37E23D68491D6F4");
+    expect(wsUrl.searchParams.get("Sec-MS-GEC-Version")).toBe("1-143.0.3650.75");
+    expect(wsUrl.searchParams.get("ConnectionId")).toBe("abc123");
+    expect(wsUrl.searchParams.get("Sec-MS-GEC")).toMatch(/^[0-9A-F]{64}$/);
+    // Same 300s bucket produces identical Sec-MS-GEC; different bucket changes it.
+    expect(buildEdgeTtsWsUrl(1_700_000_100_000, "abc123")).toBe(
+      buildEdgeTtsWsUrl(1_700_000_123_456, "abc123"),
+    );
+    expect(buildEdgeTtsWsUrl(1_700_000_400_000, "abc123")).not.toBe(
+      buildEdgeTtsWsUrl(1_700_000_123_456, "abc123"),
+    );
   });
 });
 
@@ -142,7 +156,12 @@ describe("TtsService", () => {
       let socket: MockEdgeWebSocket | undefined;
       const createWebSocket = vi.fn((url: string, headers: Readonly<Record<string, string>>) => {
         expect(url).toContain("TrustedClientToken=6A5AA1D4EAFF4E9FB37E23D68491D6F4");
+        expect(url).toContain("Sec-MS-GEC=");
+        expect(url).toContain("Sec-MS-GEC-Version=1-143.0.3650.75");
+        expect(url).toContain("ConnectionId=");
         expect(headers.Origin).toContain("chrome-extension://");
+        expect(headers.Cookie).toMatch(/^muid=[0-9A-F]{32};$/);
+        expect(headers["User-Agent"]).toContain("Edg/143.0.0.0");
         socket = new MockEdgeWebSocket();
         queueMicrotask(() => {
           socket?.emit("open");
@@ -309,7 +328,7 @@ describe("TtsService", () => {
 
   it.effect("falls back to OS speech on darwin (Damayanti) and win32 (PowerShell env var)", () =>
     Effect.gen(function* () {
-      const aiffBytes = new Uint8Array([0x46, 0x4f, 0x52, 0x4d, 1, 2]);
+      const darwinWavBytes = new Uint8Array([0x52, 0x49, 0x46, 0x46, 1, 2]);
       const darwinSpawn = vi.fn<SpawnTtsProcess>((_cmd, args) => {
         if (args[0] === "-v" && args[1] === "?") {
           return makeMockChild({
@@ -327,7 +346,7 @@ describe("TtsService", () => {
           return ws;
         },
         spawn: darwinSpawn,
-        readFile: async () => aiffBytes,
+        readFile: async () => darwinWavBytes,
         removeFile: async () => {},
       });
 
@@ -341,10 +360,18 @@ describe("TtsService", () => {
 
       expect(darwinResult.engine).toBe("os");
       expect(darwinResult.voiceId).toBe("Damayanti");
-      expect(darwinResult.mimeType).toBe("audio/aiff");
+      expect(darwinResult.mimeType).toBe("audio/wav");
+      expect(darwinResult.fileName).toBe("voice.wav");
       expect(darwinSpawn).toHaveBeenLastCalledWith(
         "say",
-        expect.arrayContaining(["-v", "Damayanti", "-f", "-"]),
+        expect.arrayContaining([
+          "-v",
+          "Damayanti",
+          "--data-format=LEI16@22050",
+          "--file-format=WAVE",
+          "-f",
+          "-",
+        ]),
         expect.objectContaining({ windowsHide: true }),
       );
 
@@ -378,6 +405,91 @@ describe("TtsService", () => {
       expect(winArgs.join(" ")).not.toContain("Remove-Item");
       expect(winOpts.env?.T3_TTS_TEXT).toBe(dangerousText);
     }),
+  );
+
+  it.effect(
+    "does not crash when ws.terminate emits error on HTTP 403, records clock skew, trips circuit breaker, and falls back to macOS wav",
+    () =>
+      Effect.gen(function* () {
+        const seenUrls: Array<string> = [];
+        const createWebSocket = vi.fn((url: string) => {
+          seenUrls.push(url);
+          const socket = new MockEdgeWebSocket();
+          socket.terminate = vi.fn(() => {
+            socket.closed = true;
+            // Reproduces ws throwing unhandled 'error' if cleanupSocket removes listener before terminate().
+            socket.emit(
+              "error",
+              new Error("WebSocket was closed before the connection was established"),
+            );
+          });
+          queueMicrotask(() => {
+            socket.emit(
+              "unexpected-response",
+              {},
+              {
+                statusCode: 403,
+                headers: { date: "Thu, 01 Jan 1970 00:06:00 GMT" },
+              },
+            );
+          });
+          return socket;
+        });
+
+        const wavBytes = new Uint8Array([0x52, 0x49, 0x46, 0x46, 7, 8, 9]);
+        const darwinSpawn = vi.fn<SpawnTtsProcess>(
+          () => makeMockChild() as unknown as NodeChildProcess.ChildProcess,
+        );
+
+        const layer = makeLayerForTest({
+          platform: "darwin",
+          createWebSocket,
+          spawn: darwinSpawn,
+          readFile: async () => wavBytes,
+          removeFile: async () => {},
+          ffmpegPath: "t3code-nonexistent-ffmpeg-in-test",
+        });
+
+        yield* Effect.gen(function* () {
+          const tts = yield* TtsService;
+
+          const first = yield* tts.synthesize({
+            text: "Build finished cleanly.",
+            engine: "auto",
+            format: "raw",
+          });
+          expect(first.engine).toBe("os");
+          expect(first.mimeType).toBe("audio/wav");
+          expect(first.fileName).toBe("voice.wav");
+          expect(first.bytes).toEqual(wavBytes);
+          expect(createWebSocket).toHaveBeenCalledTimes(1);
+
+          // Circuit breaker skips Edge immediately on the second call.
+          const second = yield* tts.synthesize({
+            text: "Second message.",
+            engine: "auto",
+            format: "raw",
+          });
+          expect(second.engine).toBe("os");
+          expect(second.mimeType).toBe("audio/wav");
+          expect(createWebSocket).toHaveBeenCalledTimes(1);
+
+          // After circuit cools down, clock skew from the 403 Date header adjusts Sec-MS-GEC.
+          yield* TestClock.adjust("5 minutes");
+          const third = yield* tts.synthesize({
+            text: "Third message.",
+            engine: "auto",
+            format: "raw",
+          });
+          expect(third.engine).toBe("os");
+          expect(createWebSocket).toHaveBeenCalledTimes(2);
+          const gec1 = new URL(seenUrls[0]!).searchParams.get("Sec-MS-GEC");
+          const gec2 = new URL(seenUrls[1]!).searchParams.get("Sec-MS-GEC");
+          expect(gec1).toBeTruthy();
+          expect(gec2).toBeTruthy();
+          expect(gec2).not.toBe(gec1);
+        }).pipe(Effect.provide(layer));
+      }),
   );
 
   it.effect("returns clean TtsError on empty text or failing explicit engine", () =>

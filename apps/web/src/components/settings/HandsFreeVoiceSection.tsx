@@ -84,7 +84,12 @@ export function formatWakeModelLabel(modelId: string | null | undefined): string
     // oxlint-disable-next-line t3code/no-untranslated-copy -- model catalog name stays in English
     return "Whisper Base";
   }
-  return modelId;
+  const normalized = modelId
+    .replace(/^[^/]+\//u, "")
+    .replace(/-gguf$/iu, "")
+    .replace(/-(\d+(?:\.\d+)*)$/u, " $1")
+    .trim();
+  return normalized || modelId;
 }
 
 interface BootstrapWakeModelResponse {

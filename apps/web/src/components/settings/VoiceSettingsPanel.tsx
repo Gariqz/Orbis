@@ -1456,6 +1456,8 @@ export function VoiceSettingsPanel() {
         "speech-correction-word": cleanupEnabled ? undefined : "speech-post-processing",
       }}
     >
+      <HandsFreeVoiceSection />
+
       <SettingsSection id="voice-input" title={gt`Input`}>
         <SettingsRow
           {...setting("voice-microphone")}
@@ -1809,8 +1811,6 @@ export function VoiceSettingsPanel() {
         ) : null}
         {prepared && <AdvancedSpeechSettings prepared={prepared} catalog={catalog} />}
       </SettingsSection>
-
-      <HandsFreeVoiceSection />
 
       <SettingsSection id="voice-dictionary" title={gt`Dictionary`}>
         <SettingsRow

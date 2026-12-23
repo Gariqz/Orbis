@@ -40,6 +40,8 @@ const HUD_RMS_THROTTLE_MS: u64 = 66;
 const MAX_TOOL_PILLS: usize = 6;
 const MAX_UTTERANCE_SAMPLES: usize = 5 * 1024 * 1024;
 const WS_AUDIO_FRAME_SAMPLES: usize = 3_200;
+const STT_UNAVAILABLE_ERROR: &str =
+    "Speech model not ready. Choose a model or add a voice API key in Settings → Voice.";
 
 // ---------------------------------------------------------------------------
 // Pure DSP & Helper Primitives
@@ -1932,7 +1934,17 @@ impl DaemonRuntime {
                     .unwrap_or(0) as u32;
 
                 let effects = match event_type {
-                    "ready" | "state" => Vec::new(),
+                    "ready" => match value.get("sttAvailable").and_then(Value::as_bool) {
+                        Some(false) => self.state.set_error(Some(STT_UNAVAILABLE_ERROR.to_string())),
+                        Some(true)
+                            if self.state.error_message().as_deref()
+                                == Some(STT_UNAVAILABLE_ERROR) =>
+                        {
+                            self.state.set_error(None)
+                        }
+                        _ => Vec::new(),
+                    },
+                    "state" => Vec::new(),
                     "wake_miss" => self.state.on_wake_miss(turn_id),
                     "wake_ack" => {
                         self.last_standby_activity = now;
@@ -2582,5 +2594,69 @@ mod tests {
         assert_eq!(open_orb_sm.error_message().as_deref(), Some("mic unavailable"));
         open_orb_sm.set_error(None);
         assert_eq!(open_orb_sm.phase(), DaemonPhase::Standby);
+    }
+
+    #[tokio::test]
+    async fn handle_ws_message_ready_tracks_stt_availability() {
+        let (playback_tx, _playback_rx) = std::sync::mpsc::channel();
+        let initial_hud = VoiceHudSnapshot::hidden(DaemonPhase::Standby.as_str(), false);
+        let shared = Arc::new(Mutex::new(SharedStatus {
+            phase: DaemonPhase::Standby,
+            error: None,
+            hud: initial_hud,
+        }));
+        let mut runtime = DaemonRuntime {
+            config: VoiceDaemonConfig {
+                backend: BackendManager::disabled(),
+                background_reaction: "hud-pill".to_string(),
+                follow_up_seconds: 6,
+                on_hud_update: Arc::new(|_| {}),
+                on_open_orb: Arc::new(|_| {}),
+                on_state_change: Arc::new(|_, _| {}),
+                is_screen_locked: Arc::new(|| false),
+            },
+            state: DaemonStateMachine::new("hud-pill".to_string(), 6),
+            vad: AdaptiveVad::default(),
+            ring_buffer: AudioRingBuffer::new(RING_BUFFER_CAPACITY),
+            pending_ws_audio: Vec::new(),
+            in_utterance: false,
+            muted_until: None,
+            last_rms: 0.0,
+            last_hud_emit_at: Instant::now(),
+            last_standby_activity: Instant::now(),
+            playback_tx,
+            is_playing: Arc::new(AtomicBool::new(false)),
+            playback_rms_bits: Arc::new(AtomicU32::new(0.0f32.to_bits())),
+            playback_ended_at: Arc::new(Mutex::new(None)),
+            playback_finished_notify: Arc::new(Notify::new()),
+            shared,
+            shutdown_flag: Arc::new(AtomicBool::new(false)),
+        };
+
+        let mut ws_writer = None;
+        let mut ws_reader = None;
+
+        runtime
+            .handle_ws_message(
+                Message::Text(json!({ "type": "ready", "sttAvailable": false }).to_string().into()),
+                &mut ws_writer,
+                &mut ws_reader,
+            )
+            .await;
+        assert_eq!(runtime.state.phase(), DaemonPhase::Error);
+        assert_eq!(
+            runtime.state.error_message().as_deref(),
+            Some(STT_UNAVAILABLE_ERROR)
+        );
+
+        runtime
+            .handle_ws_message(
+                Message::Text(json!({ "type": "ready", "sttAvailable": true }).to_string().into()),
+                &mut ws_writer,
+                &mut ws_reader,
+            )
+            .await;
+        assert_eq!(runtime.state.phase(), DaemonPhase::Standby);
+        assert_eq!(runtime.state.error_message(), None);
     }
 }

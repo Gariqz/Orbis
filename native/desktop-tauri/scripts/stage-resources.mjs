@@ -21,11 +21,17 @@ const VALID_MACHO_MAGICS = new Set([
 
 const PRUNABLE_FILE_SUFFIXES = [".map", ".d.ts", ".d.mts", ".d.cts"];
 const PRUNABLE_TEST_DIR_NAMES = new Set(["__tests__", "test", "tests"]);
+const SPEECH_SUPPORTED_PLATFORMS = new Set([
+  "darwin-arm64",
+  "darwin-x64",
+  "win32-x64",
+  "linux-x64",
+  "linux-arm64",
+]);
 const KNOWN_NON_RUNTIME_DIRS = [
   ["node-pty", "src"],
   ["node-pty", "typings"],
   ["node-pty", "scripts"],
-  ["koffi", "src"],
   ["koffi", "doc"],
   ["koffi", "vendor"],
   ["zod", "src"],
@@ -574,11 +580,62 @@ function fffBinaryPackageName(targetPlatform, targetArch) {
   return map[targetPlatform] ?? map.linux;
 }
 
+export function verifyStagedSpeechRuntime(stagedServerDir, nodeBinaryPath = process.execPath) {
+  const nodeBin = nodeBinaryPath || process.execPath;
+  const entryPath = NodePath.join(
+    stagedServerDir,
+    "node_modules",
+    "transcribe-cpp",
+    "dist",
+    "index.js",
+  );
+  if (!NodeFS.existsSync(entryPath)) {
+    throw new Error(
+      `Staged speech runtime check failed: missing transcribe-cpp entry at ${entryPath}`,
+    );
+  }
+
+  const entryUrl = NodeURL.pathToFileURL(NodePath.resolve(entryPath)).href;
+  const probeScript = [
+    "const mod = await import(process.argv[1]);",
+    'if (typeof mod.getAvailableBackends !== "function") {',
+    '  throw new Error("transcribe-cpp missing getAvailableBackends export");',
+    "}",
+    "const backends = mod.getAvailableBackends();",
+    "if (!Array.isArray(backends)) {",
+    "  throw new Error(`Expected getAvailableBackends() to return an array, got ${typeof backends}`);",
+    "}",
+  ].join("\n");
+
+  const result = NodeChildProcess.spawnSync(
+    nodeBin,
+    ["--input-type=module", "-e", probeScript, entryUrl],
+    {
+      cwd: stagedServerDir,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+  if (result.error) {
+    throw new Error(
+      `Staged speech runtime verification failed to spawn ${nodeBin}: ${result.error.message}`,
+      { cause: result.error },
+    );
+  }
+  if (result.status !== 0) {
+    const details = [result.stderr, result.stdout].filter(Boolean).join("\n").trim();
+    throw new Error(
+      `Staged speech runtime verification failed (exit ${result.status ?? "unknown"})${details ? `:\n${details}` : ""}`,
+    );
+  }
+}
+
 function main() {
   // oxlint-disable-next-line t3code/no-global-process-runtime -- standalone build script outside Effect runtime
   const platform = process.platform;
   // oxlint-disable-next-line t3code/no-global-process-runtime -- standalone build script outside Effect runtime
-  const fallbackArch = defaultTargetArch(process.arch);
+  const hostArch = process.arch;
+  const fallbackArch = defaultTargetArch(hostArch);
   const { skipBuild, devOnly, bundleNodeFlag, noBundleNodeFlag, targetArch } = parseCliArgs(
     process.argv.slice(2),
     fallbackArch,
@@ -746,6 +803,7 @@ function main() {
   pruneNonRuntimeArtifacts(nodeModulesDir, { platform, arch: targetArch });
   assertNoSymlinks(serverResourcesDir);
 
+  let nodeBinaryPath = process.execPath;
   if (bundleNode) {
     const nodeSrc = process.execPath;
     if (!NodeFS.existsSync(nodeSrc)) {
@@ -767,8 +825,14 @@ function main() {
       NodeFS.rmSync(nodeDest, { force: true });
       throw error;
     }
+    nodeBinaryPath = nodeDest;
     const sizeMiB = (NodeFS.statSync(nodeDest).size / (1024 * 1024)).toFixed(1);
     console.log(`Bundled Node runtime (${sizeMiB} MiB) into ${nodeDest}`);
+  }
+
+  // transcribe-cpp only ships prebuilds for SPEECH_SUPPORTED_PLATFORMS (e.g. not win32-arm64).
+  if (targetArch === hostArch && SPEECH_SUPPORTED_PLATFORMS.has(`${platform}-${targetArch}`)) {
+    verifyStagedSpeechRuntime(serverResourcesDir, nodeBinaryPath);
   }
 
   console.log(`Staged Tauri server resources into ${serverResourcesDir}`);

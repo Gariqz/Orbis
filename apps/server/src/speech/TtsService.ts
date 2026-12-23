@@ -19,15 +19,11 @@ import * as Schema from "effect/Schema";
 import * as ServerConfig from "../config.ts";
 import { encodeAudioToOggOpus, MAX_TTS_AUDIO_BYTES } from "./audioEncode.ts";
 
-const EDGE_TTS_WS_URL =
-  "wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1?TrustedClientToken=6A5AA1D4EAFF4E9FB37E23D68491D6F4";
-const EDGE_TTS_HEADERS = {
-  Origin: "chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold",
-  Pragma: "no-cache",
-  "Cache-Control": "no-cache",
-  "User-Agent":
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0",
-} as const;
+const EDGE_TRUSTED_CLIENT_TOKEN = "6A5AA1D4EAFF4E9FB37E23D68491D6F4";
+const EDGE_SEC_MS_GEC_VERSION = "1-143.0.3650.75";
+const EDGE_TTS_WS_BASE_URL =
+  "wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1";
+const EDGE_CLOCK_SKEW_THRESHOLD_MS = 60_000;
 const EDGE_TIMEOUT_MS = 15_000;
 const EDGE_CIRCUIT_BREAKER_MS = 5 * 60 * 1000;
 const LOCAL_TTS_TIMEOUT_MS = 20_000;
@@ -304,6 +300,35 @@ export function resolveEdgeVoice(lang: "id" | "en", overrideVoiceId?: string): s
   return lang === "id" ? "id-ID-GadisNeural" : "en-US-AndrewNeural";
 }
 
+export function buildEdgeTtsWsUrl(nowMs: number, connectionId: string): string {
+  const unixPlusWinEpochSec = BigInt(Math.floor(nowMs / 1000) + 11_644_473_600);
+  const roundedSec = unixPlusWinEpochSec - (unixPlusWinEpochSec % 300n);
+  const ticks = roundedSec * 10_000_000n;
+  const secMsGec = NodeCrypto.createHash("sha256")
+    .update(`${ticks}${EDGE_TRUSTED_CLIENT_TOKEN}`)
+    .digest("hex")
+    .toUpperCase();
+  const params = new URLSearchParams({
+    TrustedClientToken: EDGE_TRUSTED_CLIENT_TOKEN,
+    "Sec-MS-GEC": secMsGec,
+    "Sec-MS-GEC-Version": EDGE_SEC_MS_GEC_VERSION,
+    ConnectionId: connectionId,
+  });
+  return `${EDGE_TTS_WS_BASE_URL}?${params.toString()}`;
+}
+
+function buildEdgeTtsHeaders(): Record<string, string> {
+  const muid = NodeCrypto.randomBytes(16).toString("hex").toUpperCase();
+  return {
+    Origin: "chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold",
+    Pragma: "no-cache",
+    "Cache-Control": "no-cache",
+    Cookie: `muid=${muid};`,
+    "User-Agent":
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0",
+  };
+}
+
 export function buildEdgeSsml(text: string, voice: string, lang: "id" | "en"): string {
   const xmlLang = lang === "id" ? "id-ID" : "en-US";
   return `<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='${xmlLang}'><voice name='${escapeXmlForSsml(voice)}'>${escapeXmlForSsml(text)}</voice></speak>`;
@@ -394,6 +419,7 @@ const makeTtsService = Effect.fnUntraced(function* (testOptions?: TtsServiceTest
     });
 
   let edgeCircuitOpenUntilMs = 0;
+  let edgeClockSkewMs = 0;
 
   const tripEdgeCircuit = () => {
     edgeCircuitOpenUntilMs = now() + EDGE_CIRCUIT_BREAKER_MS;
@@ -512,8 +538,11 @@ const makeTtsService = Effect.fnUntraced(function* (testOptions?: TtsServiceTest
 
     const voiceId = resolveEdgeVoice(lang, overrideVoiceId);
     const ssml = buildEdgeSsml(text, voiceId, lang);
-    const timestamp = DateTime.formatIso(DateTime.makeUnsafe(now()));
+    const effectiveNowMs = now() + edgeClockSkewMs;
+    const timestamp = DateTime.formatIso(DateTime.makeUnsafe(effectiveNowMs));
     const requestId = NodeCrypto.randomUUID().replaceAll("-", "");
+    const wsUrl = buildEdgeTtsWsUrl(effectiveNowMs, requestId);
+    const wsHeaders = buildEdgeTtsHeaders();
 
     const audioBytes = yield* Effect.callback<Uint8Array, TtsError>((resume) => {
       let settled = false;
@@ -523,7 +552,7 @@ const makeTtsService = Effect.fnUntraced(function* (testOptions?: TtsServiceTest
 
       let socket: EdgeWebSocketLike;
       try {
-        socket = createWs(EDGE_TTS_WS_URL, EDGE_TTS_HEADERS);
+        socket = createWs(wsUrl, wsHeaders);
         socket.binaryType = "arraybuffer";
       } catch (cause) {
         resume(Effect.fail(new TtsError({ engine: "edge", reason: "ws_connect_failed", cause })));
@@ -547,9 +576,18 @@ const makeTtsService = Effect.fnUntraced(function* (testOptions?: TtsServiceTest
         cleanups.push(() => socket.removeEventListener?.(event, handler));
       };
 
+      let socketCleanedUp = false;
       const cleanupSocket = () => {
+        if (socketCleanedUp) return;
+        socketCleanedUp = true;
         for (const dispose of cleanups) dispose();
         cleanups.length = 0;
+        // Guard against ws.terminate() emitting an unhandled 'error' after listeners are removed.
+        if (typeof socket.on === "function") {
+          socket.on("error", () => {});
+        } else {
+          socket.addEventListener?.("error", () => {});
+        }
         try {
           if (typeof socket.terminate === "function") {
             socket.terminate();
@@ -613,6 +651,27 @@ const makeTtsService = Effect.fnUntraced(function* (testOptions?: TtsServiceTest
           typeof res === "object" && res !== null && "statusCode" in res
             ? Number((res as { statusCode?: unknown }).statusCode)
             : 0;
+        if (
+          statusCode === 403 &&
+          typeof res === "object" &&
+          res !== null &&
+          "headers" in res &&
+          typeof (res as { headers?: unknown }).headers === "object" &&
+          (res as { headers?: unknown }).headers !== null
+        ) {
+          const headersObj = (res as { headers: Record<string, unknown> }).headers;
+          const rawDate = headersObj.date ?? headersObj.Date;
+          const dateStr = Array.isArray(rawDate) ? rawDate[0] : rawDate;
+          if (typeof dateStr === "string") {
+            const serverMs = Date.parse(dateStr);
+            if (Number.isFinite(serverMs)) {
+              const skewMs = serverMs - now();
+              if (Math.abs(skewMs) > EDGE_CLOCK_SKEW_THRESHOLD_MS) {
+                edgeClockSkewMs = skewMs;
+              }
+            }
+          }
+        }
         const reason =
           statusCode === 403 || statusCode === 429
             ? `http_${statusCode}`
@@ -863,26 +922,34 @@ const makeTtsService = Effect.fnUntraced(function* (testOptions?: TtsServiceTest
         const damayantiAvailable = yield* hasDarwinDamayanti();
         if (damayantiAvailable) voice = "Damayanti";
       }
-      const tempAiffPath = NodePath.join(
+      const tempWavPath = NodePath.join(
         NodeOS.tmpdir(),
-        `t3-tts-say-${NodeCrypto.randomUUID()}.aiff`,
+        `t3-tts-say-${NodeCrypto.randomUUID()}.wav`,
       );
-      const args = [...(voice ? ["-v", voice] : []), "-o", tempAiffPath, "-f", "-"];
-      const aiffBytes = yield* runSpawnWithStdin("os", "say", args, text, OS_TTS_TIMEOUT_MS).pipe(
+      const args = [
+        ...(voice ? ["-v", voice] : []),
+        "--data-format=LEI16@22050",
+        "--file-format=WAVE",
+        "-o",
+        tempWavPath,
+        "-f",
+        "-",
+      ];
+      const wavBytes = yield* runSpawnWithStdin("os", "say", args, text, OS_TTS_TIMEOUT_MS).pipe(
         Effect.andThen(
           Effect.tryPromise({
-            try: () => readFile(tempAiffPath),
+            try: () => readFile(tempWavPath),
             catch: (cause) => new TtsError({ engine: "os", reason: "output_read_failed", cause }),
           }),
         ),
-        Effect.ensuring(Effect.promise(() => removeFile(tempAiffPath))),
+        Effect.ensuring(Effect.promise(() => removeFile(tempWavPath))),
       );
-      if (aiffBytes.byteLength === 0) {
+      if (wavBytes.byteLength === 0) {
         return yield* new TtsError({ engine: "os", reason: "empty_audio" });
       }
       return {
-        bytes: aiffBytes,
-        mimeType: "audio/aiff",
+        bytes: wavBytes,
+        mimeType: "audio/wav",
         isOpus: false,
         engine: "os",
         voiceId: voice ?? "default",

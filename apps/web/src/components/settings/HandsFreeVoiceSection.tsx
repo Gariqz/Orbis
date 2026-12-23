@@ -7,6 +7,7 @@ import {
 } from "@t3tools/shared/handsFreeShortcuts";
 import { msg, T, useGT, Var } from "gt-react";
 import {
+  AudioLinesIcon,
   CheckIcon,
   CopyIcon,
   DownloadIcon,
@@ -19,6 +20,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { m } from "~/i18n/messages";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { cn } from "~/lib/utils";
+import { openOrbisVoiceOrb } from "../voice/OrbisVoiceOrbOverlay";
 import { Alert, AlertDescription } from "../ui/alert";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -235,6 +237,16 @@ export function HandsFreeVoiceSection() {
 
   return (
     <SettingsSection id="voice-hands-free" title={gt`Hands-free & shortcuts`}>
+      <SettingsRow
+        title={gt`Orbis Live`}
+        description={gt`Works on Desktop, Android, and iPhone 11 / Safari PWA with zero API key setup. Press Alt+Shift+O to toggle anytime.`}
+        control={
+          <Button size="sm" onClick={() => openOrbisVoiceOrb()}>
+            <AudioLinesIcon aria-hidden />
+            <T>Open Orbis Live Orb</T>
+          </Button>
+        }
+      />
       {hasDesktopVoiceBridge ? (
         <>
           <SettingsRow

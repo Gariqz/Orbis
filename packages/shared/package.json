@@ -790,6 +790,10 @@
     "./handsFreeShortcuts": {
       "types": "./src/handsFreeShortcuts.ts",
       "import": "./src/handsFreeShortcuts.ts"
+    },
+    "./orbisVoice": {
+      "types": "./src/orbisVoice.ts",
+      "import": "./src/orbisVoice.ts"
     }
   },
   "scripts": {

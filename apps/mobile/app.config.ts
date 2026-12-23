@@ -465,7 +465,8 @@ const config: ExpoConfig = {
           ].join("\n"),
         },
         ios: {
-          deploymentTarget: "18.0",
+          // Support iPhone 11 and older devices running iOS 16.4+ (matches T3ComposerEditor).
+          deploymentTarget: "16.4",
           // AppCheckCore 11.3+ includes Swift and needs module maps for these Objective-C dependencies.
           extraPods: [
             { name: "GoogleUtilities", modular_headers: true },

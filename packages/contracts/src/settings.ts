@@ -72,6 +72,7 @@ import {
   McpServers,
 } from "./agentTools.ts";
 import { CalendarFeedConfig } from "./calendar.ts";
+import { OrbisVoiceLanguage, OrbisVoiceMode } from "./orbisVoice.ts";
 
 export const TimestampFormat = Schema.Literals(["locale", "12-hour", "24-hour"]);
 export type TimestampFormat = typeof TimestampFormat.Type;
@@ -2109,6 +2110,20 @@ export const DEFAULT_PROACTIVE_PREDICTIONS: ProactivePredictionsConfig = Schema.
   ProactivePredictionsConfig,
 )({});
 
+export const OrbisVoiceConfig = Schema.Struct({
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  mode: OrbisVoiceMode.pipe(Schema.withDecodingDefault(Effect.succeed("auto" as const))),
+  wakeWord: TrimmedString.check(Schema.isMaxLength(40)).pipe(
+    Schema.withDecodingDefault(Effect.succeed("Orbis")),
+  ),
+  language: OrbisVoiceLanguage.pipe(Schema.withDecodingDefault(Effect.succeed("auto" as const))),
+  autoSpeakReplies: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  bargeInEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  subtitlesEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+});
+export type OrbisVoiceConfig = typeof OrbisVoiceConfig.Type;
+export const DEFAULT_ORBIS_VOICE: OrbisVoiceConfig = Schema.decodeSync(OrbisVoiceConfig)({});
+
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -2404,6 +2419,9 @@ export const ServerSettings = Schema.Struct({
   ),
   proactivePredictions: ProactivePredictionsConfig.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_PROACTIVE_PREDICTIONS)),
+  ),
+  orbisVoice: OrbisVoiceConfig.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_ORBIS_VOICE)),
   ),
 });
 export type ServerSettings = typeof ServerSettings.Type;
@@ -2819,6 +2837,7 @@ export const ServerSettingsPatch = Schema.Struct({
   privacyFirewall: Schema.optionalKey(PrivacyFirewallConfig),
   calendar: Schema.optionalKey(CalendarConfig),
   proactivePredictions: Schema.optionalKey(ProactivePredictionsConfig),
+  orbisVoice: Schema.optionalKey(OrbisVoiceConfig),
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 

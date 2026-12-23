@@ -88,3 +88,4 @@ export * from "./privacyFirewall.ts";
 export * from "./calendar.ts";
 export * from "./harnessExecution.ts";
 export * from "./taskQueue.ts";
+export * from "./orbisVoice.ts";

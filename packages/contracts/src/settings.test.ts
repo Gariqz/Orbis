@@ -18,6 +18,7 @@ import {
   DEFAULT_CALENDAR_CONFIG,
   DEFAULT_LIFE_CAPTURE,
   DEFAULT_MESSAGING_GATEWAYS,
+  DEFAULT_ORBIS_VOICE,
   DEFAULT_OS_CONTROL,
   DEFAULT_PRIVACY_FIREWALL,
   DEFAULT_PROACTIVE_PREDICTIONS,
@@ -27,6 +28,7 @@ import {
   ImageGenerationConfig,
   LifeCaptureConfig,
   MessagingGatewayTtsConfig,
+  OrbisVoiceConfig,
   OsControlConfig,
   PrivacyFirewallConfig,
   ProactivePredictionsConfig,
@@ -911,6 +913,55 @@ describe("privacyFirewall, calendar, and proactivePredictions settings", () => {
     ).toThrow();
     expect(() =>
       decodeServerSettingsPatch({ proactivePredictions: { maxNudgesPerDay: 25 } }),
+    ).toThrow();
+  });
+});
+
+describe("orbisVoice settings", () => {
+  it("decodes backward-compatible defaults for empty settings", () => {
+    const decoded = decodeServerSettings({});
+    expect(decoded.orbisVoice).toEqual({
+      enabled: true,
+      mode: "auto",
+      wakeWord: "Orbis",
+      language: "auto",
+      autoSpeakReplies: true,
+      bargeInEnabled: true,
+      subtitlesEnabled: true,
+    });
+    expect(DEFAULT_ORBIS_VOICE).toEqual(decoded.orbisVoice);
+    expect(secretSettingsFields(OrbisVoiceConfig)).toEqual([]);
+  });
+
+  it("validates patches and bounds for orbisVoice", () => {
+    const patched = decodeServerSettingsPatch({
+      orbisVoice: {
+        enabled: false,
+        mode: "gemini_live",
+        wakeWord: "  Orbis Live  ",
+        language: "id",
+        autoSpeakReplies: false,
+        bargeInEnabled: false,
+        subtitlesEnabled: false,
+      },
+    });
+    expect(patched.orbisVoice).toEqual({
+      enabled: false,
+      mode: "gemini_live",
+      wakeWord: "Orbis Live",
+      language: "id",
+      autoSpeakReplies: false,
+      bargeInEnabled: false,
+      subtitlesEnabled: false,
+    });
+
+    expect(() =>
+      decodeServerSettingsPatch({
+        orbisVoice: {
+          ...DEFAULT_ORBIS_VOICE,
+          wakeWord: "a".repeat(41),
+        },
+      }),
     ).toThrow();
   });
 });

@@ -18442,6 +18442,119 @@
   "c25215fb0fe7b236": "Los avisos de código abierto no están disponibles",
   "dfabc4c20ab78d41": "Ninguna licencia coincide con esa búsqueda.",
   "a6f0345697704afa": "Cargando avisos de código abierto…",
+  "240f96a8f41422e0": "Control del sistema y del equipo",
+  "46573ac33531b89d": "Control del sistema y del equipo no disponible",
+  "165caa6f40c3f807": "Conecta un entorno para configurar los permisos y las barreras de seguridad del control del sistema en 3 niveles.",
+  "5352480f7eff27c3": "No se pudo leer el estado del control del sistema en el escritorio.",
+  "a8555e450f98e4e7": "No se pudieron abrir los Ajustes del Sistema para este permiso.",
+  "68f5c5c384acf3a3": "No se pudieron abrir los Ajustes del Sistema.",
+  "b53c727f98278347": "No se pudo activar la parada de emergencia.",
+  "69a369f4b19909de": "Grabación de pantalla",
+  "feac82ed5e82d3c9": "Permisos TCC de escritorio e interruptor de emergencia",
+  "c114ca3d62972805": "Consulta los permisos TCC del escritorio en tiempo real, abre los Ajustes del Sistema o detén de inmediato una ejecución activa de uso del equipo.",
+  "4630e39d10507e9a": "Activar control del sistema y del equipo",
+  "f5ba231aaff45c7d": "Permitir que el agente de sistema en 3 niveles inspeccione árboles de accesibilidad, enfoque ventanas y ejecute acciones de escritorio en este entorno.",
+  "b1d938f7c6746f49": "Permitir captura de pantalla (Visión Nivel 3)",
+  "350ee3b5c8026be7": "Autorizar capturas de pantalla del escritorio cuando la inspección de accesibilidad de la interfaz no pueda resolver un elemento.",
+  "d5c5f7c5b3a32d7e": "Permitir activadores remotos",
+  "7fb5629366497d69": "Permitir acciones de control del sistema iniciadas de forma remota desde WhatsApp, Telegram o atajos del teléfono cuando estés fuera.",
+  "2f0d4ac49929e4b9": "Aprobar automáticamente mutaciones seguras de la interfaz",
+  "e70e6aee44d1ec96": "Omitir las solicitudes de aprobación para clics, desplazamientos y escritura de bajo riesgo en aplicaciones no sensibles. Los comandos de terminal y activadores remotos siguen requiriendo aprobación explícita.",
+  "660c02cbb07c80c2": "Máximo de pasos por ejecución",
+  "61837a0b9974d529": "Número máximo de acciones del sistema que un agente puede ejecutar en una sola sesión (1–30, predeterminado 15).",
+  "2d60eb58d2d8093f": "Restablecer el máximo de pasos por ejecución",
+  "4db26f692d55bda1": "Aplicaciones bloqueadas",
+  "38d7df63cd77aa73": "Las aplicaciones de esta lista quedan estrictamente excluidas de inspección, captura o entrada. Las aplicaciones sensibles integradas siguen protegidas automáticamente.",
+  "52b516d7c266a68c": "Restablecer aplicaciones bloqueadas",
+  "301206a2d08c31f8": "1Password, Bitwarden, Keychain Access",
+  "3d7956a4ac8f7811": "Endpoint de visión Nivel 3 (opcional)",
+  "3fb8ccb657b615b0": "Endpoint HTTP local opcional para análisis de pantalla con OmniParser o UI-TARS cuando los árboles de accesibilidad de Nivel 1/2 no bastan.",
+  "84af437c550c3051": "Borrar endpoint de visión Nivel 3",
+  "feb18a0a5e574a85": "URL del endpoint de visión Nivel 3",
+  "b315a2c0d607b450": "Control del sistema y del equipo opcional",
+  "b69452666fb60225": [
+    "El control del sistema y del equipo está ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "DESACTIVADO por defecto"
+    },
+    " y protegido por una lista de bloqueo no anulable para aplicaciones sensibles (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ",",
+    " ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    ", banca y campos de contraseña)."
+  ],
+  "a5bc6ea0d1a492f4": [
+    "Interruptor de emergencia: pulsa",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "o di",
+    " ",
+    {
+      "t": "strong",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    " ",
+    "/",
+    " ",
+    {
+      "t": "strong",
+      "i": 5,
+      "c": {
+        "i": 6,
+        "v": "v"
+      }
+    },
+    " ",
+    "en cualquier momento."
+  ],
+  "a97e9a2639ace8e6": "Parada de emergencia activa",
+  "c8a68c137fabdaad": "Interruptor armado",
+  "a90f6d7036cbfed9": "Pantalla bloqueada",
+  "106a3a93509069f0": "Puente inactivo",
+  "1869c8a0e8a4bc33": "Parada de emergencia",
+  "6f1b661d2c2cb538": "Desconocido",
+  "3293ed634860c2ef": "Concedido",
+  "a72ad01a6ab0217a": "No concedido",
+  "d9610359e93336f7": "Abrir Ajustes del Sistema",
+  "a64cd4ce499fb678": "Activado",
+  "a3fe20345f43419f": "Desactivado por defecto",
+  "d71c70edaaab4690": "Las terminales y los activadores remotos siempre requieren aprobación explícita.",
+  "b437921cb01d2205": [
+    "Separa los nombres de aplicaciones con comas o saltos de línea (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " /",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " entradas)."
+  ],
+  "0c5dd5b9ee3b328d": "Introduce una URL http:// o https:// válida, o déjalo vacío para desactivar.",
   "b52370a0dcac31a2": "Repetir la vista previa de la animación del panel",
   "922caf1a2374a15d": "Plan / Build model pair",
   "f101ea2f4293ef6c": "Auto-switch models by mode",
@@ -19630,7 +19743,6 @@
   "5a3f881a6bc1c4ff": "Crear un worktree nuevo",
   "3b91d2c532294f88": "Usar el checkout del proyecto",
   "08dfe6dcf5ae8c40": "Usar un checkout concreto",
-  "a64cd4ce499fb678": "Activado",
   "a8fad08ceff4e04f": "Las tareas desactivadas siguen guardadas, pero no se ejecutan.",
   "2fc2dcadec83e487": "Connect messaging channel",
   "b9f5873aecdba561": "Connect or pair Telegram, Discord, Slack, or WhatsApp without losing your task draft.",
@@ -20430,7 +20542,6 @@
   "3964633b4932f1f8": "Usa ambas teclas Shift o graba otro atajo.",
   "031f46152ebac07b": ["Configurar capturas para ", ["desktop"]],
   "ac7de7ef2de8a7ff": "Configurar capturas",
-  "69a369f4b19909de": "Grabación de pantalla",
   "aa1b8a90a7b8453e": "Captura la ventana que estás usando.",
   "ee651b1d47da38e8": "Incluye texto y controles de la app capturada.",
   "29f56c2d422b090a": "Opcional. Incluye texto y controles de la app capturada.",

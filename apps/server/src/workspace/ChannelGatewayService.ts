@@ -36,7 +36,10 @@ import {
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
-import { isBlockedPrivateOrMetadataUrl } from "../../../../packages/shared/src/autonomyPolicy.ts";
+import {
+  isBlockedPrivateOrMetadataUrl,
+  isVoiceStopPhrase,
+} from "../../../../packages/shared/src/autonomyPolicy.ts";
 import {
   buildPipelineOrchestrationPrompt,
   buildRoleScopedPrompt,
@@ -119,6 +122,7 @@ import * as CloudSpeech from "../speech/CloudSpeech.ts";
 import * as SpeechService from "../speech/SpeechService.ts";
 import * as TtsService from "../speech/TtsService.ts";
 import * as LifeCaptureService from "../life/LifeCaptureService.ts";
+import * as OsControlService from "../osControl/OsControlService.ts";
 import * as SelfImprovingMemoryService from "./SelfImprovingMemoryService.ts";
 import * as VerificationRunner from "./VerificationRunner.ts";
 
@@ -1866,6 +1870,7 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
   const taskBacklogOpt = yield* Effect.serviceOption(TaskBacklogService.TaskBacklogService);
   const eventHookOpt = yield* Effect.serviceOption(EventHookService.EventHookService);
   const lifeCaptureOpt = yield* Effect.serviceOption(LifeCaptureService.LifeCaptureService);
+  const osControlOpt = yield* Effect.serviceOption(OsControlService.OsControlService);
   const sqlOpt = yield* Effect.serviceOption(SqlClient.SqlClient);
   const envIdentityOpt = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironmentIdentity);
 
@@ -4073,6 +4078,32 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
     return perThread;
   });
 
+  const stopBoundThreadRun = Effect.fnUntraced(function* (stopInput: {
+    readonly channel: MessagingGatewayChannel;
+    readonly conversationId: string;
+    readonly binding: ConversationBinding | undefined;
+  }) {
+    const boundThreadId = stopInput.binding?.threadId ?? null;
+    yield* stopActiveRunForConversation(stopInput.channel, stopInput.conversationId, boundThreadId);
+    if (boundThreadId === null) {
+      return { kind: "no_thread" as const };
+    }
+    const projectId =
+      stopInput.binding?.projectId ??
+      (yield* bridge.getThreadProjectId(boundThreadId).pipe(Effect.orElseSucceed(() => null)));
+    if (projectId === null) {
+      return { kind: "not_found" as const };
+    }
+    if (bridge.interruptThread === undefined) {
+      return { kind: "unavailable" as const };
+    }
+    const message = yield* bridge.interruptThread({ threadId: boundThreadId, projectId }).pipe(
+      Effect.map((outcome) => outcome.message),
+      Effect.catch((error) => Effect.succeed(error.message)),
+    );
+    return { kind: "interrupted" as const, message };
+  });
+
   const startActiveRunStream = Effect.fn("ChannelGatewayService.startActiveRunStream")(
     function* (input: {
       readonly channel: MessagingGatewayChannel;
@@ -5006,42 +5037,23 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
           }
 
           case "stop": {
-            const boundThreadId = existingBinding?.threadId ?? null;
-            yield* stopActiveRunForConversation(input.channel, input.conversationId, boundThreadId);
-            if (boundThreadId === null) {
-              yield* replyQuietly(
-                input.channel,
-                input.conversationId,
-                "No active thread is bound to this chat.",
-              );
-              return;
+            if (Option.isSome(osControlOpt)) {
+              yield* osControlOpt.value.abortAll();
             }
-            const projectId =
-              existingBinding?.projectId ??
-              (yield* bridge
-                .getThreadProjectId(boundThreadId)
-                .pipe(Effect.orElseSucceed(() => null)));
-            if (projectId === null) {
-              yield* replyQuietly(
-                input.channel,
-                input.conversationId,
-                "Bound thread was not found.",
-              );
-              return;
-            }
-            if (bridge.interruptThread === undefined) {
-              yield* replyQuietly(
-                input.channel,
-                input.conversationId,
-                "Interrupting runs is unavailable in this environment.",
-              );
-              return;
-            }
-            const res = yield* bridge.interruptThread({ threadId: boundThreadId, projectId }).pipe(
-              Effect.map((outcome) => outcome.message),
-              Effect.catch((error) => Effect.succeed(error.message)),
-            );
-            yield* replyQuietly(input.channel, input.conversationId, res);
+            const stopOutcome = yield* stopBoundThreadRun({
+              channel: input.channel,
+              conversationId: input.conversationId,
+              binding: existingBinding,
+            });
+            const replyText =
+              stopOutcome.kind === "no_thread"
+                ? "No active thread is bound to this chat."
+                : stopOutcome.kind === "not_found"
+                  ? "Bound thread was not found."
+                  : stopOutcome.kind === "unavailable"
+                    ? "Interrupting runs is unavailable in this environment."
+                    : stopOutcome.message;
+            yield* replyQuietly(input.channel, input.conversationId, replyText);
             return;
           }
 
@@ -5995,6 +6007,33 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
         .filter((part) => part.length > 0)
         .join("\n")
         .trim();
+      if (
+        attachments.length === 0 &&
+        captureCandidateText.length > 0 &&
+        isVoiceStopPhrase(captureCandidateText)
+      ) {
+        if (Option.isSome(osControlOpt)) {
+          yield* osControlOpt.value.abortAll();
+        }
+        const stopOutcome = yield* stopBoundThreadRun({
+          channel: input.channel,
+          conversationId: input.conversationId,
+          binding: existingBinding,
+        });
+        const stopReply =
+          stopOutcome.kind === "interrupted"
+            ? `Stopped execution and OS control. (${stopOutcome.message})`
+            : "Stopped execution and OS control.";
+        yield* replyWithOptionalVoice({
+          channel: input.channel,
+          conversationId: input.conversationId,
+          text: stopReply,
+          settings,
+          preferVoiceReply,
+          slackMessageTs: input.slackMessageTs,
+        });
+        return;
+      }
       const isExplicitSlashOrMention = /^\s*(?:\/|@)/.test(captureCandidateText);
       if (
         settings.lifeCapture.enabled &&

@@ -18466,6 +18466,119 @@
   "c25215fb0fe7b236": "Os avisos de código aberto não estão disponíveis",
   "dfabc4c20ab78d41": "Nenhuma licença corresponde a essa pesquisa.",
   "a6f0345697704afa": "Carregando avisos de código aberto…",
+  "240f96a8f41422e0": "Controle de SO e Computador",
+  "46573ac33531b89d": "Controle de SO e Computador indisponível",
+  "165caa6f40c3f807": "Conecte um ambiente para configurar permissões e proteções do controle de SO em 3 camadas.",
+  "5352480f7eff27c3": "Não foi possível ler o status do controle de SO no desktop.",
+  "a8555e450f98e4e7": "Não foi possível abrir os Ajustes do Sistema para esta permissão.",
+  "68f5c5c384acf3a3": "Não foi possível abrir os Ajustes do Sistema.",
+  "b53c727f98278347": "Não foi possível acionar a parada de emergência.",
+  "69a369f4b19909de": "Gravação de Tela",
+  "feac82ed5e82d3c9": "Permissões TCC do desktop e botão de emergência",
+  "c114ca3d62972805": "Inspecione as permissões TCC em tempo real, abra diretamente os Ajustes do Sistema ou interrompa imediatamente uma execução ativa.",
+  "4630e39d10507e9a": "Ativar controle de SO e computador",
+  "f5ba231aaff45c7d": "Permitir que o agente de SO em 3 camadas inspecione árvores de acessibilidade, foque janelas e execute ações neste ambiente.",
+  "b1d938f7c6746f49": "Permitir captura de tela (Visão Camada 3)",
+  "350ee3b5c8026be7": "Optar por capturar telas do desktop quando a inspeção de acessibilidade da interface não conseguir localizar um elemento.",
+  "d5c5f7c5b3a32d7e": "Permitir acionadores remotos",
+  "7fb5629366497d69": "Permitir ações de controle de SO iniciadas remotamente via WhatsApp, Telegram ou atalhos do celular enquanto estiver ausente.",
+  "2f0d4ac49929e4b9": "Aprovar automaticamente mutações seguras de UI",
+  "e70e6aee44d1ec96": "Pular solicitações de aprovação para cliques, rolagens e digitação de baixo risco em apps não sensíveis. Comandos de terminal e acionadores remotos ainda exigem aprovação explícita.",
+  "660c02cbb07c80c2": "Máximo de passos por execução",
+  "61837a0b9974d529": "Número máximo de ações de SO que um agente pode executar em uma única tarefa (1–30, padrão 15).",
+  "2d60eb58d2d8093f": "Restaurar máximo de passos padrão",
+  "4db26f692d55bda1": "Aplicativos bloqueados",
+  "38d7df63cd77aa73": "Os aplicativos listados aqui são estritamente bloqueados para inspeção, captura ou entrada. Aplicativos sensíveis integrados continuam protegidos automaticamente.",
+  "52b516d7c266a68c": "Restaurar aplicativos bloqueados padrão",
+  "301206a2d08c31f8": "1Password, Bitwarden, Keychain Access",
+  "3d7956a4ac8f7811": "Endpoint de visão Camada 3 (opcional)",
+  "3fb8ccb657b615b0": "Endpoint HTTP local opcional para análise de tela com OmniParser ou UI-TARS quando as árvores de acessibilidade das Camadas 1/2 forem insuficientes.",
+  "84af437c550c3051": "Limpar endpoint de visão Camada 3",
+  "feb18a0a5e574a85": "URL do endpoint de visão Camada 3",
+  "b315a2c0d607b450": "Controle de SO e Computador opcional",
+  "b69452666fb60225": [
+    "O Controle de SO e Computador vem ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "DESATIVADO por padrão"
+    },
+    " e protegido por uma lista de bloqueio não substituível para aplicativos sensíveis (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ",",
+    " ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    ", bancos e campos de senha)."
+  ],
+  "a5bc6ea0d1a492f4": [
+    "Botão de emergência: pressione",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "ou diga",
+    " ",
+    {
+      "t": "strong",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    " ",
+    "/",
+    " ",
+    {
+      "t": "strong",
+      "i": 5,
+      "c": {
+        "i": 6,
+        "v": "v"
+      }
+    },
+    " ",
+    "a qualquer momento."
+  ],
+  "a97e9a2639ace8e6": "Parada de emergência ativa",
+  "c8a68c137fabdaad": "Botão de emergência armado",
+  "a90f6d7036cbfed9": "Tela bloqueada",
+  "106a3a93509069f0": "Ponte inativa",
+  "1869c8a0e8a4bc33": "Parada de Emergência",
+  "6f1b661d2c2cb538": "Desconhecido",
+  "3293ed634860c2ef": "Concedida",
+  "a72ad01a6ab0217a": "Não concedida",
+  "d9610359e93336f7": "Abrir Ajustes do Sistema",
+  "a64cd4ce499fb678": "Ativado",
+  "a3fe20345f43419f": "Desativado por padrão",
+  "d71c70edaaab4690": "Terminais e acionadores remotos sempre exigem aprovação explícita.",
+  "b437921cb01d2205": [
+    "Separe os nomes dos aplicativos por vírgulas ou quebras de linha (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " /",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " entradas)."
+  ],
+  "0c5dd5b9ee3b328d": "Informe uma URL http:// ou https:// válida, ou deixe em branco para desativar.",
   "b52370a0dcac31a2": "Repetir a pré-visualização da animação do painel",
   "922caf1a2374a15d": "Plan / Build model pair",
   "f101ea2f4293ef6c": "Auto-switch models by mode",
@@ -19647,7 +19760,6 @@
   "5a3f881a6bc1c4ff": "Criar um novo worktree",
   "3b91d2c532294f88": "Usar o checkout do projeto",
   "08dfe6dcf5ae8c40": "Usar um checkout específico",
-  "a64cd4ce499fb678": "Ativado",
   "a8fad08ceff4e04f": "Tarefas desativadas continuam salvas, mas não são executadas.",
   "2fc2dcadec83e487": "Connect messaging channel",
   "b9f5873aecdba561": "Connect or pair Telegram, Discord, Slack, or WhatsApp without losing your task draft.",
@@ -20447,7 +20559,6 @@
   "3964633b4932f1f8": "Use as duas teclas Shift ou grave outro atalho.",
   "031f46152ebac07b": ["Configurar snapshots para ", ["desktop"]],
   "ac7de7ef2de8a7ff": "Configurar snapshots",
-  "69a369f4b19909de": "Gravação de Tela",
   "aa1b8a90a7b8453e": "Capture a janela que você está usando.",
   "ee651b1d47da38e8": "Inclui texto e controles do app capturado.",
   "29f56c2d422b090a": "Opcional. Inclui texto e controles do app capturado.",

@@ -1282,6 +1282,21 @@ export interface DesktopBridge {
   }) => Promise<DesktopVoiceSettingsStatus>;
   triggerVoiceCapture?: (source?: string) => Promise<void>;
   onVoiceCaptureTrigger?: (listener: (payload: { readonly source: string }) => void) => () => void;
+  /** Desktop OS control permission & abort controls. */
+  getOsControlStatus?: () => Promise<DesktopOsControlStatus>;
+  openOsPermissionPane?: (pane: string) => Promise<boolean>;
+  abortOsControl?: () => Promise<DesktopOsControlStatus>;
+}
+
+export interface DesktopOsControlStatus {
+  readonly available: boolean;
+  readonly platform: string;
+  readonly aborted: boolean;
+  readonly screenLocked: boolean;
+  readonly accessibilityGranted: boolean;
+  readonly screenRecordingGranted: boolean;
+  readonly microphoneGranted: boolean;
+  readonly loopbackPort: number | null;
 }
 
 export interface DesktopVoiceSettingsStatus {

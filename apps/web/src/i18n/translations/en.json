@@ -18223,6 +18223,119 @@
   "c25215fb0fe7b236": "Open-source notices are unavailable",
   "dfabc4c20ab78d41": "No licenses match that search.",
   "a6f0345697704afa": "Loading open-source notices…",
+  "240f96a8f41422e0": "OS & Computer Control",
+  "46573ac33531b89d": "OS & Computer Control unavailable",
+  "165caa6f40c3f807": "Connect an environment to configure 3-tier OS control permissions and safety guardrails.",
+  "5352480f7eff27c3": "Could not read desktop OS control status.",
+  "a8555e450f98e4e7": "Could not open System Settings for this permission.",
+  "68f5c5c384acf3a3": "Could not open System Settings.",
+  "b53c727f98278347": "Could not trigger emergency stop.",
+  "69a369f4b19909de": "Screen Recording",
+  "feac82ed5e82d3c9": "Desktop TCC permissions & kill-switch",
+  "c114ca3d62972805": "Inspect live desktop OS permissions, jump straight to System Settings, or halt an active computer-use run immediately.",
+  "4630e39d10507e9a": "Enable OS & Computer Control",
+  "f5ba231aaff45c7d": "Allow the 3-tier OS agent to inspect accessibility trees, focus windows, and perform desktop actions on this environment.",
+  "b1d938f7c6746f49": "Allow screen capture (Tier 3 Vision)",
+  "350ee3b5c8026be7": "Opt in to capturing desktop screenshots when UI accessibility inspection cannot resolve an element.",
+  "d5c5f7c5b3a32d7e": "Allow remote triggers",
+  "7fb5629366497d69": "Permit OS control actions initiated remotely from WhatsApp, Telegram, or phone shortcuts while away from your desk.",
+  "2f0d4ac49929e4b9": "Auto-approve safe UI mutations",
+  "e70e6aee44d1ec96": "Skip approval prompts for low-risk UI clicks, scrolls, and typing in non-sensitive apps. Terminal commands and remote triggers still require explicit approval.",
+  "660c02cbb07c80c2": "Max steps per run",
+  "61837a0b9974d529": "Maximum OS actions an agent can execute in a single computer-use run (1–30, default 15).",
+  "2d60eb58d2d8093f": "Reset max steps per run to default",
+  "4db26f692d55bda1": "Blocked applications",
+  "38d7df63cd77aa73": "Apps listed here are strictly off-limits for inspection, capture, or input. Built-in sensitive apps remain enforced automatically.",
+  "52b516d7c266a68c": "Reset blocked applications to default",
+  "301206a2d08c31f8": "1Password, Bitwarden, Keychain Access",
+  "3d7956a4ac8f7811": "Tier 3 vision endpoint (optional)",
+  "3fb8ccb657b615b0": "Local HTTP endpoint for OmniParser or UI-TARS screen parsing when Tier 1/2 accessibility trees are insufficient.",
+  "84af437c550c3051": "Clear Tier 3 vision endpoint",
+  "feb18a0a5e574a85": "Tier 3 vision endpoint URL",
+  "b315a2c0d607b450": "Opt-in OS & Computer Control",
+  "b69452666fb60225": [
+    "OS & Computer Control is ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "OFF by default"
+    },
+    " and protected by a non-overridable sensitive-app blocklist (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ",",
+    " ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    ", Banking, and password fields)."
+  ],
+  "a5bc6ea0d1a492f4": [
+    "Emergency kill-switch: press",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "or say",
+    " ",
+    {
+      "t": "strong",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    " ",
+    "/",
+    " ",
+    {
+      "t": "strong",
+      "i": 5,
+      "c": {
+        "i": 6,
+        "v": "v"
+      }
+    },
+    " ",
+    "at any time."
+  ],
+  "a97e9a2639ace8e6": "Emergency stop active",
+  "c8a68c137fabdaad": "Kill-switch armed",
+  "a90f6d7036cbfed9": "Screen locked",
+  "106a3a93509069f0": "Bridge inactive",
+  "1869c8a0e8a4bc33": "Emergency Stop",
+  "6f1b661d2c2cb538": "Unknown",
+  "3293ed634860c2ef": "Granted",
+  "a72ad01a6ab0217a": "Not granted",
+  "d9610359e93336f7": "Open System Settings",
+  "a64cd4ce499fb678": "Enabled",
+  "a3fe20345f43419f": "Off by default",
+  "d71c70edaaab4690": "Terminals and remote triggers always require explicit approval.",
+  "b437921cb01d2205": [
+    "Separate app names with commas or new lines (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " /",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " entries)."
+  ],
+  "0c5dd5b9ee3b328d": "Enter a valid http:// or https:// URL, or leave blank to disable.",
   "b52370a0dcac31a2": "Replay panel animation preview",
   "922caf1a2374a15d": "Plan / Build model pair",
   "f101ea2f4293ef6c": "Auto-switch models by mode",
@@ -19403,7 +19516,6 @@
   "5a3f881a6bc1c4ff": "Create a new worktree",
   "3b91d2c532294f88": "Use the project checkout",
   "08dfe6dcf5ae8c40": "Use a specific checkout",
-  "a64cd4ce499fb678": "Enabled",
   "a8fad08ceff4e04f": "Disabled tasks stay saved but do not run.",
   "2fc2dcadec83e487": "Connect messaging channel",
   "b9f5873aecdba561": "Connect or pair Telegram, Discord, Slack, or WhatsApp without losing your task draft.",
@@ -20203,7 +20315,6 @@
   "3964633b4932f1f8": "Use both Shift keys, or record a different shortcut.",
   "031f46152ebac07b": ["Set up snapshots for ", ["desktop"]],
   "ac7de7ef2de8a7ff": "Set up snapshots",
-  "69a369f4b19909de": "Screen Recording",
   "aa1b8a90a7b8453e": "Capture the window you're using.",
   "ee651b1d47da38e8": "Include text and controls from the captured app.",
   "29f56c2d422b090a": "Optional. Include text and controls from the captured app.",

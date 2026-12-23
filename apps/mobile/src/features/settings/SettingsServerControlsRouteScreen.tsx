@@ -6,6 +6,7 @@ import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/sess
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { AppText as Text } from "../../components/ui/AppText";
 import {
+  DEFAULT_OS_CONTROL,
   type ResponseStreamingMode,
   type ServerSettings,
   type ServerSettingsPatch,
@@ -410,11 +411,74 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                 </SettingsSection>
                 <AutoSettleSettingsRows write={write} pending={pendingWrites > 0} />
                 {!projectSelected && reference !== null ? (
-                  <SettingsHarnessSection
-                    settings={reference.settings}
-                    canWrite={!disabled}
-                    onPatch={write}
-                  />
+                  <>
+                    <SettingsHarnessSection
+                      settings={reference.settings}
+                      canWrite={!disabled}
+                      onPatch={write}
+                    />
+                    <SettingsSection
+                      title={gt`OS & Computer Control`}
+                      footer={
+                        managed("osControl") ??
+                        gt`OS & Computer Control is off by default. Configure desktop TCC permissions and the emergency kill-switch on desktop.`
+                      }
+                    >
+                      <SettingsSwitchRow
+                        icon="desktopcomputer"
+                        label={gt`Enable OS & Computer Control`}
+                        subtitle={gt`Allow agents to inspect and interact with desktop apps on this environment.`}
+                        value={
+                          displayTargets.every(
+                            (entry) =>
+                              (entry.settings.osControl ?? DEFAULT_OS_CONTROL).enabled ===
+                              (reference.settings.osControl ?? DEFAULT_OS_CONTROL).enabled,
+                          )
+                            ? (reference.settings.osControl ?? DEFAULT_OS_CONTROL).enabled
+                            : null
+                        }
+                        disabled={disabled || managed("osControl") !== undefined}
+                        onValueChange={(enabled) =>
+                          write({
+                            osControl: {
+                              ...DEFAULT_OS_CONTROL,
+                              ...reference.settings.osControl,
+                              enabled,
+                            },
+                          })
+                        }
+                      />
+                      <View className="border-t border-border-subtle">
+                        <SettingsSwitchRow
+                          icon="iphone"
+                          label={gt`Allow remote triggers`}
+                          subtitle={gt`Allow OS control tasks triggered from WhatsApp, Telegram, or phone shortcuts while away.`}
+                          value={
+                            displayTargets.every(
+                              (entry) =>
+                                (entry.settings.osControl ?? DEFAULT_OS_CONTROL)
+                                  .allowRemoteTrigger ===
+                                (reference.settings.osControl ?? DEFAULT_OS_CONTROL)
+                                  .allowRemoteTrigger,
+                            )
+                              ? (reference.settings.osControl ?? DEFAULT_OS_CONTROL)
+                                  .allowRemoteTrigger
+                              : null
+                          }
+                          disabled={disabled || managed("osControl") !== undefined}
+                          onValueChange={(allowRemoteTrigger) =>
+                            write({
+                              osControl: {
+                                ...DEFAULT_OS_CONTROL,
+                                ...reference.settings.osControl,
+                                allowRemoteTrigger,
+                              },
+                            })
+                          }
+                        />
+                      </View>
+                    </SettingsSection>
+                  </>
                 ) : null}
               </>
             ) : null}

@@ -16,12 +16,14 @@ import {
   DEFAULT_AGENT_ROLES,
   DEFAULT_LIFE_CAPTURE,
   DEFAULT_MESSAGING_GATEWAYS,
+  DEFAULT_OS_CONTROL,
   DEFAULT_SERVER_SETTINGS,
   globalIdleCompaction,
   idleCompactionPatch,
   ImageGenerationConfig,
   LifeCaptureConfig,
   MessagingGatewayTtsConfig,
+  OsControlConfig,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   requiredScopesForProjectMutation,
   resolveIdleCompaction,
@@ -754,5 +756,65 @@ describe("cloudSpeechCredentials", () => {
       decodeServerSettingsPatch({ cloudSpeechCredentials: { groq: "gsk_patch_fixture" } })
         .cloudSpeechCredentials,
     ).toEqual({ groq: "gsk_patch_fixture" });
+  });
+});
+
+describe("osControl settings", () => {
+  it("defaults all OS control flags OFF with safe defaults", () => {
+    const decoded = decodeServerSettings({});
+    expect(decoded.osControl).toEqual({
+      enabled: false,
+      allowScreenCapture: false,
+      allowRemoteTrigger: false,
+      autoApproveSafeMutations: false,
+      maxStepsPerRun: 15,
+      blockedApps: [
+        "1Password",
+        "Bitwarden",
+        "KeePass",
+        "KeePassXC",
+        "LastPass",
+        "Dashlane",
+        "Keychain Access",
+        "Passwords",
+      ],
+      visionEndpoint: "",
+    });
+    expect(DEFAULT_OS_CONTROL).toEqual(decoded.osControl);
+    expect(secretSettingsFields(OsControlConfig)).toEqual([]);
+  });
+
+  it("validates maxStepsPerRun bounds, blockedApps length, and accepts valid patches", () => {
+    expect(
+      decodeServerSettingsPatch({
+        osControl: {
+          enabled: true,
+          allowScreenCapture: true,
+          allowRemoteTrigger: false,
+          autoApproveSafeMutations: false,
+          maxStepsPerRun: 30,
+          blockedApps: ["CustomVault"],
+          visionEndpoint: "http://127.0.0.1:8080/v1",
+        },
+      }).osControl,
+    ).toEqual({
+      enabled: true,
+      allowScreenCapture: true,
+      allowRemoteTrigger: false,
+      autoApproveSafeMutations: false,
+      maxStepsPerRun: 30,
+      blockedApps: ["CustomVault"],
+      visionEndpoint: "http://127.0.0.1:8080/v1",
+    });
+
+    expect(() => decodeServerSettingsPatch({ osControl: { maxStepsPerRun: 0 } })).toThrow();
+    expect(() => decodeServerSettingsPatch({ osControl: { maxStepsPerRun: 31 } })).toThrow();
+    expect(() =>
+      decodeServerSettingsPatch({
+        osControl: {
+          blockedApps: Array.from({ length: 65 }, (_, index) => `App${index}`),
+        },
+      }),
+    ).toThrow();
   });
 });

@@ -18523,6 +18523,119 @@
   "c25215fb0fe7b236": "Les mentions open source ne sont pas disponibles",
   "dfabc4c20ab78d41": "Aucune licence ne correspond à cette recherche.",
   "a6f0345697704afa": "Chargement des mentions open source…",
+  "240f96a8f41422e0": "Contrôle du système et de l'ordinateur",
+  "46573ac33531b89d": "Contrôle du système et de l'ordinateur indisponible",
+  "165caa6f40c3f807": "Connectez un environnement pour configurer les autorisations et les garde-fous du contrôle système à 3 niveaux.",
+  "5352480f7eff27c3": "Impossible de lire l'état du contrôle système sur le bureau.",
+  "a8555e450f98e4e7": "Impossible d'ouvrir les Réglages Système pour cette autorisation.",
+  "68f5c5c384acf3a3": "Impossible d'ouvrir les Réglages Système.",
+  "b53c727f98278347": "Impossible de déclencher l'arrêt d'urgence.",
+  "69a369f4b19909de": "Enregistrement de l’écran",
+  "feac82ed5e82d3c9": "Autorisations TCC du bureau et arrêt d'urgence",
+  "c114ca3d62972805": "Vérifiez les autorisations système en direct, ouvrez les Réglages Système ou interrompez immédiatement une session active.",
+  "4630e39d10507e9a": "Activer le contrôle du système et de l'ordinateur",
+  "f5ba231aaff45c7d": "Autoriser l'agent système à 3 niveaux à inspecter les arbres d'accessibilité, activer les fenêtres et effectuer des actions sur cet environnement.",
+  "b1d938f7c6746f49": "Autoriser la capture d'écran (Vision niveau 3)",
+  "350ee3b5c8026be7": "Autoriser les captures d'écran du bureau lorsque l'inspection d'accessibilité ne parvient pas à identifier un élément.",
+  "d5c5f7c5b3a32d7e": "Autoriser les déclencheurs à distance",
+  "7fb5629366497d69": "Autoriser les actions système déclenchées à distance depuis WhatsApp, Telegram ou les raccourcis téléphone lorsque vous êtes absent.",
+  "2f0d4ac49929e4b9": "Approuver automatiquement les mutations d'interface sûres",
+  "e70e6aee44d1ec96": "Ignorer les demandes d'approbation pour les clics, défilements et saisies à faible risque dans les applications non sensibles. Le terminal et les déclencheurs à distance exigent toujours une approbation explicite.",
+  "660c02cbb07c80c2": "Nombre maximal d'étapes par exécution",
+  "61837a0b9974d529": "Nombre maximal d'actions système qu'un agent peut exécuter en une seule session (1–30, 15 par défaut).",
+  "2d60eb58d2d8093f": "Réinitialiser le nombre maximal d'étapes par défaut",
+  "4db26f692d55bda1": "Applications bloquées",
+  "38d7df63cd77aa73": "Les applications listées ici sont strictement exclues de toute inspection, capture ou saisie. Les applications sensibles intégrées restent protégées automatiquement.",
+  "52b516d7c266a68c": "Réinitialiser les applications bloquées par défaut",
+  "301206a2d08c31f8": "1Password, Bitwarden, Keychain Access",
+  "3d7956a4ac8f7811": "Point de terminaison Vision niveau 3 (optionnel)",
+  "3fb8ccb657b615b0": "Point de terminaison HTTP local pour l'analyse d'écran OmniParser ou UI-TARS lorsque les arbres d'accessibilité de niveau 1/2 sont insuffisants.",
+  "84af437c550c3051": "Effacer le point de terminaison Vision niveau 3",
+  "feb18a0a5e574a85": "URL du point de terminaison Vision niveau 3",
+  "b315a2c0d607b450": "Contrôle du système et de l'ordinateur sur opt-in",
+  "b69452666fb60225": [
+    "Le contrôle du système et de l'ordinateur est ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "DÉSACTIVÉ par défaut"
+    },
+    " et protégé par une liste de blocage non contournable pour les applications sensibles (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ",",
+    " ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    ", services bancaires et champs de mot de passe)."
+  ],
+  "a5bc6ea0d1a492f4": [
+    "Arrêt d'urgence : appuyez sur",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "ou dites",
+    " ",
+    {
+      "t": "strong",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    " ",
+    "/",
+    " ",
+    {
+      "t": "strong",
+      "i": 5,
+      "c": {
+        "i": 6,
+        "v": "v"
+      }
+    },
+    " ",
+    "à tout moment."
+  ],
+  "a97e9a2639ace8e6": "Arrêt d'urgence actif",
+  "c8a68c137fabdaad": "Coupe-circuit armé",
+  "a90f6d7036cbfed9": "Écran verrouillé",
+  "106a3a93509069f0": "Passerelle inactive",
+  "1869c8a0e8a4bc33": "Arrêt d'urgence",
+  "6f1b661d2c2cb538": "Inconnu",
+  "3293ed634860c2ef": "Accordée",
+  "a72ad01a6ab0217a": "Non accordée",
+  "d9610359e93336f7": "Ouvrir Réglages Système",
+  "a64cd4ce499fb678": "Activé",
+  "a3fe20345f43419f": "Désactivé par défaut",
+  "d71c70edaaab4690": "Les terminaux et déclencheurs à distance nécessitent toujours une approbation explicite.",
+  "b437921cb01d2205": [
+    "Séparez les noms d'applications par des virgules ou des sauts de ligne (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " /",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " entrées)."
+  ],
+  "0c5dd5b9ee3b328d": "Saisissez une URL http:// ou https:// valide, ou laissez vide pour désactiver.",
   "b52370a0dcac31a2": "Rejouer l’aperçu de l’animation du panneau",
   "922caf1a2374a15d": "Plan / Build model pair",
   "f101ea2f4293ef6c": "Auto-switch models by mode",
@@ -19721,7 +19834,6 @@
   "5a3f881a6bc1c4ff": "Créer un nouveau worktree",
   "3b91d2c532294f88": "Utiliser le checkout du projet",
   "08dfe6dcf5ae8c40": "Utiliser un checkout précis",
-  "a64cd4ce499fb678": "Activé",
   "a8fad08ceff4e04f": "Les tâches désactivées restent enregistrées mais ne s’exécutent pas.",
   "2fc2dcadec83e487": "Connect messaging channel",
   "b9f5873aecdba561": "Connect or pair Telegram, Discord, Slack, or WhatsApp without losing your task draft.",
@@ -20521,7 +20633,6 @@
   "3964633b4932f1f8": "Utilisez les deux touches Shift, ou enregistrez un autre raccourci.",
   "031f46152ebac07b": ["Configurer les captures pour ", ["desktop"]],
   "ac7de7ef2de8a7ff": "Configurer les captures",
-  "69a369f4b19909de": "Enregistrement de l’écran",
   "aa1b8a90a7b8453e": "Capturez la fenêtre que vous utilisez.",
   "ee651b1d47da38e8": "Inclut le texte et les contrôles de l’app capturée.",
   "29f56c2d422b090a": "Facultatif. Inclut le texte et les contrôles de l’app capturée.",

@@ -76,6 +76,7 @@ import { AutonomyPolicySettings } from "./AutonomyPolicySettings";
 import { HarnessPackManager } from "./HarnessPackManager";
 import { HarnessSetupWizard } from "./HarnessSetupWizard";
 import { MessagingGatewaysSettings } from "./MessagingGatewaysSettings";
+import { OsControlSettings } from "./OsControlSettings";
 import { ProjectMemorySettings } from "./ProjectMemorySettings";
 import { VerificationGatesSettings } from "./VerificationGatesSettings";
 
@@ -121,6 +122,15 @@ const AGENT_ROLES_HASH_TO_TAB: Readonly<Record<string, AgentRolesTabId>> = {
   "autonomy-policy-ask-patterns": "verification",
   "autonomy-policy-restrict-writes": "verification",
   "autonomy-policy-block-private-network": "verification",
+  "os-control": "verification",
+  "os-control-desktop-status": "verification",
+  "os-control-enabled": "verification",
+  "os-control-screen-capture": "verification",
+  "os-control-remote-trigger": "verification",
+  "os-control-auto-approve": "verification",
+  "os-control-max-steps": "verification",
+  "os-control-blocked-apps": "verification",
+  "os-control-vision-endpoint": "verification",
   verification: "verification",
   guardrails: "verification",
   autonomy: "verification",
@@ -504,6 +514,7 @@ function AgentRolesSettings({
         >
           <VerificationGatesSettings environmentId={environmentId} />
           <AutonomyPolicySettings environmentId={environmentId} />
+          <OsControlSettings environmentId={environmentId} />
         </div>
       ) : null}
 

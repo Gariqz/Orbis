@@ -47,6 +47,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as SpeechService from "../speech/SpeechService.ts";
 import * as TtsService from "../speech/TtsService.ts";
 import * as LifeCaptureService from "../life/LifeCaptureService.ts";
+import * as OsControlService from "../osControl/OsControlService.ts";
 import * as ChannelGatewayService from "./ChannelGatewayService.ts";
 
 class MockWebSocket implements ChannelGatewayService.GatewayWebSocket {
@@ -6987,5 +6988,108 @@ describe("ChannelGatewayService", () => {
           }),
         ).pipe(Effect.provide(layer));
       }),
+  );
+
+  it.effect('aborts OsControlService and active thread run on voice stop phrase "Berhenti!"', () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem.pipe(Effect.provide(NodeServices.layer));
+      const vaultDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-gw-voice-stop-" });
+      let mockSock!: ObservingBaileysSocket;
+      let abortCount = 0;
+      let interruptCount = 0;
+      const launchedPrompts = yield* Queue.unbounded<string>();
+      const waOutText = yield* Queue.unbounded<string>();
+
+      const mockOsControlLayer = Layer.mock(OsControlService.OsControlService)({
+        abortAll: () =>
+          Effect.sync(() => {
+            abortCount += 1;
+            return { aborted: true };
+          }),
+      });
+
+      const baseLayer = buildLifeChannelGatewayLayer({
+        vaultDir,
+        gatewayOverrides: {
+          voiceReplyMode: "text-only",
+          whatsapp: { enabled: false, selfChatOnly: true, allowedPhoneNumbers: [] },
+        },
+        testOptions: {
+          whatsappDriverInstalled: true,
+          speechTranscriber: () => Effect.succeed("Berhenti!"),
+          whatsappLoader: async () => {
+            mockSock = new ObservingBaileysSocket((entry) =>
+              Queue.offerUnsafe(waOutText, entry.text),
+            );
+            return {
+              makeWASocket: () => mockSock,
+              useMultiFileAuthState: async () => ({ state: {}, saveCreds: async () => {} }),
+              downloadMediaMessage: async () => new Uint8Array([1, 2, 3, 4]),
+              DisconnectReason: { loggedOut: 401 },
+            };
+          },
+          bridge: makeTestBridge({
+            launchThread: (input) =>
+              Queue.offer(launchedPrompts, input.text).pipe(
+                Effect.as({ threadId: input.threadId }),
+              ),
+            interruptThread: () =>
+              Effect.sync(() => {
+                interruptCount += 1;
+                return { interrupted: true, message: "Interrupted active run." };
+              }),
+          }),
+        },
+      });
+
+      const layer = Layer.provideMerge(baseLayer, mockOsControlLayer);
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const gateway = yield* ChannelGatewayService.ChannelGatewayService;
+          yield* gateway.startRuntime;
+
+          yield* gateway.performAction({ channel: "whatsapp", action: "connect" });
+          mockSock.emit("connection.update", { connection: "open" });
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+
+          // Bind a thread to this conversation first by launching a normal prompt.
+          mockSock.emit("messages.upsert", {
+            type: "notify",
+            messages: [
+              {
+                key: { id: "wa-bind-1", remoteJid: "15551234567@s.whatsapp.net", fromMe: true },
+                message: { conversation: "start working on feature" },
+              },
+            ],
+          });
+          expect(yield* Queue.take(launchedPrompts)).toContain("start working on feature");
+
+          // Voice note transcribed as "Berhenti!" aborts OS control + active run without dispatching a prompt.
+          mockSock.emit("messages.upsert", {
+            type: "notify",
+            messages: [
+              {
+                key: { id: "wa-stop-vn-1", remoteJid: "15551234567@s.whatsapp.net", fromMe: true },
+                message: {
+                  audioMessage: {
+                    url: "https://example.invalid/stop.ogg",
+                    mimetype: "audio/ogg; codecs=opus",
+                  },
+                },
+              },
+            ],
+          });
+
+          const reply = yield* Queue.take(waOutText);
+          expect(reply).toContain("Stopped execution and OS control");
+          expect(reply).toContain("Interrupted active run.");
+          expect(abortCount).toBe(1);
+          expect(interruptCount).toBe(1);
+          expect((yield* Queue.poll(launchedPrompts))._tag).toBe("None");
+        }),
+      ).pipe(Effect.provide(layer));
+    }),
   );
 });

@@ -4,6 +4,7 @@ mod commands;
 mod deeplink;
 mod menu;
 mod notifications;
+mod os_control;
 mod paths;
 pub mod preview;
 mod settings;
@@ -27,7 +28,7 @@ use tauri::{
 use tauri::TitleBarStyle;
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
-use crate::backend::{BackendExposureConfig, BackendManager};
+use crate::backend::{BackendExposureConfig, BackendManager, OsControlEnvConfig};
 use crate::commands::{
     apply_main_window_zoom, run_update_check, AppState, QuitShortcutTracker,
     QUIT_DOUBLE_PRESS_MS, QUIT_HOLD_DURATION_MS,
@@ -914,11 +915,21 @@ pub fn run() {
                 tailscale_serve_port: desktop_settings.tailscale_serve_port,
             };
 
+            let os_control_state = os_control::start_os_control_server().unwrap_or_else(|err| {
+                eprintln!("[os-control] {err}");
+                os_control::OsControlState::new(0)
+            });
+            let os_control_env = (os_control_state.loopback_port > 0).then(|| OsControlEnvConfig {
+                port: os_control_state.loopback_port,
+                secret: os_control_state.hmac_secret.clone(),
+            });
+
             let backend = if local_enabled {
                 tauri::async_runtime::block_on(BackendManager::spawn(
                     &paths,
                     resource_dir.clone(),
                     &exposure,
+                    os_control_env,
                 ))
                 .map_err(std::io::Error::other)?
             } else {
@@ -963,6 +974,7 @@ pub fn run() {
                 &desktop_settings.voice_hands_free_mode,
                 &desktop_settings.voice_hotkey,
             );
+            app.manage(os_control_state);
             app.manage(voice_controller);
 
             let handle_for_voice = app.handle().clone();
@@ -970,6 +982,7 @@ pub fn run() {
                 if let Some(voice) = handle_for_voice.try_state::<voice::VoiceController>() {
                     voice.initialize(&handle_for_voice);
                 }
+                os_control::register_kill_switch(&handle_for_voice);
             });
 
             app.manage(AppState {
@@ -1095,6 +1108,9 @@ pub fn run() {
             commands::get_voice_settings,
             commands::set_voice_settings,
             commands::trigger_voice_capture,
+            commands::get_os_control_status,
+            commands::open_os_permission_pane,
+            commands::abort_os_control,
         ])
         .build(tauri::generate_context!())
         .expect("Failed to build Orbis Tauri application");

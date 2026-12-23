@@ -2022,6 +2022,35 @@ export const LifeCaptureConfig = Schema.Struct({
 export type LifeCaptureConfig = typeof LifeCaptureConfig.Type;
 export const DEFAULT_LIFE_CAPTURE: LifeCaptureConfig = Schema.decodeSync(LifeCaptureConfig)({});
 
+const DEFAULT_OS_CONTROL_BLOCKED_APPS = [
+  "1Password",
+  "Bitwarden",
+  "KeePass",
+  "KeePassXC",
+  "LastPass",
+  "Dashlane",
+  "Keychain Access",
+  "Passwords",
+] as const;
+
+export const OsControlConfig = Schema.Struct({
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  allowScreenCapture: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  allowRemoteTrigger: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  autoApproveSafeMutations: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  maxStepsPerRun: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 30 })).pipe(
+    Schema.withDecodingDefault(Effect.succeed(15)),
+  ),
+  blockedApps: Schema.Array(TrimmedNonEmptyString)
+    .check(Schema.isMaxLength(64))
+    .pipe(Schema.withDecodingDefault(Effect.succeed([...DEFAULT_OS_CONTROL_BLOCKED_APPS]))),
+  visionEndpoint: Schema.String.check(Schema.isMaxLength(512)).pipe(
+    Schema.withDecodingDefault(Effect.succeed("")),
+  ),
+});
+export type OsControlConfig = typeof OsControlConfig.Type;
+export const DEFAULT_OS_CONTROL: OsControlConfig = Schema.decodeSync(OsControlConfig)({});
+
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -2308,6 +2337,7 @@ export const ServerSettings = Schema.Struct({
   lifeCapture: LifeCaptureConfig.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_LIFE_CAPTURE)),
   ),
+  osControl: OsControlConfig.pipe(Schema.withDecodingDefault(Effect.succeed(DEFAULT_OS_CONTROL))),
 });
 export type ServerSettings = typeof ServerSettings.Type;
 
@@ -2718,6 +2748,7 @@ export const ServerSettingsPatch = Schema.Struct({
   approvalGateway: Schema.optionalKey(ApprovalGatewayConfig),
   messagingGateways: Schema.optionalKey(MessagingGatewaysConfig),
   lifeCapture: Schema.optionalKey(LifeCaptureConfig),
+  osControl: Schema.optionalKey(OsControlConfig),
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 

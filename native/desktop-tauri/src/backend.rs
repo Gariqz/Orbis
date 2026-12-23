@@ -159,10 +159,17 @@ struct BackendInner {
     http: reqwest::Client,
 }
 
+#[derive(Debug, Clone)]
+pub struct OsControlEnvConfig {
+    pub port: u16,
+    pub secret: String,
+}
+
 #[derive(Clone)]
 pub struct BackendManager {
     inner: Arc<RwLock<Option<Arc<BackendInner>>>>,
     restart_lock: Arc<Mutex<()>>,
+    os_control: Option<OsControlEnvConfig>,
 }
 
 impl BackendManager {
@@ -170,6 +177,7 @@ impl BackendManager {
         Self {
             inner: Arc::new(RwLock::new(None)),
             restart_lock: Arc::new(Mutex::new(())),
+            os_control: None,
         }
     }
 
@@ -185,11 +193,13 @@ impl BackendManager {
         paths: &T3Paths,
         resource_dir: Option<PathBuf>,
         exposure: &BackendExposureConfig,
+        os_control: Option<OsControlEnvConfig>,
     ) -> Result<Self, String> {
-        let inner = Self::spawn_inner(paths, resource_dir, exposure).await?;
+        let inner = Self::spawn_inner(paths, resource_dir, exposure, os_control.as_ref()).await?;
         Ok(Self {
             inner: Arc::new(RwLock::new(Some(inner))),
             restart_lock: Arc::new(Mutex::new(())),
+            os_control,
         })
     }
 
@@ -208,7 +218,8 @@ impl BackendManager {
         if let Some(prev) = previous {
             Self::shutdown_inner(&prev).await;
         }
-        let next = Self::spawn_inner(paths, resource_dir, exposure).await?;
+        let next =
+            Self::spawn_inner(paths, resource_dir, exposure, self.os_control.as_ref()).await?;
         if let Ok(mut guard) = self.inner.write() {
             *guard = Some(next);
         }
@@ -219,6 +230,7 @@ impl BackendManager {
         paths: &T3Paths,
         resource_dir: Option<PathBuf>,
         exposure: &BackendExposureConfig,
+        os_control: Option<&OsControlEnvConfig>,
     ) -> Result<Arc<BackendInner>, String> {
         let node_bin = resolve_node_binary(resource_dir.as_deref())?;
         let (server_entry, server_cwd) = resolve_server_entry(resource_dir.as_deref())?;
@@ -268,7 +280,14 @@ impl BackendManager {
             .env_remove("T3CODE_MODE")
             .env_remove("T3CODE_DEV_URL")
             .env_remove("T3CODE_NO_BROWSER")
-            .env_remove("T3CODE_BOOTSTRAP_FD");
+            .env_remove("T3CODE_BOOTSTRAP_FD")
+            .env_remove("ORBIS_OS_CONTROL_PORT")
+            .env_remove("ORBIS_OS_CONTROL_SECRET");
+
+        if let Some(cfg) = os_control.filter(|c| c.port > 0 && !c.secret.is_empty()) {
+            cmd.env("ORBIS_OS_CONTROL_PORT", cfg.port.to_string())
+                .env("ORBIS_OS_CONTROL_SECRET", &cfg.secret);
+        }
 
         #[cfg(target_os = "windows")]
         cmd.creation_flags(0x0800_0000);

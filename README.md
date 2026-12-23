@@ -36,6 +36,8 @@ Prebuilt desktop installers are published on [GitHub Releases](https://github.co
 - **Windows (`x64` &amp; `arm64` — Lightweight `.exe`):** `Orbis-Rust-<version>-<arch>-setup.exe` — Rust Tauri v2 shell with self-contained Node.js and an embedded WebView2 bootstrapper (`zlib`-compressed per-user NSIS installer; no Node.js pre-install or admin UAC required; unsigned builds may show Windows SmartScreen **More info → Run anyway**).
 - **macOS (Apple Silicon):** `Orbis-Rust-<version>-arm64.dmg` — lightweight Rust Tauri v2 shell with an interactive drag-to-Applications installer and self-contained Node.js.
 - **macOS Gatekeeper (unsigned community builds without Apple Developer ID notarization):** run `xattr -cr /Applications/Orbis.app` or allow it in _System Settings → Privacy & Security → Open Anyway_.
+- **Mobile & Web (iOS `16.4+` / iPhone 11+):** Connect from native iOS (`16.4+`, iPhone 11 and newer) and Android apps, or use the Safari PWA fallback over LAN, Tailscale, or T3 Connect.
+- **Interactive In-App Updates:** Desktop builds check `Gariqz/Orbis` GitHub Releases with a floating update toast, changelog modal, live download progress bar, **Remind in 24h** / **Skip version** controls, and fail-closed `SHA256SUMS.txt` verification before installing.
 
 ---
 
@@ -108,6 +110,31 @@ Most AI coding tools optimize for a single model, a single thread, or a noisy ch
 - Manage **Memory Proposals**, **Messaging Gateways** (connect, disconnect, pairing code, test), **Verification Gates** (run &amp; inspect), **Approval Push Webhooks** (independent of cloud relay config), **Plan / Build auto-switch**, **Quota auto-failover**, and **Monthly cost budget** directly on iOS &amp; Android under **Settings → Threads**, with automated 2-tap confirmation + haptics for high-risk approvals.
 - Autocomplete and expand leading `/goal`, `/role`, `@role`, and `/pipeline` directives natively on send with linked environment names and project context.
 
+### 9. Remote & Tauri File Drag-and-Drop + Cross-Device File Mesh
+
+- Drag and drop **any file** (not just folders) directly onto the chat composer or workspace file browser, whether running locally or against a remote PC (`POST /api/projects/upload` and Tauri `DropGrantRegistry`).
+- Search, inspect, and move files across paired machines using deferred `t3_file_list`, `t3_file_search`, `t3_file_read`, and `t3_file_transfer` peer file mesh tools.
+
+### 10. Lean Performance & Interactive GitHub Auto-Updater
+
+- Built on the native Rust Tauri v2 shell with a lazy-loaded Node/Effect core (`@ff-labs/fff-node` and the Claude Agent SDK load on demand) and smart `"auto-unload"` tray WebView sleep to drop idle RAM usage.
+- Stay current via an interactive floating update toast with a changelog modal, live download progress bar, 1-tap **Remind in 24h** / **Skip version** actions, and fail-closed `SHA256SUMS.txt` verification against `Gariqz/Orbis` releases.
+
+### 11. Privacy Firewall Zones, Read-Only Calendar & Safe OS Controls
+
+- Default-ON pre-storage deterministic PII/secret scrubber redacts OTPs, PINs, passwords, Luhn-valid cards, bank accounts, KTP/NIK, NPWP, and API keys before persistence.
+- Enforces strict `neverReadContacts` (Partner/Family) absolute priority over opt-in `workAllowlist` WhatsApp context capture, paired with a **"What did Orbis read today?"** audit log and 1-click **Pause** / **Purge** controls.
+- Syncs read-only ICS/CalDAV calendars through an SSRF-hardened boundary with deterministic zero-LLM proactive predictions, plus opt-in OS & browser controls (`browse_web` isolated incognito Chromium, `close_app` with self/system protection, and 2-step cancellable-countdown power controls).
+
+### 12. `<1s` 2-Way Orbis Live Voice Orb & iPhone 11 Support
+
+- Zero-API-key default duplex voice over `/ws/orbis-voice` delivers `<400ms` fast-paths, clause-streamed free Edge TTS, `O(1)` instant barge-in, dual live subtitles, and a global `Cmd/Ctrl+Shift+O` desktop hotkey.
+- Includes a Safari PWA fallback (`webkitAudioContext` + `SpeechRecognition` / `ScriptProcessorNode`) and native iOS `16.4+` support for iPhone 11 and newer.
+
+### 13. Everyday Super-Features (0% Idle Overhead)
+
+- `<50ms` Unified Time-Travel Memory Recall (`/recall`, `t3_life_recall`), Promise & Commitment Radar, Receipt/Whiteboard Snap-to-Ledger, 30-second Spoken Daily Brief (`/brief`), RAM-only 15-minute Cross-Device Ephemeral Clipboard (`/clip`), and 1-tap Recurring Bill tracking (`/bills`).
+
 ---
 
 <a id="interface-showcase"></a>
@@ -163,14 +190,14 @@ Most AI coding tools optimize for a single model, a single thread, or a noisy ch
 
 ## Architecture
 
-| Surface / Package      | Purpose                                                                                              |
-| ---------------------- | ---------------------------------------------------------------------------------------------------- |
-| `apps/server`          | Node + Effect WebSocket orchestrator, ACP/provider adapters, and event-sourced Git checkpoints       |
-| `apps/web`             | React + Vite UI with frosted glass layering, role pipelines, diff audits, and preview error capture  |
-| `apps/desktop`         | Electron macOS/desktop shell with transparent vibrancy and signed/local `.dmg` packaging             |
-| `native/desktop-tauri` | Lightweight Rust Tauri v2 desktop shell (preview windows, GitHub updater, deep links, notifications) |
-| `apps/mobile`          | React Native iOS &amp; Android companion client with harness settings &amp; directive parity         |
-| `packages/*`           | Shared Effect/Schema wire contracts, client sync runtime, provider cores, and harness logic          |
+| Surface / Package      | Purpose                                                                                                                                                                                                       |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/server`          | Node + Effect WebSocket orchestrator (lazy-loaded `@ff-labs/fff-node` &amp; Claude Agent SDK), Privacy Firewall, read-only Calendar sync, `/ws/orbis-voice`, peer file mesh, OS controls, and Git checkpoints |
+| `apps/web`             | React + Vite UI with frosted glass layering, file drag-and-drop upload, Orbis Live Voice Orb + Safari PWA fallback, Privacy Firewall audit log, role pipelines, diff audits, and preview error capture        |
+| `apps/desktop`         | Electron macOS/desktop shell with transparent vibrancy and signed/local `.dmg` packaging                                                                                                                      |
+| `native/desktop-tauri` | Lightweight Rust Tauri v2 shell (`DropGrantRegistry` drag-and-drop, `"auto-unload"` tray sleep, `Cmd/Ctrl+Shift+O` voice hotkey, OS controls, `SHA256SUMS.txt` GitHub updater, previews, notifications)       |
+| `apps/mobile`          | React Native iOS (`16.4+` / iPhone 11+) &amp; Android companion client with Orbis Live Voice, harness settings, and directive parity                                                                          |
+| `packages/*`           | Shared Effect/Schema wire contracts, deterministic Privacy Firewall scrubber, client sync runtime, provider cores, and harness logic                                                                          |
 
 ---
 

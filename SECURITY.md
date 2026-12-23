@@ -136,6 +136,13 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 - Managed policy: [`apps/server/src/policy`](apps/server/src/policy)
 - T3 Connect: [`cloud/CloudLink.ts`](apps/server/src/cloud/CloudLink.ts), [`EnvironmentConnector.ts`](infra/relay/src/environments/EnvironmentConnector.ts)
 - Desktop preview isolation: [`preview/WebviewPreferences.ts`](apps/desktop/src/preview/WebviewPreferences.ts)
+- Remote file upload & peer mesh: [`drop_files.rs`](native/desktop-tauri/src/drop_files.rs), [`WorkspaceUpload.ts`](apps/server/src/workspace/WorkspaceUpload.ts), [`PeerFileService.ts`](apps/server/src/peer/PeerFileService.ts)
+- Privacy Firewall & PII scrubbing: [`PrivacyFirewallService.ts`](apps/server/src/privacy/PrivacyFirewallService.ts), [`privacyFirewall.ts`](packages/shared/src/privacyFirewall.ts)
+- Read-only calendar SSRF boundary: [`CalendarService.ts`](apps/server/src/calendar/CalendarService.ts)
+- OS control, loopback HMAC, SSRF & power countdown: [`OsControlService.ts`](apps/server/src/osControl/OsControlService.ts), [`os_control.rs`](native/desktop-tauri/src/os_control.rs)
+- Duplex voice & ephemeral clipboard: [`OrbisVoiceSocket.ts`](apps/server/src/voice/OrbisVoiceSocket.ts), [`EphemeralClipboardService.ts`](apps/server/src/peer/EphemeralClipboardService.ts)
+
+The interactive desktop updater verifies `SHA256SUMS.txt` fail-closed before installing updates from `Gariqz/Orbis`.
 
 ## How to audit and triage
 

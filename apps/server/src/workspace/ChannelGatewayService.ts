@@ -78,7 +78,10 @@ import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
 import { redactMemorySecrets } from "@t3tools/shared/selfImprovingMemory";
 import { parseUrl } from "@t3tools/shared/url";
 import { getEnabledVerificationGates } from "@t3tools/shared/verificationGates";
-import { classifyLifeCaptureHeuristically } from "@t3tools/shared/lifeCaptureParser";
+import {
+  classifyLifeCaptureHeuristically,
+  extractReceiptSnap,
+} from "@t3tools/shared/lifeCaptureParser";
 import * as EffectNodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -128,7 +131,10 @@ import * as CloudSpeech from "../speech/CloudSpeech.ts";
 import * as SpeechService from "../speech/SpeechService.ts";
 import * as TtsService from "../speech/TtsService.ts";
 import * as LifeCaptureService from "../life/LifeCaptureService.ts";
+import * as ProactivePredictionService from "../life/ProactivePredictionService.ts";
+import * as TimeTravelRecallService from "../life/TimeTravelRecallService.ts";
 import * as OsControlService from "../osControl/OsControlService.ts";
+import * as EphemeralClipboardService from "../peer/EphemeralClipboardService.ts";
 import * as PrivacyFirewallService from "../privacy/PrivacyFirewallService.ts";
 import * as SelfImprovingMemoryService from "./SelfImprovingMemoryService.ts";
 import * as VerificationRunner from "./VerificationRunner.ts";
@@ -1882,6 +1888,15 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
   const taskBacklogOpt = yield* Effect.serviceOption(TaskBacklogService.TaskBacklogService);
   const eventHookOpt = yield* Effect.serviceOption(EventHookService.EventHookService);
   const lifeCaptureOpt = yield* Effect.serviceOption(LifeCaptureService.LifeCaptureService);
+  const timeTravelRecallOpt = yield* Effect.serviceOption(
+    TimeTravelRecallService.TimeTravelRecallService,
+  );
+  const ephemeralClipboardOpt = yield* Effect.serviceOption(
+    EphemeralClipboardService.EphemeralClipboardService,
+  );
+  const proactivePredictionsOpt = yield* Effect.serviceOption(
+    ProactivePredictionService.ProactivePredictionService,
+  );
   const osControlOpt = yield* Effect.serviceOption(OsControlService.OsControlService);
   const privacyFirewallOpt = yield* Effect.serviceOption(
     PrivacyFirewallService.PrivacyFirewallService,
@@ -4926,6 +4941,10 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
                 "/rekap [hari|minggu|bulan|all] - Show personal life & finance recap",
                 "/undo [id] - Undo latest or specific life capture",
                 "/move [id] <kind|project> - Move life capture & learn rule",
+                "/recall <query> - Search across Obsidian, life captures, calendar, and threads",
+                "/brief - Get your daily brief (text + voice when enabled)",
+                "/clip [text] - Push or fetch ephemeral clipboard snippet",
+                "/bills - List active recurring bill reminders",
                 "/status - Show gateway and bound thread status",
                 "/pair <code> - Authorize this chat",
                 "/help - Show this message",
@@ -5959,6 +5978,214 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
             });
             return;
           }
+
+          case "recall": {
+            if (Option.isNone(timeTravelRecallOpt)) {
+              yield* replyQuietly(
+                input.channel,
+                input.conversationId,
+                "Time-travel recall service is unavailable in this environment.",
+              );
+              return;
+            }
+            const query = command.query.trim();
+            if (query.length === 0) {
+              yield* replyQuietly(input.channel, input.conversationId, "Usage: /recall <query>");
+              return;
+            }
+            const recallRes = yield* timeTravelRecallOpt.value
+              .recall({
+                query: TrimmedNonEmptyString.make(query.slice(0, 200)),
+                limit: 5,
+              })
+              .pipe(
+                Effect.map((result) => ({ ok: true as const, result })),
+                Effect.catch((error) =>
+                  Effect.succeed({ ok: false as const, message: error.message }),
+                ),
+              );
+            if (!recallRes.ok) {
+              yield* replyQuietly(input.channel, input.conversationId, recallRes.message);
+              return;
+            }
+            const { hits, elapsedMs } = recallRes.result;
+            const message =
+              hits.length === 0
+                ? `No recall matches for "${query}" (${elapsedMs}ms).`
+                : [
+                    `Recall for "${recallRes.result.query}" (${hits.length} hit${hits.length === 1 ? "" : "s"}, ${elapsedMs}ms):`,
+                    ...hits.map((hit, idx) => {
+                      const ref = hit.reference ? ` (${hit.reference})` : "";
+                      return `${idx + 1}. [${hit.source}] ${hit.title}${ref}: ${hit.snippet}`;
+                    }),
+                  ].join("\n");
+            yield* replyWithOptionalVoice({
+              channel: input.channel,
+              conversationId: input.conversationId,
+              text: message,
+              settings,
+              preferVoiceReply: commandPreferVoiceReply,
+              slackMessageTs: input.slackMessageTs,
+            });
+            return;
+          }
+
+          case "brief": {
+            if (Option.isNone(timeTravelRecallOpt)) {
+              yield* replyQuietly(
+                input.channel,
+                input.conversationId,
+                "Time-travel recall service is unavailable in this environment.",
+              );
+              return;
+            }
+            const briefRes = yield* timeTravelRecallOpt.value
+              .buildDailyBrief({ hoursAhead: 24 })
+              .pipe(
+                Effect.map((brief) => ({ ok: true as const, brief })),
+                Effect.catch((error) =>
+                  Effect.succeed({ ok: false as const, message: error.message }),
+                ),
+              );
+            if (!briefRes.ok) {
+              yield* replyQuietly(input.channel, input.conversationId, briefRes.message);
+              return;
+            }
+            yield* replyQuietly(
+              input.channel,
+              input.conversationId,
+              briefRes.brief.markdownSummary,
+            );
+            if (
+              Option.isSome(ttsServiceOpt) &&
+              settings.messagingGateways.voiceReplyMode !== "text-only" &&
+              briefRes.brief.spokenText.trim().length > 0
+            ) {
+              yield* tryDeliverVoiceReply({
+                channel: input.channel,
+                conversationId: input.conversationId,
+                text: briefRes.brief.spokenText,
+                settings,
+                slackMessageTs: input.slackMessageTs,
+              });
+            }
+            return;
+          }
+
+          case "clip": {
+            if (Option.isNone(ephemeralClipboardOpt)) {
+              yield* replyQuietly(
+                input.channel,
+                input.conversationId,
+                "Ephemeral clipboard service is unavailable in this environment.",
+              );
+              return;
+            }
+            const clipText = command.text.trim();
+            if (clipText.length > 0) {
+              const pushRes = yield* ephemeralClipboardOpt.value
+                .push({
+                  text: TrimmedNonEmptyString.make(clipText.slice(0, 32_000)),
+                  sourceDevice: TrimmedNonEmptyString.make(input.channel),
+                })
+                .pipe(
+                  Effect.map((result) => ({ ok: true as const, item: result.item })),
+                  Effect.catch((error) =>
+                    Effect.succeed({ ok: false as const, message: error.message }),
+                  ),
+                );
+              if (!pushRes.ok) {
+                yield* replyQuietly(input.channel, input.conversationId, pushRes.message);
+                return;
+              }
+              const { item } = pushRes;
+              const redactedNote =
+                item.redactedCategories.length > 0
+                  ? ` Redacted: ${item.redactedCategories.join(", ")}.`
+                  : "";
+              yield* replyWithOptionalVoice({
+                channel: input.channel,
+                conversationId: input.conversationId,
+                text: `Clipped (${item.id}) from ${item.sourceDevice} until ${item.expiresAt}.${redactedNote}`,
+                settings,
+                preferVoiceReply: commandPreferVoiceReply,
+                slackMessageTs: input.slackMessageTs,
+              });
+              return;
+            }
+            const latestRes = yield* ephemeralClipboardOpt.value.latest({ limit: 1 }).pipe(
+              Effect.map((result) => ({ ok: true as const, items: result.items })),
+              Effect.catch((error) =>
+                Effect.succeed({ ok: false as const, message: error.message }),
+              ),
+            );
+            if (!latestRes.ok) {
+              yield* replyQuietly(input.channel, input.conversationId, latestRes.message);
+              return;
+            }
+            const latest = latestRes.items[0];
+            const latestMessage =
+              latest === undefined
+                ? "No active clipboard items (empty or expired)."
+                : `Latest clip (${latest.id}, from ${latest.sourceDevice}, expires ${latest.expiresAt})${
+                    latest.redactedCategories.length > 0
+                      ? ` [Redacted: ${latest.redactedCategories.join(", ")}]`
+                      : ""
+                  }:\n${latest.text}`;
+            yield* replyWithOptionalVoice({
+              channel: input.channel,
+              conversationId: input.conversationId,
+              text: latestMessage,
+              settings,
+              preferVoiceReply: commandPreferVoiceReply,
+              slackMessageTs: input.slackMessageTs,
+            });
+            return;
+          }
+
+          case "bills": {
+            if (Option.isNone(proactivePredictionsOpt)) {
+              yield* replyQuietly(
+                input.channel,
+                input.conversationId,
+                "Proactive prediction service is unavailable in this environment.",
+              );
+              return;
+            }
+            const billsRes = yield* proactivePredictionsOpt.value.list({ limit: 10 }).pipe(
+              Effect.map((result) => ({ ok: true as const, items: result.items })),
+              Effect.catch((error) =>
+                Effect.succeed({ ok: false as const, message: error.message }),
+              ),
+            );
+            if (!billsRes.ok) {
+              yield* replyQuietly(input.channel, input.conversationId, billsRes.message);
+              return;
+            }
+            const recurringBills = billsRes.items.filter(
+              (item) => item.kind === "recurring_bill" && item.dismissedAt === null,
+            );
+            const message =
+              recurringBills.length === 0
+                ? "No active recurring bills due."
+                : [
+                    `Active recurring bills (${recurringBills.length}):`,
+                    ...recurringBills.map((item, idx) =>
+                      item.detail
+                        ? `${idx + 1}. ${item.title} (${item.id}) - ${item.detail}`
+                        : `${idx + 1}. ${item.title} (${item.id})`,
+                    ),
+                  ].join("\n");
+            yield* replyWithOptionalVoice({
+              channel: input.channel,
+              conversationId: input.conversationId,
+              text: message,
+              settings,
+              preferVoiceReply: commandPreferVoiceReply,
+              slackMessageTs: input.slackMessageTs,
+            });
+            return;
+          }
         }
       }
 
@@ -6170,6 +6397,11 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
         return;
       }
       const isExplicitSlashOrMention = /^\s*(?:\/|@)/.test(captureCandidateText);
+      const hasImageMedia = (input.media ?? []).some((item) => item.kind === "image");
+      const receiptSnap =
+        hasImageMedia && captureCandidateText.length > 0 && !isExplicitSlashOrMention
+          ? extractReceiptSnap(captureCandidateText, settings.lifeCapture.defaultCurrency)
+          : null;
       if (
         settings.lifeCapture.enabled &&
         settings.lifeCapture.gatewayFastPath &&
@@ -6177,25 +6409,35 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
         !forceVoiceReply &&
         parsedGoal === null &&
         parsedDirective === null &&
-        attachments.length === 0 &&
         captureCandidateText.length > 0 &&
-        !isExplicitSlashOrMention
+        !isExplicitSlashOrMention &&
+        (attachments.length === 0 || receiptSnap !== null)
       ) {
-        const nowMs = yield* Clock.currentTimeMillis;
-        const classification = classifyLifeCaptureHeuristically({
-          text: captureCandidateText,
-          nowMs,
-          defaultCurrency: settings.lifeCapture.defaultCurrency,
-          ...(settings.lifeCapture.timeZone ? { timeZone: settings.lifeCapture.timeZone } : {}),
-        });
-        if (
-          classification.isLikelyPersonalCapture &&
-          classification.confidence >= settings.lifeCapture.confidenceThreshold
-        ) {
+        let shouldFastPathCapture = receiptSnap !== null;
+        if (!shouldFastPathCapture) {
+          const nowMs = yield* Clock.currentTimeMillis;
+          const classification = classifyLifeCaptureHeuristically({
+            text: captureCandidateText,
+            nowMs,
+            defaultCurrency: settings.lifeCapture.defaultCurrency,
+            ...(settings.lifeCapture.timeZone ? { timeZone: settings.lifeCapture.timeZone } : {}),
+          });
+          shouldFastPathCapture =
+            classification.isLikelyPersonalCapture &&
+            classification.confidence >= settings.lifeCapture.confidenceThreshold;
+        }
+        if (shouldFastPathCapture) {
+          const captureText =
+            receiptSnap !== null && receiptSnap.isReceipt && receiptSnap.amount !== null
+              ? `${receiptSnap.merchant ? `${receiptSnap.merchant} ` : ""}${
+                  receiptSnap.currency ?? settings.lifeCapture.defaultCurrency
+                } ${receiptSnap.amount}: ${captureCandidateText.replace(/\s+/g, " ").trim()}`
+              : captureCandidateText;
           const captureRes = yield* lifeCaptureOpt.value
             .capture({
-              text: captureCandidateText,
+              text: captureText,
               source: input.channel,
+              ...(receiptSnap?.currency ? { currencyOverride: receiptSnap.currency } : {}),
             })
             .pipe(
               Effect.map((result) => ({ ok: true as const, result })),

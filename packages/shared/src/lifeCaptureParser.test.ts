@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  buildSpokenDailyBrief,
   classifyLifeCaptureHeuristically,
+  extractCommitments,
+  extractReceiptSnap,
   formatObsidianDailyBullet,
   formatObsidianLedgerRow,
   type LearnedLifeCaptureRule,
@@ -372,5 +375,187 @@ describe("Obsidian formatters", () => {
     expect(scheduleBullet).toContain("[due:: 2026-12-24T10:00:00+07:00]");
     expect(scheduleBullet).toContain("[id:: life-019def]");
     expect(scheduleBullet.endsWith("<!-- orbis-life:life-019def -->")).toBe(true);
+  });
+});
+
+describe("extractCommitments", () => {
+  const nowJakartaMs = Date.parse("2026-12-23T11:00:00+07:00");
+  const tz = "Asia/Jakarta";
+
+  it("extracts Indonesian and English commitments with resolved due dates", () => {
+    expect(
+      extractCommitments("Oke, nanti gua kirim proposal ke klien besok jam 10.", nowJakartaMs, tz),
+    ).toEqual([
+      {
+        text: "nanti gua kirim proposal ke klien besok jam 10",
+        dueAtIso: "2026-12-24T10:00:00+07:00",
+        confidence: expect.any(Number),
+      },
+    ]);
+
+    const idMulti = extractCommitments(
+      "Nanti aku kirim file desain.\nBesok gua bayar tagihan listrik.\nJangan lupa telepon dokter jam 4 sore!",
+      nowJakartaMs,
+      tz,
+    );
+    expect(idMulti).toHaveLength(3);
+    expect(idMulti[0]?.text).toBe("Nanti aku kirim file desain");
+    expect(idMulti[0]?.dueAtIso).toBeNull();
+    expect(idMulti[1]?.text).toBe("Besok gua bayar tagihan listrik");
+    expect(idMulti[1]?.dueAtIso).toBe("2026-12-24T09:00:00+07:00");
+    expect(idMulti[2]?.text).toBe("Jangan lupa telepon dokter jam 4 sore");
+    expect(idMulti[2]?.dueAtIso).toBe("2026-12-23T16:00:00+07:00");
+
+    const enMulti = extractCommitments(
+      "I'll send the invoice tomorrow. Remind me to call Alex at 3pm. Don't forget to review the contract.",
+      nowJakartaMs,
+      tz,
+    );
+    expect(enMulti).toHaveLength(3);
+    expect(enMulti[0]?.dueAtIso).toBe("2026-12-24T09:00:00+07:00");
+    expect(enMulti[1]?.dueAtIso).toBe("2026-12-23T15:00:00+07:00");
+    expect(enMulti[2]?.dueAtIso).toBeNull();
+
+    const deadline = extractCommitments("Deadline pajak 2026-12-30 jam 14:30", nowJakartaMs, tz);
+    expect(deadline).toHaveLength(1);
+    expect(deadline[0]?.dueAtIso).toBe("2026-12-30T14:30:00+07:00");
+
+    const surroundingDate = extractCommitments(
+      "Besok pagi, jangan lupa kirim invoice.",
+      nowJakartaMs,
+      tz,
+    );
+    expect(surroundingDate).toHaveLength(1);
+    expect(surroundingDate[0]?.dueAtIso).toBe("2026-12-24T09:00:00+07:00");
+  });
+
+  it("produces zero false positives on plain statements", () => {
+    expect(extractCommitments("kopi ini enak", nowJakartaMs, tz)).toEqual([]);
+    expect(extractCommitments("the weather is nice", nowJakartaMs, tz)).toEqual([]);
+    expect(extractCommitments("beli kopi 35rb", nowJakartaMs, tz)).toEqual([]);
+    expect(extractCommitments("/remind 15m check build", nowJakartaMs, tz)).toEqual([]);
+  });
+});
+
+describe("extractReceiptSnap", () => {
+  it("parses multi-line Indonesian and English receipts preferring total lines", () => {
+    const idReceipt = extractReceiptSnap(
+      [
+        "INDOMARET SUDIRMAN",
+        "Struk Belanja",
+        "Kopi Susu Rp 18.000",
+        "Roti Rp 12.000",
+        "Subtotal Rp 30.000",
+        "Total Bayar Rp 35.000",
+      ].join("\n"),
+    );
+    expect(idReceipt).toEqual({
+      merchant: "INDOMARET SUDIRMAN",
+      amount: 35_000,
+      currency: "IDR",
+      category: "food_drink",
+      isReceipt: true,
+      isWhiteboard: false,
+    });
+
+    const enInvoice = extractReceiptSnap(
+      [
+        "INVOICE #1042",
+        "Acme Cloud Hosting",
+        "Subtotal: $100.00",
+        "Tax: $10.00",
+        "Grand Total: $110.00",
+      ].join("\n"),
+      "USD",
+    );
+    expect(enInvoice).toEqual({
+      merchant: "Acme Cloud Hosting",
+      amount: 110,
+      currency: "USD",
+      category: "work_tools",
+      isReceipt: true,
+      isWhiteboard: false,
+    });
+  });
+
+  it("parses single-line receipts and whiteboard snaps without false positives", () => {
+    const single = extractReceiptSnap("struk kopi kenangan subtotal Rp 30.000 total Rp 45.000");
+    expect(single).toEqual({
+      merchant: "Kopi kenangan",
+      amount: 45_000,
+      currency: "IDR",
+      category: "food_drink",
+      isReceipt: true,
+      isWhiteboard: false,
+    });
+
+    const whiteboard = extractReceiptSnap(
+      "Whiteboard sprint planning\n- Auth refactor\n- Ship Friday",
+    );
+    expect(whiteboard).toEqual({
+      merchant: null,
+      amount: null,
+      currency: null,
+      category: null,
+      isReceipt: false,
+      isWhiteboard: true,
+    });
+
+    expect(extractReceiptSnap("beli kopi 35rb")).toBeNull();
+    expect(extractReceiptSnap("halo apa kabar")).toBeNull();
+  });
+});
+
+describe("buildSpokenDailyBrief", () => {
+  it("builds <=360 char spoken briefs and markdown summaries in ID and EN without Jarvis", () => {
+    const enBrief = buildSpokenDailyBrief({
+      upcomingEvents: [
+        {
+          title: "Architecture Sync",
+          startAt: "2026-12-23T09:30:00+07:00",
+          matchedProject: "Orbis",
+        },
+        {
+          title: "Design Review",
+          startAt: "2026-12-23T14:00:00+07:00",
+        },
+      ],
+      alerts: [{ title: "Internet bill due tomorrow" }],
+      recapSummary: "Spent $45 yesterday across 3 items",
+      language: "en",
+    });
+    expect(enBrief.spokenText.length).toBeLessThanOrEqual(360);
+    expect(enBrief.spokenText).toContain("Orbis");
+    expect(enBrief.spokenText).toContain("Architecture Sync (09:30)");
+    expect(enBrief.spokenText.toLowerCase()).not.toContain("jarvis");
+    expect(enBrief.markdownSummary).toContain("### Orbis Daily Brief");
+    expect(enBrief.markdownSummary).toContain("Architecture Sync [Orbis]");
+    expect(enBrief.markdownSummary.toLowerCase()).not.toContain("jarvis");
+
+    const idBrief = buildSpokenDailyBrief({
+      upcomingEvents: [
+        {
+          title: "Rapat jadwal proyek hari ini",
+          startAt: "2026-12-23T10:00:00+07:00",
+        },
+      ],
+      alerts: [{ title: "Tagihan listrik jatuh tempo besok" }],
+      recapSummary: "Pengeluaran minggu ini Rp 250.000",
+      language: "auto",
+    });
+    expect(idBrief.spokenText.length).toBeLessThanOrEqual(360);
+    expect(idBrief.spokenText).toContain("Orbis brief:");
+    expect(idBrief.markdownSummary).toContain("### Ringkasan Harian Orbis");
+
+    const longBrief = buildSpokenDailyBrief({
+      upcomingEvents: Array.from({ length: 10 }, (_, idx) => ({
+        title: `Very Long Quarterly Planning Session Number ${idx + 1} With Extended Details`,
+        startAt: "2026-12-23T10:00:00+07:00",
+      })),
+      alerts: [{ title: "Very long alert title that might otherwise push the brief past limit" }],
+      recapSummary: "A".repeat(300),
+      language: "en",
+    });
+    expect(longBrief.spokenText.length).toBeLessThanOrEqual(360);
   });
 });

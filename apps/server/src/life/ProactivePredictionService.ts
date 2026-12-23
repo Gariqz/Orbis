@@ -1,6 +1,8 @@
 import {
   DEFAULT_CALENDAR_CONFIG,
   DEFAULT_PROACTIVE_PREDICTIONS,
+  MarkBillPaidInput,
+  MarkBillPaidResult,
   ProactivePredictionDismissInput,
   ProactivePredictionDismissResult,
   ProactivePredictionError,
@@ -15,9 +17,11 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as LifeCaptureService from "./LifeCaptureService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
@@ -168,6 +172,9 @@ export class ProactivePredictionService extends Context.Service<
     readonly dismiss: (
       input: ProactivePredictionDismissInput,
     ) => Effect.Effect<ProactivePredictionDismissResult, ProactivePredictionError>;
+    readonly markBillPaid: (
+      input: MarkBillPaidInput,
+    ) => Effect.Effect<MarkBillPaidResult, ProactivePredictionError>;
   }
 >()("t3/life/ProactivePredictionService") {}
 
@@ -552,10 +559,111 @@ const makeLayer = () =>
           );
       });
 
+      const markBillPaid: ProactivePredictionService["Service"]["markBillPaid"] = Effect.fn(
+        "ProactivePredictionService.markBillPaid",
+      )(function* (input) {
+        const raw = yield* sql`
+          SELECT
+            id,
+            kind,
+            title,
+            detail,
+            severity,
+            suggested_action,
+            dismissed_at,
+            created_at
+          FROM proactive_predictions
+          WHERE id = ${input.predictionId}
+          LIMIT 1
+        `.pipe(
+          NodeSqliteClient.readOnly,
+          Effect.mapError((cause) =>
+            toPredictionError("Failed to look up proactive prediction.", cause),
+          ),
+        );
+
+        const rows = yield* decodePredictionRows(raw).pipe(
+          Effect.mapError((cause) =>
+            toPredictionError("Failed to decode proactive prediction.", cause),
+          ),
+        );
+        const row = rows[0];
+        if (row === undefined) {
+          return yield* new ProactivePredictionError({
+            message: `Proactive prediction "${input.predictionId}" not found.`,
+          });
+        }
+
+        const resolvedTitle =
+          input.title?.trim() ||
+          row.title.replace(/^Recurring bill check:\s*/i, "").trim() ||
+          row.title;
+
+        if (row.dismissed_at !== null) {
+          return {
+            dismissed: false,
+            captureId: null,
+            message: `Prediction "${resolvedTitle}" was already dismissed.`,
+          } satisfies MarkBillPaidResult;
+        }
+
+        let captureId: string | null = null;
+        if (input.amount !== undefined && Number.isFinite(input.amount) && input.amount > 0) {
+          const settings = yield* serverSettings.getSettings.pipe(
+            Effect.mapError((cause) => toPredictionError("Failed to read server settings.", cause)),
+          );
+          const currency = (
+            input.currency?.trim() ||
+            settings.lifeCapture?.defaultCurrency ||
+            "IDR"
+          ).toUpperCase();
+          const lifeCaptureOpt = yield* Effect.serviceOption(LifeCaptureService.LifeCaptureService);
+          if (Option.isSome(lifeCaptureOpt)) {
+            captureId = yield* lifeCaptureOpt.value
+              .capture({
+                text: `${resolvedTitle} ${input.amount} ${currency}`,
+                source: "web",
+                currencyOverride: currency,
+              })
+              .pipe(
+                Effect.map((result) => result.entry.id as string),
+                Effect.catch((error) =>
+                  Effect.logWarning("Failed to capture paid bill expense", {
+                    predictionId: row.id,
+                    error: error.message,
+                  }).pipe(Effect.as(null)),
+                ),
+              );
+          }
+        }
+
+        const now = yield* DateTime.now;
+        const dismissedAt = DateTime.formatIso(DateTime.toUtc(now));
+        yield* sql`
+          UPDATE proactive_predictions
+          SET dismissed_at = ${dismissedAt}
+          WHERE id = ${row.id} AND dismissed_at IS NULL
+        `.pipe(
+          Effect.mapError((cause) =>
+            toPredictionError("Failed to dismiss paid bill prediction.", cause),
+          ),
+        );
+
+        return {
+          dismissed: true,
+          captureId,
+          message:
+            captureId !== null
+              ? `Marked "${resolvedTitle}" paid and logged expense (${captureId}).`
+              : `Marked "${resolvedTitle}" paid.`,
+        } satisfies MarkBillPaidResult;
+      });
+
       return ProactivePredictionService.of({
         evaluateNow,
         list,
         dismiss,
+        markBillPaid,
       });
     }),
   );

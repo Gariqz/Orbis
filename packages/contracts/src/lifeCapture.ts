@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 export const LifeCaptureId = TrimmedNonEmptyString.pipe(Schema.brand("LifeCaptureId"));
 export type LifeCaptureId = typeof LifeCaptureId.Type;
@@ -152,3 +152,107 @@ export class LifeCaptureError extends Schema.TaggedError<LifeCaptureError>()("Li
   message: Schema.String,
   cause: Schema.optional(Schema.Defect()),
 }) {}
+
+export const TimeTravelRecallSource = Schema.Literals([
+  "obsidian_memory",
+  "life_capture",
+  "work_context",
+  "calendar",
+  "thread",
+]);
+export type TimeTravelRecallSource = typeof TimeTravelRecallSource.Type;
+
+export const TimeTravelRecallHit = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  source: TimeTravelRecallSource,
+  title: Schema.String,
+  snippet: Schema.String,
+  timestamp: Schema.NullOr(Schema.String),
+  reference: Schema.NullOr(Schema.String),
+  score: Schema.Number,
+});
+export type TimeTravelRecallHit = typeof TimeTravelRecallHit.Type;
+
+export const TimeTravelRecallInput = Schema.Struct({
+  query: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+  limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 50 }))),
+  sources: Schema.optional(Schema.Array(TimeTravelRecallSource)),
+});
+export type TimeTravelRecallInput = typeof TimeTravelRecallInput.Type;
+
+export const TimeTravelRecallResult = Schema.Struct({
+  query: Schema.String,
+  hits: Schema.Array(TimeTravelRecallHit),
+  elapsedMs: NonNegativeInt,
+});
+export type TimeTravelRecallResult = typeof TimeTravelRecallResult.Type;
+
+export const DailyBriefInput = Schema.Struct({
+  language: Schema.optional(Schema.Literals(["auto", "id", "en"])),
+  hoursAhead: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 72 }))),
+});
+export type DailyBriefInput = typeof DailyBriefInput.Type;
+
+export const DailyBriefResult = Schema.Struct({
+  spokenText: Schema.String,
+  markdownSummary: Schema.String,
+  upcomingEventCount: NonNegativeInt,
+  activeAlertCount: NonNegativeInt,
+  generatedAt: Schema.String,
+});
+export type DailyBriefResult = typeof DailyBriefResult.Type;
+
+export const ClipboardHandoffItem = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  text: Schema.String,
+  sourceDevice: Schema.String,
+  redactedCategories: Schema.Array(Schema.String),
+  createdAt: Schema.String,
+  expiresAt: Schema.String,
+});
+export type ClipboardHandoffItem = typeof ClipboardHandoffItem.Type;
+
+export const ClipboardPushInput = Schema.Struct({
+  text: TrimmedNonEmptyString.check(Schema.isMaxLength(32_000)),
+  sourceDevice: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(80))),
+  ttlMinutes: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 60 }))),
+});
+export type ClipboardPushInput = typeof ClipboardPushInput.Type;
+
+export const ClipboardPushResult = Schema.Struct({
+  item: ClipboardHandoffItem,
+});
+export type ClipboardPushResult = typeof ClipboardPushResult.Type;
+
+export const ClipboardLatestInput = Schema.Struct({
+  limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 20 }))),
+});
+export type ClipboardLatestInput = typeof ClipboardLatestInput.Type;
+
+export const ClipboardLatestResult = Schema.Struct({
+  items: Schema.Array(ClipboardHandoffItem),
+});
+export type ClipboardLatestResult = typeof ClipboardLatestResult.Type;
+
+export class ClipboardHandoffError extends Schema.TaggedError<ClipboardHandoffError>()(
+  "ClipboardHandoffError",
+  {
+    message: Schema.String,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {}
+
+export const MarkBillPaidInput = Schema.Struct({
+  predictionId: TrimmedNonEmptyString,
+  amount: Schema.optional(Schema.Number),
+  currency: Schema.optional(TrimmedNonEmptyString),
+  title: Schema.optional(TrimmedNonEmptyString),
+});
+export type MarkBillPaidInput = typeof MarkBillPaidInput.Type;
+
+export const MarkBillPaidResult = Schema.Struct({
+  dismissed: Schema.Boolean,
+  captureId: Schema.NullOr(Schema.String),
+  message: Schema.String,
+});
+export type MarkBillPaidResult = typeof MarkBillPaidResult.Type;

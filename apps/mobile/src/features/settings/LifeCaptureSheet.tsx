@@ -3,12 +3,16 @@ import { useNavigation, type StaticScreenProps } from "@react-navigation/native"
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type {
+  ClipboardHandoffItem,
+  DailyBriefResult,
   EnvironmentId,
   LifeCaptureAddResult,
   LifeCaptureEntry,
   LifeCaptureKind,
   LifeCapturePeriod,
   LifeCaptureRecapResult,
+  TimeTravelRecallResult,
+  TimeTravelRecallSource,
 } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
 import { msg, part, plural, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
@@ -18,15 +22,18 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { StatusPill, type StatusTone } from "../../components/StatusPill";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppTextInput, AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { ErrorBanner } from "../../components/ui/ErrorBanner";
 import { Notice } from "../../components/ui/Notice";
+import { RowPressable } from "../../components/ui/RowPressable";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
+import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 
@@ -118,6 +125,65 @@ function entryKindTone(kind: LifeCaptureKind, resolve: ReturnType<typeof useMess
   }
 }
 
+const RECALL_SOURCE_LABELS: Readonly<Record<TimeTravelRecallSource, string | Msg>> = {
+  obsidian_memory: msg("Memory"),
+  life_capture: msg("Life"),
+  work_context: msg("Work"),
+  calendar: msg("Calendar"),
+  thread: msg("Thread"),
+};
+
+function formatCommandError(
+  failure: unknown,
+  resolve: ReturnType<typeof useMessages>,
+  fallback: string,
+): string {
+  return (
+    (failure instanceof Error
+      ? (errorDisplayMessage(failure, resolve) ?? failure.message)
+      : null) ?? fallback
+  );
+}
+
+function recallSourceTone(
+  source: TimeTravelRecallSource,
+  resolve: ReturnType<typeof useMessages>,
+): StatusTone {
+  const label = resolve(RECALL_SOURCE_LABELS[source]);
+  switch (source) {
+    case "obsidian_memory":
+      return {
+        label,
+        pillClassName: "bg-primary",
+        textClassName: "text-primary-foreground",
+      };
+    case "life_capture":
+      return {
+        label,
+        pillClassName: "bg-adaptive-emerald-500-a12-a16",
+        textClassName: "text-adaptive-emerald-700-300",
+      };
+    case "work_context":
+      return {
+        label,
+        pillClassName: "bg-update",
+        textClassName: "text-update-foreground",
+      };
+    case "calendar":
+      return {
+        label,
+        pillClassName: "bg-warning",
+        textClassName: "text-warning-foreground",
+      };
+    case "thread":
+      return {
+        label,
+        pillClassName: "bg-subtle",
+        textClassName: "text-foreground-secondary",
+      };
+  }
+}
+
 export function LifeCaptureSheet({ route }: StaticScreenProps<LifeCaptureRouteParams>) {
   const { environmentId } = route.params;
   const navigation = useNavigation();
@@ -138,11 +204,27 @@ export function LifeCaptureSheet({ route }: StaticScreenProps<LifeCaptureRoutePa
   const canUndoCapture = useAtomValue(
     serverEnvironment.lifeCaptureUndo.permissionAtom(environmentId),
   );
+  const canLifeRecall = useAtomValue(serverEnvironment.lifeRecall.permissionAtom(environmentId));
+  const canDailyBrief = useAtomValue(serverEnvironment.dailyBrief.permissionAtom(environmentId));
+  const canClipboardPush = useAtomValue(
+    serverEnvironment.clipboardPush.permissionAtom(environmentId),
+  );
+  const canClipboardLatest = useAtomValue(
+    serverEnvironment.clipboardLatest.permissionAtom(environmentId),
+  );
 
   const runAdd = useAtomCommand(serverEnvironment.lifeCaptureAdd, { reportFailure: false });
   const runRecap = useAtomCommand(serverEnvironment.lifeCaptureRecap, { reportFailure: false });
   const runList = useAtomCommand(serverEnvironment.lifeCaptureList, { reportFailure: false });
   const runUndo = useAtomCommand(serverEnvironment.lifeCaptureUndo, { reportFailure: false });
+  const runLifeRecall = useAtomCommand(serverEnvironment.lifeRecall, { reportFailure: false });
+  const runDailyBrief = useAtomCommand(serverEnvironment.dailyBrief, { reportFailure: false });
+  const runClipboardPush = useAtomCommand(serverEnvironment.clipboardPush, {
+    reportFailure: false,
+  });
+  const runClipboardLatest = useAtomCommand(serverEnvironment.clipboardLatest, {
+    reportFailure: false,
+  });
 
   const [captureText, setCaptureText] = useState("");
   const [period, setPeriod] = useState<LifeCapturePeriod>("today");
@@ -155,6 +237,24 @@ export function LifeCaptureSheet({ route }: StaticScreenProps<LifeCaptureRoutePa
   const [lastAdded, setLastAdded] = useState<LifeCaptureAddResult | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const [recallQuery, setRecallQuery] = useState("");
+  const [recallLoading, setRecallLoading] = useState(false);
+  const [recallResult, setRecallResult] = useState<TimeTravelRecallResult | null>(null);
+  const [recallError, setRecallError] = useState<string | null>(null);
+
+  const [briefLoading, setBriefLoading] = useState(false);
+  const [dailyBrief, setDailyBrief] = useState<DailyBriefResult | null>(null);
+  const [briefError, setBriefError] = useState<string | null>(null);
+
+  const [clipboardText, setClipboardText] = useState("");
+  const [clipboardPushing, setClipboardPushing] = useState(false);
+  const [clipboardRefreshing, setClipboardRefreshing] = useState(false);
+  const [clipboardLoaded, setClipboardLoaded] = useState(false);
+  const [clipboardItems, setClipboardItems] = useState<ReadonlyArray<ClipboardHandoffItem>>([]);
+  const [clipboardNotice, setClipboardNotice] = useState<string | null>(null);
+  const [clipboardError, setClipboardError] = useState<string | null>(null);
+  const [copiedClipboardId, setCopiedClipboardId] = useState<string | null>(null);
 
   const loadRecap = async (nextPeriod: LifeCapturePeriod) => {
     if ((!canReadRecap && !canListEntries) || loading) return;
@@ -246,6 +346,35 @@ export function LifeCaptureSheet({ route }: StaticScreenProps<LifeCaptureRoutePa
     };
   }, [canListEntries, canReadRecap, environmentId, gt, m, period, runList, runRecap]);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads recent cross-device clipboard items when the sheet opens
+  useEffect(() => {
+    if (!canClipboardLatest) return;
+    let cancelled = false;
+    void (async () => {
+      const result = await runClipboardLatest({
+        environmentId,
+        input: { limit: 8 },
+      });
+      if (cancelled) return;
+      setClipboardLoaded(true);
+      if (result._tag === "Success") {
+        setClipboardItems(result.value.items);
+        setClipboardError(null);
+      } else {
+        setClipboardError(
+          formatCommandError(
+            squashAtomCommandFailure(result),
+            m,
+            gt`Failed to load clipboard items.`,
+          ),
+        );
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [canClipboardLatest, environmentId, gt, m, runClipboardLatest]);
+
   const handleAddCapture = async () => {
     const trimmed = captureText.trim();
     if (!canAddCapture || submitting || trimmed.length === 0) return;
@@ -307,6 +436,110 @@ export function LifeCaptureSheet({ route }: StaticScreenProps<LifeCaptureRoutePa
       (failure instanceof Error ? (errorDisplayMessage(failure, m) ?? failure.message) : null) ??
         gt`Failed to undo capture.`,
     );
+  };
+
+  const handleRecallSearch = async () => {
+    const trimmed = recallQuery.trim();
+    if (!canLifeRecall || recallLoading || trimmed.length === 0) return;
+    setRecallLoading(true);
+    setRecallError(null);
+    const result = await runLifeRecall({
+      environmentId,
+      input: { query: trimmed, limit: 10 },
+    });
+    setRecallLoading(false);
+    if (result._tag === "Success") {
+      setRecallResult(result.value);
+      return;
+    }
+    setRecallError(
+      formatCommandError(squashAtomCommandFailure(result), m, gt`Failed to search Orbis recall.`),
+    );
+  };
+
+  const handleLoadDailyBrief = async () => {
+    if (!canDailyBrief || briefLoading) return;
+    setBriefLoading(true);
+    setBriefError(null);
+    const result = await runDailyBrief({
+      environmentId,
+      input: { hoursAhead: 24 },
+    });
+    setBriefLoading(false);
+    if (result._tag === "Success") {
+      setDailyBrief(result.value);
+      return;
+    }
+    setBriefError(
+      formatCommandError(squashAtomCommandFailure(result), m, gt`Failed to generate daily brief.`),
+    );
+  };
+
+  const handleRefreshClipboard = async () => {
+    if (!canClipboardLatest || clipboardRefreshing) return;
+    setClipboardRefreshing(true);
+    setClipboardError(null);
+    setClipboardNotice(null);
+    const result = await runClipboardLatest({
+      environmentId,
+      input: { limit: 8 },
+    });
+    setClipboardRefreshing(false);
+    setClipboardLoaded(true);
+    if (result._tag === "Success") {
+      setClipboardItems(result.value.items);
+      setCopiedClipboardId(null);
+      return;
+    }
+    setClipboardError(
+      formatCommandError(squashAtomCommandFailure(result), m, gt`Failed to load clipboard items.`),
+    );
+  };
+
+  const handlePushClipboard = async () => {
+    const trimmed = clipboardText.trim();
+    if (!canClipboardPush || clipboardPushing || trimmed.length === 0) return;
+    setClipboardPushing(true);
+    setClipboardError(null);
+    setClipboardNotice(null);
+    const result = await runClipboardPush({
+      environmentId,
+      input: { text: trimmed, sourceDevice: "Mobile" },
+    });
+    setClipboardPushing(false);
+    if (result._tag === "Success") {
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      const pushedItem = result.value.item;
+      setClipboardText("");
+      setCopiedClipboardId(null);
+      setClipboardLoaded(true);
+      setClipboardItems((prev) =>
+        [pushedItem, ...prev.filter((item) => item.id !== pushedItem.id)].slice(0, 8),
+      );
+      setClipboardNotice(
+        pushedItem.redactedCategories.length > 0
+          ? gt`Pushed to cross-device clipboard with secret redaction.`
+          : gt`Pushed to cross-device clipboard.`,
+      );
+      return;
+    }
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+    setClipboardError(
+      formatCommandError(squashAtomCommandFailure(result), m, gt`Failed to push clipboard item.`),
+    );
+  };
+
+  const handleCopyClipboardItem = async (item: ClipboardHandoffItem) => {
+    setClipboardError(null);
+    const copied = await tryCopyTextWithHaptic(item.text, {
+      target: "cross-device clipboard item",
+      feedback: "selection",
+    });
+    if (copied) {
+      setCopiedClipboardId(item.id);
+      return;
+    }
+    setClipboardError(gt`Failed to copy clipboard item.`);
   };
 
   const entries = canReadRecap ? (recap?.recentEntries ?? []) : fallbackEntries;
@@ -417,6 +650,319 @@ export function LifeCaptureSheet({ route }: StaticScreenProps<LifeCaptureRoutePa
               </View>
             </View>
           ) : null}
+
+          <View className="gap-3 rounded-2xl border border-border bg-grouped-card p-4">
+            <View className="gap-1">
+              <Text textRole="headline" className="font-t3-bold text-foreground">
+                <T>Time-Travel Recall</T>
+              </Text>
+              <Text textRole="footnote" className="text-foreground-muted">
+                <T>Search across Orbis memories, vault entries, calendar events, and threads.</T>
+              </Text>
+            </View>
+
+            {recallError ? <ErrorBanner message={recallError} /> : null}
+
+            <AppTextInput
+              value={recallQuery}
+              onChangeText={setRecallQuery}
+              editable={canLifeRecall && !recallLoading}
+              placeholder={gt`Search past notes, events, or decisions…`}
+              accessibilityLabel={gt`Time-Travel Recall query`}
+              returnKeyType="search"
+              maxLength={200}
+              onSubmitEditing={() => void handleRecallSearch()}
+            />
+
+            <Button
+              size="compact"
+              tone="secondary"
+              fullWidth
+              icon="magnifyingglass"
+              label={recallLoading ? gt`Searching…` : gt`Search`}
+              loading={recallLoading}
+              disabled={!canLifeRecall || recallLoading || recallQuery.trim().length === 0}
+              onPress={() => void handleRecallSearch()}
+            />
+
+            {!canLifeRecall ? (
+              <Text textRole="footnote" className="text-foreground-muted">
+                <T>Read permission is required to search Orbis recall.</T>
+              </Text>
+            ) : null}
+
+            {recallResult ? (
+              <View className="gap-2 pt-1">
+                <Text textRole="caption" className="text-foreground-muted">
+                  {gt`${plural(
+                    { count: recallResult.hits.length },
+                    {
+                      one: part`${{ count: recallResult.hits.length }} match`,
+                      other: part`${{ count: recallResult.hits.length }} matches`,
+                    },
+                  )} · ${{ elapsedMs: recallResult.elapsedMs }} ms`}
+                </Text>
+
+                {recallResult.hits.length === 0 ? (
+                  <View className="rounded-xl border border-border bg-card p-3">
+                    <Text textRole="footnote" className="text-foreground-muted">
+                      <T>
+                        No matching records found for “<Var>{recallResult.query}</Var>”.
+                      </T>
+                    </Text>
+                  </View>
+                ) : (
+                  recallResult.hits.map((hit) => {
+                    const sourceTone = recallSourceTone(hit.source, m);
+                    return (
+                      <View
+                        key={hit.id}
+                        className="gap-1.5 rounded-xl border border-border bg-card p-3"
+                      >
+                        <View className="flex-row items-start justify-between gap-2">
+                          <Text
+                            numberOfLines={2}
+                            className="min-w-0 flex-1 text-sm font-t3-bold text-foreground"
+                          >
+                            {hit.title}
+                          </Text>
+                          <StatusPill {...sourceTone} size="compact" />
+                        </View>
+                        {hit.snippet.trim().length > 0 ? (
+                          <Text
+                            numberOfLines={3}
+                            textRole="footnote"
+                            className="text-foreground-secondary"
+                          >
+                            {hit.snippet}
+                          </Text>
+                        ) : null}
+                        {hit.reference ? (
+                          <Text
+                            selectable
+                            numberOfLines={1}
+                            ellipsizeMode="middle"
+                            className="font-mono text-2xs text-foreground-muted"
+                          >
+                            {hit.reference}
+                          </Text>
+                        ) : null}
+                      </View>
+                    );
+                  })
+                )}
+              </View>
+            ) : null}
+          </View>
+
+          <View className="gap-3 rounded-2xl border border-border bg-grouped-card p-4">
+            <View className="gap-1">
+              <Text textRole="headline" className="font-t3-bold text-foreground">
+                <T>30s Daily Brief</T>
+              </Text>
+              <Text textRole="footnote" className="text-foreground-muted">
+                <T>Generate a quick Orbis spoken briefing for the next 24 hours.</T>
+              </Text>
+            </View>
+
+            {briefError ? <ErrorBanner message={briefError} /> : null}
+
+            <Button
+              size="compact"
+              tone="secondary"
+              fullWidth
+              icon="sun.max"
+              label={briefLoading ? gt`Preparing brief…` : gt`Daily brief`}
+              loading={briefLoading}
+              disabled={!canDailyBrief || briefLoading}
+              onPress={() => void handleLoadDailyBrief()}
+            />
+
+            {!canDailyBrief ? (
+              <Text textRole="footnote" className="text-foreground-muted">
+                <T>Read permission is required to generate a daily brief.</T>
+              </Text>
+            ) : null}
+
+            {dailyBrief ? (
+              <View className="gap-2.5 rounded-xl border border-border bg-card p-3">
+                <View className="flex-row flex-wrap items-center gap-2">
+                  <StatusPill
+                    size="compact"
+                    pillClassName="bg-update"
+                    textClassName="text-update-foreground"
+                    label={gt`${plural(
+                      { count: dailyBrief.upcomingEventCount },
+                      {
+                        one: part`${{ count: dailyBrief.upcomingEventCount }} event`,
+                        other: part`${{ count: dailyBrief.upcomingEventCount }} events`,
+                      },
+                    )}`}
+                  />
+                  <StatusPill
+                    size="compact"
+                    pillClassName={dailyBrief.activeAlertCount > 0 ? "bg-warning" : "bg-subtle"}
+                    textClassName={
+                      dailyBrief.activeAlertCount > 0
+                        ? "text-warning-foreground"
+                        : "text-foreground-secondary"
+                    }
+                    label={gt`${plural(
+                      { count: dailyBrief.activeAlertCount },
+                      {
+                        one: part`${{ count: dailyBrief.activeAlertCount }} alert`,
+                        other: part`${{ count: dailyBrief.activeAlertCount }} alerts`,
+                      },
+                    )}`}
+                  />
+                </View>
+                <Text selectable textRole="footnote" className="text-foreground">
+                  {dailyBrief.spokenText}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+
+          <View className="gap-3 rounded-2xl border border-border bg-grouped-card p-4">
+            <View className="gap-1">
+              <Text textRole="headline" className="font-t3-bold text-foreground">
+                <T>Cross-Device Clipboard</T>
+              </Text>
+              <Text textRole="footnote" className="text-foreground-muted">
+                <T>Hand off snippets between Orbis devices. Secrets are scrubbed automatically.</T>
+              </Text>
+            </View>
+
+            {clipboardError ? <ErrorBanner message={clipboardError} /> : null}
+            {clipboardNotice ? (
+              <Notice
+                icon="checkmark.circle"
+                message={clipboardNotice}
+                onDismiss={() => setClipboardNotice(null)}
+              />
+            ) : null}
+
+            <AppTextInput
+              value={clipboardText}
+              onChangeText={setClipboardText}
+              editable={canClipboardPush && !clipboardPushing}
+              placeholder={gt`Paste or type text to send to another device…`}
+              accessibilityLabel={gt`Cross-device clipboard text`}
+              returnKeyType="send"
+              maxLength={32_000}
+              onSubmitEditing={() => void handlePushClipboard()}
+            />
+
+            <View className="flex-row flex-wrap items-center gap-2">
+              <Button
+                size="compact"
+                tone="secondary"
+                icon="tray.and.arrow.up"
+                label={clipboardPushing ? gt`Pushing…` : gt`Push`}
+                loading={clipboardPushing}
+                disabled={
+                  !canClipboardPush || clipboardPushing || clipboardText.trim().length === 0
+                }
+                onPress={() => void handlePushClipboard()}
+              />
+              <Button
+                size="compact"
+                tone="secondary"
+                icon="arrow.clockwise"
+                label={clipboardRefreshing ? gt`Refreshing…` : gt`Refresh`}
+                loading={clipboardRefreshing}
+                disabled={!canClipboardLatest || clipboardRefreshing}
+                onPress={() => void handleRefreshClipboard()}
+              />
+            </View>
+
+            {!canClipboardPush ? (
+              <Text textRole="footnote" className="text-foreground-muted">
+                <T>Operate permission is required to push clipboard items.</T>
+              </Text>
+            ) : null}
+
+            {canClipboardLatest ? (
+              !clipboardLoaded ? (
+                <View className="py-4">
+                  <AppActivityIndicator />
+                </View>
+              ) : clipboardItems.length === 0 ? (
+                <View className="rounded-xl border border-border bg-card p-3">
+                  <Text textRole="footnote" className="text-foreground-muted">
+                    <T>No cross-device clipboard items yet.</T>
+                  </Text>
+                </View>
+              ) : (
+                <View className="gap-2">
+                  {clipboardItems.map((item) => {
+                    const isCopied = copiedClipboardId === item.id;
+                    return (
+                      <RowPressable
+                        key={item.id}
+                        accessibilityRole="button"
+                        accessibilityLabel={gt`Copy clipboard item from ${{ device: item.sourceDevice }}`}
+                        accessibilityHint={gt`Copies this snippet to your device clipboard`}
+                        onPress={() => void handleCopyClipboardItem(item)}
+                        className="gap-2 rounded-xl border border-border bg-card p-3"
+                      >
+                        <View className="flex-row items-center justify-between gap-2">
+                          <Text
+                            textRole="caption"
+                            className="font-t3-bold text-foreground-secondary"
+                          >
+                            {item.sourceDevice}
+                          </Text>
+                          {isCopied ? (
+                            <StatusPill
+                              size="compact"
+                              pillClassName="bg-adaptive-emerald-500-a12-a16"
+                              textClassName="text-adaptive-emerald-700-300"
+                              label={gt`Copied`}
+                            />
+                          ) : (
+                            <View className="flex-row items-center gap-1">
+                              <SymbolView
+                                name="doc.on.doc"
+                                size={13}
+                                tintColorClassName="accent-icon-muted"
+                              />
+                              <Text textRole="caption" className="text-foreground-muted">
+                                <T>Tap to copy</T>
+                              </Text>
+                            </View>
+                          )}
+                        </View>
+                        <Text
+                          numberOfLines={3}
+                          textRole="footnote"
+                          className="font-mono text-foreground"
+                        >
+                          {item.text}
+                        </Text>
+                        {item.redactedCategories.length > 0 ? (
+                          <View className="flex-row flex-wrap items-center gap-1.5">
+                            <Text textRole="caption" className="text-warning-foreground">
+                              <T>Redacted:</T>
+                            </Text>
+                            {item.redactedCategories.map((category) => (
+                              <StatusPill
+                                key={category}
+                                size="compact"
+                                pillClassName="bg-warning"
+                                textClassName="text-warning-foreground"
+                                label={category}
+                              />
+                            ))}
+                          </View>
+                        ) : null}
+                      </RowPressable>
+                    );
+                  })}
+                </View>
+              )
+            ) : null}
+          </View>
 
           {!canReadRecap && !canListEntries ? (
             <EmptyState

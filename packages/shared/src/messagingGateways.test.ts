@@ -238,6 +238,23 @@ describe("parseGatewayIncomingCommand", () => {
       targetId: "",
       destination: "",
     });
+    expect(parseGatewayIncomingCommand("/recall wifi kantor")).toEqual({
+      kind: "recall",
+      query: "wifi kantor",
+    });
+    expect(parseGatewayIncomingCommand("/recall@OrbisBot")).toEqual({
+      kind: "recall",
+      query: "",
+    });
+    expect(parseGatewayIncomingCommand("/brief")).toEqual({ kind: "brief" });
+    expect(parseGatewayIncomingCommand("/brief@OrbisBot")).toEqual({ kind: "brief" });
+    expect(parseGatewayIncomingCommand("/clip")).toEqual({ kind: "clip", text: "" });
+    expect(parseGatewayIncomingCommand("/clip@OrbisBot https://t3.codes")).toEqual({
+      kind: "clip",
+      text: "https://t3.codes",
+    });
+    expect(parseGatewayIncomingCommand("/bills")).toEqual({ kind: "bills" });
+    expect(parseGatewayIncomingCommand("/bills@OrbisBot")).toEqual({ kind: "bills" });
   });
 
   it("treats plain text, file paths, and unknown slash commands as prompts", () => {

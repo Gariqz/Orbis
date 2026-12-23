@@ -9426,16 +9426,73 @@
   "e6a26e148e451b3e": "Decision",
   "502aad62ba59ac24": "Journal",
   "1ff03d557c26c9d4": "Unsortiert",
+  "9a7160012020a576": "Memory",
+  "c7066998cafc55ef": "Leben",
+  "53f9c8e2d790a3a5": "Arbeit",
+  "d4891938718928e2": "Kalender",
+  "cdb305d7c5065a39": "Thread",
   "d68d08816778589e": "Zusammenfassung konnte nicht geladen werden.",
   "fbcd2487b9067831": "Einträge konnten nicht geladen werden.",
+  "b9de5d0962831efe": "Zwischenablage-Einträge konnten nicht geladen werden.",
   "d86914b027aea58f": "Eintrag konnte nicht erfasst werden.",
   "99e04682c7fc8dc3": "Erfassung rückgängig gemacht.",
   "f8225ffd726c0386": "Erfassung konnte nicht rückgängig gemacht werden.",
+  "12b00731b9d5c97c": "Orbis-Rückblick konnte nicht durchsucht werden.",
+  "005107b0d91d507a": "Tagesbriefing konnte nicht erstellt werden.",
+  "1dfc521b9ec650c4": "Mit Geheimnis-Schwärzung an die geräteübergreifende Zwischenablage gesendet.",
+  "be204f246ab69515": "An die geräteübergreifende Zwischenablage gesendet.",
+  "60124e8f1d4a7a7a": "Zwischenablage-Eintrag konnte nicht gesendet werden.",
+  "6326c19da7389b5d": "Zwischenablage-Eintrag konnte nicht kopiert werden.",
   "eed8e69b1c758a29": "Lebensübersicht aktualisieren",
   "0ea5ea26cef058fb": "beli kopi 35rb, besok jam 10 meeting...",
   "4dd0468c99b636d9": "Schnelle Lebenserfassung",
   "c58dc0d668e5f98a": "Wird erfasst…",
   "7c09fd9472121686": "Erfassen",
+  "47b8ab46603155e0": "Frühere Notizen, Termine oder Entscheidungen suchen…",
+  "8ba6c159ab2864ce": "Suchanfrage für Time-Travel Recall",
+  "d81427910fb29d83": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Treffer"],
+        "other": [["count"], " Treffer"]
+      }
+    ],
+    " · ",
+    ["elapsedMs"],
+    " ms"
+  ],
+  "7ade373ee3ceba28": "Briefing wird vorbereitet…",
+  "ed1354c39652b547": "Tagesbriefing",
+  "9c24dcc59cee8d76": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Termin"],
+        "other": [["count"], " Termine"]
+      }
+    ]
+  ],
+  "7bb136e2d7112faf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Hinweis"],
+        "other": [["count"], " Hinweise"]
+      }
+    ]
+  ],
+  "eb0e73f85816efcf": "Text einfügen oder eingeben, um ihn an ein anderes Gerät zu senden…",
+  "e6b52102a0b7ab20": "Text für geräteübergreifende Zwischenablage",
+  "e9341742b524995d": "Wird gesendet…",
+  "eb4b4bdfec9dbb03": "Senden",
+  "56d3f4a265db57b9": "Wird aktualisiert…",
+  "91d4bb5c268624f3": "Aktualisieren",
+  "79ce5e2ed4a848e9": ["Zwischenablage-Eintrag von ", ["device"], " kopieren"],
+  "097102ec2b3781db": "Kopiert diesen Ausschnitt in die Zwischenablage deines Geräts",
   "023e15e42057458e": "Permission required",
   "4a9fd2e41138e5a6": "Diese Verbindung kann keine Lebenseinträge in dieser Umgebung lesen.",
   "449d7c48b8113f6a": "Heute",
@@ -9458,6 +9515,26 @@
   "cf1355316c5983e9": "Schnellerfassung",
   "dd0d9c702c2bad2c": "Erfassen Sie Ausgaben, Einnahmen, Termine oder Notizen direkt in Ihrem Obsidian-Vault.",
   "23884d1356dc29be": "Zum Erfassen oder Rückgängigmachen von Einträgen ist die Bedienberechtigung erforderlich.",
+  "862d5d87080cc0bc": "Time-Travel Recall",
+  "b2653dfc40abd103": "Durchsuche Orbis-Erinnerungen, Vault-Einträge, Kalendertermine und Threads.",
+  "cd75832498e934ce": "Für die Suche im Orbis-Rückblick ist eine Leseberechtigung erforderlich.",
+  "c4679586b51965f1": [
+    "Keine passenden Einträge für „",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "“ gefunden."
+  ],
+  "42feb63cfa523ec1": "30-Sek.-Tagesbriefing",
+  "8cf91223fd5489ee": "Erstelle ein kurzes gesprochenes Orbis-Briefing für die nächsten 24 Stunden.",
+  "cfad3adc58e338b1": "Zum Erstellen eines Tagesbriefings ist eine Leseberechtigung erforderlich.",
+  "a7307c241634b798": "Geräteübergreifende Zwischenablage",
+  "14d03dc3474793cf": "Teile Textausschnitte zwischen Orbis-Geräten. Geheimnisse werden automatisch geschwärzt.",
+  "54e80feadcedad95": "Zum Senden von Zwischenablage-Einträgen ist die Bedienberechtigung erforderlich.",
+  "3bf3e83088e4ff38": "Noch keine geräteübergreifenden Zwischenablage-Einträge.",
+  "ebc5e4a142c95607": "Zum Kopieren tippen",
+  "ff9c69cdf96d102b": "Geschwärzt:",
   "e4671cae8e82f056": "Summen nach Währung",
   "4e58f0526c6cc287": "Keine Finanzeinträge in diesem Zeitraum erfasst.",
   "b5329c90a05288f5": "Einnahmen",
@@ -10053,7 +10130,6 @@
   "4d15f46c70066ddd": "Digest",
   "add61d1394f2447b": "Backlog",
   "ba9f4dde57daa8a5": "Security",
-  "9a7160012020a576": "Memory",
   "3cbac41eddac50a5": "Monitor",
   "857561e89a3bffab": "CI",
   "de4f6a5c0dfb7511": "Event hook",
@@ -10120,7 +10196,6 @@
   "73c678900f43eb97": "Ausführungen teilen sich einen Thread, jeweils in einer neuen Sitzung ohne den Kontext früherer Ausführungen. Die erste Ausführung startet den Thread. Beim Löschen des Threads wird auch diese Aufgabe gelöscht.",
   "5e40373706a2f8cd": "Ausführungen teilen sich einen Thread, jeweils in einer neuen Sitzung ohne den Kontext früherer Ausführungen. Beim Löschen des Threads wird auch diese Aufgabe gelöscht.",
   "77a5ed2fca169850": "Ausführungen gehen an",
-  "cdb305d7c5065a39": "Thread",
   "9d1b5fc49478c312": "Wird bei der ersten Ausführung gestartet",
   "d4b2f7ee5a355f8b": "Arbeitsbereich",
   "a7b5526677a20ae6": "Ausführen in",
@@ -11143,7 +11218,6 @@
   "08ace06c89b1257e": "Anmeldung abschließen",
   "8aecbd38f1facf71": "Erlaube den Zugriff in deinem Browser. Danach öffnet er eine Seite, die vielleicht nicht lädt: Kopiere die Adresse dieser Seite und füge sie hier ein.",
   "84b2622c626d0b01": "Arbeit der Subagenten",
-  "91d4bb5c268624f3": "Aktualisieren",
   "4740c38b2edd194d": "Nur lesen. Diese Subagenten können keine Nachrichten annehmen.",
   "5a0125dd9241cdec": "Wird geladen…",
   "292cccd1075abd6e": "Der Anbieter hat keine Aufzeichnung darüber, welche Subagenten dieser Aufruf gestartet hat.",
@@ -12564,10 +12638,10 @@
   "c43ff42b3f7fabea": "Blendet die Diktiersteuerung aus",
   "6cd19936ba9f9f89": "Diktieren wiederholen",
   "8509455296203716": "Verbindung zu Orbis Live in dieser Umgebung fehlgeschlagen.",
-  "b85745c2f918bf4c": "Die aufgenommene Audiodatei war leer oder hat das Größenlimit überschritten.",
   "fd46c9e6a29505d5": "Aufgenommenes Audio konnte nicht gesendet werden.",
-  "09317b56bd82f55d": "Erlaube den Mikrofonzugriff in den Einstellungen, um mit Orbis zu sprechen.",
+  "b85745c2f918bf4c": "Die aufgenommene Audiodatei war leer oder hat das Größenlimit überschritten.",
   "767d3d11bf728ba2": "Mikrofonaufnahme konnte nicht gestartet werden.",
+  "09317b56bd82f55d": "Erlaube den Mikrofonzugriff in den Einstellungen, um mit Orbis zu sprechen.",
   "e3d47e6f9ade5d03": "Keine Umgebung gekoppelt",
   "dfbb301a7642e809": "Umgebung getrennt",
   "727fa7d7bb23a75d": "Aufnahme… zum Senden auf Mikrofon tippen",

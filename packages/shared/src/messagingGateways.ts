@@ -55,6 +55,10 @@ export type GatewayIncomingCommand =
   | { readonly kind: "recap"; readonly periodText: string }
   | { readonly kind: "undo"; readonly targetId: string }
   | { readonly kind: "move"; readonly targetId: string; readonly destination: string }
+  | { readonly kind: "recall"; readonly query: string }
+  | { readonly kind: "brief" }
+  | { readonly kind: "clip"; readonly text: string }
+  | { readonly kind: "bills" }
   | { readonly kind: "help" }
   | { readonly kind: "prompt"; readonly text: string };
 
@@ -350,6 +354,14 @@ export function parseGatewayIncomingCommand(rawText: string): GatewayIncomingCom
       return { kind: "recap", periodText: arg };
     case "undo":
       return { kind: "undo", targetId: arg };
+    case "recall":
+      return { kind: "recall", query: arg };
+    case "brief":
+      return { kind: "brief" };
+    case "clip":
+      return { kind: "clip", text: arg };
+    case "bills":
+      return { kind: "bills" };
     case "move": {
       if (arg.length === 0) {
         return { kind: "move", targetId: "", destination: "" };

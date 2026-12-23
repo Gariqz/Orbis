@@ -2,6 +2,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
+  type ClipboardHandoffItem,
+  type DailyBriefResult,
   type EnvironmentId,
   type LifeCaptureAddResult,
   type LifeCaptureCategoryTotal,
@@ -9,16 +11,29 @@ import {
   type LifeCaptureKind,
   type LifeCapturePeriod,
   type LifeCaptureRecapResult,
+  type ProactivePredictionItem,
+  type TimeTravelRecallResult,
+  type TimeTravelRecallSource,
+  type TimestampFormat,
 } from "@t3tools/contracts";
 import { msg, part, plural, T, useGT, useLocale, useMessages, Var, type Msg } from "gt-react";
 import {
   AlertTriangleIcon,
+  AudioLinesIcon,
   CalendarClockIcon,
   CheckCircle2Icon,
+  CheckIcon,
+  ClipboardIcon,
+  CopyIcon,
   FolderIcon,
+  HistoryIcon,
   NotebookPenIcon,
+  ReceiptIcon,
   RefreshCwIcon,
+  SearchIcon,
   SendIcon,
+  ShieldAlertIcon,
+  SunIcon,
   TagIcon,
   Undo2Icon,
   WalletIcon,
@@ -39,6 +54,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SettingsRow, SettingsSection } from "../settings/settingsLayout";
+import { openOrbisVoiceOrb } from "../voice/OrbisVoiceOrbOverlay";
 
 const PERIOD_OPTIONS: ReadonlyArray<{
   readonly value: LifeCapturePeriod;
@@ -74,6 +90,38 @@ const KIND_LABEL_BY_VALUE: Readonly<Record<LifeCaptureKind, string | Msg>> = {
   journal: msg("Journal"),
   unsorted: msg("Unsorted"),
 };
+
+const RECALL_SOURCE_LABEL_BY_VALUE: Readonly<Record<TimeTravelRecallSource, string | Msg>> = {
+  obsidian_memory: msg("Obsidian"),
+  life_capture: msg({ context: "recall source badge for personal life notes" })`Life`,
+  work_context: msg({ context: "recall source badge for work context" })`Work`,
+  calendar: msg("Calendar"),
+  thread: msg("Thread"),
+};
+
+function recallSourceBadgeVariant(
+  source: TimeTravelRecallSource,
+): "default" | "secondary" | "outline" | "info" | "success" | "warning" | "error" {
+  switch (source) {
+    case "obsidian_memory":
+      return "secondary";
+    case "life_capture":
+      return "success";
+    case "work_context":
+      return "info";
+    case "calendar":
+      return "warning";
+    case "thread":
+      return "outline";
+  }
+}
+
+function extractCommandErrorMessage(failure: unknown, fallback: string): string {
+  if (failure instanceof Error) {
+    return thrownErrorMessage(failure, m) ?? failure.message;
+  }
+  return fallback;
+}
 
 const ZERO_DECIMAL_CURRENCIES = new Set(["IDR", "JPY", "KRW", "VND"]);
 
@@ -978,6 +1026,841 @@ function LifeCapturePanelContent({ environmentId }: { readonly environmentId: En
           </div>
         </SettingsSection>
       </div>
+
+      <TimeTravelRecallSection environmentId={environmentId} timestampFormat={timestampFormat} />
+
+      <DailyBriefSection
+        environmentId={environmentId}
+        timestampFormat={timestampFormat}
+        onBillPaidCaptureCreated={() => void loadData(period, kindFilter)}
+      />
+
+      <ClipboardHandoffSection environmentId={environmentId} timestampFormat={timestampFormat} />
     </div>
+  );
+}
+
+function TimeTravelRecallSection({
+  environmentId,
+  timestampFormat,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly timestampFormat: TimestampFormat;
+}) {
+  const gt = useGT();
+  const resolve = useMessages();
+  const inputId = useId();
+  const canRecall = useAtomValue(serverEnvironment.lifeRecall.permissionAtom(environmentId));
+  const runRecall = useAtomCommand(serverEnvironment.lifeRecall, { reportFailure: false });
+
+  const [query, setQuery] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [result, setResult] = useState<TimeTravelRecallResult | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const handleSearch = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const trimmed = query.trim();
+    if (!canRecall || loading || trimmed.length === 0) return;
+
+    setLoading(true);
+    setErrorMessage(null);
+    const response = await runRecall({
+      environmentId,
+      input: { query: trimmed, limit: 15 },
+    });
+    setLoading(false);
+
+    if (response._tag === "Success") {
+      setResult(response.value);
+      return;
+    }
+
+    setErrorMessage(
+      extractCommandErrorMessage(
+        squashAtomCommandFailure(response),
+        gt`Failed to search time-travel recall.`,
+      ),
+    );
+  };
+
+  return (
+    <SettingsSection
+      id="life-recall"
+      title={gt`Time-travel recall`}
+      icon={<HistoryIcon className="size-4" aria-hidden />}
+      headerAction={
+        result ? (
+          <Badge variant="secondary" size="sm">
+            <T>
+              <Var>{result.elapsedMs}</Var> ms
+            </T>
+          </Badge>
+        ) : undefined
+      }
+    >
+      <div className="space-y-3 p-3 sm:p-4">
+        <form
+          onSubmit={(event) => void handleSearch(event)}
+          className="flex flex-wrap gap-2 sm:flex-nowrap"
+        >
+          <div className="min-w-0 flex-1">
+            <Input
+              id={inputId}
+              type="search"
+              aria-label={gt`Search across Obsidian, life captures, work, calendar, and threads`}
+              value={query}
+              disabled={!canRecall || loading}
+              placeholder={gt`Search past notes, expenses, work context, calendar, threads…`}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </div>
+          <Button
+            type="submit"
+            size="sm"
+            disabled={!canRecall || loading || query.trim().length === 0}
+          >
+            <SearchIcon className="size-3.5" aria-hidden />
+            {loading ? <T>Searching…</T> : <T>Search</T>}
+          </Button>
+        </form>
+
+        {!canRecall ? (
+          <p className="text-xs text-muted-foreground">
+            <T>Read permission is required to search time-travel recall.</T>
+          </p>
+        ) : null}
+
+        {errorMessage ? (
+          <Alert variant="error" size="compact">
+            <AlertTriangleIcon aria-hidden />
+            <AlertTitle>
+              <T>Recall error</T>
+            </AlertTitle>
+            <AlertDescription>{errorMessage}</AlertDescription>
+          </Alert>
+        ) : null}
+      </div>
+
+      {result ? (
+        <div className="divide-y divide-border/50 border-t border-border/50">
+          {result.hits.length === 0 ? (
+            <p className="p-3 text-xs text-muted-foreground sm:p-4">
+              <T>
+                No matching records found for “<Var>{result.query}</Var>”.
+              </T>
+            </p>
+          ) : (
+            result.hits.map((hit) => (
+              <div key={`${hit.source}:${hit.id}`} className="space-y-1.5 p-3 sm:p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                    <Badge variant={recallSourceBadgeVariant(hit.source)} size="sm">
+                      {resolve(RECALL_SOURCE_LABEL_BY_VALUE[hit.source])}
+                    </Badge>
+                    {hit.reference ? (
+                      <span className="truncate font-mono text-2xs text-muted-foreground">
+                        {hit.reference}
+                      </span>
+                    ) : null}
+                  </div>
+                  {hit.timestamp ? (
+                    <span className="shrink-0 text-2xs text-muted-foreground">
+                      {formatDateTimeTimestamp(hit.timestamp, timestampFormat)}
+                    </span>
+                  ) : null}
+                </div>
+                <p className="text-sm font-medium text-foreground">{hit.title}</p>
+                {hit.snippet ? (
+                  <p className="line-clamp-3 text-xs leading-relaxed text-muted-foreground">
+                    {hit.snippet}
+                  </p>
+                ) : null}
+              </div>
+            ))
+          )}
+        </div>
+      ) : null}
+    </SettingsSection>
+  );
+}
+
+function DailyBriefSection({
+  environmentId,
+  timestampFormat,
+  onBillPaidCaptureCreated,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly timestampFormat: TimestampFormat;
+  readonly onBillPaidCaptureCreated: () => void;
+}) {
+  const gt = useGT();
+  const canDailyBrief = useAtomValue(serverEnvironment.dailyBrief.permissionAtom(environmentId));
+  const canListPredictions = useAtomValue(
+    serverEnvironment.predictionsList.permissionAtom(environmentId),
+  );
+  const canMarkPaid = useAtomValue(
+    serverEnvironment.predictionsMarkPaid.permissionAtom(environmentId),
+  );
+  const canDismiss = useAtomValue(
+    serverEnvironment.predictionsDismiss.permissionAtom(environmentId),
+  );
+
+  const runDailyBrief = useAtomCommand(serverEnvironment.dailyBrief, { reportFailure: false });
+  const runPredictionsList = useAtomCommand(serverEnvironment.predictionsList, {
+    reportFailure: false,
+  });
+  const runMarkPaid = useAtomCommand(serverEnvironment.predictionsMarkPaid, {
+    reportFailure: false,
+  });
+  const runDismiss = useAtomCommand(serverEnvironment.predictionsDismiss, {
+    reportFailure: false,
+  });
+
+  const [briefLoading, setBriefLoading] = useState(false);
+  const [brief, setBrief] = useState<DailyBriefResult | null>(null);
+  const [briefError, setBriefError] = useState<string | null>(null);
+
+  const [billsLoading, setBillsLoading] = useState(false);
+  const [bills, setBills] = useState<ReadonlyArray<ProactivePredictionItem>>([]);
+  const [billsError, setBillsError] = useState<string | null>(null);
+  const [billsNotice, setBillsNotice] = useState<string | null>(null);
+  const [actingBillId, setActingBillId] = useState<string | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads active recurring bill predictions when environment or read permission changes
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      if (!canListPredictions) {
+        setBills([]);
+        return;
+      }
+      setBillsLoading(true);
+      const response = await runPredictionsList({
+        environmentId,
+        input: { limit: 15 },
+      });
+      if (cancelled) return;
+      setBillsLoading(false);
+      if (response._tag === "Success") {
+        setBills(
+          response.value.items.filter(
+            (item) => item.kind === "recurring_bill" && item.dismissedAt === null,
+          ),
+        );
+        setBillsError(null);
+      } else {
+        setBillsError(
+          extractCommandErrorMessage(
+            squashAtomCommandFailure(response),
+            gt`Failed to load recurring bills.`,
+          ),
+        );
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [canListPredictions, environmentId, gt, runPredictionsList]);
+
+  const handleGenerateBrief = async () => {
+    if (!canDailyBrief || briefLoading) return;
+    setBriefLoading(true);
+    setBriefError(null);
+    const response = await runDailyBrief({
+      environmentId,
+      input: { hoursAhead: 24 },
+    });
+    setBriefLoading(false);
+    if (response._tag === "Success") {
+      setBrief(response.value);
+      return;
+    }
+    setBriefError(
+      extractCommandErrorMessage(
+        squashAtomCommandFailure(response),
+        gt`Failed to generate daily brief.`,
+      ),
+    );
+  };
+
+  const handleRefreshBills = async () => {
+    if (!canListPredictions || billsLoading) return;
+    setBillsLoading(true);
+    setBillsError(null);
+    const response = await runPredictionsList({
+      environmentId,
+      input: { limit: 15 },
+    });
+    setBillsLoading(false);
+    if (response._tag === "Success") {
+      setBills(
+        response.value.items.filter(
+          (item) => item.kind === "recurring_bill" && item.dismissedAt === null,
+        ),
+      );
+      return;
+    }
+    setBillsError(
+      extractCommandErrorMessage(
+        squashAtomCommandFailure(response),
+        gt`Failed to load recurring bills.`,
+      ),
+    );
+  };
+
+  const handleMarkPaid = async (bill: ProactivePredictionItem) => {
+    if (!canMarkPaid || actingBillId !== null) return;
+    setActingBillId(bill.id);
+    setBillsError(null);
+    setBillsNotice(null);
+    const response = await runMarkPaid({
+      environmentId,
+      input: { predictionId: bill.id, title: bill.title },
+    });
+    setActingBillId(null);
+
+    if (response._tag === "Success") {
+      setBills((prev) => prev.filter((item) => item.id !== bill.id));
+      setBillsNotice(response.value.message || gt`Marked bill as paid.`);
+      if (response.value.captureId !== null) {
+        onBillPaidCaptureCreated();
+      }
+      return;
+    }
+
+    setBillsError(
+      extractCommandErrorMessage(
+        squashAtomCommandFailure(response),
+        gt`Failed to mark bill as paid.`,
+      ),
+    );
+  };
+
+  const handleDismissBill = async (bill: ProactivePredictionItem) => {
+    if (!canDismiss || actingBillId !== null) return;
+    setActingBillId(bill.id);
+    setBillsError(null);
+    setBillsNotice(null);
+    const response = await runDismiss({
+      environmentId,
+      input: { id: bill.id },
+    });
+    setActingBillId(null);
+
+    if (response._tag === "Success") {
+      setBills((prev) => prev.filter((item) => item.id !== bill.id));
+      setBillsNotice(gt`Dismissed recurring bill reminder.`);
+      return;
+    }
+
+    setBillsError(
+      extractCommandErrorMessage(
+        squashAtomCommandFailure(response),
+        gt`Failed to dismiss recurring bill.`,
+      ),
+    );
+  };
+
+  return (
+    <SettingsSection
+      id="daily-brief"
+      title={gt`30s daily brief & recurring bills`}
+      icon={<SunIcon className="size-4" aria-hidden />}
+    >
+      <div className="space-y-3 p-3 sm:p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-xs text-muted-foreground">
+            <T>
+              Generate a concise 24-hour spoken brief or launch Orbis Live for hands-free voice
+              mode.
+            </T>
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              disabled={!canDailyBrief || briefLoading}
+              onClick={() => void handleGenerateBrief()}
+            >
+              <SunIcon className="size-3.5" aria-hidden />
+              {briefLoading ? <T>Generating…</T> : <T>Generate brief</T>}
+            </Button>
+            <Button type="button" size="sm" variant="outline" onClick={() => openOrbisVoiceOrb()}>
+              <AudioLinesIcon className="size-3.5" aria-hidden />
+              <T>Open Orbis Live</T>
+            </Button>
+          </div>
+        </div>
+
+        {!canDailyBrief ? (
+          <p className="text-xs text-muted-foreground">
+            <T>Read permission is required to generate the daily brief.</T>
+          </p>
+        ) : null}
+
+        {briefError ? (
+          <Alert variant="error" size="compact">
+            <AlertTriangleIcon aria-hidden />
+            <AlertTitle>
+              <T>Brief error</T>
+            </AlertTitle>
+            <AlertDescription>{briefError}</AlertDescription>
+          </Alert>
+        ) : null}
+
+        {brief ? (
+          <div className="space-y-2.5 rounded-xl border border-border/70 bg-card/60 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Badge variant="info" size="sm">
+                  {gt`${plural(
+                    { count: brief.upcomingEventCount },
+                    {
+                      one: part`${{ count: brief.upcomingEventCount }} upcoming event`,
+                      other: part`${{ count: brief.upcomingEventCount }} upcoming events`,
+                    },
+                  )}`}
+                </Badge>
+                <Badge variant={brief.activeAlertCount > 0 ? "warning" : "secondary"} size="sm">
+                  {gt`${plural(
+                    { count: brief.activeAlertCount },
+                    {
+                      one: part`${{ count: brief.activeAlertCount }} active alert`,
+                      other: part`${{ count: brief.activeAlertCount }} active alerts`,
+                    },
+                  )}`}
+                </Badge>
+              </div>
+              <span className="text-2xs text-muted-foreground">
+                {formatDateTimeTimestamp(brief.generatedAt, timestampFormat)}
+              </span>
+            </div>
+            <p className="whitespace-pre-wrap text-xs leading-relaxed text-foreground">
+              {brief.spokenText}
+            </p>
+          </div>
+        ) : null}
+      </div>
+
+      <div className="border-t border-border/50">
+        <div className="flex items-center justify-between gap-2 px-3 py-2.5 sm:px-4">
+          <div className="flex items-center gap-2">
+            <ReceiptIcon className="size-3.5 text-muted-foreground" aria-hidden />
+            <h3 className="text-xs font-semibold text-foreground">
+              <T>Recurring bills</T>
+            </h3>
+            <Badge variant="secondary" size="sm">
+              {bills.length}
+            </Badge>
+          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            disabled={!canListPredictions || billsLoading}
+            onClick={() => void handleRefreshBills()}
+          >
+            <RefreshCwIcon className="size-3.5" aria-hidden />
+            <T>Refresh</T>
+          </Button>
+        </div>
+
+        {billsError ? (
+          <div className="px-3 pb-2.5 sm:px-4">
+            <Alert variant="error" size="compact">
+              <AlertTriangleIcon aria-hidden />
+              <AlertDescription>{billsError}</AlertDescription>
+            </Alert>
+          </div>
+        ) : null}
+
+        {billsNotice ? (
+          <div className="px-3 pb-2.5 sm:px-4">
+            <Alert variant="info" size="compact">
+              <AlertDescription>{billsNotice}</AlertDescription>
+              <AlertAction>
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  aria-label={gt`Dismiss bill notice`}
+                  onClick={() => setBillsNotice(null)}
+                >
+                  <XIcon aria-hidden />
+                </Button>
+              </AlertAction>
+            </Alert>
+          </div>
+        ) : null}
+
+        <div className="divide-y divide-border/50">
+          {!canListPredictions ? (
+            <p className="px-3 pb-3 text-xs text-muted-foreground sm:px-4">
+              <T>Read permission is required to view recurring bills.</T>
+            </p>
+          ) : bills.length === 0 ? (
+            <p className="px-3 pb-3 text-xs text-muted-foreground sm:px-4">
+              {billsLoading ? (
+                <T>Loading recurring bills…</T>
+              ) : (
+                <T>No recurring bill reminders right now.</T>
+              )}
+            </p>
+          ) : (
+            bills.map((bill) => (
+              <div
+                key={bill.id}
+                className="flex flex-wrap items-start justify-between gap-3 p-3 sm:p-4"
+              >
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <p className="text-sm font-medium text-foreground">{bill.title}</p>
+                    {bill.severity === "warn" ? (
+                      <Badge variant="warning" size="sm">
+                        <T>Due soon</T>
+                      </Badge>
+                    ) : null}
+                  </div>
+                  <p className="text-xs text-muted-foreground">{bill.detail}</p>
+                  <p className="text-2xs text-muted-foreground">
+                    {formatDateTimeTimestamp(bill.createdAt, timestampFormat)}
+                  </p>
+                </div>
+                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                  <Button
+                    type="button"
+                    size="compact"
+                    disabled={!canMarkPaid || actingBillId === bill.id}
+                    onClick={() => void handleMarkPaid(bill)}
+                  >
+                    <CheckIcon className="size-3" aria-hidden />
+                    {actingBillId === bill.id ? <T>Saving…</T> : <T>Mark paid</T>}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="compact"
+                    variant="ghost"
+                    disabled={!canDismiss || actingBillId === bill.id}
+                    aria-label={gt`Dismiss recurring bill: ${{ title: bill.title }}`}
+                    onClick={() => void handleDismissBill(bill)}
+                  >
+                    <XIcon className="size-3" aria-hidden />
+                    <T>Dismiss</T>
+                  </Button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+    </SettingsSection>
+  );
+}
+
+function ClipboardHandoffSection({
+  environmentId,
+  timestampFormat,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly timestampFormat: TimestampFormat;
+}) {
+  const gt = useGT();
+  const inputId = useId();
+  const copyTimerRef = useRef<number | null>(null);
+
+  const canPush = useAtomValue(serverEnvironment.clipboardPush.permissionAtom(environmentId));
+  const canReadLatest = useAtomValue(
+    serverEnvironment.clipboardLatest.permissionAtom(environmentId),
+  );
+
+  const runPush = useAtomCommand(serverEnvironment.clipboardPush, { reportFailure: false });
+  const runLatest = useAtomCommand(serverEnvironment.clipboardLatest, { reportFailure: false });
+
+  const [draft, setDraft] = useState("");
+  const [pushing, setPushing] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [items, setItems] = useState<ReadonlyArray<ClipboardHandoffItem>>([]);
+  const [lastRedactedCategories, setLastRedactedCategories] = useState<ReadonlyArray<string>>([]);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the copied-indicator timeout on unmount
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads active ephemeral clipboard items when environment or read permission changes
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      if (!canReadLatest) {
+        setItems([]);
+        return;
+      }
+      setLoading(true);
+      const response = await runLatest({
+        environmentId,
+        input: { limit: 10 },
+      });
+      if (cancelled) return;
+      setLoading(false);
+      if (response._tag === "Success") {
+        setItems(response.value.items);
+        setErrorMessage(null);
+      } else {
+        setErrorMessage(
+          extractCommandErrorMessage(
+            squashAtomCommandFailure(response),
+            gt`Failed to load clipboard items.`,
+          ),
+        );
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [canReadLatest, environmentId, gt, runLatest]);
+
+  const handleRefresh = async () => {
+    if (!canReadLatest || loading) return;
+    setLoading(true);
+    setErrorMessage(null);
+    const response = await runLatest({
+      environmentId,
+      input: { limit: 10 },
+    });
+    setLoading(false);
+    if (response._tag === "Success") {
+      setItems(response.value.items);
+      return;
+    }
+    setErrorMessage(
+      extractCommandErrorMessage(
+        squashAtomCommandFailure(response),
+        gt`Failed to load clipboard items.`,
+      ),
+    );
+  };
+
+  const handlePush = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const trimmed = draft.trim();
+    if (!canPush || pushing || trimmed.length === 0) return;
+
+    setPushing(true);
+    setErrorMessage(null);
+    const response = await runPush({
+      environmentId,
+      input: { text: trimmed },
+    });
+    setPushing(false);
+
+    if (response._tag === "Success") {
+      const pushedItem = response.value.item;
+      setDraft("");
+      setLastRedactedCategories(pushedItem.redactedCategories);
+      setItems((prev) =>
+        [pushedItem, ...prev.filter((item) => item.id !== pushedItem.id)].slice(0, 10),
+      );
+      if (canReadLatest) {
+        void handleRefresh();
+      }
+      return;
+    }
+
+    setErrorMessage(
+      extractCommandErrorMessage(
+        squashAtomCommandFailure(response),
+        gt`Failed to push clipboard item.`,
+      ),
+    );
+  };
+
+  const handleCopy = (item: ClipboardHandoffItem) => {
+    if (typeof navigator === "undefined" || typeof navigator.clipboard?.writeText !== "function") {
+      setErrorMessage(gt`Clipboard access is unavailable in this browser.`);
+      return;
+    }
+
+    void navigator.clipboard.writeText(item.text).then(
+      () => {
+        setErrorMessage(null);
+        setCopiedId(item.id);
+        if (copyTimerRef.current !== null) {
+          window.clearTimeout(copyTimerRef.current);
+        }
+        copyTimerRef.current = window.setTimeout(() => {
+          setCopiedId((current) => (current === item.id ? null : current));
+        }, 2000);
+      },
+      () => {
+        setErrorMessage(gt`Failed to copy to clipboard.`);
+      },
+    );
+  };
+
+  return (
+    <SettingsSection
+      id="clipboard-handoff"
+      title={gt`Cross-device clipboard handoff`}
+      icon={<ClipboardIcon className="size-4" aria-hidden />}
+      headerAction={
+        <Button
+          type="button"
+          variant="ghost"
+          size="xs"
+          disabled={!canReadLatest || loading}
+          onClick={() => void handleRefresh()}
+        >
+          <RefreshCwIcon className="size-3.5" aria-hidden />
+          <T>Refresh</T>
+        </Button>
+      }
+    >
+      <div className="space-y-3 p-3 sm:p-4">
+        <p className="text-xs text-muted-foreground">
+          <T>RAM-only 15-minute TTL. Auto-scrubs OTPs, passwords, and API keys before handoff.</T>
+        </p>
+
+        <form
+          onSubmit={(event) => void handlePush(event)}
+          className="flex flex-wrap gap-2 sm:flex-nowrap"
+        >
+          <div className="min-w-0 flex-1">
+            <Input
+              id={inputId}
+              aria-label={gt`Clipboard text to hand off`}
+              value={draft}
+              disabled={!canPush || pushing}
+              placeholder={gt`Paste text, links, or commands to share across devices…`}
+              onChange={(event) => setDraft(event.target.value)}
+            />
+          </div>
+          <Button
+            type="submit"
+            size="sm"
+            disabled={!canPush || pushing || draft.trim().length === 0}
+          >
+            <SendIcon className="size-3.5" aria-hidden />
+            {pushing ? <T>Pushing…</T> : <T>Push</T>}
+          </Button>
+        </form>
+
+        {!canPush ? (
+          <p className="text-xs text-muted-foreground">
+            <T>Operate permission is required to push clipboard items.</T>
+          </p>
+        ) : null}
+
+        {lastRedactedCategories.length > 0 ? (
+          <Alert variant="warning" size="compact">
+            <ShieldAlertIcon aria-hidden />
+            <AlertTitle>
+              <T>Sensitive data scrubbed before handoff</T>
+            </AlertTitle>
+            <AlertDescription>
+              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                {lastRedactedCategories.map((category) => (
+                  <Badge key={category} variant="warning" size="sm">
+                    {category}
+                  </Badge>
+                ))}
+              </div>
+            </AlertDescription>
+            <AlertAction>
+              <Button
+                type="button"
+                size="icon-xs"
+                variant="ghost-muted"
+                aria-label={gt`Dismiss scrub notice`}
+                onClick={() => setLastRedactedCategories([])}
+              >
+                <XIcon aria-hidden />
+              </Button>
+            </AlertAction>
+          </Alert>
+        ) : null}
+
+        {errorMessage ? (
+          <Alert variant="error" size="compact">
+            <AlertTriangleIcon aria-hidden />
+            <AlertTitle>
+              <T>Clipboard error</T>
+            </AlertTitle>
+            <AlertDescription>{errorMessage}</AlertDescription>
+          </Alert>
+        ) : null}
+      </div>
+
+      <div className="divide-y divide-border/50 border-t border-border/50">
+        {!canReadLatest ? (
+          <p className="p-3 text-xs text-muted-foreground sm:p-4">
+            <T>Read permission is required to view shared clipboard items.</T>
+          </p>
+        ) : items.length === 0 ? (
+          <p className="p-3 text-xs text-muted-foreground sm:p-4">
+            {loading ? (
+              <T>Loading clipboard items…</T>
+            ) : (
+              <T>No active clipboard items right now.</T>
+            )}
+          </p>
+        ) : (
+          items.map((item) => (
+            <div key={item.id} className="space-y-2 p-3 sm:p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Badge variant="outline" size="sm">
+                    {item.sourceDevice}
+                  </Badge>
+                  {item.redactedCategories.map((category) => (
+                    <Badge key={category} variant="warning" size="sm">
+                      <ShieldAlertIcon className="size-2.5" aria-hidden />
+                      <T>
+                        Scrubbed: <Var>{category}</Var>
+                      </T>
+                    </Badge>
+                  ))}
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-2xs text-muted-foreground">
+                    <T>
+                      Expires <Var>{formatDateTimeTimestamp(item.expiresAt, timestampFormat)}</Var>
+                    </T>
+                  </span>
+                  <Button
+                    type="button"
+                    size="compact"
+                    variant="outline"
+                    aria-label={gt`Copy clipboard item from ${{ device: item.sourceDevice }}`}
+                    onClick={() => handleCopy(item)}
+                  >
+                    {copiedId === item.id ? (
+                      <>
+                        <CheckIcon className="size-3" aria-hidden />
+                        <T>Copied</T>
+                      </>
+                    ) : (
+                      <>
+                        <CopyIcon className="size-3" aria-hidden />
+                        <T>Copy</T>
+                      </>
+                    )}
+                  </Button>
+                </div>
+              </div>
+              <pre className="max-h-32 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-border/60 bg-muted/30 p-2.5 font-mono text-xs text-foreground">
+                {item.text}
+              </pre>
+            </div>
+          ))
+        )}
+      </div>
+    </SettingsSection>
   );
 }

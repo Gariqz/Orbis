@@ -79,6 +79,7 @@ import * as CaptureHttp from "./capture/http.ts";
 import * as CalendarService from "./calendar/CalendarService.ts";
 import * as LifeCaptureService from "./life/LifeCaptureService.ts";
 import * as ProactivePredictionService from "./life/ProactivePredictionService.ts";
+import * as TimeTravelRecallService from "./life/TimeTravelRecallService.ts";
 import * as OsControlService from "./osControl/OsControlService.ts";
 import * as PrivacyFirewallService from "./privacy/PrivacyFirewallService.ts";
 import * as PullRequestHttp from "./pullRequest/http.ts";
@@ -132,6 +133,7 @@ import * as McpHttpServer from "./mcp/McpHttpServer.ts";
 import * as PeerForwarding from "./peer/PeerForwarding.ts";
 import * as RemoteDelegation from "./peer/RemoteDelegation.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
+import * as EphemeralClipboardService from "./peer/EphemeralClipboardService.ts";
 import * as PeerFileService from "./peer/PeerFileService.ts";
 import * as PeerClientPairingHttp from "./peer/http.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
@@ -808,6 +810,8 @@ const layerLifeAndPrivacyServices = Layer.mergeAll(
   OsControlService.layer,
   PeerFileService.layer,
   ProactivePredictionService.layer,
+  TimeTravelRecallService.layer,
+  EphemeralClipboardService.layer,
 ).pipe(Layer.provideMerge(Layer.mergeAll(PrivacyFirewallService.layer, CalendarService.layer)));
 
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(

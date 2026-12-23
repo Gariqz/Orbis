@@ -14036,6 +14036,8 @@
   "e6a26e148e451b3e": "Decision",
   "502aad62ba59ac24": "Journal",
   "1ff03d557c26c9d4": "Nieposegregowane",
+  "6dd10ee53918b772": "Życie",
+  "52cea0eedb5ce3e6": "Praca",
   "6a445e25fa7ed9d8": "Rejestrowanie niedostępne",
   "4493ba2cff11aa6d": "Połącz środowisko, aby zapisywać wydatki, przychody, terminy i notatki w skarbcu Obsidian.",
   "d68d08816778589e": "Nie udało się wczytać podsumowania.",
@@ -14076,6 +14078,52 @@
   "35b255865cd42c4b": ["Cofnij zapis: ", ["title"]],
   "c8f49372c92bcd34": ["Kategoria dla ", ["title"]],
   "56c3043afa17512e": "np. jedzenie, transport, praca",
+  "571d9058a1ab9eff": "Nie udało się przeszukać pamięci czasowej.",
+  "450ea16ec9bfbac4": "Przywołanie w czasie",
+  "dfb9f09a28ec0178": "Szukaj w Obsidian, wpisach życia, pracy, kalendarzu i wątkach",
+  "fa42d29331a9da2c": "Szukaj dawnych notatek, wydatków, kontekstu pracy, kalendarza, wątków…",
+  "6461d54d22a969f7": "Nie udało się wczytać cyklicznych rachunków.",
+  "005107b0d91d507a": "Nie udało się wygenerować podsumowania dnia.",
+  "c9ac62a3436606e0": "Oznaczono rachunek jako opłacony.",
+  "dfbfe3520b19dad3": "Nie udało się oznaczyć rachunku jako opłaconego.",
+  "94868e6ffe241dcb": "Odrzucono przypomnienie o cyklicznym rachunku.",
+  "24aae792aa754c26": "Nie udało się odrzucić cyklicznego rachunku.",
+  "6160b3ee0c42506b": "30-sekundowe podsumowanie dnia i cykliczne rachunki",
+  "5f40d172b7e7dedf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " nadchodzące wydarzenie"],
+        "few": [["count"], " nadchodzące wydarzenia"],
+        "many": [["count"], " nadchodzących wydarzeń"],
+        "other": [["count"], " nadchodzących wydarzeń"]
+      }
+    ]
+  ],
+  "25430d06b27270c6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " aktywny alert"],
+        "few": [["count"], " aktywne alerty"],
+        "many": [["count"], " aktywnych alertów"],
+        "other": [["count"], " aktywnych alertów"]
+      }
+    ]
+  ],
+  "0d0e0cedb47b0c9f": "Zamknij powiadomienie o rachunku",
+  "dd40607b4ef8db5f": ["Odrzuć cykliczny rachunek: ", ["title"]],
+  "b9de5d0962831efe": "Nie udało się wczytać elementów schowka.",
+  "60124e8f1d4a7a7a": "Nie udało się wysłać elementu do schowka.",
+  "8540c4dcea4d5c63": "Dostęp do schowka jest niedostępny w tej przeglądarce.",
+  "40c2e708aeeb9162": "Nie udało się skopiować do schowka.",
+  "83de3a13c2c29bfb": "Przekazywanie schowka między urządzeniami",
+  "74491eb4f6ba14fa": "Tekst schowka do przekazania",
+  "c0798caddeb54834": "Wklej tekst, linki lub polecenia do udostępnienia między urządzeniami…",
+  "0aa87c225bf97638": "Zamknij powiadomienie o oczyszczeniu",
+  "79ce5e2ed4a848e9": ["Kopiuj element schowka z ", ["device"]],
   "9ebaff6cfe65c28a": "Zapisywanie…",
   "fa3866fd143c0958": "Zapisz",
   "fb28704fdaecf6c0": "Do dodawania, cofania lub zmiany kategorii wpisów wymagane jest uprawnienie operacyjne.",
@@ -14104,6 +14152,61 @@
   "eb2762ced90b31fa": "Cofnięto",
   "d9da39b1e9b26f71": "Kategoria",
   "fb947954dc85a332": "Cofanie…",
+  "03180c75c662470e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ms"
+  ],
+  "87cdf1594c1d940e": "Szukanie…",
+  "d05f56d2129e990b": "Szukaj",
+  "27152e04b5f42b87": "Do przeszukiwania przywołania w czasie wymagane jest uprawnienie do odczytu.",
+  "800e40abb11f17d6": "Błąd przywołania",
+  "c4679586b51965f1": [
+    "Nie znaleziono pasujących wpisów dla „",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "”."
+  ],
+  "b3e90b094d5f8cb4": "Wygeneruj zwięzłe 24-godzinne podsumowanie głosowe lub uruchom Orbis Live w trybie głośnomówiącym.",
+  "1faae21610fd7618": "Generowanie…",
+  "43a8da1d3faa89b2": "Generuj podsumowanie",
+  "b6b36bea4cda2f67": "Otwórz Orbis Live",
+  "7c89b65df5e51cef": "Do wygenerowania podsumowania dnia wymagane jest uprawnienie do odczytu.",
+  "5e62aae2b1d2b483": "Błąd podsumowania",
+  "fcc0297d70f0382e": "Cykliczne rachunki",
+  "256004a4fb163568": "Do przeglądania cyklicznych rachunków wymagane jest uprawnienie do odczytu.",
+  "84b892d30b078e7e": "Wczytywanie cyklicznych rachunków…",
+  "e366dd8b9b72dba3": "Brak przypomnień o cyklicznych rachunkach.",
+  "fef7e7c86010af84": "Wkrótce termin",
+  "8ed235127333e40e": "Oznacz jako opłacony",
+  "553e2a146f15bed0": "Tylko w RAM, TTL 15 minut. Automatycznie usuwa kody OTP, hasła i klucze API przed przekazaniem.",
+  "4f9748d7ea60106b": "Wysyłanie…",
+  "e997516a93d245d7": "Wyślij",
+  "54e80feadcedad95": "Do wysyłania elementów schowka wymagane jest uprawnienie operacyjne.",
+  "b4569f37fc07c8ca": "Wrażliwe dane usunięte przed przekazaniem",
+  "fa55ee1d54d137af": "Błąd schowka",
+  "ad453fb3f925f54c": "Do przeglądania udostępnionych elementów schowka wymagane jest uprawnienie do odczytu.",
+  "8db066f2b9ff16f4": "Wczytywanie elementów schowka…",
+  "f56207e75ea44a4a": "Brak aktywnych elementów schowka.",
+  "993460f5f3cb4960": [
+    "Usunięto: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "5827fc8628c435a6": [
+    "Wygasa ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "ffd3cdd328e21c9d": "Kopiuj",
   "d10b9053652c352a": "Aplikacja",
   "e97ae06dbdd1bb66": "Dostęp",
   "11940688ec3a7047": "Połącz",
@@ -17023,7 +17126,6 @@
   "3f7cc599f76d9a2b": "Sprawdzanie dostępu do plików…",
   "1dba319be363366f": "Brak wyników.",
   "c1e21a2592faaa88": "Pisz, aby przeszukać cały projekt.",
-  "87cdf1594c1d940e": "Szukanie…",
   "131f2af2717d2232": "Nieprawidłowe wyrażenie regularne",
   "c9da72a875e4c67b": "API schowka jest niedostępne podczas kopiowania wersji.",
   "739ae9d3715dd287": "Nie udało się skopiować wersji do schowka.",
@@ -21141,7 +21243,6 @@
   "a7f525695195f5b3": "Zmień nazwę…",
   "579a261154e2db62": "Skopiuj adres URL MCP",
   "4a1e6124e121d54f": "Skopiuj Trace ID",
-  "ffd3cdd328e21c9d": "Kopiuj",
   "8693499e957364d1": "Uzyskaj więcej tuneli",
   "903d91cbbe864b52": "Brak zapisanych zdalnych środowisk",
   "b7ea7dfbb8ca647c": "Nd",
@@ -25295,13 +25396,6 @@
   "050d3f17bdc875ca": "Uwaga",
   "6e1cf7870eb5af9c": "Wstrzymano",
   "b3de1dfa9357c168": "Orbis Live",
-  "03180c75c662470e": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ms"
-  ],
   "96877b1b16720775": "Dotknij kuli, aby przerwać",
   "5da480822c8215a5": "Nasłuchiwanie… dotknij kuli, aby wstrzymać",
   "2b37c5410a47ae21": "Łączenie z Orbis Live…",

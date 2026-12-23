@@ -129,6 +129,13 @@ import {
   MessagingGatewayTestMessageInput,
 } from "./memoryAndGateways.ts";
 import {
+  ClipboardHandoffError,
+  ClipboardLatestInput,
+  ClipboardLatestResult,
+  ClipboardPushInput,
+  ClipboardPushResult,
+  DailyBriefInput,
+  DailyBriefResult,
   LifeCaptureAddInput,
   LifeCaptureAddResult,
   LifeCaptureError,
@@ -140,6 +147,10 @@ import {
   LifeCaptureRecapResult,
   LifeCaptureUndoInput,
   LifeCaptureUndoResult,
+  MarkBillPaidInput,
+  MarkBillPaidResult,
+  TimeTravelRecallInput,
+  TimeTravelRecallResult,
 } from "./lifeCapture.ts";
 import {
   PrivacyAuditListInput,
@@ -709,6 +720,10 @@ export const WS_METHODS = {
   serverLifeCaptureList: "server.lifeCaptureList",
   serverLifeCaptureUndo: "server.lifeCaptureUndo",
   serverLifeCaptureMove: "server.lifeCaptureMove",
+  serverLifeRecall: "server.lifeRecall",
+  serverDailyBrief: "server.dailyBrief",
+  serverClipboardPush: "server.clipboardPush",
+  serverClipboardLatest: "server.clipboardLatest",
   serverPrivacyAuditList: "server.privacyAuditList",
   serverPrivacyPurge: "server.privacyPurge",
   serverPrivacySetPaused: "server.privacySetPaused",
@@ -716,6 +731,7 @@ export const WS_METHODS = {
   serverCalendarRefresh: "server.calendarRefresh",
   serverPredictionsList: "server.predictionsList",
   serverPredictionsDismiss: "server.predictionsDismiss",
+  serverPredictionsMarkPaid: "server.predictionsMarkPaid",
   serverGatewaysStatus: "server.gatewaysStatus",
   serverGatewaysAction: "server.gatewaysAction",
   serverGatewaysSendTest: "server.gatewaysSendTest",
@@ -1154,6 +1170,26 @@ const WsServerLifeCaptureMoveRpc = Rpc.make(WS_METHODS.serverLifeCaptureMove, {
   success: LifeCaptureMoveResult,
   error: Schema.Union([LifeCaptureError, EnvironmentAuthorizationError]),
 });
+const WsServerLifeRecallRpc = Rpc.make(WS_METHODS.serverLifeRecall, {
+  payload: TimeTravelRecallInput,
+  success: TimeTravelRecallResult,
+  error: Schema.Union([LifeCaptureError, EnvironmentAuthorizationError]),
+});
+const WsServerDailyBriefRpc = Rpc.make(WS_METHODS.serverDailyBrief, {
+  payload: DailyBriefInput,
+  success: DailyBriefResult,
+  error: Schema.Union([LifeCaptureError, EnvironmentAuthorizationError]),
+});
+const WsServerClipboardPushRpc = Rpc.make(WS_METHODS.serverClipboardPush, {
+  payload: ClipboardPushInput,
+  success: ClipboardPushResult,
+  error: Schema.Union([ClipboardHandoffError, EnvironmentAuthorizationError]),
+});
+const WsServerClipboardLatestRpc = Rpc.make(WS_METHODS.serverClipboardLatest, {
+  payload: ClipboardLatestInput,
+  success: ClipboardLatestResult,
+  error: Schema.Union([ClipboardHandoffError, EnvironmentAuthorizationError]),
+});
 const WsServerPrivacyAuditListRpc = Rpc.make(WS_METHODS.serverPrivacyAuditList, {
   payload: PrivacyAuditListInput,
   success: PrivacyAuditListResult,
@@ -1187,6 +1223,11 @@ const WsServerPredictionsListRpc = Rpc.make(WS_METHODS.serverPredictionsList, {
 const WsServerPredictionsDismissRpc = Rpc.make(WS_METHODS.serverPredictionsDismiss, {
   payload: ProactivePredictionDismissInput,
   success: ProactivePredictionDismissResult,
+  error: Schema.Union([ProactivePredictionError, EnvironmentAuthorizationError]),
+});
+const WsServerPredictionsMarkPaidRpc = Rpc.make(WS_METHODS.serverPredictionsMarkPaid, {
+  payload: MarkBillPaidInput,
+  success: MarkBillPaidResult,
   error: Schema.Union([ProactivePredictionError, EnvironmentAuthorizationError]),
 });
 const WsServerGatewaysStatusRpc = Rpc.make(WS_METHODS.serverGatewaysStatus, {
@@ -2993,6 +3034,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerLifeCaptureListRpc,
   WsServerLifeCaptureUndoRpc,
   WsServerLifeCaptureMoveRpc,
+  WsServerLifeRecallRpc,
+  WsServerDailyBriefRpc,
+  WsServerClipboardPushRpc,
+  WsServerClipboardLatestRpc,
   WsServerPrivacyAuditListRpc,
   WsServerPrivacyPurgeRpc,
   WsServerPrivacySetPausedRpc,
@@ -3000,6 +3045,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerCalendarRefreshRpc,
   WsServerPredictionsListRpc,
   WsServerPredictionsDismissRpc,
+  WsServerPredictionsMarkPaidRpc,
   WsServerGatewaysStatusRpc,
   WsServerGatewaysActionRpc,
   WsServerGatewaysSendTestRpc,

@@ -6427,6 +6427,16 @@
   "696b026b87e24dcc": "Das Eingabefeld ist nicht bereit",
   "01988d83c978dcb0": "Versuche, die Auswahl zu zitieren, sobald die Verbindung oder ausstehende Eingabe geklärt ist.",
   "b10f802fa3f8a882": "Versuche zu antworten, sobald die Verbindung oder ausstehende Eingabe geklärt ist.",
+  "a58e8b550533ca9a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Datei konnte nicht angehängt werden"],
+        "other": [["count"], " Dateien konnten nicht angehängt werden"]
+      }
+    ]
+  ],
   "837993cecee361ca": "Unterhaltung",
   "8199deb7ae65312b": "Übergeordneter Thread",
   "0e6e50ef4a7327bf": "Schritt der Workflow-Ausführung",
@@ -12464,6 +12474,15 @@
   "1156c17fac334260": "Dieser Ordner ist nicht mehr verfügbar.",
   "8a671ec441369708": "Aktualisierung fehlgeschlagen. Erneut versuchen",
   "cc8f45525edb6ab4": "Einige Einträge des Arbeitsbereichs werden nicht angezeigt.",
+  "4fa5404769ee7ef5": "Die Upload-Anfrage konnte nicht autorisiert werden.",
+  "79174ad70355f910": ["'", ["name"], "' überschreitet das Upload-Limit von 50 MB."],
+  "3fa4ded6d6e015ff": "Upload fehlgeschlagen.",
+  "2fa4a46e2eefd18e": [
+    "'",
+    ["name"],
+    "' überschreitet das Leselimit von 32 MB für abgelegte Dateien."
+  ],
+  "dc7e5a6180d4c3c2": ["'", ["name"], "' konnte nicht gelesen werden."],
   "b1ea9792207b9ce6": "Dateien des Arbeitsbereichs aktualisieren",
   "56d3f4a265db57b9": "Wird aktualisiert…",
   "17b6d4a362afabc4": "Dateien aktualisieren",
@@ -12474,12 +12493,32 @@
   "95acc5776c80a51d": "Öffne einen Chat für dieses Projekt und versuche es erneut.",
   "b5c3bd0f05b3cde3": "Der Chat kann gerade keine Eingaben annehmen.",
   "da538f16f19de0d3": "Wird geladen…",
+  "8e13bd78750b3f9b": "Dateien konnten nicht hochgeladen werden",
+  "c28c76f15935e4dc": "Diese Verbindung kann keine Dateien in das Projekt hochladen.",
+  "b115abc37af3a4c1": "Projektverzeichnis öffnen, um Dateien hochzuladen",
+  "f41e3c20fdfd0e10": "Dateien können nur in einem Projekt-Arbeitsbereich abgelegt werden.",
+  "461f46432724f983": "Die Umgebung ist nicht verbunden",
+  "87df0100e561e3a6": ["„", ["name"], "“ hochgeladen"],
+  "13bc5f14f2098ed2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Datei hochgeladen"],
+        "other": [["count"], " Dateien hochgeladen"]
+      }
+    ]
+  ],
+  "5abdf8776b17ed1a": [["uploadedCount"], " von ", ["totalCount"], " Dateien hochgeladen"],
+  "55ca415ab927e13c": "Hier können nur Dateien hochgeladen werden",
+  "6d810a2d5de546c0": "Lege einzelne Dateien ab, um sie in dieses Projekt hochzuladen.",
   "4a60f865b23293c1": ["Dateien von ", ["projectName"], " durchsuchen"],
   "2a318dcf1e4415f9": [["error"], " Klicke zum Wiederholen."],
   "2610f6db57c5e312": ["Dateien von ", ["projectName"]],
   "bb60a3700a8053c6": "Weitere Treffer verfügbar. Verfeinere deine Suche.",
   "ffe1f2305d0a274d": "Dateien werden geladen…",
   "723d88a5fa7e2fdd": "Keine passenden Dateien.",
+  "f0cb43ec71b87881": "Dateien zum Hochladen ablegen",
   "4f35510f82831e79": "Datei-Explorer",
   "6e121d73fc197357": "Größe des Datei-Explorers ändern",
   "d4f11bddd5433567": "Dateipasswort",

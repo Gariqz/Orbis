@@ -9,6 +9,12 @@ import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "rea
 
 import { useOpenLocalWorkspace } from "../../hooks/useOpenLocalWorkspace";
 import { useStableCallback } from "../../hooks/useStableCallback";
+import {
+  isPointInsideRect,
+  type NativeDragDropDetail,
+  resolveNativeDropDirectories,
+  resolveNativeDropFiles,
+} from "../../lib/nativeDragDrop";
 import { randomUUID } from "../../lib/utils";
 import { resolveDroppedFolderPath } from "../chat/folderDrop";
 import { splitTransferredFiles } from "../chat/workspaceFileDrop";
@@ -20,14 +26,6 @@ const isActivationPlatform = Schema.is(DesktopAppActivationPlatform);
 
 function isFileDrag(event: DragEvent) {
   return event.dataTransfer.types.includes("Files");
-}
-
-interface NativeDragDropDetail {
-  readonly kind?: "enter" | "over" | "drop" | "leave";
-  readonly directories?: ReadonlyArray<string>;
-  readonly files?: ReadonlyArray<string>;
-  readonly x?: number;
-  readonly y?: number;
 }
 
 /**
@@ -112,24 +110,28 @@ export function SidebarFolderDrop(props: { children: ReactNode }) {
   };
 
   const isInsideContainer = (x: unknown, y: unknown) => {
-    if (
-      typeof x !== "number" ||
-      typeof y !== "number" ||
-      !Number.isFinite(x) ||
-      !Number.isFinite(y)
-    ) {
+    const container = containerRef.current;
+    if (!isPointInsideRect(x, y, container?.getBoundingClientRect())) {
       return false;
     }
-    const rect = containerRef.current?.getBoundingClientRect();
-    if (!rect || rect.width === 0 || rect.height === 0) return false;
-    return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+    if (typeof document !== "undefined" && typeof x === "number" && typeof y === "number") {
+      const hit = document.elementFromPoint(x, y);
+      if (
+        hit !== null &&
+        (!container?.contains(hit) ||
+          hit.closest("[data-chat-workspace-drop-target], [data-file-browser-panel]") !== null)
+      ) {
+        return false;
+      }
+    }
+    return true;
   };
 
   const handleNativeDragDrop = useStableCallback((event: Event) => {
     const detail = (event as CustomEvent<NativeDragDropDetail>).detail;
     if (!detail || typeof detail !== "object") return;
-    const directories = Array.isArray(detail.directories) ? detail.directories : [];
-    const files = Array.isArray(detail.files) ? detail.files : [];
+    const directories = resolveNativeDropDirectories(detail);
+    const files = resolveNativeDropFiles(detail);
     switch (detail.kind) {
       case "enter": {
         nativeDragHasFoldersRef.current = directories.length > 0;
@@ -188,6 +190,7 @@ export function SidebarFolderDrop(props: { children: ReactNode }) {
   return (
     <div
       ref={containerRef}
+      data-sidebar-folder-drop="true"
       className="relative flex min-h-0 flex-1 flex-col"
       onDragEnter={onDragOver}
       onDragOver={onDragOver}

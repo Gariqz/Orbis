@@ -147,6 +147,15 @@ import {
   FilesystemBrowseInput,
   FilesystemBrowseResult,
   FilesystemBrowseError,
+  PeerFileError,
+  PeerFilesListInput,
+  PeerFilesListResult,
+  PeerFilesReadInput,
+  PeerFilesReadResult,
+  PeerFilesSearchInput,
+  PeerFilesSearchResult,
+  PeerFilesTransferInput,
+  PeerFilesTransferResult,
 } from "./filesystem.ts";
 import {
   WorkspaceFoldersError,
@@ -689,6 +698,10 @@ export const WS_METHODS = {
   serverEventHooksList: "server.eventHooksList",
   serverEventHooksUpsert: "server.eventHooksUpsert",
   serverEventHooksDelete: "server.eventHooksDelete",
+  serverPeerFilesList: "server.peerFilesList",
+  serverPeerFilesSearch: "server.peerFilesSearch",
+  serverPeerFilesRead: "server.peerFilesRead",
+  serverPeerFilesTransfer: "server.peerFilesTransfer",
   serverGetStorageCleanupReport: "server.getStorageCleanupReport",
   serverGetDatabaseStorage: "server.getDatabaseStorage",
   serverReclaimDatabaseSpace: "server.reclaimDatabaseSpace",
@@ -1158,6 +1171,26 @@ const WsServerEventHooksDeleteRpc = Rpc.make(WS_METHODS.serverEventHooksDelete, 
   payload: EventHookDeleteInput,
   success: EventHookDeleteResult,
   error: Schema.Union([TaskBacklogError, EnvironmentAuthorizationError]),
+});
+const WsServerPeerFilesListRpc = Rpc.make(WS_METHODS.serverPeerFilesList, {
+  payload: PeerFilesListInput,
+  success: PeerFilesListResult,
+  error: Schema.Union([PeerFileError, EnvironmentAuthorizationError]),
+});
+const WsServerPeerFilesSearchRpc = Rpc.make(WS_METHODS.serverPeerFilesSearch, {
+  payload: PeerFilesSearchInput,
+  success: PeerFilesSearchResult,
+  error: Schema.Union([PeerFileError, EnvironmentAuthorizationError]),
+});
+const WsServerPeerFilesReadRpc = Rpc.make(WS_METHODS.serverPeerFilesRead, {
+  payload: PeerFilesReadInput,
+  success: PeerFilesReadResult,
+  error: Schema.Union([PeerFileError, EnvironmentAuthorizationError]),
+});
+const WsServerPeerFilesTransferRpc = Rpc.make(WS_METHODS.serverPeerFilesTransfer, {
+  payload: PeerFilesTransferInput,
+  success: PeerFilesTransferResult,
+  error: Schema.Union([PeerFileError, EnvironmentAuthorizationError]),
 });
 const WsServerGetStorageCleanupReportRpc = Rpc.make(WS_METHODS.serverGetStorageCleanupReport, {
   payload: Schema.Struct({}),
@@ -2907,6 +2940,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerEventHooksListRpc,
   WsServerEventHooksUpsertRpc,
   WsServerEventHooksDeleteRpc,
+  WsServerPeerFilesListRpc,
+  WsServerPeerFilesSearchRpc,
+  WsServerPeerFilesReadRpc,
+  WsServerPeerFilesTransferRpc,
   WsCloudGetRelayClientStatusRpc,
   WsCloudInstallRelayClientRpc,
   WsPullRequestsListRpc,

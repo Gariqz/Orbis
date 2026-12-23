@@ -239,6 +239,12 @@ import { useDeviceState } from "~/state/device";
 import { BranchToolbar, type BranchToolbarHandle } from "./BranchToolbar";
 import { ComposerContextPermissions } from "./ComposerContextPermissions";
 import { makeWorkspaceFileDropHandlers } from "./chat/workspaceFileDrop";
+import {
+  droppedEntriesToBrowserFiles,
+  isPointInsideRect,
+  type NativeDragDropDetail,
+  resolveNativeDropFiles,
+} from "../lib/nativeDragDrop";
 import { isEditableFocused } from "../lib/editableFocus";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { shortcutLabelForCommand } from "../keybindings";
@@ -861,6 +867,86 @@ export default function ChatView(props: ChatViewProps) {
     setWorkspaceFileDragRoute(workspaceFileDragRouteKey);
     setIsWorkspaceFileDragActive(false);
   }
+
+  const chatDropContainerRef = useRef<HTMLDivElement | null>(null);
+  const nativeChatDragHasFilesRef = useRef(false);
+
+  const isPointInsideChatCanvas = (x: unknown, y: unknown) => {
+    if (!isPointInsideRect(x, y, chatDropContainerRef.current?.getBoundingClientRect())) {
+      return false;
+    }
+    if (typeof document !== "undefined" && typeof x === "number" && typeof y === "number") {
+      const hit = document.elementFromPoint(x, y);
+      if (hit?.closest("[data-file-browser-panel], [data-sidebar-folder-drop]")) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const handleNativeChatFileDrop = useStableCallback((event: Event) => {
+    const detail = (event as CustomEvent<NativeDragDropDetail>).detail;
+    if (!detail || typeof detail !== "object") return;
+    const dropFiles = resolveNativeDropFiles(detail);
+    switch (detail.kind) {
+      case "enter": {
+        nativeChatDragHasFilesRef.current = dropFiles.length > 0;
+        setIsWorkspaceFileDragActive(
+          nativeChatDragHasFilesRef.current && isPointInsideChatCanvas(detail.x, detail.y),
+        );
+        break;
+      }
+      case "over": {
+        setIsWorkspaceFileDragActive(
+          nativeChatDragHasFilesRef.current && isPointInsideChatCanvas(detail.x, detail.y),
+        );
+        break;
+      }
+      case "leave": {
+        nativeChatDragHasFilesRef.current = false;
+        setIsWorkspaceFileDragActive(false);
+        break;
+      }
+      case "drop": {
+        nativeChatDragHasFilesRef.current = false;
+        setIsWorkspaceFileDragActive(false);
+        if (!isPointInsideChatCanvas(detail.x, detail.y)) break;
+        if (dropFiles.length === 0 || !detail.dropId) break;
+        const bridge = window.desktopBridge;
+        if (!bridge?.readDroppedFileBytes) break;
+        const dropThreadKey = routeThreadKey;
+        const composer = composerRef.current;
+        void droppedEntriesToBrowserFiles(detail.dropId, dropFiles, bridge).then(
+          ({ files, skipped }) => {
+            if (
+              files.length > 0 &&
+              chatDropContainerRef.current?.getAttribute("data-drop-thread-key") === dropThreadKey
+            ) {
+              composer?.addDroppedFiles(files);
+            }
+            if (skipped.length > 0) {
+              toastManager.add({
+                type: "warning",
+                title: gt`${plural(
+                  { count: skipped.length },
+                  {
+                    one: gtPart`${{ count: skipped.length }} file could not be attached`,
+                    other: gtPart`${{ count: skipped.length }} files could not be attached`,
+                  },
+                )}`,
+                description: skipped.map((entry) => entry.name).join(", "),
+              });
+            }
+          },
+        );
+        break;
+      }
+    }
+  });
+
+  const hasNativeDroppedFileReader =
+    typeof window !== "undefined" &&
+    typeof window.desktopBridge?.readDroppedFileBytes === "function";
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window dragend listener that clears the workspace file drag state
   useEffect(() => {
@@ -3048,6 +3134,15 @@ export default function ChatView(props: ChatViewProps) {
     closeActiveRightPanelSurfaceStable,
   ]);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to native Tauri window drag-drop events forwarded by tauriBridge.js
+  useEffect(() => {
+    if (!hasNativeDroppedFileReader || backgroundThread) return;
+    window.addEventListener("orbis:native-drag-drop", handleNativeChatFileDrop);
+    return () => {
+      window.removeEventListener("orbis:native-drag-drop", handleNativeChatFileDrop);
+    };
+  }, [hasNativeDroppedFileReader, backgroundThread, handleNativeChatFileDrop]);
+
   usePasteToFocusComposer(embedded ? null : activeThreadId, composerRef);
   // A delegated task is a remote thread's subagent.
   const isSubagentThread =
@@ -3920,7 +4015,11 @@ export default function ChatView(props: ChatViewProps) {
           </header>
         )}
 
-        <div className="relative flex min-h-0 min-w-0 flex-1">
+        <div
+          ref={chatDropContainerRef}
+          data-drop-thread-key={routeThreadKey}
+          className="relative flex min-h-0 min-w-0 flex-1"
+        >
           <ThreadFindCanvas
             findOptions={{
               skills: timelineSkills,

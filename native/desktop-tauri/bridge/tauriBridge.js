@@ -263,6 +263,22 @@
         data: base64ToUint8Array(result.dataBase64),
       };
     },
+    readDroppedFileBytes: (dropId, filePath) =>
+      invoke("read_dropped_file_bytes", {
+        dropId: String(dropId ?? ""),
+        filePath: String(filePath ?? ""),
+      }),
+    uploadDroppedFile: (input) =>
+      invoke("upload_dropped_file", {
+        dropId: String(input?.dropId ?? ""),
+        filePath: String(input?.filePath ?? ""),
+        uploadUrl: String(input?.uploadUrl ?? ""),
+        method: input?.method == null ? null : String(input.method),
+        headers:
+          input?.headers && typeof input.headers === "object" && !Array.isArray(input.headers)
+            ? input.headers
+            : null,
+      }),
     openSystemSettings: (pane) => invoke("open_system_settings", { pane }),
     checkSystemPermission: async () => false,
     getOsControlStatus: () => invoke("get_os_control_status"),

@@ -6360,6 +6360,16 @@
   "696b026b87e24dcc": "O editor de mensagens não está pronto",
   "01988d83c978dcb0": "Tente citar a seleção depois que a conexão ou a resposta pendente for resolvida.",
   "b10f802fa3f8a882": "Tente responder depois que a conexão ou a resposta pendente for resolvida.",
+  "a58e8b550533ca9a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Não foi possível anexar ", ["count"], " arquivo"],
+        "other": ["Não foi possível anexar ", ["count"], " arquivos"]
+      }
+    ]
+  ],
   "837993cecee361ca": "Conversa",
   "8199deb7ae65312b": "Thread principal",
   "0e6e50ef4a7327bf": "Etapa da execução do workflow",
@@ -12371,6 +12381,15 @@
   "1156c17fac334260": "Esta pasta não está mais disponível.",
   "8a671ec441369708": "Falha ao atualizar. Tentar novamente",
   "cc8f45525edb6ab4": "Alguns itens do workspace não são mostrados.",
+  "4fa5404769ee7ef5": "Não foi possível autorizar a solicitação de envio.",
+  "79174ad70355f910": ["'", ["name"], "' excede o limite de envio de 50 MB."],
+  "3fa4ded6d6e015ff": "Falha no envio.",
+  "2fa4a46e2eefd18e": [
+    "'",
+    ["name"],
+    "' excede o limite de leitura de 32 MB para arquivos soltos."
+  ],
+  "dc7e5a6180d4c3c2": ["Não foi possível ler '", ["name"], "'."],
   "b1ea9792207b9ce6": "Atualizar arquivos do workspace",
   "56d3f4a265db57b9": "Atualizando…",
   "17b6d4a362afabc4": "Atualizar arquivos",
@@ -12381,12 +12400,32 @@
   "95acc5776c80a51d": "Abra um chat deste projeto e tente novamente.",
   "b5c3bd0f05b3cde3": "O chat não está pronto para receber entrada agora.",
   "da538f16f19de0d3": "Carregando…",
+  "8e13bd78750b3f9b": "Não foi possível enviar os arquivos",
+  "c28c76f15935e4dc": "Esta conexão não pode enviar arquivos para o projeto.",
+  "b115abc37af3a4c1": "Abra um diretório do projeto para enviar arquivos",
+  "f41e3c20fdfd0e10": "Os arquivos só podem ser soltos em um espaço de trabalho de projeto.",
+  "461f46432724f983": "O ambiente não está conectado",
+  "87df0100e561e3a6": ["\"", ["name"], "\" enviado"],
+  "13bc5f14f2098ed2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " arquivo enviado"],
+        "other": [["count"], " arquivos enviados"]
+      }
+    ]
+  ],
+  "5abdf8776b17ed1a": [["uploadedCount"], " de ", ["totalCount"], " arquivos enviados"],
+  "55ca415ab927e13c": "Apenas arquivos podem ser enviados aqui",
+  "6d810a2d5de546c0": "Solte arquivos individuais para enviá-los a este projeto.",
   "4a60f865b23293c1": ["Pesquisar arquivos de ", ["projectName"]],
   "2a318dcf1e4415f9": [["error"], " Clique para tentar novamente."],
   "2610f6db57c5e312": ["Arquivos de ", ["projectName"]],
   "bb60a3700a8053c6": "Há mais resultados. Refine sua pesquisa.",
   "ffe1f2305d0a274d": "Carregando arquivos…",
   "723d88a5fa7e2fdd": "Nenhum arquivo correspondente.",
+  "f0cb43ec71b87881": "Solte arquivos para enviar",
   "4f35510f82831e79": "Explorador de arquivos",
   "6e121d73fc197357": "Redimensionar o explorador de arquivos",
   "d4f11bddd5433567": "Senha do arquivo",

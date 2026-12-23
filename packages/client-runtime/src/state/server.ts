@@ -1740,6 +1740,37 @@ export function createServerEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) => `${environmentId}:${input.id}`,
       },
     }),
+    peerFilesList: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:peer-files-list",
+      tag: WS_METHODS.serverPeerFilesList,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) =>
+          `${environmentId}:${input.projectId}:${input.relativeDir ?? ""}`,
+      },
+    }),
+    peerFilesSearch: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:peer-files-search",
+      tag: WS_METHODS.serverPeerFilesSearch,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) =>
+          `${environmentId}:${input.projectId ?? ""}:${input.query}:${input.limit ?? ""}`,
+      },
+    }),
+    peerFilesRead: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:peer-files-read",
+      tag: WS_METHODS.serverPeerFilesRead,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) =>
+          `${environmentId}:${input.projectId}:${input.relativePath}`,
+      },
+    }),
+    peerFilesTransfer: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:peer-files-transfer",
+      tag: WS_METHODS.serverPeerFilesTransfer,
+    }),
     prepareTriage: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:prepare-triage",
       tag: WS_METHODS.serverPrepareTriage,

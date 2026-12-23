@@ -1,6 +1,6 @@
 [package]
 name = "t3-code-tauri"
-version = "0.1.17"
+version = "0.2.0"
 edition = "2024"
 description = "Lightweight Tauri v2 desktop shell for Orbis"
 publish = false

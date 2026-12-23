@@ -14,7 +14,7 @@ mod vibrancy;
 mod voice;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -31,8 +31,8 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 use crate::backend::{BackendExposureConfig, BackendManager, OsControlEnvConfig};
 use crate::commands::{
-    apply_main_window_zoom, run_update_check, AppState, QuitShortcutTracker,
-    QUIT_DOUBLE_PRESS_MS, QUIT_HOLD_DURATION_MS,
+    apply_main_window_zoom, run_background_update_check, run_update_check, AppState,
+    QuitShortcutTracker, QUIT_DOUBLE_PRESS_MS, QUIT_HOLD_DURATION_MS,
 };
 use crate::paths::T3Paths;
 use crate::settings::{
@@ -45,6 +45,10 @@ use crate::vibrancy::apply_macos_backdrop;
 const TAURI_BRIDGE_SCRIPT: &str = include_str!("../bridge/tauriBridge.js");
 const WINDOW_HIDDEN_SCRIPT: &str = "window.dispatchEvent(new CustomEvent('orbis:window-hidden'))";
 const WINDOW_SHOWN_SCRIPT: &str = "window.dispatchEvent(new CustomEvent('orbis:window-shown'))";
+const OPEN_UPDATE_MODAL_EVENT: &str = "orbis:open-update-modal";
+const AUTO_UNLOAD_GRACE_SECS: u64 = 180;
+const BACKGROUND_UPDATE_INITIAL_DELAY_SECS: u64 = 12;
+const BACKGROUND_UPDATE_INTERVAL_SECS: u64 = 4 * 60 * 60;
 
 fn detect_client_platform() -> &'static str {
     if cfg!(target_os = "macos") {
@@ -162,6 +166,9 @@ fn attach_main_window_events(app: &AppHandle, window: &WebviewWindow) {
         WindowEvent::Moved(_) => {
             capture_and_save_window_bounds(&app_for_events, &window_for_events);
         }
+        WindowEvent::Focused(true) => {
+            cancel_auto_unload_timer(&app_for_events);
+        }
         WindowEvent::CloseRequested { api, .. } => {
             capture_and_save_window_bounds(&app_for_events, &window_for_events);
             if let Some(state) = app_for_events.try_state::<AppState>() {
@@ -171,20 +178,7 @@ fn attach_main_window_events(app: &AppHandle, window: &WebviewWindow) {
                     && settings.close_to_tray
                     && settings.local_environment_enabled
                 {
-                    emit_window_hidden(&window_for_events);
-                    if normalize_tray_sleep_mode(&settings.tray_sleep_mode) == "unload-webview" {
-                        state
-                            .suppress_next_exit_for_tray_unload
-                            .store(true, Ordering::Release);
-                        api.prevent_close();
-                        let win = window_for_events.clone();
-                        let _ = app_for_events.run_on_main_thread(move || {
-                            let _ = win.destroy();
-                        });
-                    } else {
-                        api.prevent_close();
-                        let _ = window_for_events.hide();
-                    }
+                    hide_main_window_to_tray(&app_for_events, &window_for_events, Some(api));
                 }
             }
         }
@@ -335,11 +329,103 @@ fn build_main_window(
     Ok(window)
 }
 
+pub fn cancel_auto_unload_timer(app: &AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    state.auto_unload_generation.fetch_add(1, Ordering::AcqRel);
+    if let Ok(mut guard) = state.auto_unload_task.lock()
+        && let Some(handle) = guard.take()
+    {
+        handle.abort();
+    }
+}
+
+fn schedule_auto_unload_timer(app: &AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let generation = state.auto_unload_generation.fetch_add(1, Ordering::AcqRel) + 1;
+    let app_handle = app.clone();
+    let task = tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(AUTO_UNLOAD_GRACE_SECS)).await;
+        let Some(state) = app_handle.try_state::<AppState>() else {
+            return;
+        };
+        if state.auto_unload_generation.load(Ordering::Acquire) != generation {
+            return;
+        }
+        if state.explicit_quit.load(Ordering::Acquire) {
+            return;
+        }
+        let settings = read_desktop_settings(&state.paths);
+        if normalize_tray_sleep_mode(&settings.tray_sleep_mode) != "auto-unload" {
+            return;
+        }
+        if let Some(window) = app_handle.get_webview_window("main")
+            && !window.is_visible().unwrap_or(false)
+        {
+            state
+                .suppress_next_exit_for_tray_unload
+                .store(true, Ordering::Release);
+            let win = window.clone();
+            let _ = app_handle.run_on_main_thread(move || {
+                let _ = win.destroy();
+            });
+        }
+    });
+    if let Ok(mut guard) = state.auto_unload_task.lock()
+        && let Some(prev) = guard.replace(task)
+    {
+        prev.abort();
+    }
+}
+
+fn hide_main_window_to_tray(
+    app: &AppHandle,
+    window: &WebviewWindow,
+    close_api: Option<&tauri::CloseRequestApi>,
+) {
+    emit_window_hidden(window);
+    let sleep_mode = app
+        .try_state::<AppState>()
+        .map(|state| {
+            let settings = read_desktop_settings(&state.paths);
+            normalize_tray_sleep_mode(&settings.tray_sleep_mode).to_string()
+        })
+        .unwrap_or_else(|| "pause".to_string());
+
+    if let Some(api) = close_api {
+        api.prevent_close();
+    }
+
+    if sleep_mode == "unload-webview" {
+        cancel_auto_unload_timer(app);
+        if let Some(state) = app.try_state::<AppState>() {
+            state
+                .suppress_next_exit_for_tray_unload
+                .store(true, Ordering::Release);
+        }
+        let win = window.clone();
+        let _ = app.run_on_main_thread(move || {
+            let _ = win.destroy();
+        });
+    } else {
+        let _ = window.hide();
+        if sleep_mode == "auto-unload" {
+            schedule_auto_unload_timer(app);
+        } else {
+            cancel_auto_unload_timer(app);
+        }
+    }
+}
+
 pub fn reveal_main_window(app: &AppHandle) {
     reveal_main_window_to(app, None);
 }
 
 fn reveal_main_window_to(app: &AppHandle, route: Option<&str>) {
+    cancel_auto_unload_timer(app);
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
         let _ = window.show();
@@ -616,7 +702,24 @@ fn toggle_devtools(window: &WebviewWindow) {
 }
 
 fn handle_check_for_updates_menu(app: AppHandle) {
+    let was_open = app.get_webview_window("main").is_some();
     reveal_main_window(&app);
+
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.emit(OPEN_UPDATE_MODAL_EVENT, ());
+        let app_for_task = app.clone();
+        tauri::async_runtime::spawn(async move {
+            if !was_open {
+                tokio::time::sleep(Duration::from_millis(600)).await;
+                if let Some(win) = app_for_task.get_webview_window("main") {
+                    let _ = win.emit(OPEN_UPDATE_MODAL_EVENT, ());
+                }
+            }
+            let _ = run_update_check(&app_for_task).await;
+        });
+        return;
+    }
+
     tauri::async_runtime::spawn(async move {
         let Ok(state) = run_update_check(&app).await else {
             return;
@@ -711,24 +814,7 @@ fn handle_menu_event(app_handle: &AppHandle, id: &str) {
         "tray-hide" => {
             if let Some(window) = app_handle.get_webview_window("main") {
                 capture_and_save_window_bounds(app_handle, &window);
-                emit_window_hidden(&window);
-                let should_unload = app_handle.try_state::<AppState>().is_some_and(|state| {
-                    let settings = read_desktop_settings(&state.paths);
-                    normalize_tray_sleep_mode(&settings.tray_sleep_mode) == "unload-webview"
-                });
-                if should_unload {
-                    if let Some(state) = app_handle.try_state::<AppState>() {
-                        state
-                            .suppress_next_exit_for_tray_unload
-                            .store(true, Ordering::Release);
-                    }
-                    let win = window.clone();
-                    let _ = app_handle.run_on_main_thread(move || {
-                        let _ = win.destroy();
-                    });
-                } else {
-                    let _ = window.hide();
-                }
+                hide_main_window_to_tray(app_handle, &window, None);
             }
         }
         "tray-open-automations" => {
@@ -1000,6 +1086,15 @@ pub fn run() {
                 os_control::register_kill_switch(&handle_for_voice);
             });
 
+            let mut updater_runtime = updater::TauriUpdaterRuntime::initial(
+                &app_version,
+                detect_arch(),
+            );
+            updater_runtime.set_skip_snooze_preferences(
+                desktop_settings.skipped_update_version.clone(),
+                desktop_settings.snoozed_update_until.clone(),
+            );
+
             app.manage(AppState {
                 paths,
                 resource_dir,
@@ -1010,12 +1105,11 @@ pub fn run() {
                 zoom_factor: Mutex::new(1.0),
                 preview_windows: preview::PreviewWindowRegistry::default(),
                 preview_diagnostics: preview::PreviewDiagnosticsRegistry::default(),
-                updater: Mutex::new(updater::TauriUpdaterRuntime::initial(
-                    &app_version,
-                    detect_arch(),
-                )),
+                updater: Mutex::new(updater_runtime),
                 explicit_quit: AtomicBool::new(false),
                 suppress_next_exit_for_tray_unload: AtomicBool::new(false),
+                auto_unload_generation: AtomicU64::new(0),
+                auto_unload_task: Mutex::new(None),
                 saved_bounds: Mutex::new(restored_bounds.clone()),
                 quit_shortcut: Mutex::new(QuitShortcutTracker::default()),
                 tray_next_automation: Mutex::new(Some(next_automation_item)),
@@ -1052,9 +1146,10 @@ pub fn run() {
 
             if !start_minimized_to_tray {
                 build_main_window(app.handle(), true, None)?;
-            } else if normalize_tray_sleep_mode(&desktop_settings.tray_sleep_mode)
-                != "unload-webview"
-            {
+            } else if !matches!(
+                normalize_tray_sleep_mode(&desktop_settings.tray_sleep_mode),
+                "unload-webview" | "auto-unload"
+            ) {
                 build_main_window(app.handle(), false, None)?;
             }
 
@@ -1064,6 +1159,18 @@ pub fn run() {
                 if backend_for_ready.wait_until_ready().await.is_ok() {
                     let updated = backend_for_ready.bootstraps();
                     let _ = handle_for_ready.emit("t3:bootstraps-changed", updated);
+                }
+            });
+
+            let handle_for_updater = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(BACKGROUND_UPDATE_INITIAL_DELAY_SECS)).await;
+                let mut interval =
+                    tokio::time::interval(Duration::from_secs(BACKGROUND_UPDATE_INTERVAL_SECS));
+                interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                loop {
+                    interval.tick().await;
+                    run_background_update_check(&handle_for_updater).await;
                 }
             });
 
@@ -1114,6 +1221,9 @@ pub fn run() {
             commands::check_for_update,
             commands::download_update,
             commands::install_update,
+            commands::download_and_install_update,
+            commands::skip_update_version,
+            commands::snooze_update,
             commands::get_server_exposure_state,
             commands::set_server_exposure_mode,
             commands::set_tailscale_serve_enabled,

@@ -57,6 +57,10 @@ pub struct DesktopSettingsDocument {
     pub voice_hands_free_mode: String,
     #[serde(default = "default_voice_hotkey")]
     pub voice_hotkey: String,
+    #[serde(default)]
+    pub skipped_update_version: Option<String>,
+    #[serde(default)]
+    pub snoozed_update_until: Option<String>,
 }
 
 fn default_true() -> bool {
@@ -102,6 +106,8 @@ impl Default for DesktopSettingsDocument {
             automations_paused: false,
             voice_hands_free_mode: default_voice_hands_free_mode(),
             voice_hotkey: default_voice_hotkey(),
+            skipped_update_version: None,
+            snoozed_update_until: None,
         }
     }
 }
@@ -126,6 +132,7 @@ pub fn normalize_voice_hotkey(raw: &str) -> String {
 pub fn normalize_tray_sleep_mode(raw: &str) -> &'static str {
     match raw.trim() {
         "unload-webview" => "unload-webview",
+        "auto-unload" => "auto-unload",
         _ => "pause",
     }
 }
@@ -163,6 +170,14 @@ impl DesktopSettingsDocument {
         self.voice_hands_free_mode =
             normalize_voice_hands_free_mode(&self.voice_hands_free_mode).to_string();
         self.voice_hotkey = normalize_voice_hotkey(&self.voice_hotkey);
+        self.skipped_update_version = self
+            .skipped_update_version
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
+        self.snoozed_update_until = self
+            .snoozed_update_until
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
         self
     }
 }
@@ -715,6 +730,63 @@ mod tests {
         let fallback = read_desktop_settings(&paths);
         assert_eq!(fallback.voice_hands_free_mode, "ptt");
         assert_eq!(fallback.voice_hotkey, crate::voice::DEFAULT_VOICE_HOTKEY);
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn normalize_tray_sleep_mode_supports_auto_unload_and_defaults_to_pause() {
+        assert_eq!(normalize_tray_sleep_mode("pause"), "pause");
+        assert_eq!(normalize_tray_sleep_mode("unload-webview"), "unload-webview");
+        assert_eq!(normalize_tray_sleep_mode("auto-unload"), "auto-unload");
+        assert_eq!(normalize_tray_sleep_mode("  auto-unload  "), "auto-unload");
+        assert_eq!(normalize_tray_sleep_mode("unknown"), "pause");
+    }
+
+    #[test]
+    fn desktop_settings_update_skip_and_snooze_round_trip_and_backward_compat() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "t3-tauri-updater-settings-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+
+        let paths = T3Paths {
+            home_dir: temp_dir.clone(),
+            base_dir: temp_dir.clone(),
+            client_settings_path: temp_dir.join("client-settings.json"),
+            desktop_settings_path: temp_dir.join("desktop-settings-tauri.json"),
+            connection_catalog_path: temp_dir.join("connection-catalog-tauri.json"),
+            environment_id_path: temp_dir.join("environment-id"),
+        };
+
+        // Legacy file missing update preferences defaults cleanly to None
+        fs::write(&paths.desktop_settings_path, r#"{"traySleepMode":"auto-unload"}"#).unwrap();
+        let loaded = read_desktop_settings(&paths);
+        assert_eq!(loaded.tray_sleep_mode, "auto-unload");
+        assert_eq!(loaded.skipped_update_version, None);
+        assert_eq!(loaded.snoozed_update_until, None);
+
+        // Saving and normalizing trims whitespace and turns blank strings into None
+        let updated = update_desktop_settings(&paths, |doc| {
+            doc.skipped_update_version = Some("  0.3.0  ".to_string());
+            doc.snoozed_update_until = Some(" 2026-12-24T12:00:00Z ".to_string());
+        })
+        .unwrap();
+        assert_eq!(updated.skipped_update_version.as_deref(), Some("0.3.0"));
+        assert_eq!(
+            updated.snoozed_update_until.as_deref(),
+            Some("2026-12-24T12:00:00Z")
+        );
+
+        let cleared = update_desktop_settings(&paths, |doc| {
+            doc.skipped_update_version = Some("   ".to_string());
+            doc.snoozed_update_until = None;
+        })
+        .unwrap();
+        assert_eq!(cleared.skipped_update_version, None);
+        assert_eq!(cleared.snoozed_update_until, None);
 
         let _ = fs::remove_dir_all(&temp_dir);
     }

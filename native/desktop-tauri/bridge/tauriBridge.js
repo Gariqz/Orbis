@@ -54,6 +54,8 @@
       : 1;
   let bootstraps = Array.isArray(init.bootstraps) ? init.bootstraps : [];
   const webLinkListeners = new Set();
+  const openUpdateModalListeners = new Set();
+  let pendingOpenUpdateModal = false;
 
   function notifyWebLinkListeners(url) {
     if (typeof url !== "string" || !url) return;
@@ -90,6 +92,18 @@
     }
   });
 
+  listenEvent("orbis:open-update-modal", () => {
+    if (openUpdateModalListeners.size === 0) {
+      pendingOpenUpdateModal = true;
+      return;
+    }
+    for (const listener of openUpdateModalListeners) {
+      try {
+        listener();
+      } catch {}
+    }
+  });
+
   // Match Electron's macOS traffic-light top-left clearance inset before first paint.
   if (init.clientPlatform === "darwin") {
     document.documentElement.style.setProperty("--desktop-window-controls-inset", "90px");
@@ -120,8 +134,14 @@
     availableVersion: null,
     downloadedVersion: null,
     releaseNotes: [],
+    releaseNotesMarkdown: null,
     omittedReleaseCount: 0,
     downloadPercent: null,
+    assetSizeBytes: null,
+    downloadedBytes: null,
+    checksumStatus: null,
+    skippedVersion: null,
+    snoozedUntil: null,
     checkedAt: null,
     message: null,
     errorContext: null,
@@ -365,6 +385,52 @@
       }
     },
     onUpdateState: (listener) => listenEvent("orbis:update-state", listener),
+    downloadAndInstallUpdate: async () => {
+      try {
+        return await invoke("download_and_install_update");
+      } catch {
+        const state = await invoke("get_update_state").catch(() => disabledUpdateState);
+        return { accepted: false, completed: false, state };
+      }
+    },
+    skipUpdateVersion: async (version) => {
+      try {
+        return await invoke("skip_update_version", {
+          version: String(version ?? ""),
+        });
+      } catch {
+        return await invoke("get_update_state").catch(() => disabledUpdateState);
+      }
+    },
+    snoozeUpdate: async (hours) => {
+      try {
+        return await invoke("snooze_update", {
+          hours:
+            typeof hours === "number" && Number.isFinite(hours)
+              ? Math.max(0, Math.floor(hours))
+              : null,
+        });
+      } catch {
+        return await invoke("get_update_state").catch(() => disabledUpdateState);
+      }
+    },
+    onOpenUpdateModal: (listener) => {
+      if (typeof listener !== "function") return () => {};
+      openUpdateModalListeners.add(listener);
+      if (pendingOpenUpdateModal) {
+        pendingOpenUpdateModal = false;
+        queueMicrotask(() => {
+          if (openUpdateModalListeners.has(listener)) {
+            try {
+              listener();
+            } catch {}
+          }
+        });
+      }
+      return () => {
+        openUpdateModalListeners.delete(listener);
+      };
+    },
     cliCommand: {
       getState: async () => ({
         supported: false,

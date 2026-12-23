@@ -277,6 +277,15 @@ export interface DesktopRuntimeInfo {
   runningUnderArm64Translation: boolean;
 }
 
+export type DesktopUpdateChecksumStatus = "pending" | "verifying" | "verified" | "failed";
+
+export const DesktopUpdateChecksumStatusSchema = Schema.Literals([
+  "pending",
+  "verifying",
+  "verified",
+  "failed",
+]);
+
 export interface DesktopUpdateState {
   enabled: boolean;
   status: DesktopUpdateStatus;
@@ -288,8 +297,14 @@ export interface DesktopUpdateState {
   availableVersion: string | null;
   downloadedVersion: string | null;
   releaseNotes: ReadonlyArray<DesktopUpdateReleaseNote>;
+  releaseNotesMarkdown?: string | null;
   omittedReleaseCount: number;
   downloadPercent: number | null;
+  assetSizeBytes?: number | null;
+  downloadedBytes?: number | null;
+  checksumStatus?: DesktopUpdateChecksumStatus | null;
+  skippedVersion?: string | null;
+  snoozedUntil?: string | null;
   checkedAt: string | null;
   message: string | null;
   errorContext: "check" | "download" | "install" | null;
@@ -335,8 +350,14 @@ export const DesktopUpdateStateSchema = Schema.Struct({
   availableVersion: Schema.NullOr(Schema.String),
   downloadedVersion: Schema.NullOr(Schema.String),
   releaseNotes: Schema.Array(DesktopUpdateReleaseNoteSchema),
+  releaseNotesMarkdown: Schema.optionalKey(Schema.NullOr(Schema.String)),
   omittedReleaseCount: Schema.Number,
   downloadPercent: Schema.NullOr(Schema.Number),
+  assetSizeBytes: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  downloadedBytes: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  checksumStatus: Schema.optionalKey(Schema.NullOr(DesktopUpdateChecksumStatusSchema)),
+  skippedVersion: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  snoozedUntil: Schema.optionalKey(Schema.NullOr(Schema.String)),
   checkedAt: Schema.NullOr(Schema.String),
   message: Schema.NullOr(Schema.String),
   errorContext: Schema.NullOr(Schema.Literals(["check", "download", "install"])),
@@ -1252,6 +1273,10 @@ export interface DesktopBridge {
   /** With a version, installs only that downloaded build. */
   installUpdate: (expectedVersion?: string) => Promise<DesktopUpdateActionResult>;
   onUpdateState: (listener: (state: DesktopUpdateState) => void) => () => void;
+  downloadAndInstallUpdate?: () => Promise<DesktopUpdateActionResult>;
+  skipUpdateVersion?: (version: string) => Promise<DesktopUpdateState>;
+  snoozeUpdate?: (hours?: number) => Promise<DesktopUpdateState>;
+  onOpenUpdateModal?: (listener: () => void) => () => void;
   cliCommand: {
     getState: () => Promise<DesktopCliCommandState>;
     install: () => Promise<DesktopCliCommandState>;

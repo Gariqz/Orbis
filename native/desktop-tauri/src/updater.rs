@@ -13,10 +13,12 @@ const GITHUB_LATEST_RELEASE_URL: &str = "https://api.github.com/repos/Gariqz/Orb
 const RELEASE_CHECK_TIMEOUT: Duration = Duration::from_secs(8);
 const RELEASE_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_RELEASE_NOTE_ITEMS: usize = 20;
+pub const MAX_RELEASE_NOTES_BYTES: usize = 16 * 1024;
 pub const MAX_UPDATE_DOWNLOAD_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_CHECKSUM_DOWNLOAD_BYTES: u64 = 1024 * 1024;
 const MAX_ASSET_FILENAME_CHARS: usize = 160;
-const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(200);
+pub const PROGRESS_EMIT_MIN_BYTES: u64 = 256 * 1024;
+pub const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(150);
 pub const EXPECTED_MACOS_BUNDLE_ID: &str = "com.t3tools.t3code.tauri";
 const MACOS_DEFAULT_APP_PATH: &str = "/Applications/Orbis.app";
 const MACOS_APPLICATIONS_DIR: &str = "/Applications";
@@ -56,12 +58,43 @@ pub struct TauriUpdateState {
     pub available_version: Option<String>,
     pub downloaded_version: Option<String>,
     pub release_notes: Vec<TauriUpdateReleaseNote>,
+    pub release_notes_markdown: Option<String>,
     pub omitted_release_count: usize,
     pub download_percent: Option<f64>,
+    pub asset_size_bytes: Option<u64>,
+    pub downloaded_bytes: Option<u64>,
+    pub checksum_status: Option<String>,
+    pub skipped_version: Option<String>,
+    pub snoozed_until: Option<String>,
     pub checked_at: Option<String>,
     pub message: Option<String>,
     pub error_context: Option<String>,
     pub can_retry: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DownloadProgressUpdate {
+    Downloading {
+        downloaded_bytes: u64,
+        total_bytes: Option<u64>,
+        percent: Option<f64>,
+    },
+    VerifyingChecksum {
+        downloaded_bytes: u64,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum GitHubReleaseCheckOutcome {
+    NotModified {
+        checked_at: String,
+    },
+    Updated {
+        state: TauriUpdateState,
+        asset: Option<ReleaseAssetInfo>,
+        checksum_candidates: Vec<ReleaseAssetInfo>,
+        etag: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -88,6 +121,8 @@ pub struct TauriUpdaterRuntime {
     pub available_checksum_name: Option<String>,
     pub available_checksum_urls: Vec<String>,
     pub downloaded_path: Option<PathBuf>,
+    pub cached_etag: Option<String>,
+    pre_check_state: Option<TauriUpdateState>,
 }
 
 impl TauriUpdaterRuntime {
@@ -100,10 +135,45 @@ impl TauriUpdaterRuntime {
             available_checksum_name: None,
             available_checksum_urls: Vec::new(),
             downloaded_path: None,
+            cached_etag: None,
+            pre_check_state: None,
         }
     }
 
+    pub fn set_skip_snooze_preferences(
+        &mut self,
+        skipped_version: Option<String>,
+        snoozed_until: Option<String>,
+    ) {
+        self.state.skipped_version = skipped_version
+            .map(|v| normalize_version(&v))
+            .filter(|v| !v.is_empty());
+        self.state.snoozed_until = snoozed_until
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+    }
+
+    pub fn skip_version(&mut self, version: &str) -> TauriUpdateState {
+        let normalized = normalize_version(version);
+        self.state.skipped_version = if normalized.is_empty() {
+            None
+        } else {
+            Some(normalized)
+        };
+        self.state.clone()
+    }
+
+    pub fn snooze_until(&mut self, until_iso: Option<String>) -> TauriUpdateState {
+        self.state.snoozed_until = until_iso
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        self.state.clone()
+    }
+
     pub fn begin_check(&mut self) -> TauriUpdateState {
+        if self.state.status != "checking" {
+            self.pre_check_state = Some(self.state.clone());
+        }
         let next = self.state.checking_from();
         self.state = next.clone();
         next
@@ -130,12 +200,53 @@ impl TauriUpdaterRuntime {
         )
     }
 
+    pub fn apply_check_outcome(&mut self, outcome: GitHubReleaseCheckOutcome) -> TauriUpdateState {
+        match outcome {
+            GitHubReleaseCheckOutcome::NotModified { checked_at } => {
+                if let Some(prev) = self.pre_check_state.take() {
+                    self.state = prev;
+                } else if self.state.status == "checking" {
+                    self.state.status = if self.state.available_version.is_some() {
+                        "available".to_string()
+                    } else {
+                        "up-to-date".to_string()
+                    };
+                }
+                self.state.checked_at = Some(checked_at);
+                self.state.message = None;
+                self.state.error_context = None;
+                self.state.can_retry = false;
+                self.state.clone()
+            }
+            GitHubReleaseCheckOutcome::Updated {
+                state,
+                asset,
+                checksum_candidates,
+                etag,
+            } => {
+                self.pre_check_state = None;
+                if state.status != "error" {
+                    self.cached_etag = etag;
+                }
+                self.apply_check_result_with_checksums(state, asset, checksum_candidates)
+            }
+        }
+    }
+
     pub fn apply_check_result_with_checksums(
         &mut self,
-        next_state: TauriUpdateState,
+        mut next_state: TauriUpdateState,
         asset: Option<ReleaseAssetInfo>,
         checksum_candidates: Vec<ReleaseAssetInfo>,
     ) -> TauriUpdateState {
+        self.pre_check_state = None;
+        if next_state.skipped_version.is_none() {
+            next_state.skipped_version = self.state.skipped_version.clone();
+        }
+        if next_state.snoozed_until.is_none() {
+            next_state.snoozed_until = self.state.snoozed_until.clone();
+        }
+
         if next_state.status == "available" {
             let same_downloaded = self.state.status == "downloaded"
                 && self.state.downloaded_version.is_some()
@@ -143,6 +254,9 @@ impl TauriUpdaterRuntime {
                 && self.downloaded_path.as_ref().is_some_and(|p| p.is_file());
 
             if let Some(matched) = asset {
+                if next_state.asset_size_bytes.is_none() {
+                    next_state.asset_size_bytes = Some(matched.size);
+                }
                 self.available_asset_url = Some(matched.browser_download_url);
                 self.available_asset_name = Some(matched.name);
             } else {
@@ -169,12 +283,20 @@ impl TauriUpdaterRuntime {
             if same_downloaded {
                 self.state.available_version = next_state.available_version;
                 self.state.release_notes = next_state.release_notes;
+                self.state.release_notes_markdown = next_state.release_notes_markdown;
+                self.state.asset_size_bytes = next_state.asset_size_bytes;
                 self.state.omitted_release_count = next_state.omitted_release_count;
+                self.state.skipped_version = next_state.skipped_version;
+                self.state.snoozed_until = next_state.snoozed_until;
                 self.state.checked_at = next_state.checked_at;
                 self.state.message = None;
                 self.state.error_context = None;
                 self.state.can_retry = false;
             } else {
+                if !self.available_checksum_urls.is_empty() && next_state.checksum_status.is_none()
+                {
+                    next_state.checksum_status = Some("pending".to_string());
+                }
                 self.state = next_state;
                 self.downloaded_path = None;
             }
@@ -196,6 +318,13 @@ impl TauriUpdaterRuntime {
     pub fn begin_download(
         &mut self,
     ) -> Result<(String, String, String, Option<String>), TauriUpdateState> {
+        let (version, url, name, checksum_urls) = self.begin_download_with_checksums()?;
+        Ok((version, url, name, checksum_urls.into_iter().next()))
+    }
+
+    pub fn begin_download_with_checksums(
+        &mut self,
+    ) -> Result<(String, String, String, Vec<String>), TauriUpdateState> {
         let can_download = self.state.status == "available"
             || (self.state.status == "error"
                 && self.state.error_context.as_deref() == Some("download")
@@ -219,16 +348,22 @@ impl TauriUpdaterRuntime {
             return Err(failed);
         };
 
-        let checksum_url = self.available_checksum_url.clone();
+        let checksum_urls = if !self.available_checksum_urls.is_empty() {
+            self.available_checksum_urls.clone()
+        } else {
+            self.available_checksum_url.clone().into_iter().collect()
+        };
 
         self.state.status = "downloading".to_string();
         self.state.download_percent = Some(0.0);
+        self.state.downloaded_bytes = Some(0);
+        self.state.checksum_status = Some("pending".to_string());
         self.state.message = None;
         self.state.error_context = None;
         self.state.can_retry = false;
         self.downloaded_path = None;
 
-        Ok((version, url, name, checksum_url))
+        Ok((version, url, name, checksum_urls))
     }
 
     pub fn update_download_progress(&mut self, percent: f64) -> TauriUpdateState {
@@ -239,10 +374,41 @@ impl TauriUpdaterRuntime {
         self.state.clone()
     }
 
+    pub fn update_download_progress_bytes(
+        &mut self,
+        downloaded_bytes: u64,
+        percent: Option<f64>,
+    ) -> TauriUpdateState {
+        if self.state.status == "downloading" {
+            self.state.downloaded_bytes = Some(downloaded_bytes);
+            if let Some(pct) = percent {
+                let rounded = (pct.clamp(0.0, 100.0) * 10.0).round() / 10.0;
+                self.state.download_percent = Some(rounded);
+            }
+        }
+        self.state.clone()
+    }
+
+    pub fn begin_checksum_verification(&mut self, downloaded_bytes: u64) -> TauriUpdateState {
+        if self.state.status == "downloading" {
+            self.state.downloaded_bytes = Some(downloaded_bytes);
+            self.state.download_percent = Some(100.0);
+            self.state.checksum_status = Some("verifying".to_string());
+        }
+        self.state.clone()
+    }
+
     pub fn finish_download_success(&mut self, version: &str, path: PathBuf) -> TauriUpdateState {
         self.state.status = "downloaded".to_string();
         self.state.downloaded_version = Some(version.to_string());
         self.state.download_percent = Some(100.0);
+        if self.state.downloaded_bytes.is_none() {
+            self.state.downloaded_bytes = self
+                .state
+                .asset_size_bytes
+                .or_else(|| std::fs::metadata(&path).ok().map(|m| m.len()));
+        }
+        self.state.checksum_status = Some("verified".to_string());
         self.state.message = None;
         self.state.error_context = None;
         self.state.can_retry = false;
@@ -251,9 +417,19 @@ impl TauriUpdaterRuntime {
     }
 
     pub fn finish_download_error(&mut self, message: impl Into<String>) -> TauriUpdateState {
+        let msg = message.into();
+        let is_checksum_failure = self.state.checksum_status.as_deref() == Some("verifying")
+            || msg.contains("checksum")
+            || msg.contains("SHA-256")
+            || msg.contains("SHA256SUMS");
         self.state.status = "error".to_string();
         self.state.download_percent = None;
-        self.state.message = Some(message.into());
+        self.state.checksum_status = if is_checksum_failure {
+            Some("failed".to_string())
+        } else {
+            None
+        };
+        self.state.message = Some(msg);
         self.state.error_context = Some("download".to_string());
         self.state.can_retry = true;
         self.downloaded_path = None;
@@ -282,8 +458,14 @@ impl TauriUpdateState {
             available_version: None,
             downloaded_version: None,
             release_notes: Vec::new(),
+            release_notes_markdown: None,
             omitted_release_count: 0,
             download_percent: None,
+            asset_size_bytes: None,
+            downloaded_bytes: None,
+            checksum_status: None,
+            skipped_version: None,
+            snoozed_until: None,
             checked_at: None,
             message: None,
             error_context: None,
@@ -759,7 +941,145 @@ fn summarize_release_notes(
     }]
 }
 
-fn now_iso8601() -> String {
+pub fn sanitize_release_notes(body: &str, max_bytes: usize) -> Option<String> {
+    if max_bytes == 0 {
+        return None;
+    }
+
+    let normalized_newlines = body.replace("\r\n", "\n").replace('\r', "\n");
+    let cleaned: String = normalized_newlines
+        .chars()
+        .filter(|&ch| !ch.is_control() || ch == '\n' || ch == '\t')
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    if trimmed.len() <= max_bytes {
+        return Some(trimmed.to_string());
+    }
+
+    if max_bytes <= 3 {
+        let mut end = max_bytes;
+        while end > 0 && !trimmed.is_char_boundary(end) {
+            end -= 1;
+        }
+        let slice = trimmed[..end].trim_end();
+        return (!slice.is_empty()).then(|| slice.to_string());
+    }
+
+    let budget = max_bytes - 3;
+    let mut end = budget.min(trimmed.len());
+    while end > 0 && !trimmed.is_char_boundary(end) {
+        end -= 1;
+    }
+    let prefix = trimmed[..end].trim_end();
+    if prefix.is_empty() {
+        let mut fallback_end = max_bytes.min(trimmed.len());
+        while fallback_end > 0 && !trimmed.is_char_boundary(fallback_end) {
+            fallback_end -= 1;
+        }
+        let fallback = trimmed[..fallback_end].trim_end();
+        return (!fallback.is_empty()).then(|| fallback.to_string());
+    }
+    Some(format!("{prefix}…"))
+}
+
+pub fn parse_iso8601_utc_secs(raw: &str) -> Option<u64> {
+    let trimmed = raw.trim();
+    let core = trimmed
+        .strip_suffix('Z')
+        .or_else(|| trimmed.strip_suffix('z'))
+        .or_else(|| trimmed.strip_suffix("+00:00"))?;
+    let (date_part, time_part) = core.split_once('T')?;
+    let mut date_parts = date_part.split('-');
+    let year = date_parts.next()?.parse::<i64>().ok()?;
+    let month = date_parts.next()?.parse::<u64>().ok()?;
+    let day = date_parts.next()?.parse::<u64>().ok()?;
+    if date_parts.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+
+    let time_no_frac = time_part.split('.').next().unwrap_or(time_part);
+    let mut time_parts = time_no_frac.split(':');
+    let hour = time_parts.next()?.parse::<u64>().ok()?;
+    let minute = time_parts.next()?.parse::<u64>().ok()?;
+    let second = time_parts.next()?.parse::<u64>().ok()?;
+    if time_parts.next().is_some() || hour >= 24 || minute >= 60 || second >= 60 {
+        return None;
+    }
+
+    // Howard Hinnant days_from_civil (UTC).
+    let y = year - if month <= 2 { 1 } else { 0 };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = (y - era * 400) as u64;
+    let doy = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + (doe as i64) - 719_468;
+    if days < 0 {
+        return None;
+    }
+    Some((days as u64) * 86_400 + hour * 3_600 + minute * 60 + second)
+}
+
+pub fn should_notify_update(state: &TauriUpdateState, now_iso: &str) -> bool {
+    if !state.enabled || state.status != "available" {
+        return false;
+    }
+    let Some(available) = state
+        .available_version
+        .as_deref()
+        .map(normalize_version)
+        .filter(|v| !v.is_empty())
+    else {
+        return false;
+    };
+
+    if let Some(skipped) = state
+        .skipped_version
+        .as_deref()
+        .map(normalize_version)
+        .filter(|v| !v.is_empty())
+        && skipped == available
+    {
+        return false;
+    }
+
+    if let Some(snoozed_until) = state
+        .snoozed_until
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        && let (Some(now_secs), Some(snooze_secs)) = (
+            parse_iso8601_utc_secs(now_iso),
+            parse_iso8601_utc_secs(snoozed_until),
+        )
+        && now_secs < snooze_secs
+    {
+        return false;
+    }
+
+    true
+}
+
+pub fn should_emit_download_progress(bytes_since_emit: u64, elapsed: Duration) -> bool {
+    bytes_since_emit >= PROGRESS_EMIT_MIN_BYTES || elapsed >= PROGRESS_EMIT_INTERVAL
+}
+
+pub fn compute_snooze_until_iso_from(now: SystemTime, hours: u64) -> String {
+    let clamped_hours = hours.min(24 * 365);
+    let target = now
+        .checked_add(Duration::from_secs(clamped_hours.saturating_mul(3_600)))
+        .unwrap_or(now);
+    utc_timestamp_iso8601(target)
+}
+
+pub fn compute_snooze_until_iso(hours: u64) -> String {
+    compute_snooze_until_iso_from(SystemTime::now(), hours)
+}
+
+pub fn now_iso8601() -> String {
     utc_timestamp_iso8601(SystemTime::now())
 }
 
@@ -828,6 +1148,17 @@ pub fn parse_github_release_payload_with_assets(
     arch: &str,
     body: &Value,
 ) -> Result<(TauriUpdateState, Option<ReleaseAssetInfo>, Option<ReleaseAssetInfo>), String> {
+    let (state, installer, checksum_candidates) =
+        parse_github_release_payload_with_candidates(current_version, os, arch, body)?;
+    Ok((state, installer, checksum_candidates.into_iter().next()))
+}
+
+pub fn parse_github_release_payload_with_candidates(
+    current_version: &str,
+    os: &str,
+    arch: &str,
+    body: &Value,
+) -> Result<(TauriUpdateState, Option<ReleaseAssetInfo>, Vec<ReleaseAssetInfo>), String> {
     let raw_tag = body
         .get("tag_name")
         .and_then(|v| v.as_str())
@@ -845,7 +1176,7 @@ pub fn parse_github_release_payload_with_assets(
         return Ok((
             TauriUpdateState::up_to_date(current_version, arch, checked_at),
             None,
-            None,
+            Vec::new(),
         ));
     }
 
@@ -857,22 +1188,192 @@ pub fn parse_github_release_payload_with_assets(
         .filter(|s| !s.is_empty())
         .map(str::to_string);
 
-    let mut state = TauriUpdateState::initial(current_version, arch);
-    state.status = "available".to_string();
-    state.available_version = Some(candidate_version.clone());
-    state.release_notes = summarize_release_notes(&candidate_version, notes_body, released_at);
-    state.checked_at = checked_at;
-
     let assets = extract_release_assets(body);
     let selected_asset = select_release_asset(&assets, os, arch);
-    let selected_checksum = select_checksum_asset(
+    let checksum_candidates = select_checksum_candidates(
         &assets,
         os,
         arch,
         selected_asset.as_ref().map(|a| a.name.as_str()),
     );
 
-    Ok((state, selected_asset, selected_checksum))
+    let mut state = TauriUpdateState::initial(current_version, arch);
+    state.status = "available".to_string();
+    state.available_version = Some(candidate_version.clone());
+    state.release_notes = summarize_release_notes(&candidate_version, notes_body, released_at);
+    state.release_notes_markdown = sanitize_release_notes(notes_body, MAX_RELEASE_NOTES_BYTES);
+    state.asset_size_bytes = selected_asset.as_ref().map(|a| a.size);
+    state.checksum_status = if !checksum_candidates.is_empty() {
+        Some("pending".to_string())
+    } else {
+        None
+    };
+    state.checked_at = checked_at;
+
+    Ok((state, selected_asset, checksum_candidates))
+}
+
+pub fn extract_etag_header(headers: &reqwest::header::HeaderMap) -> Option<String> {
+    headers
+        .get(reqwest::header::ETAG)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+pub fn resolve_github_check_response(
+    status: StatusCode,
+    etag: Option<String>,
+    payload: Option<&Value>,
+    current_version: &str,
+    os: &str,
+    arch: &str,
+    checked_at: Option<String>,
+) -> GitHubReleaseCheckOutcome {
+    let timestamp = checked_at.unwrap_or_else(now_iso8601);
+    if status == StatusCode::NOT_MODIFIED {
+        return GitHubReleaseCheckOutcome::NotModified {
+            checked_at: timestamp,
+        };
+    }
+
+    if status == StatusCode::NOT_FOUND {
+        return GitHubReleaseCheckOutcome::Updated {
+            state: TauriUpdateState::up_to_date(current_version, arch, Some(timestamp)),
+            asset: None,
+            checksum_candidates: Vec::new(),
+            etag: None,
+        };
+    }
+
+    if !status.is_success() {
+        return GitHubReleaseCheckOutcome::Updated {
+            state: TauriUpdateState::error(
+                current_version,
+                arch,
+                format!("Update check failed with HTTP {}", status.as_u16()),
+                Some(timestamp),
+            ),
+            asset: None,
+            checksum_candidates: Vec::new(),
+            etag: None,
+        };
+    }
+
+    let Some(body) = payload else {
+        return GitHubReleaseCheckOutcome::Updated {
+            state: TauriUpdateState::error(
+                current_version,
+                arch,
+                "Invalid update response JSON: missing payload",
+                Some(timestamp),
+            ),
+            asset: None,
+            checksum_candidates: Vec::new(),
+            etag: None,
+        };
+    };
+
+    match parse_github_release_payload_with_candidates(current_version, os, arch, body) {
+        Ok((mut state, asset, checksum_candidates)) => {
+            state.checked_at = Some(timestamp);
+            GitHubReleaseCheckOutcome::Updated {
+                state,
+                asset,
+                checksum_candidates,
+                etag,
+            }
+        }
+        Err(err) => GitHubReleaseCheckOutcome::Updated {
+            state: TauriUpdateState::error(current_version, arch, err, Some(timestamp)),
+            asset: None,
+            checksum_candidates: Vec::new(),
+            etag: None,
+        },
+    }
+}
+
+pub async fn check_github_release_update_with_etag(
+    client: &reqwest::Client,
+    current_version: &str,
+    arch: &str,
+    cached_etag: Option<&str>,
+) -> GitHubReleaseCheckOutcome {
+    let checked_at = now_iso8601();
+    let user_agent = format!("Orbis-Desktop/{}", normalize_version(current_version));
+
+    let mut request = client
+        .get(GITHUB_LATEST_RELEASE_URL)
+        .timeout(RELEASE_CHECK_TIMEOUT)
+        .header(reqwest::header::USER_AGENT, user_agent)
+        .header(reqwest::header::ACCEPT, "application/vnd.github+json");
+
+    if let Some(etag) = cached_etag.map(str::trim).filter(|s| !s.is_empty()) {
+        request = request.header(reqwest::header::IF_NONE_MATCH, etag);
+    }
+
+    let response = match request.send().await {
+        Ok(resp) => resp,
+        Err(err) => {
+            return GitHubReleaseCheckOutcome::Updated {
+                state: TauriUpdateState::error(
+                    current_version,
+                    arch,
+                    format!("Failed to check for updates: {err}"),
+                    Some(checked_at),
+                ),
+                asset: None,
+                checksum_candidates: Vec::new(),
+                etag: None,
+            };
+        }
+    };
+
+    let status = response.status();
+    if status == StatusCode::NOT_MODIFIED {
+        return GitHubReleaseCheckOutcome::NotModified { checked_at };
+    }
+
+    if status == StatusCode::NOT_FOUND || !status.is_success() {
+        return resolve_github_check_response(
+            status,
+            None,
+            None,
+            current_version,
+            std::env::consts::OS,
+            arch,
+            Some(checked_at),
+        );
+    }
+
+    let etag = extract_etag_header(response.headers());
+    let payload = match response.json::<Value>().await {
+        Ok(json) => json,
+        Err(err) => {
+            return GitHubReleaseCheckOutcome::Updated {
+                state: TauriUpdateState::error(
+                    current_version,
+                    arch,
+                    format!("Invalid update response JSON: {err}"),
+                    Some(checked_at),
+                ),
+                asset: None,
+                checksum_candidates: Vec::new(),
+                etag: None,
+            };
+        }
+    };
+
+    resolve_github_check_response(
+        status,
+        etag,
+        Some(&payload),
+        current_version,
+        std::env::consts::OS,
+        arch,
+        Some(checked_at),
+    )
 }
 
 pub async fn check_github_release_update(
@@ -880,79 +1381,15 @@ pub async fn check_github_release_update(
     current_version: &str,
     arch: &str,
 ) -> (TauriUpdateState, Option<ReleaseAssetInfo>, Option<ReleaseAssetInfo>) {
-    let checked_at = Some(now_iso8601());
-    let user_agent = format!("Orbis-Desktop/{}", normalize_version(current_version));
-
-    let response = match client
-        .get(GITHUB_LATEST_RELEASE_URL)
-        .timeout(RELEASE_CHECK_TIMEOUT)
-        .header(reqwest::header::USER_AGENT, user_agent)
-        .header(reqwest::header::ACCEPT, "application/vnd.github+json")
-        .send()
-        .await
-    {
-        Ok(resp) => resp,
-        Err(err) => {
-            return (
-                TauriUpdateState::error(
-                    current_version,
-                    arch,
-                    format!("Failed to check for updates: {err}"),
-                    checked_at,
-                ),
-                None,
-                None,
-            );
-        }
-    };
-
-    let status = response.status();
-    if status == StatusCode::NOT_FOUND {
-        return (
-            TauriUpdateState::up_to_date(current_version, arch, checked_at),
-            None,
-            None,
-        );
-    }
-
-    if !status.is_success() {
-        return (
-            TauriUpdateState::error(
-                current_version,
-                arch,
-                format!("Update check failed with HTTP {}", status.as_u16()),
-                checked_at,
-            ),
-            None,
-            None,
-        );
-    }
-
-    let payload = match response.json::<Value>().await {
-        Ok(json) => json,
-        Err(err) => {
-            return (
-                TauriUpdateState::error(
-                    current_version,
-                    arch,
-                    format!("Invalid update response JSON: {err}"),
-                    checked_at,
-                ),
-                None,
-                None,
-            );
-        }
-    };
-
-    match parse_github_release_payload_with_assets(
-        current_version,
-        std::env::consts::OS,
-        arch,
-        &payload,
-    ) {
-        Ok(result) => result,
-        Err(err) => (
-            TauriUpdateState::error(current_version, arch, err, checked_at),
+    match check_github_release_update_with_etag(client, current_version, arch, None).await {
+        GitHubReleaseCheckOutcome::Updated {
+            state,
+            asset,
+            checksum_candidates,
+            ..
+        } => (state, asset, checksum_candidates.into_iter().next()),
+        GitHubReleaseCheckOutcome::NotModified { checked_at } => (
+            TauriUpdateState::up_to_date(current_version, arch, Some(checked_at)),
             None,
             None,
         ),
@@ -1076,7 +1513,7 @@ pub async fn download_release_asset<F>(
     on_progress: F,
 ) -> Result<PathBuf, String>
 where
-    F: FnMut(f64),
+    F: FnMut(DownloadProgressUpdate),
 {
     let checksum_candidates: Vec<&str> = raw_checksum_url
         .map(str::trim)
@@ -1105,7 +1542,7 @@ pub async fn download_release_asset_with_checksums<F>(
     mut on_progress: F,
 ) -> Result<PathBuf, String>
 where
-    F: FnMut(f64),
+    F: FnMut(DownloadProgressUpdate),
 {
     let validated_url = validate_download_url(raw_url)?;
     let safe_filename = sanitize_asset_filename(raw_filename)
@@ -1156,7 +1593,7 @@ where
 
     let mut hasher = Sha256::new();
     let mut downloaded_bytes: u64 = 0;
-    let mut last_emitted_percent: f64 = 0.0;
+    let mut last_emitted_bytes: u64 = 0;
     let mut last_emit_at = Instant::now();
 
     loop {
@@ -1188,16 +1625,18 @@ where
             return Err(format!("Failed to write update file: {err}"));
         }
 
-        if let Some(total) = total_bytes
-            && total > 0
-        {
-            let pct = ((downloaded_bytes as f64 / total as f64) * 100.0).clamp(0.0, 100.0);
-            if pct - last_emitted_percent >= 1.0 || last_emit_at.elapsed() >= PROGRESS_EMIT_INTERVAL
-            {
-                last_emitted_percent = pct;
-                last_emit_at = Instant::now();
-                on_progress(pct);
-            }
+        let bytes_since_emit = downloaded_bytes.saturating_sub(last_emitted_bytes);
+        if should_emit_download_progress(bytes_since_emit, last_emit_at.elapsed()) {
+            last_emitted_bytes = downloaded_bytes;
+            last_emit_at = Instant::now();
+            let percent = total_bytes
+                .filter(|&total| total > 0)
+                .map(|total| ((downloaded_bytes as f64 / total as f64) * 100.0).clamp(0.0, 100.0));
+            on_progress(DownloadProgressUpdate::Downloading {
+                downloaded_bytes,
+                total_bytes,
+                percent,
+            });
         }
     }
 
@@ -1207,6 +1646,8 @@ where
         return Err(format!("Failed to flush downloaded update: {err}"));
     }
     drop(file);
+
+    on_progress(DownloadProgressUpdate::VerifyingChecksum { downloaded_bytes });
 
     let actual_sha256 = hex::encode(hasher.finalize());
     if let Err(err) = verify_sha256_digest(&expected_sha256, &actual_sha256) {
@@ -1219,7 +1660,6 @@ where
         return Err(format!("Failed to finalize downloaded update: {err}"));
     }
 
-    on_progress(100.0);
     Ok(final_path)
 }
 
@@ -2568,5 +3008,192 @@ mod tests {
             ))
             .is_err()
         );
+    }
+
+    #[test]
+    fn sanitize_release_notes_strips_control_chars_and_caps_utf8_safely() {
+        assert_eq!(sanitize_release_notes("   \r\n  \t  ", 1024), None);
+        assert_eq!(sanitize_release_notes("hello", 0), None);
+
+        let dirty = "  ## Release\r\n- Added \x00feature\x1b[0m\t✨  \n\n";
+        let cleaned = sanitize_release_notes(dirty, 1024).expect("notes should remain non-empty");
+        assert!(!cleaned.contains('\r'));
+        assert!(!cleaned.contains('\x00'));
+        assert!(!cleaned.contains('\x1b'));
+        assert!(cleaned.contains("## Release\n- Added feature"));
+        assert!(cleaned.contains("\t✨"));
+
+        // UTF-8 multi-byte boundary truncation never panics or exceeds max_bytes
+        let emojis = "🚀".repeat(5_000); // 20,000 bytes (4 bytes each)
+        let capped = sanitize_release_notes(&emojis, MAX_RELEASE_NOTES_BYTES)
+            .expect("capped notes should be Some");
+        assert!(capped.len() <= MAX_RELEASE_NOTES_BYTES);
+        assert!(capped.ends_with('…'));
+
+        let tiny = sanitize_release_notes("🚀hello", 5).expect("tiny cap should fit");
+        assert!(tiny.len() <= 5);
+    }
+
+    #[test]
+    fn resolve_github_check_response_handles_etag_304_and_preserves_cached_state() {
+        let mut runtime = TauriUpdaterRuntime::initial("0.2.0", "arm64");
+        runtime.set_skip_snooze_preferences(
+            Some("0.2.9".to_string()),
+            Some("2026-12-20T00:00:00Z".to_string()),
+        );
+
+        let payload = json!({
+            "tag_name": "v0.3.0",
+            "published_at": "2026-12-23T00:00:00Z",
+            "body": "## Highlights\n- ETag caching",
+            "assets": [
+                {
+                    "name": "Orbis-Rust-0.3.0-arm64.dmg",
+                    "browser_download_url": "https://github.com/Gariqz/Orbis/releases/download/v0.3.0/Orbis-Rust-0.3.0-arm64.dmg",
+                    "size": 98_765_432
+                },
+                {
+                    "name": "SHA256SUMS.txt",
+                    "browser_download_url": "https://github.com/Gariqz/Orbis/releases/download/v0.3.0/SHA256SUMS.txt",
+                    "size": 512
+                }
+            ]
+        });
+
+        runtime.begin_check();
+        let outcome_200 = resolve_github_check_response(
+            StatusCode::OK,
+            Some("\"etag-v030\"".to_string()),
+            Some(&payload),
+            "0.2.0",
+            "macos",
+            "arm64",
+            Some("2026-12-23T01:00:00Z".to_string()),
+        );
+        let state_after_200 = runtime.apply_check_outcome(outcome_200);
+        assert_eq!(state_after_200.status, "available");
+        assert_eq!(state_after_200.available_version.as_deref(), Some("0.3.0"));
+        assert_eq!(state_after_200.asset_size_bytes, Some(98_765_432));
+        assert_eq!(
+            state_after_200.release_notes_markdown.as_deref(),
+            Some("## Highlights\n- ETag caching")
+        );
+        assert_eq!(state_after_200.checksum_status.as_deref(), Some("pending"));
+        assert_eq!(runtime.cached_etag.as_deref(), Some("\"etag-v030\""));
+
+        // Subsequent 304 Not Modified restores cached state with updated checked_at and zero payload
+        let checking = runtime.begin_check();
+        assert_eq!(checking.status, "checking");
+        let outcome_304 = resolve_github_check_response(
+            StatusCode::NOT_MODIFIED,
+            None,
+            None,
+            "0.2.0",
+            "macos",
+            "arm64",
+            Some("2026-12-23T05:00:00Z".to_string()),
+        );
+        let state_after_304 = runtime.apply_check_outcome(outcome_304);
+        assert_eq!(state_after_304.status, "available");
+        assert_eq!(state_after_304.available_version.as_deref(), Some("0.3.0"));
+        assert_eq!(state_after_304.asset_size_bytes, Some(98_765_432));
+        assert_eq!(
+            state_after_304.checked_at.as_deref(),
+            Some("2026-12-23T05:00:00Z")
+        );
+        assert_eq!(runtime.cached_etag.as_deref(), Some("\"etag-v030\""));
+    }
+
+    #[test]
+    fn progress_throttling_and_checksum_transitions_work_as_expected() {
+        assert!(!should_emit_download_progress(0, Duration::from_millis(0)));
+        assert!(!should_emit_download_progress(
+            PROGRESS_EMIT_MIN_BYTES - 1,
+            Duration::from_millis(149)
+        ));
+        assert!(should_emit_download_progress(
+            PROGRESS_EMIT_MIN_BYTES,
+            Duration::from_millis(10)
+        ));
+        assert!(should_emit_download_progress(
+            1024,
+            Duration::from_millis(150)
+        ));
+
+        let mut runtime = TauriUpdaterRuntime::initial("0.2.0", "arm64");
+        let mut parsed = TauriUpdateState::initial("0.2.0", "arm64");
+        parsed.status = "available".to_string();
+        parsed.available_version = Some("0.3.0".to_string());
+        parsed.asset_size_bytes = Some(1_000_000);
+        runtime.apply_check_result_with_checksums(
+            parsed,
+            Some(make_asset("Orbis-Rust-0.3.0-arm64.dmg")),
+            vec![make_asset("SHA256SUMS.txt")],
+        );
+
+        runtime
+            .begin_download_with_checksums()
+            .expect("download should begin");
+        assert_eq!(runtime.state.downloaded_bytes, Some(0));
+        assert_eq!(runtime.state.checksum_status.as_deref(), Some("pending"));
+
+        let mid = runtime.update_download_progress_bytes(500_000, Some(50.0));
+        assert_eq!(mid.downloaded_bytes, Some(500_000));
+        assert_eq!(mid.download_percent, Some(50.0));
+
+        let verifying = runtime.begin_checksum_verification(1_000_000);
+        assert_eq!(verifying.downloaded_bytes, Some(1_000_000));
+        assert_eq!(verifying.download_percent, Some(100.0));
+        assert_eq!(verifying.checksum_status.as_deref(), Some("verifying"));
+
+        let failed = runtime.finish_download_error("Update checksum verification failed");
+        assert_eq!(failed.checksum_status.as_deref(), Some("failed"));
+        assert_eq!(failed.status, "error");
+
+        // Retry succeeds -> verified
+        runtime
+            .begin_download_with_checksums()
+            .expect("retry should succeed");
+        runtime.begin_checksum_verification(1_000_000);
+        let ok = runtime.finish_download_success(
+            "0.3.0",
+            PathBuf::from("/tmp/Orbis-Rust-0.3.0-arm64.dmg"),
+        );
+        assert_eq!(ok.status, "downloaded");
+        assert_eq!(ok.checksum_status.as_deref(), Some("verified"));
+    }
+
+    #[test]
+    fn should_notify_update_respects_skipped_version_and_snoozed_until() {
+        let mut state = TauriUpdateState::initial("0.2.0", "arm64");
+        state.status = "available".to_string();
+        state.available_version = Some("0.3.0".to_string());
+
+        assert!(should_notify_update(&state, "2026-12-23T10:00:00Z"));
+
+        // Skipped matching version (even with v-prefix) suppresses notification
+        state.skipped_version = Some("v0.3.0".to_string());
+        assert!(!should_notify_update(&state, "2026-12-23T10:00:00Z"));
+
+        // Different skipped version still notifies
+        state.skipped_version = Some("0.2.9".to_string());
+        assert!(should_notify_update(&state, "2026-12-23T10:00:00Z"));
+
+        // Active snooze suppresses notification until expiry
+        state.snoozed_until = Some("2026-12-24T10:00:00Z".to_string());
+        assert!(!should_notify_update(&state, "2026-12-23T23:59:59Z"));
+        assert!(should_notify_update(&state, "2026-12-24T10:00:00Z"));
+        assert!(should_notify_update(&state, "2026-12-24T10:00:01Z"));
+
+        // Disabled or non-available states do not notify
+        state.snoozed_until = None;
+        state.status = "up-to-date".to_string();
+        assert!(!should_notify_update(&state, "2026-12-23T10:00:00Z"));
+
+        // ISO round-trip and snooze computation
+        assert_eq!(parse_iso8601_utc_secs("1970-01-01T00:00:00Z"), Some(0));
+        let snooze_iso = compute_snooze_until_iso_from(UNIX_EPOCH, 24);
+        assert_eq!(snooze_iso, "1970-01-02T00:00:00Z");
+        assert_eq!(parse_iso8601_utc_secs(&snooze_iso), Some(86_400));
     }
 }

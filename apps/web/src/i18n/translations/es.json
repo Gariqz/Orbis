@@ -6653,6 +6653,85 @@
   "909d75a87db4ea85": "Días",
   "a91dd8bf0432d8e7": "Editar opciones de posponer",
   "8637f52504a3e1d3": "Posponer",
+  "048f1619c9b7a71d": "Falló la actualización",
+  "da6dd5f8d69bfaca": "No se pudo instalar la actualización.",
+  "3ef224a6d1edb064": "No se pudo buscar actualizaciones",
+  "3bd99f4244a51051": "Falló la búsqueda de actualizaciones.",
+  "bc1a3656e20abec5": "No se pudo posponer la actualización",
+  "38b9eab7c8026c51": "Error al posponer la actualización.",
+  "d6dbb76a0cff4bda": "No se pudo omitir la versión",
+  "cde248f56915f1d8": "Error al omitir la actualización.",
+  "545022d30ea12da1": "Actualización de la aplicación",
+  "b1c56842d512c933": "Progreso de descarga de la actualización",
+  "bfdc58ec8d26878a": "Ocurrió un error al actualizar Orbis.",
+  "93a634ea774c08ee": "Verificando SHA-256…",
+  "7d66c626643d232a": "SHA-256 verificado",
+  "ea70d863db219599": "Error de verificación",
+  "b866bc2e3bdee5d8": [
+    "Verificando Orbis v",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "…"
+  ],
+  "3048f48e5b68c768": [
+    "Descargando Orbis v",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "%)"
+  ],
+  "1bec822f40dce179": [
+    "Orbis v",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " listo para reiniciar"
+  ],
+  "e8b8c1b87258494b": [
+    "Orbis v",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " disponible"
+  ],
+  "653783451ae3b365": "Descargando…",
+  "74aec9919cefac55": "Actualizar y reiniciar",
+  "402f4f5127fafcaf": "Ver cambios",
+  "303bebfc6d4afe11": "Más tarde (24 h)",
+  "025538a612b475ea": "Skip",
+  "41270f163351a052": [
+    "Orbis v",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "4223d480734e930e": "Actualizaciones de Orbis",
+  "a231ab5068fdd2ca": "Busca la versión de escritorio más reciente de Orbis.",
+  "69594716f24954c2": "Error de actualización",
+  "9bbecec926c3b695": "Reintentar",
+  "fa279e89bf08e84a": "Listo para instalar y reiniciar",
+  "57000395a1af2b93": "Descargando actualización…",
+  "1e38c29b9949110c": "Notas de la versión",
+  "c3b483da3d1794db": "Ver en GitHub",
+  "3ad00a4ed49d3d9d": "Estás ejecutando la versión más reciente de Orbis.",
+  "79653688841bb596": "Buscando actualizaciones en GitHub Releases…",
+  "52a771273e939fe7": "No se incluyeron notas de la versión para este lanzamiento.",
+  "a483816b14b0f565": "Busca actualizaciones para ver las notas de la última versión de Orbis.",
+  "6c31c586b7cf5a98": "Recordar en 24 h",
+  "c2c462bba16c110a": "Omitir versión",
+  "fc05a3512bf05489": "Comprobando…",
+  "ff7d5cdc159712f0": "Comprobar ahora",
   "696e95c6606be836": "Replay necesita un servidor de desarrollo con un proyecto y el proveedor Replay (dev).",
   "76f973099c6a6d74": ["Escenario de replay desconocido \"", ["model"], "\"."],
   "414d7c745e8f1b98": "Falló el replay",
@@ -8358,7 +8437,6 @@
     ["version"],
     " descargada. Haz clic para reiniciar e instalar."
   ],
-  "048f1619c9b7a71d": "Falló la actualización",
   "b80079f025b79057": [
     "Esta compilación ",
     ["build"],
@@ -9965,7 +10043,6 @@
       "v": "v"
     }
   ],
-  "9bbecec926c3b695": "Reintentar",
   "de5331276861cb54": "Copiar mensaje",
   "e9425ec49c42b470": "Razonamiento",
   "eb3d2650a8b6632a": "Búsqueda web",
@@ -13333,7 +13410,6 @@
   "8330812e7b81f020": "T3 Connect está activado en este equipo. Inicia sesión en la app con la misma cuenta.",
   "b625d6ba3be34a56": "Inicia sesión en T3 Connect aquí y luego en la app con la misma cuenta.",
   "2eb756ce7da7d95d": "Listo",
-  "fc05a3512bf05489": "Comprobando…",
   "8ea6b18a95b11d41": [
     "Ejecuta",
     " ",
@@ -19769,7 +19845,6 @@
   "c252355a8f2e8f2d": "Ejecutar cada",
   "9e4a9b1b6907630f": "Quiet hours",
   "3199f94277859bb4": "Skip or defer runs during off-hours.",
-  "025538a612b475ea": "Skip",
   "8842f18a6db859fc": "Defer",
   "c00380116d95706e": "Pair channel",
   "179ba40c2ff2d30f": "Only notify if actionable",
@@ -19937,8 +20012,6 @@
   "a03f1edc7c67a30c": "Falló la confirmación de la actualización.",
   "d37284be709c98cf": "No se pudo instalar la actualización",
   "922783a6b2755f58": "Falló la instalación.",
-  "3ef224a6d1edb064": "No se pudo buscar actualizaciones",
-  "3bd99f4244a51051": "Falló la búsqueda de actualizaciones.",
   "a2574f8f3909bcee": "Descargar",
   "4785cb44c3a35f8c": "Actualizado",
   "93a0de7f3ff8287b": "Buscar actualizaciones",
@@ -20139,6 +20212,7 @@
   "447469e016646ce9": "Tray sleep mode",
   "7577dc85ea8d5228": "Choose whether closing to the system tray keeps the window paused for instant reopen or unloads the WebView to minimize memory.",
   "7f7c5cb01cca8802": "Unload WebView (Ultra-low RAM ~95–135 MB)",
+  "107d65dd8fb465a8": "Descargar automáticamente tras 3 min en la bandeja",
   "ad5edf3fd220f44c": "Pause (Recommended, instant reopen)",
   "e0e974f9a11a19ee": "Launch at login (minimized to tray)",
   "65b80330260d05eb": "Automatically start Orbis in the system tray when you sign in.",
@@ -20181,6 +20255,7 @@
   "5fe5a45199fa9c07": "No hay proveedores de generación de texto disponibles.",
   "99ceba64591c9257": "Ver diagnóstico",
   "0e4510b0e45fc68f": "Pause (Recommended, instant reopen)",
+  "725bde48c34c29f1": "Descargar automáticamente tras 3 min en la bandeja",
   "4327f5c259cf1ce6": "Unload WebView (Ultra-low RAM ~95–135 MB)",
   "66647e8c8123a51f": "Ver política",
   "6d59e1e516e53d17": "Ver licencias",

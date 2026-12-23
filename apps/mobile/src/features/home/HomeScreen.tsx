@@ -29,6 +29,7 @@ import {
 } from "react";
 import {
   Platform,
+  Pressable,
   ScrollView,
   useWindowDimensions,
   View,
@@ -49,6 +50,9 @@ import {
 } from "../../lib/layout";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { FloatingActionButton } from "../../components/ui/FloatingActionButton";
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { AppText as Text } from "../../components/ui/AppText";
+import { OrbisVoiceOrbModal } from "../voice-input/OrbisVoiceOrbModal";
 import type { WorkspaceEnvironment, WorkspaceState } from "../../state/workspaceModel";
 import type { SavedRemoteConnection } from "../../lib/connection";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
@@ -171,6 +175,39 @@ function HomeTopContentSpacer() {
   return <View className="h-4" />;
 }
 
+function HomeOrbisLiveLauncher(props: {
+  readonly onPress: () => void;
+  readonly gutter?: number;
+  readonly centered?: boolean;
+}) {
+  const gt = useGT();
+  return (
+    <View
+      className={props.centered ? "mb-4 items-center" : "px-5 pt-2 pb-1.5"}
+      style={props.gutter ? { marginHorizontal: -props.gutter } : undefined}
+    >
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={gt`Open Orbis Live`}
+        onPress={props.onPress}
+        className="min-h-10 flex-row items-center gap-2.5 self-start rounded-full border border-primary/25 bg-grouped-card py-1.5 pr-3.5 pl-2 active:opacity-75"
+      >
+        <View className="size-7 items-center justify-center rounded-full bg-primary">
+          <SymbolView
+            name="mic"
+            size={14}
+            tintColorClassName="accent-primary-foreground"
+            type="monochrome"
+          />
+        </View>
+        <Text textRole="footnote" className="font-t3-bold text-foreground">
+          {gt`Orbis Live`}
+        </Text>
+      </Pressable>
+    </View>
+  );
+}
+
 function HomeScrollView(props: ComponentProps<typeof ScrollView>) {
   const primaryColumn = use(NativePrimaryColumnContext);
   const sidebarSurface = usePaneRole() === "sidebar" && primaryColumn !== null;
@@ -206,6 +243,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const usesNativeWorkspaceColumns = useNativeWorkspaceColumnsSupported();
   const workspace = useWorkspaceTabControls();
   const threadsTab = useWorkspaceTabsSelector((state) => state.tabs.threads);
+  const [orbOpen, setOrbOpen] = useState(false);
   const [initialScrollOffset] = useState(() => workspace?.getScrollOffset("threads") ?? 0);
   const primaryColumn = use(NativePrimaryColumnContext);
   const sidebarSurface = usePaneRole() === "sidebar" && primaryColumn !== null;
@@ -656,59 +694,17 @@ export function HomeScreen(props: HomeScreenProps) {
         "this environment");
   const emptyState = deriveHomeEmptyState(props.catalogState, props.projects.length, m);
 
-  if (!hasAnyThreads) {
-    return (
-      <View className={containerClassName}>
-        <ScreenContent surface={sidebarSurface ? "drawer" : "screen"}>
-          <View
-            className={cn(
-              "flex-1 items-center justify-center px-8",
-              Platform.OS !== "android" && contentBackground,
-            )}
-            style={{
-              paddingBottom:
-                Platform.OS === "ios" ? iosBottomClearance : Math.max(insets.bottom, 24),
-              paddingTop: emptyTopInset,
-              paddingLeft: 32 + (contentSideInsets?.left ?? 0),
-              paddingRight: 32 + (contentSideInsets?.right ?? 0),
-            }}
-          >
-            <View className="w-full max-w-[430px]">
-              <EmptyState
-                title={emptyState.title}
-                detail={emptyState.detail}
-                actionLabel={emptyState.showsAddEnvironment ? gt`Add environment` : undefined}
-                onAction={emptyState.showsAddEnvironment ? props.onAddConnection : undefined}
-                action={
-                  Platform.OS === "android" && emptyState.showsAddEnvironment ? (
-                    <FloatingActionButton
-                      label={gt`Add environment`}
-                      icon="plus"
-                      variant="extended"
-                      tone="primary"
-                      onPress={props.onAddConnection}
-                    />
-                  ) : undefined
-                }
-                variant="plain"
-              />
-              {emptyState.loading ? (
-                <View className="mt-4 items-center">
-                  <AppActivityIndicator colorClassName="accent-icon-muted" />
-                </View>
-              ) : null}
-            </View>
-          </View>
-        </ScreenContent>
-      </View>
-    );
-  }
-
   const listHeader = Platform.OS === "ios" ? undefined : <HomeTopContentSpacer />;
 
   const v2ListHeader = (
     <>
       {listHeader}
+      {props.catalogState.hasConnections ? (
+        <HomeOrbisLiveLauncher
+          onPress={() => setOrbOpen(true)}
+          gutter={Platform.OS === "ios" && workspace && sidebarSurface ? 8 : 0}
+        />
+      ) : null}
       {Platform.OS === "ios" && workspace ? (
         <ThreadListFilters
           gutter={sidebarSurface ? 8 : 0}
@@ -772,20 +768,65 @@ export function HomeScreen(props: HomeScreenProps) {
       />
     );
 
-  if (Platform.OS === "android" && threadListV2Items.length === 0) {
-    return (
-      <ScreenContent surface="screen">
+  const screenBody = !hasAnyThreads ? (
+    <View className={containerClassName}>
+      <ScreenContent surface={sidebarSurface ? "drawer" : "screen"}>
         <View
-          className="flex-1 items-center justify-center px-4"
-          style={{ paddingBottom: insets.bottom }}
+          className={cn(
+            "flex-1 items-center justify-center px-8",
+            Platform.OS !== "android" && contentBackground,
+          )}
+          style={{
+            paddingBottom: Platform.OS === "ios" ? iosBottomClearance : Math.max(insets.bottom, 24),
+            paddingTop: emptyTopInset,
+            paddingLeft: 32 + (contentSideInsets?.left ?? 0),
+            paddingRight: 32 + (contentSideInsets?.right ?? 0),
+          }}
         >
-          {v2ListEmpty}
+          <View className="w-full max-w-[430px]">
+            {props.catalogState.hasConnections ? (
+              <HomeOrbisLiveLauncher centered onPress={() => setOrbOpen(true)} />
+            ) : null}
+            <EmptyState
+              title={emptyState.title}
+              detail={emptyState.detail}
+              actionLabel={emptyState.showsAddEnvironment ? gt`Add environment` : undefined}
+              onAction={emptyState.showsAddEnvironment ? props.onAddConnection : undefined}
+              action={
+                Platform.OS === "android" && emptyState.showsAddEnvironment ? (
+                  <FloatingActionButton
+                    label={gt`Add environment`}
+                    icon="plus"
+                    variant="extended"
+                    tone="primary"
+                    onPress={props.onAddConnection}
+                  />
+                ) : undefined
+              }
+              variant="plain"
+            />
+            {emptyState.loading ? (
+              <View className="mt-4 items-center">
+                <AppActivityIndicator colorClassName="accent-icon-muted" />
+              </View>
+            ) : null}
+          </View>
         </View>
       </ScreenContent>
-    );
-  }
-
-  return (
+    </View>
+  ) : Platform.OS === "android" && threadListV2Items.length === 0 ? (
+    <ScreenContent surface="screen">
+      <View
+        className="flex-1 items-center justify-center px-4"
+        style={{ paddingBottom: insets.bottom }}
+      >
+        {props.catalogState.hasConnections ? (
+          <HomeOrbisLiveLauncher centered onPress={() => setOrbOpen(true)} />
+        ) : null}
+        {v2ListEmpty}
+      </View>
+    </ScreenContent>
+  ) : (
     <View className={containerClassName}>
       <ScreenContent surface="screen">
         <View className={cn("flex-1", Platform.OS !== "android" && contentBackground)}>
@@ -861,5 +902,16 @@ export function HomeScreen(props: HomeScreenProps) {
         </View>
       </ScreenContent>
     </View>
+  );
+
+  return (
+    <>
+      {screenBody}
+      <OrbisVoiceOrbModal
+        visible={orbOpen}
+        onClose={() => setOrbOpen(false)}
+        environmentId={props.selectedEnvironmentId}
+      />
+    </>
   );
 }

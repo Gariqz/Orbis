@@ -57,6 +57,10 @@ pub struct DesktopSettingsDocument {
     pub voice_hands_free_mode: String,
     #[serde(default = "default_voice_hotkey")]
     pub voice_hotkey: String,
+    #[serde(default = "default_voice_background_reaction")]
+    pub voice_background_reaction: String,
+    #[serde(default = "default_voice_follow_up_seconds")]
+    pub voice_follow_up_seconds: u32,
     #[serde(default)]
     pub skipped_update_version: Option<String>,
     #[serde(default)]
@@ -91,6 +95,14 @@ fn default_voice_hotkey() -> String {
     crate::voice::DEFAULT_VOICE_HOTKEY.to_string()
 }
 
+fn default_voice_background_reaction() -> String {
+    "hud-pill".to_string()
+}
+
+fn default_voice_follow_up_seconds() -> u32 {
+    6
+}
+
 impl Default for DesktopSettingsDocument {
     fn default() -> Self {
         Self {
@@ -106,10 +118,23 @@ impl Default for DesktopSettingsDocument {
             automations_paused: false,
             voice_hands_free_mode: default_voice_hands_free_mode(),
             voice_hotkey: default_voice_hotkey(),
+            voice_background_reaction: default_voice_background_reaction(),
+            voice_follow_up_seconds: default_voice_follow_up_seconds(),
             skipped_update_version: None,
             snoozed_update_until: None,
         }
     }
+}
+
+pub fn normalize_voice_background_reaction(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "open-orb" | "open_orb" => "open-orb",
+        _ => "hud-pill",
+    }
+}
+
+pub fn normalize_voice_follow_up_seconds(secs: u32) -> u32 {
+    secs.min(15)
 }
 
 pub fn normalize_voice_hands_free_mode(raw: &str) -> &'static str {
@@ -170,6 +195,10 @@ impl DesktopSettingsDocument {
         self.voice_hands_free_mode =
             normalize_voice_hands_free_mode(&self.voice_hands_free_mode).to_string();
         self.voice_hotkey = normalize_voice_hotkey(&self.voice_hotkey);
+        self.voice_background_reaction =
+            normalize_voice_background_reaction(&self.voice_background_reaction).to_string();
+        self.voice_follow_up_seconds =
+            normalize_voice_follow_up_seconds(self.voice_follow_up_seconds);
         self.skipped_update_version = self
             .skipped_update_version
             .map(|v| v.trim().to_string())
@@ -546,6 +575,8 @@ mod tests {
         assert!(!defaults.automations_paused);
         assert_eq!(defaults.voice_hands_free_mode, "ptt");
         assert_eq!(defaults.voice_hotkey, crate::voice::DEFAULT_VOICE_HOTKEY);
+        assert_eq!(defaults.voice_background_reaction, "hud-pill");
+        assert_eq!(defaults.voice_follow_up_seconds, 6);
         assert!(defaults.main_window_bounds.is_none());
 
         // Legacy file with only localEnvironmentEnabled still loads with defaults
@@ -559,6 +590,8 @@ mod tests {
         assert!(!legacy.automations_paused);
         assert_eq!(legacy.voice_hands_free_mode, "ptt");
         assert_eq!(legacy.voice_hotkey, crate::voice::DEFAULT_VOICE_HOTKEY);
+        assert_eq!(legacy.voice_background_reaction, "hud-pill");
+        assert_eq!(legacy.voice_follow_up_seconds, 6);
 
         // Read-modify-write preserves unrelated fields
         update_desktop_settings(&paths, |doc| {
@@ -703,24 +736,41 @@ mod tests {
 
         fs::write(
             &paths.desktop_settings_path,
-            r#"{"voiceHandsFreeMode":"  WAKE-WORD ","voiceHotkey":"   "}"#,
+            r#"{"voiceHandsFreeMode":"  WAKE-WORD ","voiceHotkey":"   ","voiceBackgroundReaction":"open_orb","voiceFollowUpSeconds":99}"#,
         )
         .unwrap();
         let loaded = read_desktop_settings(&paths);
         assert_eq!(loaded.voice_hands_free_mode, "wake-word");
         assert_eq!(loaded.voice_hotkey, crate::voice::DEFAULT_VOICE_HOTKEY);
+        assert_eq!(loaded.voice_background_reaction, "open-orb");
+        assert_eq!(loaded.voice_follow_up_seconds, 15);
 
         let updated = update_desktop_settings(&paths, |doc| {
             doc.voice_hands_free_mode = "off".to_string();
             doc.voice_hotkey = "  Alt+Space  ".to_string();
+            doc.voice_background_reaction = "unexpected".to_string();
+            doc.voice_follow_up_seconds = 10;
         })
         .unwrap();
         assert_eq!(updated.voice_hands_free_mode, "off");
         assert_eq!(updated.voice_hotkey, "Alt+Space");
+        assert_eq!(updated.voice_background_reaction, "hud-pill");
+        assert_eq!(updated.voice_follow_up_seconds, 10);
 
         let reread = read_desktop_settings(&paths);
         assert_eq!(reread.voice_hands_free_mode, "off");
         assert_eq!(reread.voice_hotkey, "Alt+Space");
+        assert_eq!(reread.voice_background_reaction, "hud-pill");
+        assert_eq!(reread.voice_follow_up_seconds, 10);
+
+        assert_eq!(normalize_voice_background_reaction("OPEN-ORB"), "open-orb");
+        assert_eq!(normalize_voice_background_reaction("open_orb"), "open-orb");
+        assert_eq!(normalize_voice_background_reaction("hud-pill"), "hud-pill");
+        assert_eq!(normalize_voice_background_reaction("anything"), "hud-pill");
+        assert_eq!(normalize_voice_follow_up_seconds(0), 0);
+        assert_eq!(normalize_voice_follow_up_seconds(6), 6);
+        assert_eq!(normalize_voice_follow_up_seconds(15), 15);
+        assert_eq!(normalize_voice_follow_up_seconds(42), 15);
 
         fs::write(
             &paths.desktop_settings_path,

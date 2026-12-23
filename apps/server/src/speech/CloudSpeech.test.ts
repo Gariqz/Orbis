@@ -1,5 +1,12 @@
 import { it } from "@effect/vitest";
-import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, SecretProviderId } from "@t3tools/contracts";
+import {
+  DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+  ProviderDriverKind,
+  ProviderInstanceEnvironmentVariableName,
+  ProviderInstanceId,
+  SecretProviderId,
+  type ServerSettings as ServerSettingsContract,
+} from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -290,4 +297,282 @@ it.effect("uploads to Groq Whisper v3 Turbo as OpenAI-compatible multipart/form-
       reason: "rate-limit",
     });
   }),
+);
+
+const buildBestAvailableService = (
+  settingsOverrides: Parameters<typeof ServerSettings.ServerSettingsService.layerTest>[0] = {},
+  secretResolverMock: Partial<SecretResolver.SecretResolver["Service"]> = {},
+) =>
+  CloudSpeech.CloudSpeech.pipe(
+    Effect.provide(
+      CloudSpeech.layer.pipe(
+        Layer.provide(FetchHttpClient.layer),
+        Layer.provide(ServerSettings.ServerSettingsService.layerTest(settingsOverrides)),
+        Layer.provide(Layer.mock(SecretResolver.SecretResolver)(secretResolverMock)),
+      ),
+    ),
+  );
+
+const samplePcm = new Uint8Array(new Float32Array([0, 0.5]).buffer);
+
+it.effect(
+  "bestAvailableProvider returns null when no keys exist and respects reuseProviderCredentials",
+  () =>
+    Effect.gen(function* () {
+      const emptyService = yield* buildBestAvailableService();
+      expect(yield* emptyService.bestAvailableProvider()).toBeNull();
+      expect(
+        yield* emptyService.bestAvailableProvider({ reuseProviderCredentials: false }),
+      ).toBeNull();
+      expect(
+        yield* emptyService.transcribeBestAvailable(
+          samplePcm,
+          DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        ),
+      ).toBeNull();
+
+      const reusedOnlyService = yield* buildBestAvailableService({
+        messagingGateways: {
+          imageGeneration: {
+            geminiApiKey: "gem-only-key",
+          },
+        },
+      });
+      expect(
+        yield* reusedOnlyService.bestAvailableProvider({ reuseProviderCredentials: false }),
+      ).toBeNull();
+      expect(
+        yield* reusedOnlyService.bestAvailableProvider({ reuseProviderCredentials: true }),
+      ).toBe("gemini");
+      expect(yield* reusedOnlyService.bestAvailableProvider()).toBe("gemini");
+
+      const explicitAndReusedService = yield* buildBestAvailableService({
+        cloudSpeechCredentials: {
+          xai: "xai-explicit-key",
+        },
+        messagingGateways: {
+          imageGeneration: {
+            geminiApiKey: "gem-reused-key",
+          },
+        },
+      });
+      expect(
+        yield* explicitAndReusedService.bestAvailableProvider({ reuseProviderCredentials: false }),
+      ).toBe("xai");
+      expect(
+        yield* explicitAndReusedService.bestAvailableProvider({ reuseProviderCredentials: true }),
+      ).toBe("gemini");
+    }),
+);
+
+it.effect(
+  "transcribeBestAvailable reuses Gemini imageGeneration key with x-goog-api-key, WAV inlineData, hints, and handles silence",
+  () =>
+    Effect.gen(function* () {
+      const upstream = vi.fn<typeof fetch>(async () =>
+        Response.json({
+          candidates: [{ content: { parts: [{ text: "  catat kopi 25rb di Orbis  " }] } }],
+        }),
+      );
+      const service = yield* buildBestAvailableService({
+        messagingGateways: {
+          imageGeneration: {
+            geminiApiKey: "AIzaSyTestGeminiKey123",
+          },
+        },
+      });
+
+      const result = yield* service
+        .transcribeBestAvailable(samplePcm, {
+          ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+          speechLanguage: "id",
+          speechHints: ["Orbis"],
+          speechCustomWords: [{ term: "kopi", aliases: [] }],
+        })
+        .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
+
+      expect(result).toEqual({ text: "catat kopi 25rb di Orbis", provider: "gemini" });
+      const [url, init] = upstream.mock.calls[0]!;
+      expect(String(url)).toBe(
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent",
+      );
+      expect(new URL(String(url)).search).toBe("");
+      expect(new Headers(init?.headers).get("x-goog-api-key")).toBe("AIzaSyTestGeminiKey123");
+      const body = JSON.parse(yield* Effect.promise(() => new Response(init?.body).text())) as {
+        contents: Array<{
+          parts: Array<{ text?: string; inlineData?: { mimeType: string; data: string } }>;
+        }>;
+        generationConfig: { temperature: number; maxOutputTokens: number };
+      };
+      expect(body.generationConfig).toEqual({ temperature: 0, maxOutputTokens: 256 });
+      expect(body.contents[0]?.parts[0]?.text).toContain(
+        "Prefer these terms if heard: Orbis, kopi",
+      );
+      const inline = body.contents[0]?.parts[1]?.inlineData;
+      expect(inline?.mimeType).toBe("audio/wav");
+      const wav = Buffer.from(inline?.data ?? "", "base64");
+      expect(wav.toString("ascii", 0, 4)).toBe("RIFF");
+      expect(wav.readInt16LE(46)).toBe(16384);
+
+      upstream.mockResolvedValueOnce(
+        Response.json({
+          candidates: [{ content: { parts: [{ text: "   " }] } }],
+        }),
+      );
+      expect(
+        yield* service
+          .transcribeBestAvailable(samplePcm, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)
+          .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream)),
+      ).toEqual({ text: "", provider: "gemini" });
+    }),
+);
+
+it.effect(
+  "transcribeBestAvailable reuses textGenerators, providerInstances, imageGeneration openaiApiKey, obeys priority order, and falls through on errors",
+  () =>
+    Effect.gen(function* () {
+      const upstream = vi.fn<typeof fetch>(async (input) => {
+        const url = String(input);
+        if (url.includes("api.groq.com")) {
+          return new Response("rate limited", { status: 429 });
+        }
+        if (url.includes("api.openai.com")) {
+          return Response.json({ text: "openai transcript" });
+        }
+        return Response.json({ candidates: [{ content: { parts: [{ text: "gemini" }] } }] });
+      });
+
+      const groqTextGenId = ProviderInstanceId.make("groq-tg");
+      const antigravityId = ProviderInstanceId.make("antigravity");
+      const xaiInstanceId = ProviderInstanceId.make("xai-inst");
+      const service = yield* buildBestAvailableService({
+        textGenerators: {
+          [groqTextGenId]: {
+            kind: "openaiCompatible",
+            baseUrl: "https://api.groq.com/openai/v1",
+            apiKey: "gsk-reused-tg",
+            enabled: true,
+          },
+        } as ServerSettingsContract["textGenerators"],
+        messagingGateways: {
+          imageGeneration: {
+            openaiApiKey: "sk-reused-img-openai",
+          },
+        },
+        providerInstances: {
+          [antigravityId]: {
+            driver: ProviderDriverKind.make("antigravity"),
+            environment: [
+              {
+                name: ProviderInstanceEnvironmentVariableName.make("GEMINI_API_KEY"),
+                value: "gem-from-env",
+                sensitive: true,
+              },
+            ],
+          },
+          [xaiInstanceId]: {
+            driver: ProviderDriverKind.make("codex"),
+            environment: [
+              {
+                name: ProviderInstanceEnvironmentVariableName.make("XAI_API_KEY"),
+                value: "xai-from-env",
+                sensitive: true,
+              },
+            ],
+          },
+        } as ServerSettingsContract["providerInstances"],
+      });
+
+      expect(yield* service.bestAvailableProvider()).toBe("groq");
+
+      const result = yield* service
+        .transcribeBestAvailable(samplePcm, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)
+        .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
+
+      expect(result).toEqual({ text: "openai transcript", provider: "openai" });
+      expect(upstream).toHaveBeenCalledTimes(2);
+      expect(String(upstream.mock.calls[0]![0])).toBe(
+        "https://api.groq.com/openai/v1/audio/transcriptions",
+      );
+      expect(new Headers(upstream.mock.calls[0]![1]?.headers).get("authorization")).toBe(
+        "Bearer gsk-reused-tg",
+      );
+      expect(String(upstream.mock.calls[1]![0])).toBe(
+        "https://api.openai.com/v1/audio/transcriptions",
+      );
+      expect(new Headers(upstream.mock.calls[1]![1]?.headers).get("authorization")).toBe(
+        "Bearer sk-reused-img-openai",
+      );
+
+      // When Groq and OpenAI fail, fall through to Gemini from providerInstances.
+      const fallbackUpstream = vi.fn<typeof fetch>(async (input) => {
+        const url = String(input);
+        if (url.includes("api.groq.com")) {
+          return new Response("unauthorized", { status: 401 });
+        }
+        if (url.includes("api.openai.com")) {
+          throw new Error("network down");
+        }
+        return Response.json({
+          candidates: [{ content: { parts: [{ text: "gemini fallback ok" }] } }],
+        });
+      });
+
+      const fallbackResult = yield* service
+        .transcribeBestAvailable(samplePcm, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)
+        .pipe(Effect.provideService(FetchHttpClient.Fetch, fallbackUpstream));
+
+      expect(fallbackResult).toEqual({ text: "gemini fallback ok", provider: "gemini" });
+      expect(new Headers(fallbackUpstream.mock.calls[2]![1]?.headers).get("x-goog-api-key")).toBe(
+        "gem-from-env",
+      );
+    }),
+);
+
+it.effect(
+  "transcribeBestAvailable resolves antigravity config key and secret references without leaking keys in errors",
+  () =>
+    Effect.gen(function* () {
+      const secretRef = {
+        provider: SecretProviderId.make("work"),
+        reference: "op://Work/Gemini/key",
+      };
+      const antigravityId = ProviderInstanceId.make("antigravity");
+      const service = yield* buildBestAvailableService(
+        {
+          providerInstances: {
+            [antigravityId]: {
+              driver: ProviderDriverKind.make("antigravity"),
+              config: {
+                authMethod: "gemini-api-key",
+                apiKey: secretRef,
+              },
+            },
+          } as ServerSettingsContract["providerInstances"],
+        },
+        {
+          read: () => Effect.succeed(["AIzaSecretFromVault999"]),
+          label: () => Effect.succeed("Work"),
+          invalidate: () => Effect.void,
+        },
+      );
+
+      expect(yield* service.bestAvailableProvider()).toBe("gemini");
+
+      const upstream = vi.fn<typeof fetch>(
+        async () => new Response("invalid key", { status: 401 }),
+      );
+      const err = yield* Effect.flip(
+        service
+          .transcribeBestAvailable(samplePcm, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)
+          .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream)),
+      );
+
+      expect(err._tag).toBe("CloudSpeechError");
+      expect(err.reason).toBe("rejected-key");
+      expect(err.message).not.toContain("AIzaSecretFromVault999");
+      expect(new Headers(upstream.mock.calls[0]![1]?.headers).get("x-goog-api-key")).toBe(
+        "AIzaSecretFromVault999",
+      );
+    }),
 );

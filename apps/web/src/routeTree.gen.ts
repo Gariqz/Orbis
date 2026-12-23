@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as WelcomeRouteImport } from './routes/welcome'
+import { Route as VoiceHudRouteImport } from './routes/voice-hud'
 import { Route as PairRouteImport } from './routes/pair'
 import { Route as GuestRouteImport } from './routes/guest'
 import { Route as ConnectAgentRouteImport } from './routes/connect-agent'
@@ -62,6 +63,11 @@ import { Route as ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRou
 const WelcomeRoute = WelcomeRouteImport.update({
   id: '/welcome',
   path: '/welcome',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const VoiceHudRoute = VoiceHudRouteImport.update({
+  id: '/voice-hud',
+  path: '/voice-hud',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PairRoute = PairRouteImport.update({
@@ -320,6 +326,7 @@ export interface FileRoutesByFullPath {
   '/connect-agent': typeof ConnectAgentRoute
   '/guest': typeof GuestRoute
   '/pair': typeof PairRoute
+  '/voice-hud': typeof VoiceHudRoute
   '/welcome': typeof WelcomeRoute
   '/automations': typeof ChatAutomationsRoute
   '/issues': typeof ChatIssuesRoute
@@ -369,6 +376,7 @@ export interface FileRoutesByTo {
   '/connect-agent': typeof ConnectAgentRoute
   '/guest': typeof GuestRoute
   '/pair': typeof PairRoute
+  '/voice-hud': typeof VoiceHudRoute
   '/welcome': typeof WelcomeRoute
   '/automations': typeof ChatAutomationsRoute
   '/issues': typeof ChatIssuesRoute
@@ -421,6 +429,7 @@ export interface FileRoutesById {
   '/connect-agent': typeof ConnectAgentRoute
   '/guest': typeof GuestRoute
   '/pair': typeof PairRoute
+  '/voice-hud': typeof VoiceHudRoute
   '/welcome': typeof WelcomeRoute
   '/_chat/automations': typeof ChatAutomationsRoute
   '/_chat/issues': typeof ChatIssuesRoute
@@ -474,6 +483,7 @@ export interface FileRouteTypes {
     | '/connect-agent'
     | '/guest'
     | '/pair'
+    | '/voice-hud'
     | '/welcome'
     | '/automations'
     | '/issues'
@@ -523,6 +533,7 @@ export interface FileRouteTypes {
     | '/connect-agent'
     | '/guest'
     | '/pair'
+    | '/voice-hud'
     | '/welcome'
     | '/automations'
     | '/issues'
@@ -574,6 +585,7 @@ export interface FileRouteTypes {
     | '/connect-agent'
     | '/guest'
     | '/pair'
+    | '/voice-hud'
     | '/welcome'
     | '/_chat/automations'
     | '/_chat/issues'
@@ -626,6 +638,7 @@ export interface RootRouteChildren {
   ConnectAgentRoute: typeof ConnectAgentRoute
   GuestRoute: typeof GuestRoute
   PairRoute: typeof PairRoute
+  VoiceHudRoute: typeof VoiceHudRoute
   WelcomeRoute: typeof WelcomeRoute
   ProjectsProjectKeyRoute: typeof ProjectsProjectKeyRoute
   ThreadsEnvironmentIdThreadIdRoute: typeof ThreadsEnvironmentIdThreadIdRoute
@@ -638,6 +651,13 @@ declare module '@tanstack/react-router' {
       path: '/welcome'
       fullPath: '/welcome'
       preLoaderRoute: typeof WelcomeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/voice-hud': {
+      id: '/voice-hud'
+      path: '/voice-hud'
+      fullPath: '/voice-hud'
+      preLoaderRoute: typeof VoiceHudRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/pair': {
@@ -1085,6 +1105,7 @@ const rootRouteChildren: RootRouteChildren = {
   ConnectAgentRoute: ConnectAgentRoute,
   GuestRoute: GuestRoute,
   PairRoute: PairRoute,
+  VoiceHudRoute: VoiceHudRoute,
   WelcomeRoute: WelcomeRoute,
   ProjectsProjectKeyRoute: ProjectsProjectKeyRoute,
   ThreadsEnvironmentIdThreadIdRoute: ThreadsEnvironmentIdThreadIdRoute,

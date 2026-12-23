@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "voice-hud",
+  "description": "Minimal permissions for the floating Orbis Live voice HUD pill window",
+  "windows": ["orbis-hud"],
+  "permissions": ["core:default", "core:event:default", "core:window:allow-hide"]
+}

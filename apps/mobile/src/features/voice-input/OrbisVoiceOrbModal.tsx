@@ -50,6 +50,7 @@ import {
 import { cn } from "../../lib/cn";
 import { useEnvironments } from "../../state/environments";
 import { usePreparedConnection } from "../../state/session";
+import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { runSpeech } from "./voiceDestination";
 
 const decodeOrbisVoiceServerEvent = Schema.decodeUnknownOption(OrbisVoiceServerEvent);
@@ -72,6 +73,19 @@ interface OrbisToolPill {
   readonly id: string;
   readonly label: string;
   readonly status: "running" | "done" | "error";
+}
+
+interface OrbisAgentThread {
+  readonly projectId: string;
+  readonly threadId: string;
+  readonly projectTitle: string;
+}
+
+interface OrbisApprovalPrompt {
+  readonly turnId: number;
+  readonly requestId: string;
+  readonly summary: string;
+  readonly risk: "low" | "medium" | "high";
 }
 
 interface QueuedAudioChunk {
@@ -338,6 +352,7 @@ function OrbisVoiceOrbModalContent(props: {
 }) {
   const gt = useGT();
   const reducedMotion = useReducedMotion();
+  const selectDetail = useSelectWorkspaceDetail();
   const { environments } = useEnvironments();
 
   const targetEnvironment =
@@ -359,6 +374,8 @@ function OrbisVoiceOrbModalContent(props: {
   const [userTranscriptFinal, setUserTranscriptFinal] = useState(true);
   const [assistantText, setAssistantText] = useState("");
   const [toolPills, setToolPills] = useState<ReadonlyArray<OrbisToolPill>>([]);
+  const [agentThread, setAgentThread] = useState<OrbisAgentThread | null>(null);
+  const [approvalPrompt, setApprovalPrompt] = useState<OrbisApprovalPrompt | null>(null);
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [muted, setMuted] = useState(false);
@@ -549,6 +566,25 @@ function OrbisVoiceOrbModalContent(props: {
                     setLatencyMs(msgEvent.latencyMs);
                   }
                   break;
+                case "agent_thread":
+                  if (msgEvent.turnId > cancelledTurnIdRef.current) {
+                    setAgentThread({
+                      projectId: msgEvent.projectId,
+                      threadId: msgEvent.threadId,
+                      projectTitle: msgEvent.projectTitle,
+                    });
+                  }
+                  break;
+                case "approval_prompt":
+                  if (msgEvent.turnId > cancelledTurnIdRef.current) {
+                    setApprovalPrompt({
+                      turnId: msgEvent.turnId,
+                      requestId: msgEvent.requestId,
+                      summary: msgEvent.summary,
+                      risk: msgEvent.risk,
+                    });
+                  }
+                  break;
                 case "error":
                   setErrorMessage(msgEvent.message);
                   setPhase("error");
@@ -606,6 +642,8 @@ function OrbisVoiceOrbModalContent(props: {
       ? "idle"
       : phase;
 
+  const outerRingScale = useSharedValue(1);
+  const outerRingOpacity = useSharedValue(0.14);
   const haloScale = useSharedValue(1);
   const haloOpacity = useSharedValue(0.3);
   const coreScale = useSharedValue(1);
@@ -613,8 +651,13 @@ function OrbisVoiceOrbModalContent(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives Reanimated UI-thread scale and opacity from the Orbis phase
   useEffect(() => {
     if (reducedMotion || displayPhase === "idle" || displayPhase === "error") {
+      outerRingScale.value = withTiming(1, { duration: 180, reduceMotion: ReduceMotion.System });
+      outerRingOpacity.value = withTiming(displayPhase === "error" ? 0.18 : 0.12, {
+        duration: 180,
+        reduceMotion: ReduceMotion.System,
+      });
       haloScale.value = withTiming(1, { duration: 180, reduceMotion: ReduceMotion.System });
-      haloOpacity.value = withTiming(displayPhase === "error" ? 0.25 : 0.2, {
+      haloOpacity.value = withTiming(displayPhase === "error" ? 0.28 : 0.2, {
         duration: 180,
         reduceMotion: ReduceMotion.System,
       });
@@ -623,6 +666,24 @@ function OrbisVoiceOrbModalContent(props: {
     }
 
     if (displayPhase === "speaking") {
+      outerRingScale.value = withRepeat(
+        withTiming(1.32, {
+          duration: 680,
+          easing: Easing.inOut(Easing.sin),
+          reduceMotion: ReduceMotion.System,
+        }),
+        -1,
+        true,
+      );
+      outerRingOpacity.value = withRepeat(
+        withTiming(0.28, {
+          duration: 680,
+          easing: Easing.inOut(Easing.sin),
+          reduceMotion: ReduceMotion.System,
+        }),
+        -1,
+        true,
+      );
       haloScale.value = withRepeat(
         withTiming(1.18, {
           duration: 680,
@@ -654,6 +715,24 @@ function OrbisVoiceOrbModalContent(props: {
     }
 
     if (displayPhase === "thinking") {
+      outerRingScale.value = withRepeat(
+        withTiming(1.2, {
+          duration: 520,
+          easing: Easing.inOut(Easing.quad),
+          reduceMotion: ReduceMotion.System,
+        }),
+        -1,
+        true,
+      );
+      outerRingOpacity.value = withRepeat(
+        withTiming(0.24, {
+          duration: 520,
+          easing: Easing.inOut(Easing.quad),
+          reduceMotion: ReduceMotion.System,
+        }),
+        -1,
+        true,
+      );
       haloScale.value = withRepeat(
         withTiming(1.1, {
           duration: 520,
@@ -676,6 +755,24 @@ function OrbisVoiceOrbModalContent(props: {
       return;
     }
 
+    outerRingScale.value = withRepeat(
+      withTiming(1.18, {
+        duration: 1400,
+        easing: Easing.inOut(Easing.sin),
+        reduceMotion: ReduceMotion.System,
+      }),
+      -1,
+      true,
+    );
+    outerRingOpacity.value = withRepeat(
+      withTiming(0.2, {
+        duration: 1400,
+        easing: Easing.inOut(Easing.sin),
+        reduceMotion: ReduceMotion.System,
+      }),
+      -1,
+      true,
+    );
     haloScale.value = withRepeat(
       withTiming(1.09, {
         duration: 1400,
@@ -703,7 +800,20 @@ function OrbisVoiceOrbModalContent(props: {
       -1,
       true,
     );
-  }, [displayPhase, reducedMotion, haloScale, haloOpacity, coreScale]);
+  }, [
+    displayPhase,
+    reducedMotion,
+    outerRingScale,
+    outerRingOpacity,
+    haloScale,
+    haloOpacity,
+    coreScale,
+  ]);
+
+  const outerRingAnimatedStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: outerRingScale.value }],
+    opacity: outerRingOpacity.value,
+  }));
 
   const haloAnimatedStyle = useAnimatedStyle(() => ({
     transform: [{ scale: haloScale.value }],
@@ -738,10 +848,10 @@ function OrbisVoiceOrbModalContent(props: {
     triggerBargeIn();
   };
 
-  const handleSendText = () => {
-    const trimmed = draftText.trim();
+  const sendTextUtterance = (rawText: string): boolean => {
+    const trimmed = rawText.trim();
     const ws = socketRef.current;
-    if (trimmed.length === 0 || !ws || ws.readyState !== WebSocket.OPEN) return;
+    if (trimmed.length === 0 || !ws || ws.readyState !== WebSocket.OPEN) return false;
 
     playback.stopImmediate();
     const nextTurnId = activeTurnIdRef.current + 1;
@@ -752,9 +862,9 @@ function OrbisVoiceOrbModalContent(props: {
     setUserTranscriptFinal(true);
     setAssistantText("");
     setToolPills([]);
+    setApprovalPrompt(null);
     setErrorMessage(null);
     setPhase("thinking");
-    setDraftText("");
     ws.send(
       JSON.stringify({
         type: "utterance_text",
@@ -762,6 +872,20 @@ function OrbisVoiceOrbModalContent(props: {
         turnId: nextTurnId,
       }),
     );
+    return true;
+  };
+
+  const handleSendText = () => {
+    if (sendTextUtterance(draftText)) {
+      setDraftText("");
+    }
+  };
+
+  const handleApprovalDecision = (decision: "yes" | "cancel") => {
+    void Haptics.selectionAsync().catch(() => {});
+    if (!sendTextUtterance(decision)) {
+      setApprovalPrompt(null);
+    }
   };
 
   const handleToggleMute = () => {
@@ -816,6 +940,7 @@ function OrbisVoiceOrbModalContent(props: {
       assistantTurnIdRef.current = -1;
       setAssistantText("");
       setToolPills([]);
+      setApprovalPrompt(null);
       setErrorMessage(null);
       setPhase("thinking");
 
@@ -869,6 +994,16 @@ function OrbisVoiceOrbModalContent(props: {
     props.onClose();
   };
 
+  const handleOpenAgentThread = () => {
+    if (!agentThread || !targetEnvironment) return;
+    const params = {
+      environmentId: String(targetEnvironment.environmentId),
+      threadId: agentThread.threadId,
+    };
+    handleClose();
+    selectDetail({ name: "Thread", params });
+  };
+
   const phaseLabel = !targetEnvironment
     ? gt`No environment paired`
     : !isEnvironmentConnected
@@ -887,25 +1022,34 @@ function OrbisVoiceOrbModalContent(props: {
                   ? gt`Connection issue`
                   : gt`Tap orb to reconnect`;
 
+  const outerRingColorClass =
+    displayPhase === "error"
+      ? "bg-danger"
+      : displayPhase === "thinking"
+        ? "bg-update"
+        : displayPhase === "speaking" || displayPhase === "listening"
+          ? "bg-primary/12"
+          : "bg-subtle-strong";
+
   const haloColorClass =
     displayPhase === "error"
-      ? "bg-danger border-danger-border"
+      ? "bg-danger"
       : displayPhase === "thinking"
-        ? "bg-update border-primary/35"
+        ? "bg-update"
         : displayPhase === "speaking" || displayPhase === "listening"
-          ? "bg-primary/20 border-primary/40"
-          : "bg-subtle-strong border-border";
+          ? "bg-primary/20"
+          : "bg-subtle-strong";
 
   const coreColorClass =
     displayPhase === "error"
-      ? "bg-danger border-danger-border"
+      ? "bg-danger"
       : displayPhase === "thinking"
-        ? "bg-update border-primary"
+        ? "bg-update"
         : displayPhase === "speaking"
-          ? "bg-primary border-primary"
+          ? "bg-primary"
           : displayPhase === "listening"
-            ? "bg-primary/90 border-primary"
-            : "bg-grouped-card border-border";
+            ? "bg-primary/90"
+            : "bg-grouped-card";
 
   const coreIconName =
     displayPhase === "error"
@@ -1025,13 +1169,18 @@ function OrbisVoiceOrbModalContent(props: {
                 >
                   <Animated.View
                     pointerEvents="none"
+                    style={outerRingAnimatedStyle}
+                    className={cn("absolute size-44 rounded-full", outerRingColorClass)}
+                  />
+                  <Animated.View
+                    pointerEvents="none"
                     style={haloAnimatedStyle}
-                    className={cn("absolute size-40 rounded-full border", haloColorClass)}
+                    className={cn("absolute size-36 rounded-full", haloColorClass)}
                   />
                   <Animated.View
                     style={coreAnimatedStyle}
                     className={cn(
-                      "size-28 items-center justify-center rounded-full border-2 shadow-sm",
+                      "size-28 items-center justify-center rounded-full shadow-sm",
                       coreColorClass,
                     )}
                   >
@@ -1059,6 +1208,34 @@ function OrbisVoiceOrbModalContent(props: {
                         {gt`${{ latency: latencyMs }} ms`}
                       </Text>
                     </View>
+                  ) : null}
+                  {agentThread ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={
+                        agentThread.projectTitle.trim().length > 0
+                          ? gt`Open thread in ${{ project: agentThread.projectTitle }}`
+                          : gt`Open thread`
+                      }
+                      onPress={handleOpenAgentThread}
+                      className="flex-row items-center gap-1.5 rounded-full border border-primary/35 bg-update px-3 py-1.5 active:opacity-75"
+                    >
+                      <SymbolView
+                        name="arrow.up.right"
+                        size={13}
+                        tintColorClassName="accent-primary-text"
+                        type="monochrome"
+                      />
+                      <Text
+                        textRole="caption"
+                        numberOfLines={1}
+                        className="max-w-[220px] font-t3-bold text-primary-text"
+                      >
+                        {agentThread.projectTitle.trim().length > 0
+                          ? gt`Open thread · ${{ project: agentThread.projectTitle }}`
+                          : gt`Open thread`}
+                      </Text>
+                    </Pressable>
                   ) : null}
                   {toolPills.map((pill) => (
                     <View
@@ -1130,6 +1307,74 @@ function OrbisVoiceOrbModalContent(props: {
                   </View>
                 ) : null}
               </ScrollView>
+
+              {/* Approval Confirmation Strip */}
+              {approvalPrompt ? (
+                <View
+                  className={cn(
+                    "mx-4 mb-2 rounded-2xl border px-3.5 py-2.5",
+                    approvalPrompt.risk === "high"
+                      ? "border-danger-border bg-danger"
+                      : approvalPrompt.risk === "medium"
+                        ? "border-warning-border bg-warning"
+                        : "border-border bg-grouped-card",
+                  )}
+                >
+                  <View className="flex-row items-start gap-2.5">
+                    <SymbolView
+                      name="exclamationmark.shield"
+                      size={18}
+                      tintColorClassName={
+                        approvalPrompt.risk === "high"
+                          ? "accent-danger-foreground"
+                          : approvalPrompt.risk === "medium"
+                            ? "accent-warning-foreground"
+                            : "accent-primary-text"
+                      }
+                      type="monochrome"
+                    />
+                    <Text
+                      className={cn(
+                        "min-w-0 flex-1 text-sm font-t3-medium",
+                        approvalPrompt.risk === "high"
+                          ? "text-danger-foreground"
+                          : approvalPrompt.risk === "medium"
+                            ? "text-warning-foreground"
+                            : "text-foreground",
+                      )}
+                    >
+                      {approvalPrompt.summary}
+                    </Text>
+                  </View>
+                  <View className="mt-2.5 flex-row items-center justify-end gap-2">
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={gt`Cancel action`}
+                      disabled={!effectiveSocketOpen}
+                      onPress={() => handleApprovalDecision("cancel")}
+                      className="min-h-9 items-center justify-center rounded-full border border-border bg-card px-3.5 active:opacity-75"
+                    >
+                      <Text textRole="footnote" className="font-t3-medium text-foreground">
+                        {gt`Cancel`}
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={gt`Approve action`}
+                      disabled={!effectiveSocketOpen}
+                      onPress={() => handleApprovalDecision("yes")}
+                      className={cn(
+                        "min-h-9 items-center justify-center rounded-full px-4 active:opacity-75",
+                        approvalPrompt.risk === "high" ? "bg-danger-foreground" : "bg-primary",
+                      )}
+                    >
+                      <Text textRole="footnote" className="font-t3-bold text-primary-foreground">
+                        {gt`Approve`}
+                      </Text>
+                    </Pressable>
+                  </View>
+                </View>
+              ) : null}
 
               {/* Quick Text Input + Mic + Send */}
               <View className="flex-row items-end gap-2 border-t border-border-subtle bg-screen px-4 py-3">

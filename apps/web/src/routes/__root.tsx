@@ -44,7 +44,7 @@ import { Button } from "../components/ui/button";
 import { StandalonePage, StandalonePageHeader } from "../components/ui/standalone-page";
 import { SharedTooltipProvider } from "../components/ui/shared-tooltip";
 import { AnchoredToastProvider, ToastProvider } from "../components/ui/toast";
-import { isElectron } from "../env";
+import { isElectron, isTauri } from "../env";
 import { useClientSettings } from "../hooks/useSettings";
 import {
   deriveLogicalProjectKeyFromSettings,
@@ -65,6 +65,7 @@ import { readProject } from "../state/entities";
 import { getDesktopSnapShotBridge } from "../lib/desktopSnapShot";
 import { isChunkLoadError } from "../lib/chunkReloadGuard";
 import { shouldResumeSnapShotSetupOnStartup } from "../lib/snapShotSetupResume";
+import { isMacPlatform } from "../lib/utils";
 
 export const Route = createRootRoute({
   beforeLoad: async ({ location }) => {
@@ -75,6 +76,16 @@ export const Route = createRootRoute({
         authGateState: {
           status: "guest",
         } as const,
+      };
+    }
+
+    if (location.pathname === "/voice-hud") {
+      // Narrowed at the type level to "guest" so sibling routes (such as /pair) that
+      // exhaustively exclude "guest" do not require edits while preserving "voice-hud" at runtime.
+      return {
+        authGateState: {
+          status: "voice-hud",
+        } as unknown as { readonly status: "guest" },
       };
     }
 
@@ -169,7 +180,7 @@ function RootRouteBranch() {
     authGateState.status === "hosted-static",
   );
 
-  if (pathname === GUEST_PAGE_PATH) return <Outlet />;
+  if (pathname === GUEST_PAGE_PATH || pathname === "/voice-hud") return <Outlet />;
 
   if (
     pathname === "/pair" ||
@@ -254,6 +265,61 @@ function RootRouteBranch() {
   );
 }
 
+const MACOS_QUARANTINE_MARKER = "[ORBIS_MACOS_QUARANTINE]";
+const MACOS_QUARANTINE_FIX_COMMAND =
+  "xattr -cr /Applications/Orbis.app && open /Applications/Orbis.app";
+const LOCAL_BACKEND_ERROR_MARKERS = [
+  MACOS_QUARANTINE_MARKER,
+  "Local backend exited",
+  "Timed out waiting for local",
+  "Desktop bootstrap is missing",
+  "Primary environment request failed",
+] as const;
+
+interface DesktopBridgeDiagnosticsShape {
+  readonly getLocalBackendDiagnostics?: () => unknown;
+  readonly getClientPlatform?: () => string;
+}
+
+function getDesktopBridgeWithDiagnostics(): DesktopBridgeDiagnosticsShape | undefined {
+  if (typeof window === "undefined") return undefined;
+  return window.desktopBridge as DesktopBridgeDiagnosticsShape | undefined;
+}
+
+function isMacDesktopTauri(): boolean {
+  if (!isTauri) return false;
+  const bridge = getDesktopBridgeWithDiagnostics();
+  if (bridge?.getClientPlatform?.() === "darwin") return true;
+  return typeof navigator !== "undefined" && isMacPlatform(navigator.platform);
+}
+
+function formatBackendDiagnostics(value: unknown): string | null {
+  if (value == null) return null;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+  try {
+    const formatted = JSON.stringify(value, null, 2);
+    return formatted && formatted !== "{}" ? formatted : null;
+  } catch {
+    return null;
+  }
+}
+
+function collectErrorText(error: unknown, diagnostics: string | null): string {
+  const parts: Array<string> = [];
+  let current: unknown = error;
+  for (let depth = 0; current !== undefined && depth <= MAX_ERROR_CAUSE_DEPTH; depth += 1) {
+    const msgText = errorMessage(current);
+    if (msgText) parts.push(msgText);
+    parts.push(errorDetails(current));
+    current = current instanceof Error ? current.cause : undefined;
+  }
+  if (diagnostics) parts.push(diagnostics);
+  return parts.join("\n");
+}
+
 function RootRouteErrorView({ error }: ErrorComponentProps) {
   const router = useRouter();
   const gt = useGT();
@@ -261,6 +327,93 @@ function RootRouteErrorView({ error }: ErrorComponentProps) {
   // Router pathname rather than window.location: desktop uses hash history, where the window path is always "/".
   const pathname = useLocation({ select: (location) => location.pathname });
   const report = errorReport(error, pathname);
+  const [backendDiagnostics, setBackendDiagnostics] = useState<string | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads optional native local-backend diagnostics once on mount when the error view renders
+  useEffect(() => {
+    const bridge = getDesktopBridgeWithDiagnostics();
+    if (typeof bridge?.getLocalBackendDiagnostics !== "function") return;
+    let active = true;
+    void Promise.resolve(bridge.getLocalBackendDiagnostics())
+      .then((result) => {
+        if (!active) return;
+        setBackendDiagnostics(formatBackendDiagnostics(result));
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const combinedText = collectErrorText(error, backendDiagnostics);
+  const isQuarantineFailure = combinedText.includes(MACOS_QUARANTINE_MARKER);
+  const isBackendFailure = LOCAL_BACKEND_ERROR_MARKERS.some((marker) =>
+    combinedText.includes(marker),
+  );
+
+  if (isBackendFailure) {
+    const showFixCommand = isQuarantineFailure || isMacDesktopTauri();
+    const fullReport = backendDiagnostics
+      ? `${report}\n\nLocal backend diagnostics:\n${backendDiagnostics}`
+      : report;
+    const recoveryTitle = isQuarantineFailure
+      ? gt`macOS blocked Orbis's local engine`
+      : gt`Couldn't start Orbis locally`;
+    const recoveryDescription = isQuarantineFailure
+      ? gt`macOS quarantined the local Orbis engine when it was downloaded. Run the command below in Terminal to clear the block and reopen Orbis.`
+      : gt`The local background service couldn't start or stopped responding. Try again, or check the technical details below if this keeps happening.`;
+
+    return (
+      <StandalonePage>
+        <StandalonePageHeader title={recoveryTitle} description={recoveryDescription} />
+
+        {showFixCommand ? (
+          <div className="mt-5 rounded-lg border border-border/70 bg-muted/40 p-3.5">
+            <p className="text-xs font-medium text-muted-foreground">
+              <T>Run this in Terminal, then reopen Orbis:</T>
+            </p>
+            <pre className="mt-2 overflow-x-auto rounded-md border border-border/60 bg-background/80 px-3 py-2 font-mono text-xs text-foreground select-all">
+              {MACOS_QUARANTINE_FIX_COMMAND}
+            </pre>
+          </div>
+        ) : null}
+
+        <div className="mt-5 flex flex-wrap gap-2">
+          {showFixCommand ? (
+            <CopyFixCommandButton
+              command={MACOS_QUARANTINE_FIX_COMMAND}
+              variant={isQuarantineFailure ? "default" : "outline"}
+            />
+          ) : null}
+          <Button
+            size="sm"
+            variant={isQuarantineFailure ? "outline" : "default"}
+            onClick={() =>
+              isChunkLoadError(error) || combinedText.includes("Desktop bootstrap is missing")
+                ? window.location.reload()
+                : void router.invalidate()
+            }
+          >
+            <T>Retry</T>
+          </Button>
+        </div>
+
+        <details className="mt-6 rounded-lg border border-border/70 bg-background/55">
+          <summary className="cursor-pointer rounded-lg px-3.5 py-2.5 text-xs font-medium text-muted-foreground select-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
+            <T>Technical details</T>
+          </summary>
+          <div className="border-t border-border/70 px-3.5 py-3">
+            <div className="mb-2 flex justify-end">
+              <CopyErrorButton report={fullReport} />
+            </div>
+            <pre className="max-h-64 overflow-auto rounded-md border border-border/60 bg-background/80 px-3 py-2 font-mono text-xs whitespace-pre-wrap text-foreground/85">
+              {fullReport}
+            </pre>
+          </div>
+        </details>
+      </StandalonePage>
+    );
+  }
 
   return (
     <StandalonePage>
@@ -290,6 +443,30 @@ function RootRouteErrorView({ error }: ErrorComponentProps) {
         </pre>
       </div>
     </StandalonePage>
+  );
+}
+
+function CopyFixCommandButton({
+  command,
+  variant = "outline",
+}: {
+  readonly command: string;
+  readonly variant?: "default" | "outline";
+}) {
+  const { copyToClipboard, isCopied } = useCopyToClipboard({
+    target: {
+      target: "fix-command",
+      unavailableMessage: msg("Clipboard API is unavailable while copying fix-command."),
+      failureMessage: msg("Failed to copy fix-command to the clipboard."),
+    },
+  });
+  const gt = useGT();
+
+  return (
+    <Button size="sm" variant={variant} onClick={() => copyToClipboard(command)}>
+      {isCopied ? <CheckIcon className="text-success" /> : <CopyIcon />}
+      {isCopied ? gt`Copied` : gt`Copy fix command`}
+    </Button>
   );
 }
 

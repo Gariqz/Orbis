@@ -12,6 +12,7 @@ mod settings;
 pub mod updater;
 mod vibrancy;
 mod voice;
+mod voice_daemon;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -21,6 +22,7 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 use tauri::menu::{MenuBuilder, MenuItem, MenuItemBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::webview::{Color, PermissionKind, PermissionResponse};
 use tauri::{
     AppHandle, DragDropEvent, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, WindowEvent, Wry,
@@ -46,9 +48,83 @@ const TAURI_BRIDGE_SCRIPT: &str = include_str!("../bridge/tauriBridge.js");
 const WINDOW_HIDDEN_SCRIPT: &str = "window.dispatchEvent(new CustomEvent('orbis:window-hidden'))";
 const WINDOW_SHOWN_SCRIPT: &str = "window.dispatchEvent(new CustomEvent('orbis:window-shown'))";
 const OPEN_UPDATE_MODAL_EVENT: &str = "orbis:open-update-modal";
+pub const VOICE_HUD_WINDOW_LABEL: &str = "orbis-hud";
+pub const VOICE_HUD_STATE_EVENT: &str = "orbis:voice-hud-state";
+const VOICE_HUD_WIDTH: f64 = 380.0;
+const VOICE_HUD_HEIGHT: f64 = 190.0;
+const VOICE_HUD_TOP_MARGIN: f64 = 18.0;
 const AUTO_UNLOAD_GRACE_SECS: u64 = 180;
 const BACKGROUND_UPDATE_INITIAL_DELAY_SECS: u64 = 12;
 const BACKGROUND_UPDATE_INTERVAL_SECS: u64 = 4 * 60 * 60;
+
+const VOICE_BRIDGE_PATCH_SCRIPT: &str = r#"(() => {
+  if (typeof window === "undefined" || !window.desktopBridge) return;
+  const tauri = window.__TAURI__;
+  const tauriInternals = window.__TAURI_INTERNALS__;
+  function invoke(cmd, args) {
+    if (tauri && tauri.core && typeof tauri.core.invoke === "function") {
+      return tauri.core.invoke(cmd, args);
+    }
+    if (tauriInternals && typeof tauriInternals.invoke === "function") {
+      return tauriInternals.invoke(cmd, args);
+    }
+    return Promise.reject(new Error("Tauri invoke API unavailable"));
+  }
+  function listenEvent(eventName, handler) {
+    if (typeof handler !== "function") return () => {};
+    if (tauri && tauri.event && typeof tauri.event.listen === "function") {
+      let unlisten = null;
+      let active = true;
+      tauri.event
+        .listen(eventName, (event) => {
+          if (active) handler(event.payload);
+        })
+        .then((fn) => {
+          if (!active) {
+            fn();
+          } else {
+            unlisten = fn;
+          }
+        })
+        .catch(() => {});
+      return () => {
+        active = false;
+        if (unlisten) unlisten();
+      };
+    }
+    const listeners = (window.__T3_TAURI_EVENTS__ = window.__T3_TAURI_EVENTS__ || {});
+    const set = (listeners[eventName] = listeners[eventName] || new Set());
+    set.add(handler);
+    return () => set.delete(handler);
+  }
+  window.desktopBridge.setVoiceSettings = (input) =>
+    invoke("set_voice_settings", {
+      mode: input?.mode ?? null,
+      hotkey: input?.hotkey ?? null,
+      backgroundReaction: input?.backgroundReaction ?? null,
+      followUpWindowSeconds:
+        typeof input?.followUpWindowSeconds === "number" && Number.isFinite(input.followUpWindowSeconds)
+          ? Math.max(0, Math.floor(input.followUpWindowSeconds))
+          : null,
+      muteMinutes:
+        input && Object.prototype.hasOwnProperty.call(input, "muteMinutes")
+          ? input.muteMinutes === null
+            ? 0
+            : typeof input.muteMinutes === "number" && Number.isFinite(input.muteMinutes)
+              ? Math.max(0, Math.floor(input.muteMinutes))
+              : null
+          : null,
+    });
+  window.desktopBridge.requestMicrophonePermission = () =>
+    invoke("request_microphone_permission");
+  window.desktopBridge.getVoiceHudState = () => invoke("get_voice_hud_state");
+  window.desktopBridge.sendVoiceHudAction = (action) =>
+    invoke("send_voice_hud_action", { action: String(action ?? "") });
+  window.desktopBridge.onVoiceHudState = (listener) =>
+    listenEvent("orbis:voice-hud-state", listener);
+  window.desktopBridge.getLocalBackendDiagnostics = () =>
+    invoke("get_local_backend_diagnostics");
+})();"#;
 
 fn detect_client_platform() -> &'static str {
     if cfg!(target_os = "macos") {
@@ -126,7 +202,77 @@ fn build_initialization_script(
             "displayName": display_name,
         },
     });
-    format!("window.__T3_TAURI_INIT__ = {init_payload};\n{TAURI_BRIDGE_SCRIPT}")
+    format!(
+        "window.__T3_TAURI_INIT__ = {init_payload};\n{TAURI_BRIDGE_SCRIPT}\n{VOICE_BRIDGE_PATCH_SCRIPT}"
+    )
+}
+
+fn build_voice_hud_init_script() -> String {
+    let platform = detect_client_platform();
+    format!(
+        r##"(() => {{
+  if (typeof window === "undefined") return;
+  try {{ window.history.replaceState(null, "", "/voice-hud"); }} catch {{}}
+  window.location.hash = "#/voice-hud";
+  if (window.desktopBridge) return;
+  const tauri = window.__TAURI__;
+  const tauriInternals = window.__TAURI_INTERNALS__;
+  function invoke(cmd, args) {{
+    if (tauri && tauri.core && typeof tauri.core.invoke === "function") {{
+      return tauri.core.invoke(cmd, args);
+    }}
+    if (tauriInternals && typeof tauriInternals.invoke === "function") {{
+      return tauriInternals.invoke(cmd, args);
+    }}
+    return Promise.reject(new Error("Tauri invoke API unavailable"));
+  }}
+  function listenEvent(eventName, handler) {{
+    if (typeof handler !== "function") return () => {{}};
+    if (tauri && tauri.event && typeof tauri.event.listen === "function") {{
+      let unlisten = null;
+      let active = true;
+      tauri.event
+        .listen(eventName, (event) => {{
+          if (active) handler(event.payload);
+        }})
+        .then((fn) => {{
+          if (!active) {{
+            fn();
+          }} else {{
+            unlisten = fn;
+          }}
+        }})
+        .catch(() => {{}});
+      return () => {{
+        active = false;
+        if (unlisten) unlisten();
+      }};
+    }}
+    const listeners = (window.__T3_TAURI_EVENTS__ = window.__T3_TAURI_EVENTS__ || {{}});
+    const set = (listeners[eventName] = listeners[eventName] || new Set());
+    set.add(handler);
+    return () => set.delete(handler);
+  }}
+  const noopUnsubscribe = () => () => {{}};
+  window.desktopBridge = {{
+    getAppBranding: () => null,
+    getClientPlatform: () => "{platform}",
+    getSystemLocale: () => "en-US",
+    getPreferredSystemLanguages: () => ["en-US"],
+    getRelayTelemetryEnabled: () => false,
+    getLocalEnvironmentEnabled: () => false,
+    getLocalEnvironmentBootstraps: () => [],
+    getClientSettings: async () => null,
+    onMenuAction: noopUnsubscribe,
+    pasteAsText: async () => {{}},
+    getUpdateState: async () => ({{ enabled: false, status: "disabled", channel: "latest", currentVersion: "", hostArch: "other", appArch: "other", runningUnderArm64Translation: false, availableVersion: null, downloadedVersion: null, releaseNotes: [], releaseNotesMarkdown: null, omittedReleaseCount: 0, downloadPercent: null, checkedAt: null, message: null, errorContext: null, canRetry: false }}),
+    onUpdateState: noopUnsubscribe,
+    getVoiceHudState: () => invoke("get_voice_hud_state"),
+    sendVoiceHudAction: (action) => invoke("send_voice_hud_action", {{ action: String(action ?? "") }}),
+    onVoiceHudState: (listener) => listenEvent("{VOICE_HUD_STATE_EVENT}", listener),
+  }};
+}})();"##
+    )
 }
 
 fn emit_window_hidden(window: &WebviewWindow) {
@@ -292,7 +438,11 @@ fn build_main_window(
             .title(app_display_name(cfg!(debug_assertions)))
             .min_inner_size(400.0, 360.0)
             .visible(visible)
-            .initialization_script(&init_script);
+            .initialization_script(&init_script)
+            .on_permission_request(|_webview, kind| match kind {
+                PermissionKind::Microphone => PermissionResponse::Allow,
+                _ => PermissionResponse::Default,
+            });
 
     if let Some(bounds) = restored_bounds.as_ref() {
         window_builder = window_builder
@@ -327,6 +477,79 @@ fn build_main_window(
         let _ = window.set_focus();
     }
     Ok(window)
+}
+
+fn ensure_voice_hud_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+    if let Some(existing) = app.get_webview_window(VOICE_HUD_WINDOW_LABEL) {
+        return Ok(existing);
+    }
+
+    let primary_rect = app
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .map(|monitor| {
+            let scale = if monitor.scale_factor().is_finite() && monitor.scale_factor() > 0.0 {
+                monitor.scale_factor()
+            } else {
+                1.0
+            };
+            let pos = monitor.position();
+            let size = monitor.size();
+            DisplayRect {
+                x: (pos.x as f64 / scale).round() as i32,
+                y: (pos.y as f64 / scale).round() as i32,
+                width: (size.width as f64 / scale).round().max(1.0) as u32,
+                height: (size.height as f64 / scale).round().max(1.0) as u32,
+            }
+        })
+        .or_else(|| collect_display_rects(app).into_iter().next());
+
+    let (x, y) = if let Some(rect) = primary_rect {
+        (
+            rect.x as f64 + (rect.width as f64 - VOICE_HUD_WIDTH) / 2.0,
+            rect.y as f64 + VOICE_HUD_TOP_MARGIN,
+        )
+    } else {
+        (400.0, VOICE_HUD_TOP_MARGIN)
+    };
+
+    let hud_init_script = build_voice_hud_init_script();
+    WebviewWindowBuilder::new(app, VOICE_HUD_WINDOW_LABEL, WebviewUrl::App("index.html".into()))
+        .title("Orbis Voice HUD")
+        .inner_size(VOICE_HUD_WIDTH, VOICE_HUD_HEIGHT)
+        .position(x, y)
+        .decorations(false)
+        .transparent(true)
+        .background_color(Color(0, 0, 0, 0))
+        .shadow(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .visible(false)
+        .focused(false)
+        .focusable(false)
+        .initialization_script(&hud_init_script)
+        .on_permission_request(|_webview, kind| match kind {
+            PermissionKind::Microphone => PermissionResponse::Allow,
+            _ => PermissionResponse::Default,
+        })
+        .build()
+}
+
+pub fn update_voice_hud(app: &AppHandle, snapshot: crate::voice_daemon::VoiceHudSnapshot) {
+    let _ = app.emit(VOICE_HUD_STATE_EVENT, &snapshot);
+    let app_handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if snapshot.visible {
+            if let Ok(win) = ensure_voice_hud_window(&app_handle) {
+                let _ = win.show();
+                let _ = win.emit(VOICE_HUD_STATE_EVENT, &snapshot);
+            }
+        } else if let Some(win) = app_handle.get_webview_window(VOICE_HUD_WINDOW_LABEL) {
+            let _ = win.hide();
+        }
+    });
 }
 
 pub fn cancel_auto_unload_timer(app: &AppHandle) {
@@ -494,7 +717,7 @@ fn perform_explicit_quit(app: &AppHandle) {
         state.explicit_quit.store(true, Ordering::Release);
     }
     if let Some(voice) = app.try_state::<voice::VoiceController>() {
-        voice.stop_kws();
+        voice.stop_all();
     }
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -811,6 +1034,29 @@ fn handle_menu_event(app_handle: &AppHandle, id: &str) {
         menu::TRAY_QUICK_VOICE_CAPTURE_ID => {
             voice::trigger_capture(app_handle, "tray");
         }
+        "tray-voice-toggle" => {
+            let handle = app_handle.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                if let Some(voice) = handle.try_state::<voice::VoiceController>() {
+                    voice.toggle_always_on_from_tray(&handle);
+                }
+            });
+        }
+        "tray-voice-mute" => {
+            let handle = app_handle.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                if let Some(voice) = handle.try_state::<voice::VoiceController>() {
+                    let status = voice.status();
+                    let currently_muted =
+                        status.muted_until.is_some() || status.daemon_state == "muted";
+                    if currently_muted {
+                        voice.set_mute_minutes(&handle, None);
+                    } else {
+                        voice.set_mute_minutes(&handle, Some(15));
+                    }
+                }
+            });
+        }
         "tray-hide" => {
             if let Some(window) = app_handle.get_webview_window("main") {
                 capture_and_save_window_bounds(app_handle, &window);
@@ -930,13 +1176,85 @@ fn collect_display_rects(app: &AppHandle) -> Vec<DisplayRect> {
         .collect()
 }
 
+fn tray_voice_toggle_label(daemon_state: voice_daemon::DaemonPhase, muted: bool) -> &'static str {
+    if muted || daemon_state == voice_daemon::DaemonPhase::Muted {
+        "Always-On 'Orbis': Muted"
+    } else if daemon_state == voice_daemon::DaemonPhase::Off {
+        "Always-On 'Orbis': Off"
+    } else {
+        "Always-On 'Orbis': Listening"
+    }
+}
+
+fn tray_voice_mute_label(daemon_state: voice_daemon::DaemonPhase, muted: bool) -> &'static str {
+    if muted || daemon_state == voice_daemon::DaemonPhase::Muted {
+        "Resume 'Orbis'"
+    } else {
+        "Mute 'Orbis' (15 min)"
+    }
+}
+
+pub fn update_tray_voice_status(
+    app: &AppHandle,
+    daemon_state: voice_daemon::DaemonPhase,
+    muted: bool,
+) {
+    let is_muted = muted || daemon_state == voice_daemon::DaemonPhase::Muted;
+    let is_active = daemon_state != voice_daemon::DaemonPhase::Off;
+    if let Some(state) = app.try_state::<AppState>() {
+        if let Ok(guard) = state.tray_voice_toggle.lock()
+            && let Some(item) = guard.as_ref()
+        {
+            let _ = item.set_text(tray_voice_toggle_label(daemon_state, is_muted));
+        }
+        if let Ok(guard) = state.tray_voice_mute.lock()
+            && let Some(item) = guard.as_ref()
+        {
+            let _ = item.set_text(tray_voice_mute_label(daemon_state, is_muted));
+            let _ = item.set_enabled(is_active);
+        }
+    }
+    if let Some(tray) = app.tray_by_id("orbis-tray") {
+        let tooltip = if is_active && !is_muted && daemon_state != voice_daemon::DaemonPhase::Error {
+            "Orbis — Listening for 'Orbis'"
+        } else {
+            "Orbis"
+        };
+        let _ = tray.set_tooltip(Some(tooltip));
+    }
+}
+
+struct TrayMenuHandles {
+    next_automation: MenuItem<Wry>,
+    pause_automations: MenuItem<Wry>,
+    voice_toggle: MenuItem<Wry>,
+    voice_mute: MenuItem<Wry>,
+}
+
 fn install_system_tray(
     app: &AppHandle,
     automations_paused: bool,
-) -> tauri::Result<(MenuItem<Wry>, MenuItem<Wry>)> {
+    initial_voice_mode: &str,
+) -> tauri::Result<TrayMenuHandles> {
     let show_item = MenuItemBuilder::with_id("tray-show", "Show Orbis").build(app)?;
     let hide_item = MenuItemBuilder::with_id("tray-hide", "Hide to Tray").build(app)?;
     let quick_voice_item = menu::build_quick_voice_capture_tray_item(app)?;
+    let initial_phase = if initial_voice_mode == "wake-word" {
+        voice_daemon::DaemonPhase::Standby
+    } else {
+        voice_daemon::DaemonPhase::Off
+    };
+    let toggle_voice_item = MenuItemBuilder::with_id(
+        "tray-voice-toggle",
+        tray_voice_toggle_label(initial_phase, false),
+    )
+    .build(app)?;
+    let mute_voice_item = MenuItemBuilder::with_id(
+        "tray-voice-mute",
+        tray_voice_mute_label(initial_phase, false),
+    )
+    .enabled(initial_phase != voice_daemon::DaemonPhase::Off)
+    .build(app)?;
     let next_automation_item =
         MenuItemBuilder::with_id("tray-next-automation", "Next: No scheduled runs")
             .enabled(false)
@@ -957,6 +1275,8 @@ fn install_system_tray(
         .item(&hide_item)
         .separator()
         .item(&quick_voice_item)
+        .item(&toggle_voice_item)
+        .item(&mute_voice_item)
         .separator()
         .item(&next_automation_item)
         .item(&open_automations_item)
@@ -969,7 +1289,11 @@ fn install_system_tray(
 
     let mut tray_builder = TrayIconBuilder::with_id("orbis-tray")
         .menu(&tray_menu)
-        .tooltip("Orbis")
+        .tooltip(if initial_phase != voice_daemon::DaemonPhase::Off {
+            "Orbis — Listening for 'Orbis'"
+        } else {
+            "Orbis"
+        })
         .show_menu_on_left_click(false)
         .on_tray_icon_event(|tray, event| match event {
             TrayIconEvent::Click {
@@ -991,7 +1315,12 @@ fn install_system_tray(
     }
 
     tray_builder.build(app)?;
-    Ok((next_automation_item, pause_automations_item))
+    Ok(TrayMenuHandles {
+        next_automation: next_automation_item,
+        pause_automations: pause_automations_item,
+        voice_toggle: toggle_voice_item,
+        voice_mute: mute_voice_item,
+    })
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -1025,13 +1354,20 @@ pub fn run() {
             });
 
             let backend = if local_enabled {
-                tauri::async_runtime::block_on(BackendManager::spawn(
+                match tauri::async_runtime::block_on(BackendManager::spawn(
                     &paths,
                     resource_dir.clone(),
                     &exposure,
                     os_control_env,
-                ))
-                .map_err(std::io::Error::other)?
+                )) {
+                    Ok(manager) => manager,
+                    Err(err) => {
+                        eprintln!("[t3-server] Local backend startup failed: {err}");
+                        let quarantine = err.contains("[ORBIS_MACOS_QUARANTINE]");
+                        let log_path = Some(crate::backend::backend_log_path(&paths));
+                        BackendManager::failed(err, log_path, quarantine)
+                    }
+                }
             } else {
                 BackendManager::disabled()
             };
@@ -1061,8 +1397,11 @@ pub fn run() {
                 .and_then(|b| clamp_window_bounds(b, &displays));
 
             menu::install_app_menu(app.handle())?;
-            let (next_automation_item, pause_automations_item) =
-                install_system_tray(app.handle(), desktop_settings.automations_paused)?;
+            let tray_handles = install_system_tray(
+                app.handle(),
+                desktop_settings.automations_paused,
+                &desktop_settings.voice_hands_free_mode,
+            )?;
 
             let state_dir = paths
                 .desktop_settings_path
@@ -1073,18 +1412,12 @@ pub fn run() {
                 &state_dir,
                 &desktop_settings.voice_hands_free_mode,
                 &desktop_settings.voice_hotkey,
+                &desktop_settings.voice_background_reaction,
+                desktop_settings.voice_follow_up_seconds,
             );
             app.manage(os_control_state);
             app.manage(voice_controller);
             app.manage(drop_files::DropGrantRegistry::default());
-
-            let handle_for_voice = app.handle().clone();
-            tauri::async_runtime::spawn_blocking(move || {
-                if let Some(voice) = handle_for_voice.try_state::<voice::VoiceController>() {
-                    voice.initialize(&handle_for_voice);
-                }
-                os_control::register_kill_switch(&handle_for_voice);
-            });
 
             let mut updater_runtime = updater::TauriUpdaterRuntime::initial(
                 &app_version,
@@ -1112,8 +1445,18 @@ pub fn run() {
                 auto_unload_task: Mutex::new(None),
                 saved_bounds: Mutex::new(restored_bounds.clone()),
                 quit_shortcut: Mutex::new(QuitShortcutTracker::default()),
-                tray_next_automation: Mutex::new(Some(next_automation_item)),
-                tray_pause_automations: Mutex::new(Some(pause_automations_item)),
+                tray_next_automation: Mutex::new(Some(tray_handles.next_automation)),
+                tray_pause_automations: Mutex::new(Some(tray_handles.pause_automations)),
+                tray_voice_toggle: Mutex::new(Some(tray_handles.voice_toggle)),
+                tray_voice_mute: Mutex::new(Some(tray_handles.voice_mute)),
+            });
+
+            let handle_for_voice = app.handle().clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                if let Some(voice) = handle_for_voice.try_state::<voice::VoiceController>() {
+                    voice.initialize(&handle_for_voice);
+                }
+                os_control::register_kill_switch(&handle_for_voice);
             });
 
             #[cfg(unix)]
@@ -1131,7 +1474,7 @@ pub fn run() {
                             state.explicit_quit.store(true, Ordering::Release);
                         }
                         if let Some(voice) = handle_for_signal.try_state::<voice::VoiceController>() {
-                            voice.stop_kws();
+                            voice.stop_all();
                         }
                         backend_for_signal.shutdown().await;
                         handle_for_signal.exit(0);
@@ -1179,6 +1522,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::get_local_environment_bearer_token,
             commands::get_local_environment_bootstraps,
+            commands::get_local_backend_diagnostics,
             commands::get_host_environment_id,
             commands::get_database_migration_progress,
             commands::get_local_environment_enabled,
@@ -1235,6 +1579,9 @@ pub fn run() {
             commands::get_voice_settings,
             commands::set_voice_settings,
             commands::trigger_voice_capture,
+            commands::request_microphone_permission,
+            commands::get_voice_hud_state,
+            commands::send_voice_hud_action,
             commands::get_os_control_status,
             commands::open_os_permission_pane,
             commands::abort_os_control,
@@ -1246,23 +1593,26 @@ pub fn run() {
         RunEvent::ExitRequested { api, .. } => {
             if let Some(state) = app_handle.try_state::<AppState>() {
                 let explicit_quit = state.explicit_quit.load(Ordering::Acquire);
+                let suppressed = state
+                    .suppress_next_exit_for_tray_unload
+                    .swap(false, Ordering::AcqRel);
+                let settings = read_desktop_settings(&state.paths);
                 if !explicit_quit
-                    && state
-                        .suppress_next_exit_for_tray_unload
-                        .swap(false, Ordering::AcqRel)
+                    && (suppressed
+                        || (settings.close_to_tray && settings.local_environment_enabled))
                 {
                     api.prevent_exit();
                     return;
                 }
                 if let Some(voice) = app_handle.try_state::<voice::VoiceController>() {
-                    voice.stop_kws();
+                    voice.stop_all();
                 }
                 tauri::async_runtime::block_on(state.backend.shutdown());
             }
         }
         RunEvent::Exit => {
             if let Some(voice) = app_handle.try_state::<voice::VoiceController>() {
-                voice.stop_kws();
+                voice.stop_all();
             }
             if let Some(state) = app_handle.try_state::<AppState>() {
                 tauri::async_runtime::block_on(state.backend.shutdown());
@@ -1316,6 +1666,25 @@ mod tests {
         let script = build_initialization_script("0.1.13", true, &[], None);
         assert!(script.contains(r#""baseName":"Orbis""#));
         assert!(!script.contains("T3 Code Rust"));
+        assert!(script.contains("requestMicrophonePermission"));
+        assert!(script.contains("getVoiceHudState"));
+        assert!(script.contains("sendVoiceHudAction"));
+        assert!(script.contains("onVoiceHudState"));
+        assert!(script.contains("getLocalBackendDiagnostics"));
+        assert!(script.contains("backgroundReaction"));
+        assert!(script.contains("followUpWindowSeconds"));
+        assert!(script.contains("muteMinutes"));
+    }
+
+    #[test]
+    fn voice_hud_init_script_exposes_minimal_hud_bridge_and_route() {
+        let script = build_voice_hud_init_script();
+        assert!(script.contains("/voice-hud"));
+        assert!(script.contains("#/voice-hud"));
+        assert!(script.contains("getVoiceHudState"));
+        assert!(script.contains("sendVoiceHudAction"));
+        assert!(script.contains("onVoiceHudState"));
+        assert!(!script.contains("setVoiceSettings"));
     }
 
     #[test]

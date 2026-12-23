@@ -151,7 +151,9 @@ process.on("message", async (message) => {
         supportsStreaming: model.capabilities.supportsStreaming,
         supportsLongForm: model.supports("long_form"),
         supportsTranslation: model.capabilities.supportsTranslate,
-        supportsVocabulary: model.supports("vocabulary") });
+        supportsVocabulary: model.supports("vocabulary"),
+        supportsInitialPrompt: model.supports("initial_prompt"),
+        acceptsWhisper: typeof model.accepts === "function" ? model.accepts({ kind: "whisper" }) : false });
     } else if (message.kind === "begin") {
       await begin(message, true);
       process.send({ type: "t3-speech-reply", ok: true });
@@ -195,6 +197,8 @@ type Reply = {
   readonly supportsLongForm?: boolean;
   readonly supportsTranslation?: boolean;
   readonly supportsVocabulary?: boolean;
+  readonly supportsInitialPrompt?: boolean;
+  readonly acceptsWhisper?: boolean;
   readonly backend?: string;
   readonly languages?: unknown;
   readonly revision?: number;
@@ -421,6 +425,8 @@ async function loadNativeSpeechModelOnce(
     supportsLongForm: loaded.supportsLongForm === true,
     supportsTranslation: loaded.supportsTranslation === true,
     supportsVocabulary: loaded.supportsVocabulary === true,
+    supportsInitialPrompt: loaded.supportsInitialPrompt === true,
+    acceptsWhisper: loaded.acceptsWhisper === true,
     begin: async (options: NativeSpeechOptions, filterSilence: boolean, vadPath?: string) => {
       await send({ kind: "begin", options, filterSilence, vadPath });
     },
@@ -475,4 +481,5 @@ type NativeSpeechOptions = {
   readonly targetLanguage?: "en";
   readonly language?: string;
   readonly vocabulary?: readonly string[];
+  readonly family?: { readonly kind: "whisper"; readonly initialPrompt: string };
 };

@@ -90,6 +90,7 @@ import * as TtsService from "./speech/TtsService.ts";
 import * as ImageGenerationService from "./media/ImageGenerationService.ts";
 import { speechHttpApiLayer } from "./speech/http.ts";
 import { speechStreamRouteLayer } from "./speech/stream.ts";
+import * as OrbisVoiceAgentService from "./voice/OrbisVoiceAgentService.ts";
 import { orbisVoiceRouteLayer } from "./voice/OrbisVoiceSocket.ts";
 import * as PullRequestProviderRegistry from "./pullRequest/PullRequestProviderRegistry.ts";
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
@@ -1047,9 +1048,10 @@ const layerBindAutomationDelivery = Layer.effectDiscard(
   }),
 );
 
-const layerRuntimeDependencies = layerBindAutomationDelivery.pipe(
-  Layer.provideMerge(layerRuntimeDependenciesBase),
-);
+const layerRuntimeDependencies = Layer.mergeAll(
+  layerBindAutomationDelivery,
+  OrbisVoiceAgentService.layer,
+).pipe(Layer.provideMerge(layerRuntimeDependenciesBase));
 
 const PauseAutomationsBody = Schema.Struct({
   enabled: Schema.optional(Schema.Boolean),

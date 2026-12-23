@@ -1,9 +1,12 @@
+use std::collections::VecDeque;
+use std::fs::{File, OpenOptions};
+use std::io::Write;
 use std::net::TcpListener;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, RwLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex as StdMutex, RwLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use hmac::{Hmac, Mac};
 use rand::RngCore;
@@ -26,6 +29,139 @@ const READINESS_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const READINESS_TIMEOUT: Duration = Duration::from_secs(45);
 const BEARER_RETRY_INTERVAL: Duration = Duration::from_millis(500);
 const BEARER_RETRY_TIMEOUT: Duration = Duration::from_secs(30);
+const MAX_RECENT_STDERR_LINES: usize = 40;
+const STDERR_EXCERPT_LINES: usize = 6;
+const MAX_LOG_FILE_BYTES: u64 = 2 * 1024 * 1024;
+const QUARANTINE_CHECK_TIMEOUT: Duration = Duration::from_secs(3);
+const QUARANTINE_ERROR_PREFIX: &str = "[ORBIS_MACOS_QUARANTINE]";
+
+pub fn backend_log_path(paths: &T3Paths) -> PathBuf {
+    let state_dir = paths
+        .desktop_settings_path
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| paths.base_dir.join("userdata"));
+    state_dir.join("logs").join("desktop-backend.log")
+}
+
+#[cfg(target_os = "macos")]
+pub fn detect_macos_quarantine(path: &Path) -> bool {
+    let Ok(mut child) = std::process::Command::new("/usr/bin/xattr")
+        .args(["-p", "com.apple.quarantine"])
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+
+    let deadline = Instant::now() + QUARANTINE_CHECK_TIMEOUT;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(_) => return false,
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn detect_macos_quarantine(_path: &Path) -> bool {
+    false
+}
+
+fn format_quarantine_error(node_bin: &Path, server_entry: &Path, detail: &str) -> String {
+    format!(
+        "{QUARANTINE_ERROR_PREFIX} macOS quarantined the bundled local engine (`{}` / `{}`). {detail} Run: xattr -cr /Applications/Orbis.app && open /Applications/Orbis.app",
+        node_bin.display(),
+        server_entry.display()
+    )
+}
+
+fn should_log_stdout_line(line: &str) -> bool {
+    cfg!(debug_assertions)
+        || line.contains("ERROR")
+        || line.contains("WARN")
+        || line.contains("Migrations")
+        || line.contains("Listening")
+}
+
+fn open_backend_log_file(log_path: &Path) -> Option<Arc<StdMutex<Option<File>>>> {
+    let parent = log_path.parent()?;
+    std::fs::create_dir_all(parent).ok()?;
+    if let Ok(meta) = std::fs::metadata(log_path)
+        && meta.len() > MAX_LOG_FILE_BYTES
+    {
+        let _ = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(log_path);
+    }
+    let file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log_path)
+        .ok()?;
+    Some(Arc::new(StdMutex::new(Some(file))))
+}
+
+fn append_log_line(log_file: &Option<Arc<StdMutex<Option<File>>>>, stream: &str, line: &str) {
+    let Some(shared) = log_file.as_ref() else {
+        return;
+    };
+    if let Ok(mut guard) = shared.lock()
+        && let Some(file) = guard.as_mut()
+    {
+        let _ = writeln!(file, "[{stream}] {line}");
+    }
+}
+
+fn push_recent_stderr(recent_stderr: &StdMutex<VecDeque<String>>, line: String) {
+    if let Ok(mut guard) = recent_stderr.lock() {
+        while guard.len() >= MAX_RECENT_STDERR_LINES {
+            guard.pop_front();
+        }
+        guard.push_back(line);
+    }
+}
+
+fn format_stderr_tail(recent_stderr: &StdMutex<VecDeque<String>>) -> Option<String> {
+    let guard = recent_stderr.lock().ok()?;
+    if guard.is_empty() {
+        return None;
+    }
+    let start = guard.len().saturating_sub(STDERR_EXCERPT_LINES);
+    let excerpt = guard.iter().skip(start).cloned().collect::<Vec<_>>().join(" | ");
+    (!excerpt.is_empty()).then_some(excerpt)
+}
+
+fn append_stderr_context(base: &str, recent_stderr: &StdMutex<VecDeque<String>>) -> String {
+    match format_stderr_tail(recent_stderr) {
+        Some(tail) => format!("{base} Recent stderr: {tail}"),
+        None => base.to_string(),
+    }
+}
+
+fn record_startup_error(
+    slot: &RwLock<Option<String>>,
+    log_file: &Option<Arc<StdMutex<Option<File>>>>,
+    message: &str,
+) {
+    if let Ok(mut guard) = slot.write() {
+        *guard = Some(message.to_string());
+    }
+    append_log_line(log_file, "startup-error", message);
+}
 
 pub fn current_epoch_ms() -> u64 {
     SystemTime::now()
@@ -150,6 +286,8 @@ struct BackendInner {
     ws_base_url: String,
     bootstrap_secret: String,
     readiness_secret: String,
+    node_bin: PathBuf,
+    server_entry: PathBuf,
     child: Mutex<Option<Child>>,
     child_pid: Mutex<Option<u32>>,
     bearer_token: Mutex<Option<String>>,
@@ -157,6 +295,10 @@ struct BackendInner {
     ready_rx: watch::Receiver<bool>,
     exited: AtomicBool,
     http: reqwest::Client,
+    recent_stderr: Arc<StdMutex<VecDeque<String>>>,
+    last_startup_error: Arc<RwLock<Option<String>>>,
+    quarantine_detected: Arc<AtomicBool>,
+    log_file: Option<Arc<StdMutex<Option<File>>>>,
 }
 
 #[derive(Debug, Clone)]
@@ -170,6 +312,10 @@ pub struct BackendManager {
     inner: Arc<RwLock<Option<Arc<BackendInner>>>>,
     restart_lock: Arc<Mutex<()>>,
     os_control: Option<OsControlEnvConfig>,
+    recent_stderr: Arc<StdMutex<VecDeque<String>>>,
+    last_startup_error: Arc<RwLock<Option<String>>>,
+    log_path: Arc<RwLock<Option<PathBuf>>>,
+    quarantine_detected: Arc<AtomicBool>,
 }
 
 impl BackendManager {
@@ -178,6 +324,22 @@ impl BackendManager {
             inner: Arc::new(RwLock::new(None)),
             restart_lock: Arc::new(Mutex::new(())),
             os_control: None,
+            recent_stderr: Arc::new(StdMutex::new(VecDeque::new())),
+            last_startup_error: Arc::new(RwLock::new(None)),
+            log_path: Arc::new(RwLock::new(None)),
+            quarantine_detected: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    pub fn failed(error: String, log_path: Option<PathBuf>, quarantine_detected: bool) -> Self {
+        Self {
+            inner: Arc::new(RwLock::new(None)),
+            restart_lock: Arc::new(Mutex::new(())),
+            os_control: None,
+            recent_stderr: Arc::new(StdMutex::new(VecDeque::new())),
+            last_startup_error: Arc::new(RwLock::new(Some(error))),
+            log_path: Arc::new(RwLock::new(log_path)),
+            quarantine_detected: Arc::new(AtomicBool::new(quarantine_detected)),
         }
     }
 
@@ -189,17 +351,63 @@ impl BackendManager {
         self.current_inner().map(|inner| inner.port)
     }
 
+    pub fn last_startup_error(&self) -> Option<String> {
+        self.last_startup_error
+            .read()
+            .ok()
+            .and_then(|guard| guard.clone())
+    }
+
+    pub fn diagnostics(&self) -> serde_json::Value {
+        let current = self.current_inner();
+        let ready = current
+            .as_ref()
+            .is_some_and(|inner| *inner.ready_rx.borrow());
+        let port = current.map(|inner| inner.port);
+        let log_path = self
+            .log_path
+            .read()
+            .ok()
+            .and_then(|guard| guard.clone())
+            .map(|p| p.to_string_lossy().into_owned());
+        serde_json::json!({
+            "ready": ready,
+            "port": port,
+            "lastError": self.last_startup_error(),
+            "logPath": log_path,
+            "quarantineDetected": self.quarantine_detected.load(Ordering::Acquire),
+        })
+    }
+
     pub async fn spawn(
         paths: &T3Paths,
         resource_dir: Option<PathBuf>,
         exposure: &BackendExposureConfig,
         os_control: Option<OsControlEnvConfig>,
     ) -> Result<Self, String> {
-        let inner = Self::spawn_inner(paths, resource_dir, exposure, os_control.as_ref()).await?;
+        let log_path_buf = backend_log_path(paths);
+        let recent_stderr = Arc::new(StdMutex::new(VecDeque::new()));
+        let last_startup_error = Arc::new(RwLock::new(None));
+        let quarantine_detected = Arc::new(AtomicBool::new(false));
+        let inner = Self::spawn_inner(
+            paths,
+            resource_dir,
+            exposure,
+            os_control.as_ref(),
+            &log_path_buf,
+            Arc::clone(&recent_stderr),
+            Arc::clone(&last_startup_error),
+            Arc::clone(&quarantine_detected),
+        )
+        .await?;
         Ok(Self {
             inner: Arc::new(RwLock::new(Some(inner))),
             restart_lock: Arc::new(Mutex::new(())),
             os_control,
+            recent_stderr,
+            last_startup_error,
+            log_path: Arc::new(RwLock::new(Some(log_path_buf))),
+            quarantine_detected,
         })
     }
 
@@ -218,24 +426,62 @@ impl BackendManager {
         if let Some(prev) = previous {
             Self::shutdown_inner(&prev).await;
         }
-        let next =
-            Self::spawn_inner(paths, resource_dir, exposure, self.os_control.as_ref()).await?;
+
+        let log_path_buf = backend_log_path(paths);
+        if let Ok(mut guard) = self.log_path.write() {
+            *guard = Some(log_path_buf.clone());
+        }
+        if let Ok(mut guard) = self.last_startup_error.write() {
+            *guard = None;
+        }
+        self.quarantine_detected.store(false, Ordering::Release);
+        if let Ok(mut guard) = self.recent_stderr.lock() {
+            guard.clear();
+        }
+
+        let next = Self::spawn_inner(
+            paths,
+            resource_dir,
+            exposure,
+            self.os_control.as_ref(),
+            &log_path_buf,
+            Arc::clone(&self.recent_stderr),
+            Arc::clone(&self.last_startup_error),
+            Arc::clone(&self.quarantine_detected),
+        )
+        .await?;
         if let Ok(mut guard) = self.inner.write() {
             *guard = Some(next);
         }
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn spawn_inner(
         paths: &T3Paths,
         resource_dir: Option<PathBuf>,
         exposure: &BackendExposureConfig,
         os_control: Option<&OsControlEnvConfig>,
+        log_path: &Path,
+        recent_stderr: Arc<StdMutex<VecDeque<String>>>,
+        last_startup_error: Arc<RwLock<Option<String>>>,
+        quarantine_detected: Arc<AtomicBool>,
     ) -> Result<Arc<BackendInner>, String> {
-        let node_bin = resolve_node_binary(resource_dir.as_deref())?;
-        let (server_entry, server_cwd) = resolve_server_entry(resource_dir.as_deref())?;
+        let log_file = open_backend_log_file(log_path);
+        let node_bin = resolve_node_binary(resource_dir.as_deref()).map_err(|err| {
+            record_startup_error(&last_startup_error, &log_file, &err);
+            err
+        })?;
+        let (server_entry, server_cwd) =
+            resolve_server_entry(resource_dir.as_deref()).map_err(|err| {
+                record_startup_error(&last_startup_error, &log_file, &err);
+                err
+            })?;
         let resource_monitor = resolve_resource_monitor(resource_dir.as_deref());
-        let port = pick_available_port()?;
+        let port = pick_available_port().map_err(|err| {
+            record_startup_error(&last_startup_error, &log_file, &err);
+            err
+        })?;
 
         let bootstrap_secret = random_hex_32();
         let readiness_secret = random_hex_32();
@@ -263,8 +509,11 @@ impl BackendManager {
                 .map(|p| p.to_string_lossy().into_owned()),
         };
 
-        let envelope_line = serde_json::to_string(&envelope)
-            .map_err(|err| format!("Failed to serialize bootstrap envelope: {err}"))?;
+        let envelope_line = serde_json::to_string(&envelope).map_err(|err| {
+            let msg = format!("Failed to serialize bootstrap envelope: {err}");
+            record_startup_error(&last_startup_error, &log_file, &msg);
+            msg
+        })?;
 
         let mut cmd = Command::new(&node_bin);
         cmd.arg(&server_entry)
@@ -293,11 +542,24 @@ impl BackendManager {
         cmd.creation_flags(0x0800_0000);
 
         let mut child = cmd.spawn().map_err(|err| {
-            format!(
-                "Failed to spawn T3 server (`{}` `{}`): {err}",
-                node_bin.display(),
-                server_entry.display()
-            )
+            let is_quarantined =
+                detect_macos_quarantine(&node_bin) || detect_macos_quarantine(&server_entry);
+            let msg = if is_quarantined {
+                quarantine_detected.store(true, Ordering::Release);
+                format_quarantine_error(
+                    &node_bin,
+                    &server_entry,
+                    &format!("Spawn error: {err}."),
+                )
+            } else {
+                format!(
+                    "Failed to spawn T3 server (`{}` `{}`): {err}",
+                    node_bin.display(),
+                    server_entry.display()
+                )
+            };
+            record_startup_error(&last_startup_error, &log_file, &msg);
+            msg
         })?;
 
         let pid = child.id();
@@ -305,17 +567,26 @@ impl BackendManager {
             stdin
                 .write_all(format!("{envelope_line}\n").as_bytes())
                 .await
-                .map_err(|err| format!("Failed to write server bootstrap envelope: {err}"))?;
-            stdin
-                .flush()
-                .await
-                .map_err(|err| format!("Failed to flush server bootstrap envelope: {err}"))?;
+                .map_err(|err| {
+                    let msg = format!("Failed to write server bootstrap envelope: {err}");
+                    record_startup_error(&last_startup_error, &log_file, &msg);
+                    msg
+                })?;
+            stdin.flush().await.map_err(|err| {
+                let msg = format!("Failed to flush server bootstrap envelope: {err}");
+                record_startup_error(&last_startup_error, &log_file, &msg);
+                msg
+            })?;
         }
 
         if let Some(stdout) = child.stdout.take() {
+            let stdout_log = log_file.clone();
             tokio::spawn(async move {
                 let mut lines = BufReader::new(stdout).lines();
                 while let Ok(Some(line)) = lines.next_line().await {
+                    if should_log_stdout_line(&line) {
+                        append_log_line(&stdout_log, "stdout", &line);
+                    }
                     if cfg!(debug_assertions) {
                         eprintln!("[t3-server] {line}");
                     }
@@ -323,10 +594,14 @@ impl BackendManager {
             });
         }
         if let Some(stderr) = child.stderr.take() {
+            let stderr_buf = Arc::clone(&recent_stderr);
+            let stderr_log = log_file.clone();
             tokio::spawn(async move {
                 let mut lines = BufReader::new(stderr).lines();
                 while let Ok(Some(line)) = lines.next_line().await {
                     eprintln!("[t3-server:err] {line}");
+                    push_recent_stderr(&stderr_buf, line.clone());
+                    append_log_line(&stderr_log, "stderr", &line);
                 }
             });
         }
@@ -336,7 +611,11 @@ impl BackendManager {
             .timeout(Duration::from_secs(10))
             .no_proxy()
             .build()
-            .map_err(|err| format!("Failed to construct HTTP client: {err}"))?;
+            .map_err(|err| {
+                let msg = format!("Failed to construct HTTP client: {err}");
+                record_startup_error(&last_startup_error, &log_file, &msg);
+                msg
+            })?;
 
         let inner = Arc::new(BackendInner {
             port,
@@ -344,6 +623,8 @@ impl BackendManager {
             ws_base_url: format!("ws://127.0.0.1:{port}/"),
             bootstrap_secret,
             readiness_secret,
+            node_bin,
+            server_entry,
             child: Mutex::new(Some(child)),
             child_pid: Mutex::new(pid),
             bearer_token: Mutex::new(None),
@@ -351,6 +632,10 @@ impl BackendManager {
             ready_rx,
             exited: AtomicBool::new(false),
             http,
+            recent_stderr,
+            last_startup_error,
+            quarantine_detected,
+            log_file,
         });
 
         let watcher = Arc::clone(&inner);
@@ -363,37 +648,81 @@ impl BackendManager {
 
     pub async fn wait_until_ready(&self) -> Result<(), String> {
         let Some(inner) = self.current_inner() else {
-            return Err("Local backend is disabled.".to_string());
+            return Err(self
+                .last_startup_error()
+                .unwrap_or_else(|| "Local backend is disabled.".to_string()));
         };
         if *inner.ready_rx.borrow() {
             return Ok(());
         }
         let mut rx = inner.ready_rx.clone();
-        tokio::time::timeout(READINESS_TIMEOUT, async move {
+        let wait_result = tokio::time::timeout(READINESS_TIMEOUT, async move {
             loop {
                 if *rx.borrow() {
                     return Ok(());
                 }
                 if inner.exited.load(Ordering::Acquire) {
-                    return Err("Local backend exited before becoming ready.".to_string());
+                    let msg = if inner.quarantine_detected.load(Ordering::Acquire) {
+                        inner
+                            .last_startup_error
+                            .read()
+                            .ok()
+                            .and_then(|g| g.clone())
+                            .unwrap_or_else(|| {
+                                format_quarantine_error(
+                                    &inner.node_bin,
+                                    &inner.server_entry,
+                                    "Local backend exited before becoming ready.",
+                                )
+                            })
+                    } else {
+                        let base = inner
+                            .last_startup_error
+                            .read()
+                            .ok()
+                            .and_then(|g| g.clone())
+                            .unwrap_or_else(|| {
+                                append_stderr_context(
+                                    "Local backend exited before becoming ready.",
+                                    &inner.recent_stderr,
+                                )
+                            });
+                        base
+                    };
+                    return Err(msg);
                 }
                 if rx.changed().await.is_err() {
                     return Err("Backend readiness channel closed.".to_string());
                 }
             }
         })
-        .await
-        .map_err(|_| "Timed out waiting for local T3 server readiness.".to_string())?
+        .await;
+
+        match wait_result {
+            Ok(result) => result,
+            Err(_) => {
+                let msg = append_stderr_context(
+                    "Timed out waiting for local T3 server readiness.",
+                    &self.recent_stderr,
+                );
+                if self.last_startup_error().is_none()
+                    && let Ok(mut guard) = self.last_startup_error.write()
+                {
+                    *guard = Some(msg.clone());
+                }
+                Err(msg)
+            }
+        }
     }
 
     pub fn bootstraps(&self) -> Vec<LocalBootstrapEntry> {
         let Some(inner) = self.current_inner() else {
             return Vec::new();
         };
-        let ready = *inner.ready_rx.borrow();
-        let token = ready.then(|| {
-            derive_desktop_bootstrap_token(&inner.bootstrap_secret, current_epoch_ms())
-        });
+        let token = Some(derive_desktop_bootstrap_token(
+            &inner.bootstrap_secret,
+            current_epoch_ms(),
+        ));
         vec![LocalBootstrapEntry {
             id: "primary".to_string(),
             label: "This device".to_string(),
@@ -500,6 +829,7 @@ impl BackendManager {
             return;
         };
         inner.exited.store(true, Ordering::Release);
+        let _ = inner.ready_tx.send(false);
 
         #[cfg(unix)]
         if let Some(raw_pid) = pid {
@@ -571,9 +901,26 @@ async fn poll_until_ready(inner: Arc<BackendInner>) {
     loop {
         if let Ok(mut guard) = inner.child.try_lock()
             && let Some(child) = guard.as_mut()
-            && let Ok(Some(_status)) = child.try_wait()
+            && let Ok(Some(status)) = child.try_wait()
         {
+            let is_quarantined = detect_macos_quarantine(&inner.node_bin)
+                || detect_macos_quarantine(&inner.server_entry);
+            let msg = if is_quarantined {
+                inner.quarantine_detected.store(true, Ordering::Release);
+                format_quarantine_error(
+                    &inner.node_bin,
+                    &inner.server_entry,
+                    &format!("Local backend exited early ({status})."),
+                )
+            } else {
+                append_stderr_context(
+                    &format!("Local backend exited before becoming ready ({status})."),
+                    &inner.recent_stderr,
+                )
+            };
+            record_startup_error(&inner.last_startup_error, &inner.log_file, &msg);
             inner.exited.store(true, Ordering::Release);
+            let _ = inner.ready_tx.send(false);
             return;
         }
 
@@ -594,6 +941,11 @@ async fn poll_until_ready(inner: Arc<BackendInner>) {
         }
 
         if tokio::time::Instant::now() >= deadline {
+            let msg = append_stderr_context(
+                "Timed out waiting for local T3 server readiness.",
+                &inner.recent_stderr,
+            );
+            record_startup_error(&inner.last_startup_error, &inner.log_file, &msg);
             return;
         }
 
@@ -642,5 +994,95 @@ mod tests {
             tailscale_serve_port: 8443,
         };
         assert_eq!(lan.bind_host(), "0.0.0.0");
+    }
+
+    #[test]
+    fn failed_backend_exposes_diagnostics_and_startup_error() {
+        let log_path = PathBuf::from("/tmp/orbis-test/logs/desktop-backend.log");
+        let manager = BackendManager::failed(
+            "[ORBIS_MACOS_QUARANTINE] test error".to_string(),
+            Some(log_path.clone()),
+            true,
+        );
+        assert_eq!(
+            manager.last_startup_error().as_deref(),
+            Some("[ORBIS_MACOS_QUARANTINE] test error")
+        );
+        assert_eq!(manager.port(), None);
+        assert!(manager.bootstraps().is_empty());
+        assert_eq!(
+            manager.diagnostics(),
+            serde_json::json!({
+                "ready": false,
+                "port": null,
+                "lastError": "[ORBIS_MACOS_QUARANTINE] test error",
+                "logPath": log_path.to_string_lossy(),
+                "quarantineDetected": true,
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn bootstraps_include_token_before_backend_is_ready() {
+        let (ready_tx, ready_rx) = watch::channel(false);
+        assert!(!*ready_rx.borrow());
+
+        let inner = Arc::new(BackendInner {
+            port: 3773,
+            http_base_url: "http://127.0.0.1:3773/".to_string(),
+            ws_base_url: "ws://127.0.0.1:3773/".to_string(),
+            bootstrap_secret: "test-secret-0123456789abcdef".to_string(),
+            readiness_secret: "readiness-secret".to_string(),
+            node_bin: PathBuf::from("/usr/local/bin/node"),
+            server_entry: PathBuf::from("/tmp/bin.mjs"),
+            child: Mutex::new(None),
+            child_pid: Mutex::new(None),
+            bearer_token: Mutex::new(None),
+            ready_tx,
+            ready_rx,
+            exited: AtomicBool::new(false),
+            http: reqwest::Client::new(),
+            recent_stderr: Arc::new(StdMutex::new(VecDeque::new())),
+            last_startup_error: Arc::new(RwLock::new(None)),
+            quarantine_detected: Arc::new(AtomicBool::new(false)),
+            log_file: None,
+        });
+
+        let manager = BackendManager {
+            inner: Arc::new(RwLock::new(Some(inner))),
+            restart_lock: Arc::new(Mutex::new(())),
+            os_control: None,
+            recent_stderr: Arc::new(StdMutex::new(VecDeque::new())),
+            last_startup_error: Arc::new(RwLock::new(None)),
+            log_path: Arc::new(RwLock::new(None)),
+            quarantine_detected: Arc::new(AtomicBool::new(false)),
+        };
+
+        let entries = manager.bootstraps();
+        assert_eq!(entries.len(), 1);
+        assert!(
+            entries[0].bootstrap_token.as_ref().is_some_and(|t| !t.is_empty()),
+            "bootstrapToken must be populated even while ready_rx is false"
+        );
+        assert_eq!(manager.diagnostics()["ready"], serde_json::json!(false));
+        assert_eq!(manager.diagnostics()["port"], serde_json::json!(3773));
+    }
+
+    #[test]
+    fn recent_stderr_caps_at_40_lines_and_formats_excerpt() {
+        let buf = StdMutex::new(VecDeque::new());
+        for i in 0..50 {
+            push_recent_stderr(&buf, format!("err-{i}"));
+        }
+        let guard = buf.lock().expect("lock stderr buf");
+        assert_eq!(guard.len(), MAX_RECENT_STDERR_LINES);
+        assert_eq!(guard.front().map(String::as_str), Some("err-10"));
+        assert_eq!(guard.back().map(String::as_str), Some("err-49"));
+        drop(guard);
+
+        let msg = append_stderr_context("Timed out.", &buf);
+        assert!(msg.contains("Recent stderr:"));
+        assert!(msg.contains("err-49"));
+        assert!(!msg.contains("err-10"));
     }
 }

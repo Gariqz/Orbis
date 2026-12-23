@@ -1304,9 +1304,16 @@ export interface DesktopBridge {
   setVoiceSettings?: (input: {
     readonly mode?: string;
     readonly hotkey?: string;
+    readonly backgroundReaction?: "hud-pill" | "open-orb";
+    readonly followUpWindowSeconds?: number;
+    readonly muteMinutes?: number | null;
   }) => Promise<DesktopVoiceSettingsStatus>;
   triggerVoiceCapture?: (source?: string) => Promise<void>;
   onVoiceCaptureTrigger?: (listener: (payload: { readonly source: string }) => void) => () => void;
+  requestMicrophonePermission?: () => Promise<DesktopVoiceMicrophonePermission>;
+  getVoiceHudState?: () => Promise<DesktopVoiceHudState | null>;
+  sendVoiceHudAction?: (action: DesktopVoiceHudAction) => Promise<void>;
+  onVoiceHudState?: (listener: (state: DesktopVoiceHudState) => void) => () => void;
   /** Desktop OS control permission & abort controls. */
   getOsControlStatus?: () => Promise<DesktopOsControlStatus>;
   openOsPermissionPane?: (pane: string) => Promise<boolean>;
@@ -1354,6 +1361,36 @@ export interface DesktopOsControlStatus {
   readonly loopbackPort: number | null;
 }
 
+export type DesktopVoiceMicrophonePermission = "granted" | "not_determined" | "denied" | "unknown";
+
+export type DesktopVoiceHudAction = "stop" | "expand" | "mute" | "dismiss";
+
+export interface DesktopVoiceHudToolPill {
+  readonly label: string;
+  readonly status: "running" | "done" | "error";
+}
+
+export interface DesktopVoiceHudState {
+  readonly visible: boolean;
+  readonly phase:
+    | "off"
+    | "standby"
+    | "armed"
+    | "capturing"
+    | "thinking"
+    | "speaking"
+    | "follow_up"
+    | "muted"
+    | "error";
+  readonly rmsLevel: number;
+  readonly userSubtitle: string;
+  readonly assistantSubtitle: string;
+  readonly toolPills: ReadonlyArray<DesktopVoiceHudToolPill>;
+  readonly followUpRemainingMs: number;
+  readonly muted: boolean;
+  readonly errorMessage: string | null;
+}
+
 export interface DesktopVoiceSettingsStatus {
   readonly mode: "ptt" | "wake-word" | "off";
   readonly hotkey: string;
@@ -1362,6 +1399,22 @@ export interface DesktopVoiceSettingsStatus {
   readonly kwsBinaryInstalled: boolean;
   readonly kwsRunning: boolean;
   readonly kwsBinaryPath: string;
+  readonly backgroundReaction?: "hud-pill" | "open-orb";
+  readonly followUpWindowSeconds?: number;
+  readonly daemonState?:
+    | "off"
+    | "standby"
+    | "armed"
+    | "capturing"
+    | "thinking"
+    | "speaking"
+    | "follow_up"
+    | "muted"
+    | "error";
+  readonly daemonError?: string | null;
+  readonly mutedUntil?: string | null;
+  readonly microphonePermission?: DesktopVoiceMicrophonePermission;
+  readonly engineKind?: "builtin-daemon" | "external-kws" | "none";
 }
 
 /** Renderer callback invoked by Electron with a fresh user gesture before display-media capture. */

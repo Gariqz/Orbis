@@ -1,13 +1,18 @@
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, Wry};
 use tauri_plugin_global_shortcut::{GlobalShortcut, ShortcutState};
 
-use crate::settings::{normalize_voice_hands_free_mode, normalize_voice_hotkey};
+use crate::settings::{
+    normalize_voice_background_reaction, normalize_voice_follow_up_seconds,
+    normalize_voice_hands_free_mode, normalize_voice_hotkey, update_desktop_settings,
+};
+use crate::voice_daemon::{DaemonPhase, VoiceDaemonConfig, VoiceDaemonHandle, VoiceHudSnapshot};
 
 pub const DEFAULT_VOICE_HOTKEY: &str = "CmdOrCtrl+Shift+O";
 pub const VOICE_CAPTURE_EVENT: &str = "orbis:voice-capture-trigger";
@@ -30,6 +35,32 @@ pub fn parse_kws_wake_line(line: &str) -> bool {
     trimmed == "WAKE" || trimmed.starts_with("WAKE:")
 }
 
+fn format_utc_iso_after_secs(offset_secs: u64) -> String {
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let secs = now_secs.saturating_add(offset_secs);
+    let days = (secs / 86_400) as i64;
+    let day_secs = secs % 86_400;
+    let hour = day_secs / 3_600;
+    let minute = (day_secs % 3_600) / 60;
+    let second = day_secs % 60;
+
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + if m <= 2 { 1 } else { 0 };
+
+    format!("{year:04}-{m:02}-{d:02}T{hour:02}:{minute:02}:{second:02}Z")
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct VoiceSettingsStatus {
@@ -40,17 +71,33 @@ pub struct VoiceSettingsStatus {
     pub kws_binary_installed: bool,
     pub kws_running: bool,
     pub kws_binary_path: String,
+    pub background_reaction: String,
+    pub follow_up_window_seconds: u32,
+    pub daemon_state: String,
+    pub daemon_error: Option<String>,
+    pub muted_until: Option<String>,
+    pub microphone_permission: String,
+    pub engine_kind: String,
 }
 
 struct VoiceInner {
     mode: String,
     hotkey: String,
+    background_reaction: String,
+    follow_up_window_seconds: u32,
     hotkey_registered: bool,
     hotkey_error: Option<String>,
     kws_binary_path: PathBuf,
     kws_child: Option<Child>,
     kws_running: bool,
     kws_generation: u64,
+    daemon: Option<VoiceDaemonHandle>,
+    daemon_state: DaemonPhase,
+    daemon_error: Option<String>,
+    muted_until_instant: Option<Instant>,
+    muted_until_iso: Option<String>,
+    latest_hud_snapshot: VoiceHudSnapshot,
+    engine_kind: String,
 }
 
 pub struct VoiceController {
@@ -59,31 +106,66 @@ pub struct VoiceController {
 }
 
 impl VoiceController {
-    pub fn new(state_dir: &Path, mode: &str, hotkey: &str) -> Self {
+    pub fn new(
+        state_dir: &Path,
+        mode: &str,
+        hotkey: &str,
+        background_reaction: &str,
+        follow_up_window_seconds: u32,
+    ) -> Self {
         Self {
             op_lock: Mutex::new(()),
             inner: Mutex::new(VoiceInner {
                 mode: normalize_voice_hands_free_mode(mode).to_string(),
                 hotkey: normalize_voice_hotkey(hotkey),
+                background_reaction: normalize_voice_background_reaction(background_reaction)
+                    .to_string(),
+                follow_up_window_seconds: normalize_voice_follow_up_seconds(
+                    follow_up_window_seconds,
+                ),
                 hotkey_registered: false,
                 hotkey_error: None,
                 kws_binary_path: resolve_kws_binary_path(state_dir),
                 kws_child: None,
                 kws_running: false,
                 kws_generation: 0,
+                daemon: None,
+                daemon_state: DaemonPhase::Off,
+                daemon_error: None,
+                muted_until_instant: None,
+                muted_until_iso: None,
+                latest_hud_snapshot: VoiceHudSnapshot::hidden(DaemonPhase::Off.as_str(), false),
+                engine_kind: "none".to_string(),
             }),
         }
     }
 
     pub fn initialize(&self, app: &AppHandle) -> VoiceSettingsStatus {
-        let (mode, hotkey) = match self.inner.lock() {
-            Ok(guard) => (guard.mode.clone(), guard.hotkey.clone()),
-            Err(poisoned) => {
-                let guard = poisoned.into_inner();
-                (guard.mode.clone(), guard.hotkey.clone())
-            }
-        };
-        self.apply_settings(app, &mode, &hotkey)
+        let (mode, hotkey, background_reaction, follow_up_window_seconds) =
+            match self.inner.lock() {
+                Ok(guard) => (
+                    guard.mode.clone(),
+                    guard.hotkey.clone(),
+                    guard.background_reaction.clone(),
+                    guard.follow_up_window_seconds,
+                ),
+                Err(poisoned) => {
+                    let guard = poisoned.into_inner();
+                    (
+                        guard.mode.clone(),
+                        guard.hotkey.clone(),
+                        guard.background_reaction.clone(),
+                        guard.follow_up_window_seconds,
+                    )
+                }
+            };
+        self.apply_settings(
+            app,
+            &mode,
+            &hotkey,
+            &background_reaction,
+            follow_up_window_seconds,
+        )
     }
 
     pub fn status(&self) -> VoiceSettingsStatus {
@@ -91,20 +173,41 @@ impl VoiceController {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
         };
+
+        if let Some(until) = guard.muted_until_instant
+            && Instant::now() >= until
+        {
+            guard.muted_until_instant = None;
+            guard.muted_until_iso = None;
+        }
+
         let kws_binary_installed = guard.kws_binary_path.is_file();
-        if let Some(child) = guard.kws_child.as_mut() {
+        if let Some(ref daemon) = guard.daemon {
+            let phase = daemon.current_phase();
+            let err = daemon.current_error();
+            guard.daemon_state = phase;
+            guard.daemon_error = err;
+            guard.kws_running = !matches!(phase, DaemonPhase::Off | DaemonPhase::Error);
+            guard.engine_kind = "builtin-daemon".to_string();
+        } else if let Some(child) = guard.kws_child.as_mut() {
             match child.try_wait() {
                 Ok(None) => {
                     guard.kws_running = true;
+                    guard.engine_kind = "external-kws".to_string();
                 }
                 Ok(Some(_)) | Err(_) => {
                     guard.kws_child = None;
                     guard.kws_running = false;
+                    guard.engine_kind = "none".to_string();
                 }
             }
         } else {
             guard.kws_running = false;
+            if guard.engine_kind != "builtin-daemon" {
+                guard.engine_kind = "none".to_string();
+            }
         }
+
         VoiceSettingsStatus {
             mode: guard.mode.clone(),
             hotkey: guard.hotkey.clone(),
@@ -113,6 +216,13 @@ impl VoiceController {
             kws_binary_installed,
             kws_running: guard.kws_running,
             kws_binary_path: guard.kws_binary_path.to_string_lossy().into_owned(),
+            background_reaction: guard.background_reaction.clone(),
+            follow_up_window_seconds: guard.follow_up_window_seconds,
+            daemon_state: guard.daemon_state.as_str().to_string(),
+            daemon_error: guard.daemon_error.clone(),
+            muted_until: guard.muted_until_iso.clone(),
+            microphone_permission: crate::os_control::microphone_permission_status().to_string(),
+            engine_kind: guard.engine_kind.clone(),
         }
     }
 
@@ -121,6 +231,8 @@ impl VoiceController {
         app: &AppHandle,
         mode: &str,
         hotkey: &str,
+        background_reaction: &str,
+        follow_up_window_seconds: u32,
     ) -> VoiceSettingsStatus {
         let _op_guard = match self.op_lock.lock() {
             Ok(guard) => guard,
@@ -129,6 +241,8 @@ impl VoiceController {
 
         let normalized_mode = normalize_voice_hands_free_mode(mode).to_string();
         let normalized_hotkey = normalize_voice_hotkey(hotkey);
+        let normalized_reaction = normalize_voice_background_reaction(background_reaction).to_string();
+        let normalized_follow_up = normalize_voice_follow_up_seconds(follow_up_window_seconds);
 
         let (hotkey_registered, hotkey_error) = if let Some(gs) =
             app.try_state::<GlobalShortcut<Wry>>()
@@ -140,6 +254,11 @@ impl VoiceController {
                 let app_for_hotkey = app.clone();
                 match gs.on_shortcut(normalized_hotkey.as_str(), move |_app, _shortcut, event| {
                     if event.state == ShortcutState::Pressed {
+                        if let Some(ctrl) = app_for_hotkey.try_state::<VoiceController>()
+                            && ctrl.try_arm_hud_on_hotkey(&app_for_hotkey)
+                        {
+                            return;
+                        }
                         trigger_capture(&app_for_hotkey, "hotkey");
                     }
                 }) {
@@ -153,20 +272,356 @@ impl VoiceController {
             (false, Some("Global shortcut service is unavailable.".to_string()))
         };
 
-        if let Ok(mut guard) = self.inner.lock() {
+        let daemon_already_running = {
+            let mut guard = match self.inner.lock() {
+                Ok(guard) => guard,
+                Err(poisoned) => poisoned.into_inner(),
+            };
             guard.mode = normalized_mode.clone();
             guard.hotkey = normalized_hotkey;
+            guard.background_reaction = normalized_reaction.clone();
+            guard.follow_up_window_seconds = normalized_follow_up;
             guard.hotkey_registered = hotkey_registered;
             guard.hotkey_error = hotkey_error;
-        }
+            if let Some(ref daemon) = guard.daemon {
+                if normalized_mode == "wake-word" {
+                    daemon.update_preferences(normalized_reaction.clone(), normalized_follow_up);
+                }
+                true
+            } else {
+                false
+            }
+        };
 
         if normalized_mode == "wake-word" {
-            self.ensure_kws_running(Some(app));
+            if !daemon_already_running {
+                self.start_builtin_daemon(app, normalized_reaction, normalized_follow_up);
+            } else {
+                let (phase, muted) = match self.inner.lock() {
+                    Ok(guard) => (
+                        guard.daemon_state,
+                        guard.muted_until_instant.is_some()
+                            || guard.daemon_state == DaemonPhase::Muted,
+                    ),
+                    Err(poisoned) => {
+                        let guard = poisoned.into_inner();
+                        (
+                            guard.daemon_state,
+                            guard.muted_until_instant.is_some()
+                                || guard.daemon_state == DaemonPhase::Muted,
+                        )
+                    }
+                };
+                crate::update_tray_voice_status(app, phase, muted);
+            }
         } else {
-            self.stop_kws();
+            self.stop_daemon_and_kws();
+            crate::update_voice_hud(app, VoiceHudSnapshot::hidden(DaemonPhase::Off.as_str(), false));
+            crate::update_tray_voice_status(app, DaemonPhase::Off, false);
         }
 
         self.status()
+    }
+
+    fn try_arm_hud_on_hotkey(&self, app: &AppHandle) -> bool {
+        let main_visible = app
+            .get_webview_window("main")
+            .and_then(|win| win.is_visible().ok())
+            .unwrap_or(false);
+        if main_visible {
+            return false;
+        }
+        let mut guard = match self.inner.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if guard.mode == "wake-word"
+            && guard.background_reaction == "hud-pill"
+            && let Some(ref daemon) = guard.daemon
+            && !matches!(daemon.current_phase(), DaemonPhase::Off | DaemonPhase::Error)
+        {
+            daemon.arm_now();
+            guard.muted_until_instant = None;
+            guard.muted_until_iso = None;
+            return true;
+        }
+        false
+    }
+
+    fn start_builtin_daemon(
+        &self,
+        app: &AppHandle,
+        background_reaction: String,
+        follow_up_seconds: u32,
+    ) {
+        let Some(app_state) = app.try_state::<crate::commands::AppState>() else {
+            if let Ok(mut guard) = self.inner.lock() {
+                guard.daemon_state = DaemonPhase::Error;
+                guard.daemon_error = Some("Application state unavailable.".to_string());
+                guard.engine_kind = "none".to_string();
+            }
+            crate::update_tray_voice_status(app, DaemonPhase::Error, false);
+            return;
+        };
+
+        let app_hud = app.clone();
+        let app_orb = app.clone();
+        let app_phase = app.clone();
+        let config = VoiceDaemonConfig {
+            backend: app_state.backend.clone(),
+            background_reaction,
+            follow_up_seconds,
+            on_hud_update: Arc::new(move |snapshot| {
+                if let Some(ctrl) = app_hud.try_state::<VoiceController>()
+                    && let Ok(mut guard) = ctrl.inner.lock()
+                {
+                    guard.latest_hud_snapshot = snapshot.clone();
+                }
+                crate::update_voice_hud(&app_hud, snapshot);
+            }),
+            on_open_orb: Arc::new(move |source| {
+                trigger_capture(&app_orb, source);
+            }),
+            on_state_change: Arc::new(move |phase, err| {
+                let muted = if let Some(ctrl) = app_phase.try_state::<VoiceController>()
+                    && let Ok(mut guard) = ctrl.inner.lock()
+                {
+                    guard.daemon_state = phase;
+                    guard.daemon_error = err;
+                    if matches!(phase, DaemonPhase::Standby | DaemonPhase::Armed) {
+                        guard.muted_until_instant = None;
+                        guard.muted_until_iso = None;
+                    }
+                    phase == DaemonPhase::Muted || guard.muted_until_instant.is_some()
+                } else {
+                    phase == DaemonPhase::Muted
+                };
+                crate::update_tray_voice_status(&app_phase, phase, muted);
+            }),
+            is_screen_locked: Arc::new(crate::os_control::is_screen_locked),
+        };
+
+        match VoiceDaemonHandle::start(config) {
+            Ok(handle) => {
+                self.stop_kws();
+                let mut muted_target = None;
+                if let Ok(mut guard) = self.inner.lock() {
+                    if let Some(until) = guard.muted_until_instant
+                        && Instant::now() < until
+                    {
+                        muted_target = Some(until);
+                        handle.set_muted_until(Some(until));
+                        guard.daemon_state = DaemonPhase::Muted;
+                    } else {
+                        guard.muted_until_instant = None;
+                        guard.muted_until_iso = None;
+                        guard.daemon_state = DaemonPhase::Standby;
+                    }
+                    guard.daemon = Some(handle);
+                    guard.daemon_error = None;
+                    guard.engine_kind = "builtin-daemon".to_string();
+                    guard.kws_running = true;
+                }
+                let is_muted = muted_target.is_some();
+                let phase = if is_muted {
+                    DaemonPhase::Muted
+                } else {
+                    DaemonPhase::Standby
+                };
+                crate::update_tray_voice_status(app, phase, is_muted);
+            }
+            Err(err) => {
+                if let Ok(mut guard) = self.inner.lock() {
+                    guard.daemon = None;
+                    guard.daemon_state = DaemonPhase::Error;
+                    guard.daemon_error = Some(err);
+                    guard.engine_kind = "none".to_string();
+                    guard.kws_running = false;
+                }
+                self.ensure_kws_running(Some(app));
+                crate::update_tray_voice_status(app, DaemonPhase::Error, false);
+            }
+        }
+    }
+
+    pub fn set_mute_minutes(&self, app: &AppHandle, minutes: Option<u64>) -> VoiceSettingsStatus {
+        let _op_guard = match self.op_lock.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+
+        let (phase, muted, hud_snapshot) = {
+            let mut guard = match self.inner.lock() {
+                Ok(guard) => guard,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            match minutes.filter(|&m| m > 0) {
+                Some(m) => {
+                    let secs = m.saturating_mul(60);
+                    let until = Instant::now() + Duration::from_secs(secs);
+                    let iso = format_utc_iso_after_secs(secs);
+                    guard.muted_until_instant = Some(until);
+                    guard.muted_until_iso = Some(iso);
+                    if let Some(ref daemon) = guard.daemon {
+                        daemon.set_muted_until(Some(until));
+                        guard.daemon_state = DaemonPhase::Muted;
+                    } else if guard.mode == "wake-word" {
+                        guard.daemon_state = DaemonPhase::Muted;
+                    }
+                    guard.latest_hud_snapshot =
+                        VoiceHudSnapshot::hidden(guard.daemon_state.as_str(), true);
+                    (guard.daemon_state, true, guard.latest_hud_snapshot.clone())
+                }
+                None => {
+                    guard.muted_until_instant = None;
+                    guard.muted_until_iso = None;
+                    if let Some(ref daemon) = guard.daemon {
+                        daemon.set_muted_until(None);
+                        guard.daemon_state = DaemonPhase::Standby;
+                    } else if guard.mode == "wake-word" {
+                        guard.daemon_state = DaemonPhase::Standby;
+                    } else {
+                        guard.daemon_state = DaemonPhase::Off;
+                    }
+                    guard.latest_hud_snapshot =
+                        VoiceHudSnapshot::hidden(guard.daemon_state.as_str(), false);
+                    (guard.daemon_state, false, guard.latest_hud_snapshot.clone())
+                }
+            }
+        };
+
+        crate::update_voice_hud(app, hud_snapshot);
+        crate::update_tray_voice_status(app, phase, muted);
+        self.status()
+    }
+
+    pub fn toggle_always_on_from_tray(&self, app: &AppHandle) {
+        let current_mode = match self.inner.lock() {
+            Ok(guard) => guard.mode.clone(),
+            Err(poisoned) => poisoned.into_inner().mode.clone(),
+        };
+        let next_mode = if current_mode == "wake-word" {
+            "ptt"
+        } else {
+            "wake-word"
+        };
+
+        if let Some(state) = app.try_state::<crate::commands::AppState>()
+            && let Ok(updated) = update_desktop_settings(&state.paths, |doc| {
+                doc.voice_hands_free_mode = next_mode.to_string();
+            })
+        {
+            let _ = self.apply_settings(
+                app,
+                &updated.voice_hands_free_mode,
+                &updated.voice_hotkey,
+                &updated.voice_background_reaction,
+                updated.voice_follow_up_seconds,
+            );
+            return;
+        }
+
+        let (hotkey, reaction, follow_up) = match self.inner.lock() {
+            Ok(guard) => (
+                guard.hotkey.clone(),
+                guard.background_reaction.clone(),
+                guard.follow_up_window_seconds,
+            ),
+            Err(poisoned) => {
+                let guard = poisoned.into_inner();
+                (
+                    guard.hotkey.clone(),
+                    guard.background_reaction.clone(),
+                    guard.follow_up_window_seconds,
+                )
+            }
+        };
+        let _ = self.apply_settings(app, next_mode, &hotkey, &reaction, follow_up);
+    }
+
+    pub fn hud_snapshot(&self) -> VoiceHudSnapshot {
+        let guard = match self.inner.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if let Some(ref daemon) = guard.daemon {
+            return daemon.current_hud_snapshot();
+        }
+        guard.latest_hud_snapshot.clone()
+    }
+
+    pub fn handle_hud_action(&self, app: &AppHandle, action: &str) {
+        match action.trim() {
+            "stop" => {
+                let guard = match self.inner.lock() {
+                    Ok(guard) => guard,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+                if let Some(ref daemon) = guard.daemon {
+                    daemon.stop_or_barge_in();
+                }
+            }
+            "dismiss" => {
+                let guard = match self.inner.lock() {
+                    Ok(guard) => guard,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+                if let Some(ref daemon) = guard.daemon {
+                    daemon.dismiss_hud();
+                }
+            }
+            "mute" => {
+                let _ = self.set_mute_minutes(app, Some(15));
+                let guard = match self.inner.lock() {
+                    Ok(guard) => guard,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+                if let Some(ref daemon) = guard.daemon {
+                    daemon.dismiss_hud();
+                }
+            }
+            "expand" => {
+                {
+                    let guard = match self.inner.lock() {
+                        Ok(guard) => guard,
+                        Err(poisoned) => poisoned.into_inner(),
+                    };
+                    if let Some(ref daemon) = guard.daemon {
+                        daemon.dismiss_hud();
+                    }
+                }
+                trigger_capture(app, "wake-word");
+            }
+            _ => {}
+        }
+    }
+
+    fn stop_daemon_and_kws(&self) {
+        let daemon_to_stop = {
+            let mut guard = match self.inner.lock() {
+                Ok(guard) => guard,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            guard.daemon_state = DaemonPhase::Off;
+            guard.daemon_error = None;
+            guard.muted_until_instant = None;
+            guard.muted_until_iso = None;
+            guard.latest_hud_snapshot = VoiceHudSnapshot::hidden(DaemonPhase::Off.as_str(), false);
+            guard.engine_kind = "none".to_string();
+            guard.daemon.take()
+        };
+        if let Some(daemon) = daemon_to_stop {
+            daemon.shutdown();
+        }
+        self.stop_kws();
+    }
+
+    pub fn stop_all(&self) {
+        let _op_guard = match self.op_lock.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        self.stop_daemon_and_kws();
     }
 
     pub fn stop_kws(&self) {
@@ -176,7 +631,10 @@ impl VoiceController {
                 Err(poisoned) => poisoned.into_inner(),
             };
             guard.kws_generation = guard.kws_generation.wrapping_add(1);
-            guard.kws_running = false;
+            guard.kws_running = guard.daemon.is_some();
+            if guard.daemon.is_none() {
+                guard.engine_kind = "none".to_string();
+            }
             guard.kws_child.take()
         };
 
@@ -203,6 +661,7 @@ impl VoiceController {
                     match child.try_wait() {
                         Ok(None) => {
                             guard.kws_running = true;
+                            guard.engine_kind = "external-kws".to_string();
                             return;
                         }
                         Ok(Some(_)) | Err(_) => {
@@ -252,6 +711,7 @@ impl VoiceController {
                 let generation = guard.kws_generation;
                 guard.kws_child = Some(child);
                 guard.kws_running = true;
+                guard.engine_kind = "external-kws".to_string();
                 drop(guard);
 
                 if let Some(stdout) = stdout {
@@ -303,6 +763,9 @@ impl VoiceController {
             };
             if guard.kws_generation == generation {
                 guard.kws_running = false;
+                if guard.daemon.is_none() {
+                    guard.engine_kind = "none".to_string();
+                }
                 guard.kws_child.take()
             } else {
                 None
@@ -319,7 +782,7 @@ impl VoiceController {
 
 impl Drop for VoiceController {
     fn drop(&mut self) {
-        self.stop_kws();
+        self.stop_all();
     }
 }
 
@@ -346,6 +809,10 @@ pub fn trigger_capture(app: &AppHandle, source: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::{
+        normalize_voice_background_reaction, normalize_voice_follow_up_seconds,
+        normalize_voice_hands_free_mode, normalize_voice_hotkey,
+    };
     use serde_json::Value;
 
     #[test]
@@ -405,6 +872,15 @@ mod tests {
             normalize_voice_hotkey("Bad\nHotkey"),
             DEFAULT_VOICE_HOTKEY.to_string()
         );
+
+        assert_eq!(normalize_voice_background_reaction("open-orb"), "open-orb");
+        assert_eq!(normalize_voice_background_reaction("OPEN_ORB"), "open-orb");
+        assert_eq!(normalize_voice_background_reaction("hud-pill"), "hud-pill");
+        assert_eq!(normalize_voice_background_reaction("other"), "hud-pill");
+
+        assert_eq!(normalize_voice_follow_up_seconds(0), 0);
+        assert_eq!(normalize_voice_follow_up_seconds(6), 6);
+        assert_eq!(normalize_voice_follow_up_seconds(42), 15);
     }
 
     #[test]
@@ -413,7 +889,13 @@ mod tests {
             "orbis-voice-test-missing-{}",
             std::process::id()
         ));
-        let controller = VoiceController::new(&missing_state_dir, "ptt", DEFAULT_VOICE_HOTKEY);
+        let controller = VoiceController::new(
+            &missing_state_dir,
+            "ptt",
+            DEFAULT_VOICE_HOTKEY,
+            "hud-pill",
+            6,
+        );
         let status = controller.status();
 
         assert_eq!(status.mode, "ptt");
@@ -428,6 +910,20 @@ mod tests {
                 .to_string_lossy()
                 .into_owned()
         );
+        assert_eq!(status.background_reaction, "hud-pill");
+        assert_eq!(status.follow_up_window_seconds, 6);
+        assert_eq!(status.daemon_state, "off");
+        assert!(status.daemon_error.is_none());
+        assert!(status.muted_until.is_none());
+        assert_eq!(status.engine_kind, "none");
+        assert!(matches!(
+            status.microphone_permission.as_str(),
+            "granted" | "not_determined" | "denied" | "unknown"
+        ));
+        assert!(!controller.hud_snapshot().visible);
+
+        controller.stop_all();
+        assert_eq!(controller.status().daemon_state, "off");
     }
 
     #[test]
@@ -436,16 +932,25 @@ mod tests {
             "orbis-voice-test-kws-missing-{}",
             std::process::id()
         ));
-        let controller = VoiceController::new(&missing_state_dir, "wake-word", DEFAULT_VOICE_HOTKEY);
+        let controller = VoiceController::new(
+            &missing_state_dir,
+            "wake-word",
+            DEFAULT_VOICE_HOTKEY,
+            "open_orb",
+            25,
+        );
         controller.ensure_kws_running(None);
         let status = controller.status();
 
         assert_eq!(status.mode, "wake-word");
+        assert_eq!(status.background_reaction, "open-orb");
+        assert_eq!(status.follow_up_window_seconds, 15);
         assert!(!status.kws_binary_installed);
         assert!(!status.kws_running);
 
-        controller.stop_kws();
+        controller.stop_all();
         assert!(!controller.status().kws_running);
+        assert_eq!(controller.status().engine_kind, "none");
     }
 
     #[test]
@@ -458,6 +963,13 @@ mod tests {
             kws_binary_installed: false,
             kws_running: false,
             kws_binary_path: "/tmp/orbis-kws".to_string(),
+            background_reaction: "hud-pill".to_string(),
+            follow_up_window_seconds: 6,
+            daemon_state: "off".to_string(),
+            daemon_error: None,
+            muted_until: None,
+            microphone_permission: "granted".to_string(),
+            engine_kind: "none".to_string(),
         };
         let value: Value = serde_json::to_value(&status).expect("serialize status");
         assert_eq!(value["mode"], "ptt");
@@ -467,5 +979,24 @@ mod tests {
         assert_eq!(value["kwsBinaryInstalled"], false);
         assert_eq!(value["kwsRunning"], false);
         assert_eq!(value["kwsBinaryPath"], "/tmp/orbis-kws");
+        assert_eq!(value["backgroundReaction"], "hud-pill");
+        assert_eq!(value["followUpWindowSeconds"], 6);
+        assert_eq!(value["daemonState"], "off");
+        assert!(value["daemonError"].is_null());
+        assert!(value["mutedUntil"].is_null());
+        assert_eq!(value["microphonePermission"], "granted");
+        assert_eq!(value["engineKind"], "none");
+    }
+
+    #[test]
+    fn format_utc_iso_after_secs_produces_valid_utc_timestamp() {
+        let iso = format_utc_iso_after_secs(900);
+        assert!(iso.ends_with('Z'));
+        assert_eq!(iso.len(), 20);
+        assert_eq!(&iso[4..5], "-");
+        assert_eq!(&iso[7..8], "-");
+        assert_eq!(&iso[10..11], "T");
+        assert_eq!(&iso[13..14], ":");
+        assert_eq!(&iso[16..17], ":");
     }
 }

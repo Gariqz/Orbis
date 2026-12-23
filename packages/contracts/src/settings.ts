@@ -72,7 +72,12 @@ import {
   McpServers,
 } from "./agentTools.ts";
 import { CalendarFeedConfig } from "./calendar.ts";
-import { OrbisVoiceLanguage, OrbisVoiceMode } from "./orbisVoice.ts";
+import {
+  DEFAULT_ORBIS_WAKE_LOCAL_MODEL_ID,
+  OrbisVoiceBackgroundReaction,
+  OrbisVoiceLanguage,
+  OrbisVoiceMode,
+} from "./orbisVoice.ts";
 
 export const TimestampFormat = Schema.Literals(["locale", "12-hour", "24-hour"]);
 export type TimestampFormat = typeof TimestampFormat.Type;
@@ -2120,6 +2125,18 @@ export const OrbisVoiceConfig = Schema.Struct({
   autoSpeakReplies: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   bargeInEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   subtitlesEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  alwaysOnWakeWord: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  backgroundReaction: OrbisVoiceBackgroundReaction.pipe(
+    Schema.withDecodingDefault(Effect.succeed("hud-pill" as const)),
+  ),
+  followUpWindowSeconds: Schema.Int.check(
+    Schema.isGreaterThanOrEqualTo(0),
+    Schema.isLessThanOrEqualTo(15),
+  ).pipe(Schema.withDecodingDefault(Effect.succeed(6))),
+  preferredLocalWakeModelId: TrimmedNonEmptyString.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_ORBIS_WAKE_LOCAL_MODEL_ID)),
+  ),
+  reuseProviderCredentials: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
 });
 export type OrbisVoiceConfig = typeof OrbisVoiceConfig.Type;
 export const DEFAULT_ORBIS_VOICE: OrbisVoiceConfig = Schema.decodeSync(OrbisVoiceConfig)({});

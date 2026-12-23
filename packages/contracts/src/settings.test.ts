@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
 import { type CommandId, ProjectId } from "./baseSchemas.ts";
+import { DEFAULT_ORBIS_WAKE_LOCAL_MODEL_ID } from "./orbisVoice.ts";
 import {
   ProviderDriverKind,
   ProviderInstanceEnvironment,
@@ -918,7 +919,8 @@ describe("privacyFirewall, calendar, and proactivePredictions settings", () => {
 });
 
 describe("orbisVoice settings", () => {
-  it("decodes backward-compatible defaults for empty settings", () => {
+  it("decodes backward-compatible defaults for empty and legacy settings", () => {
+    expect(DEFAULT_ORBIS_WAKE_LOCAL_MODEL_ID).toBe("handy-computer/Qwen3-ASR-0.6B-gguf");
     const decoded = decodeServerSettings({});
     expect(decoded.orbisVoice).toEqual({
       enabled: true,
@@ -928,12 +930,43 @@ describe("orbisVoice settings", () => {
       autoSpeakReplies: true,
       bargeInEnabled: true,
       subtitlesEnabled: true,
+      alwaysOnWakeWord: false,
+      backgroundReaction: "hud-pill",
+      followUpWindowSeconds: 6,
+      preferredLocalWakeModelId: DEFAULT_ORBIS_WAKE_LOCAL_MODEL_ID,
+      reuseProviderCredentials: true,
     });
     expect(DEFAULT_ORBIS_VOICE).toEqual(decoded.orbisVoice);
     expect(secretSettingsFields(OrbisVoiceConfig)).toEqual([]);
+
+    const legacy = decodeServerSettings({
+      orbisVoice: {
+        enabled: true,
+        mode: "fast_free",
+        wakeWord: "Orbis",
+        language: "id",
+        autoSpeakReplies: true,
+        bargeInEnabled: false,
+        subtitlesEnabled: true,
+      },
+    });
+    expect(legacy.orbisVoice).toEqual({
+      enabled: true,
+      mode: "fast_free",
+      wakeWord: "Orbis",
+      language: "id",
+      autoSpeakReplies: true,
+      bargeInEnabled: false,
+      subtitlesEnabled: true,
+      alwaysOnWakeWord: false,
+      backgroundReaction: "hud-pill",
+      followUpWindowSeconds: 6,
+      preferredLocalWakeModelId: DEFAULT_ORBIS_WAKE_LOCAL_MODEL_ID,
+      reuseProviderCredentials: true,
+    });
   });
 
-  it("validates patches and bounds for orbisVoice", () => {
+  it("validates patches, bounds, and round-trip decoding for orbisVoice", () => {
     const patched = decodeServerSettingsPatch({
       orbisVoice: {
         enabled: false,
@@ -943,6 +976,11 @@ describe("orbisVoice settings", () => {
         autoSpeakReplies: false,
         bargeInEnabled: false,
         subtitlesEnabled: false,
+        alwaysOnWakeWord: true,
+        backgroundReaction: "open-orb",
+        followUpWindowSeconds: 10,
+        preferredLocalWakeModelId: "  custom/whisper-small-gguf  ",
+        reuseProviderCredentials: false,
       },
     });
     expect(patched.orbisVoice).toEqual({
@@ -953,13 +991,55 @@ describe("orbisVoice settings", () => {
       autoSpeakReplies: false,
       bargeInEnabled: false,
       subtitlesEnabled: false,
+      alwaysOnWakeWord: true,
+      backgroundReaction: "open-orb",
+      followUpWindowSeconds: 10,
+      preferredLocalWakeModelId: "custom/whisper-small-gguf",
+      reuseProviderCredentials: false,
     });
+
+    const roundTripped = decodeServerSettings(
+      encodeServerSettings(decodeServerSettings({ orbisVoice: patched.orbisVoice })),
+    );
+    expect(roundTripped.orbisVoice).toEqual(patched.orbisVoice);
 
     expect(() =>
       decodeServerSettingsPatch({
         orbisVoice: {
           ...DEFAULT_ORBIS_VOICE,
           wakeWord: "a".repeat(41),
+        },
+      }),
+    ).toThrow();
+    expect(() =>
+      decodeServerSettingsPatch({
+        orbisVoice: {
+          ...DEFAULT_ORBIS_VOICE,
+          followUpWindowSeconds: -1,
+        },
+      }),
+    ).toThrow();
+    expect(() =>
+      decodeServerSettingsPatch({
+        orbisVoice: {
+          ...DEFAULT_ORBIS_VOICE,
+          followUpWindowSeconds: 16,
+        },
+      }),
+    ).toThrow();
+    expect(() =>
+      decodeServerSettingsPatch({
+        orbisVoice: {
+          ...DEFAULT_ORBIS_VOICE,
+          backgroundReaction: "invalid-reaction",
+        },
+      }),
+    ).toThrow();
+    expect(() =>
+      decodeServerSettingsPatch({
+        orbisVoice: {
+          ...DEFAULT_ORBIS_VOICE,
+          preferredLocalWakeModelId: "   ",
         },
       }),
     ).toThrow();

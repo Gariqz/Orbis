@@ -1,17 +1,18 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { mintMediaTicket } from "@t3tools/client-runtime/state/deviceHubAccess";
-import { DEFAULT_SERVER_SETTINGS, type OrbisVoicePhase } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, type OrbisVoicePhase, ThreadId } from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import { T, useGT, Var } from "gt-react";
 import {
-  AlertCircleIcon,
+  ArrowRightIcon,
   AudioLinesIcon,
-  BotIcon,
   MicIcon,
-  MicOffIcon,
   SendIcon,
+  ShieldAlertIcon,
   Volume2Icon,
   VolumeXIcon,
   XIcon,
@@ -19,7 +20,7 @@ import {
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { useMergedSettings } from "~/hooks/useSettings";
-import { cn } from "~/lib/utils";
+import { useThreadRouteRef } from "~/hooks/useThreadRouteTarget";
 import {
   buildOrbisVoiceWsUrl,
   createInitialOrbisVoiceUiState,
@@ -29,18 +30,38 @@ import {
   unlockOrbisAudioContext,
 } from "~/speech/orbisVoiceClient";
 import { runEnvironmentSpeech } from "~/speech/runEnvironmentSpeech";
+import { useQuietThreadShell } from "~/state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { primaryServerSettingsAtom, serverEnvironment } from "~/state/server";
 import { usePreparedConnection } from "~/state/session";
-import { Alert, AlertDescription } from "../ui/alert";
+import { buildThreadRouteParams } from "~/threadRoutes";
+import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { OrbisVoiceOrb, type OrbisVoiceOrbPhase } from "./OrbisVoiceOrb";
 
 const ORBIS_OPEN_VOICE_ORB_EVENT = "orbis:open-voice-orb";
 
 interface OrbisVoiceOrbEventDetail {
   readonly action?: "open" | "toggle";
+}
+
+interface OverlaySnapshot {
+  readonly uiState: OrbisVoiceUiState;
+  readonly followUpTotalMs: number;
+}
+
+function nextOverlaySnapshot(prev: OverlaySnapshot, nextState: OrbisVoiceUiState): OverlaySnapshot {
+  if (nextState.followUpRemainingMs <= 0) {
+    return { uiState: nextState, followUpTotalMs: 0 };
+  }
+  const enteringFollowUp = prev.uiState.followUpRemainingMs <= 0;
+  const nextTotal =
+    enteringFollowUp || nextState.followUpRemainingMs > prev.followUpTotalMs
+      ? Math.max(nextState.followUpRemainingMs, 1)
+      : prev.followUpTotalMs;
+  return { uiState: nextState, followUpTotalMs: nextTotal };
 }
 
 export function openOrbisVoiceOrb(): void {
@@ -81,48 +102,32 @@ async function resolveOrbisVoiceEnvironmentWsUrl(
   }
 }
 
-function getPhaseToneClasses(phase: OrbisVoicePhase): {
-  readonly orb: string;
-  readonly halo: string;
-  readonly badge: "default" | "info" | "success" | "warning" | "error" | "secondary";
-} {
+function getPhaseBadgeVariant(
+  phase: OrbisVoicePhase,
+): "default" | "info" | "success" | "warning" | "error" | "secondary" {
   switch (phase) {
     case "listening":
-      return {
-        orb: "border-primary/60 bg-primary/14 text-primary",
-        halo: "border-primary/35 bg-primary/8",
-        badge: "success",
-      };
+      return "success";
     case "thinking":
-      return {
-        orb: "border-info/60 bg-info/14 text-info-foreground",
-        halo: "border-info/35 bg-info/8",
-        badge: "info",
-      };
+      return "info";
     case "speaking":
-      return {
-        orb: "border-primary bg-primary/22 text-primary",
-        halo: "border-primary/45 bg-primary/12",
-        badge: "default",
-      };
+      return "default";
     case "error":
-      return {
-        orb: "border-destructive/60 bg-destructive/14 text-destructive-foreground",
-        halo: "border-destructive/35 bg-destructive/8",
-        badge: "error",
-      };
+      return "error";
     case "connecting":
     case "idle":
-      return {
-        orb: "border-border bg-muted/60 text-muted-foreground",
-        halo: "border-border/50 bg-muted/20",
-        badge: "secondary",
-      };
+      return "secondary";
   }
 }
 
 function OrbisVoiceOrbDialog({ onClose }: { readonly onClose: () => void }) {
   const gt = useGT();
+  const navigate = useNavigate();
+  const routeThreadRef = useThreadRouteRef();
+  const serverThread = useQuietThreadShell(routeThreadRef);
+  const activeThreadId = routeThreadRef?.threadId ?? null;
+  const activeProjectId = serverThread?.projectId ?? null;
+
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { environments } = useEnvironments();
   const targetEnvironmentId = primaryEnvironmentId ?? environments[0]?.environmentId ?? null;
@@ -137,12 +142,16 @@ function OrbisVoiceOrbDialog({ onClose }: { readonly onClose: () => void }) {
     (settings) => settings.orbisVoice,
   );
 
-  const [uiState, setUiState] = useState<OrbisVoiceUiState>(() => ({
-    ...createInitialOrbisVoiceUiState(),
-    phase: "connecting",
+  const [snapshot, setSnapshot] = useState<OverlaySnapshot>(() => ({
+    uiState: {
+      ...createInitialOrbisVoiceUiState(),
+      phase: "connecting",
+    },
+    followUpTotalMs: 0,
   }));
   const [rmsLevel, setRmsLevel] = useState(0);
   const [muted, setMuted] = useState(!orbisVoice.autoSpeakReplies);
+  const [requireWakeWord, setRequireWakeWord] = useState(false);
   const [draftText, setDraftText] = useState("");
 
   const controllerRef = useRef<OrbisVoiceController | null>(null);
@@ -154,6 +163,9 @@ function OrbisVoiceOrbDialog({ onClose }: { readonly onClose: () => void }) {
     wakeWord: orbisVoice.wakeWord,
     bargeInEnabled: orbisVoice.bargeInEnabled,
     voiceReply: !muted,
+    requireWakeWord,
+    activeProjectId,
+    activeThreadId,
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes latest connection and Orbis Voice settings for async WS URL resolution
   useLayoutEffect(() => {
@@ -164,6 +176,9 @@ function OrbisVoiceOrbDialog({ onClose }: { readonly onClose: () => void }) {
       wakeWord: orbisVoice.wakeWord,
       bargeInEnabled: orbisVoice.bargeInEnabled,
       voiceReply: !muted,
+      requireWakeWord,
+      activeProjectId,
+      activeThreadId,
     };
   });
 
@@ -189,9 +204,14 @@ function OrbisVoiceOrbDialog({ onClose }: { readonly onClose: () => void }) {
       language: config.language,
       mode: config.mode,
       wakeWord: config.wakeWord,
+      requireWakeWord: config.requireWakeWord,
       bargeInEnabled: config.bargeInEnabled,
       voiceReply: config.voiceReply,
-      onStateChange: setUiState,
+      activeProjectId: config.activeProjectId,
+      activeThreadId: config.activeThreadId,
+      onStateChange: (nextState) => {
+        setSnapshot((prev) => nextOverlaySnapshot(prev, nextState));
+      },
       onLevel: setRmsLevel,
     });
     controllerRef.current = controller;
@@ -205,6 +225,16 @@ function OrbisVoiceOrbDialog({ onClose }: { readonly onClose: () => void }) {
       }
     };
   }, []);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes active project/thread route context updates to the open Orbis Voice session
+  useEffect(() => {
+    controllerRef.current?.updateContext?.({
+      activeProjectId,
+      activeThreadId,
+    });
+  }, [activeProjectId, activeThreadId]);
+
+  const { uiState, followUpTotalMs } = snapshot;
 
   const handleOrbPress = () => {
     const controller = controllerRef.current;
@@ -224,6 +254,13 @@ function OrbisVoiceOrbDialog({ onClose }: { readonly onClose: () => void }) {
     controllerRef.current?.setMuted(nextMuted);
   };
 
+  const handleToggleWakeWord = () => {
+    const nextEnabled = !requireWakeWord;
+    setRequireWakeWord(nextEnabled);
+    controllerRef.current?.unlockAudio();
+    controllerRef.current?.setRequireWakeWord(nextEnabled);
+  };
+
   const handleSendText = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const trimmed = draftText.trim();
@@ -232,28 +269,35 @@ function OrbisVoiceOrbDialog({ onClose }: { readonly onClose: () => void }) {
     setDraftText("");
   };
 
-  const tone = getPhaseToneClasses(uiState.phase);
+  const handleOpenActiveThread = () => {
+    const activeThread = uiState.activeThread;
+    if (!activeThread || !targetEnvironmentId) return;
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(
+        scopeThreadRef(targetEnvironmentId, ThreadId.make(activeThread.threadId)),
+      ),
+    });
+    onClose();
+  };
+
   const clampedLevel = Math.min(1, Math.max(0, rmsLevel));
-  const orbScale =
-    uiState.phase === "listening" || uiState.phase === "speaking"
-      ? 1 + clampedLevel * 0.14
-      : uiState.phase === "thinking"
-        ? 1.04
-        : 1;
-  const haloScale =
-    uiState.phase === "listening" || uiState.phase === "speaking"
-      ? 1.08 + clampedLevel * 0.28
-      : 1.02;
-  const haloOpacity =
-    uiState.phase === "listening" || uiState.phase === "speaking"
-      ? Math.min(0.95, 0.35 + clampedLevel * 0.6)
-      : uiState.phase === "thinking"
-        ? 0.45
-        : 0.2;
+  const orbPhase: OrbisVoiceOrbPhase =
+    uiState.phase === "listening" && uiState.standbyWakeWord
+      ? "standby"
+      : uiState.phase === "listening" && uiState.followUpRemainingMs > 0
+        ? "follow_up"
+        : uiState.phase;
+  const followUpProgress =
+    orbPhase === "follow_up" && uiState.followUpRemainingMs > 0 && followUpTotalMs > 0
+      ? Math.min(1, Math.max(0, uiState.followUpRemainingMs / followUpTotalMs))
+      : null;
 
   const phaseLabel =
     uiState.phase === "connecting" ? (
       <T>Connecting</T>
+    ) : uiState.phase === "listening" && uiState.standbyWakeWord ? (
+      <T>Standby</T>
     ) : uiState.phase === "listening" ? (
       <T>Listening</T>
     ) : uiState.phase === "thinking" ? (
@@ -298,17 +342,19 @@ function OrbisVoiceOrbDialog({ onClose }: { readonly onClose: () => void }) {
             </div>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-1.5">
-                <h2 className="truncate text-sm font-semibold tracking-tight text-foreground">
+                <h2 className="truncate font-display text-sm font-semibold tracking-tight text-foreground">
                   <T>Orbis Live</T>
                 </h2>
-                <Badge variant={tone.badge} size="sm">
+                <Badge variant={getPhaseBadgeVariant(uiState.phase)} size="sm">
                   {phaseLabel}
                 </Badge>
                 {uiState.latencyMs !== null ? (
                   <Badge variant="outline" size="sm">
-                    <T>
-                      <Var>{uiState.latencyMs}</Var> ms
-                    </T>
+                    <span className="tabular-nums">
+                      <T>
+                        <Var>{uiState.latencyMs}</Var> ms
+                      </T>
+                    </span>
                   </Badge>
                 ) : null}
               </div>
@@ -336,47 +382,27 @@ function OrbisVoiceOrbDialog({ onClose }: { readonly onClose: () => void }) {
           </div>
         </header>
 
-        <div className="flex flex-col items-center justify-center gap-3 py-2">
-          <div className="relative flex size-40 items-center justify-center">
-            <div
-              aria-hidden
-              className={cn(
-                "pointer-events-none absolute size-36 rounded-full border transition-transform duration-150 ease-out will-change-transform motion-reduce:transition-none",
-                tone.halo,
-              )}
-              style={{
-                transform: `scale(${haloScale})`,
-                opacity: haloOpacity,
-              }}
-            />
-            <button
-              ref={orbButtonRef}
-              type="button"
-              aria-label={orbAriaLabel}
+        <div className="flex flex-col items-center justify-center gap-3 py-3">
+          <div className="flex h-36 items-center justify-center">
+            <OrbisVoiceOrb
+              size={96}
+              phase={orbPhase}
+              rmsLevel={clampedLevel}
+              active
+              followUpProgress={followUpProgress}
               onClick={handleOrbPress}
-              className={cn(
-                "relative flex size-28 cursor-pointer flex-col items-center justify-center gap-1 rounded-full border-2 outline-none transition-transform duration-150 ease-out will-change-transform focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none",
-                tone.orb,
-              )}
-              style={{ transform: `scale(${orbScale})` }}
-            >
-              {uiState.phase === "speaking" ? (
-                <AudioLinesIcon className="size-8" aria-hidden />
-              ) : uiState.phase === "thinking" ? (
-                <BotIcon className="size-8" aria-hidden />
-              ) : uiState.phase === "error" ? (
-                <AlertCircleIcon className="size-8" aria-hidden />
-              ) : uiState.phase === "idle" ? (
-                <MicOffIcon className="size-8" aria-hidden />
-              ) : (
-                <MicIcon className="size-8" aria-hidden />
-              )}
-            </button>
+              ariaLabel={orbAriaLabel}
+              buttonRef={orbButtonRef}
+            />
           </div>
 
-          <p className="text-center text-xs text-muted-foreground">
+          <p className="text-center text-xs tracking-normal text-muted-foreground">
             {uiState.phase === "speaking" || uiState.phase === "thinking" ? (
               <T>Tap orb to interrupt</T>
+            ) : uiState.followUpRemainingMs > 0 ? (
+              <T>Listening for follow-up…</T>
+            ) : uiState.phase === "listening" && uiState.standbyWakeWord ? (
+              <T>Say “Orbis” followed by your request</T>
             ) : uiState.phase === "listening" ? (
               <T>Listening… tap orb to pause</T>
             ) : uiState.phase === "connecting" ? (
@@ -403,10 +429,58 @@ function OrbisVoiceOrbDialog({ onClose }: { readonly onClose: () => void }) {
           </div>
         ) : null}
 
+        {uiState.activeThread && targetEnvironmentId ? (
+          <div className="flex justify-center">
+            <Button type="button" size="xs" variant="secondary" onClick={handleOpenActiveThread}>
+              <T>
+                Open <Var>{uiState.activeThread.projectTitle}</Var> thread
+              </T>
+              <ArrowRightIcon aria-hidden />
+            </Button>
+          </div>
+        ) : null}
+
+        {uiState.pendingApproval ? (
+          <Alert
+            variant={
+              uiState.pendingApproval.risk === "high"
+                ? "error"
+                : uiState.pendingApproval.risk === "medium"
+                  ? "warning"
+                  : "info"
+            }
+            size="compact"
+          >
+            <ShieldAlertIcon aria-hidden />
+            <AlertTitle>
+              <T>Approval requested</T>
+            </AlertTitle>
+            <AlertDescription>{uiState.pendingApproval.summary}</AlertDescription>
+            <AlertAction>
+              <Button
+                type="button"
+                size="xs"
+                variant="default"
+                onClick={() => controllerRef.current?.sendText("yes")}
+              >
+                <T>Approve</T>
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => controllerRef.current?.sendText("cancel")}
+              >
+                <T>Cancel</T>
+              </Button>
+            </AlertAction>
+          </Alert>
+        ) : null}
+
         {orbisVoice.subtitlesEnabled || uiState.errorMessage ? (
           <div className="space-y-2 rounded-xl border border-border/60 bg-background/60 p-3.5">
             {orbisVoice.subtitlesEnabled && uiState.userSubtitle ? (
-              <p className="text-xs leading-relaxed text-muted-foreground">
+              <p className="text-xs leading-relaxed tracking-normal text-muted-foreground">
                 <span className="font-medium text-foreground">
                   <T>You:</T>
                 </span>{" "}
@@ -415,7 +489,10 @@ function OrbisVoiceOrbDialog({ onClose }: { readonly onClose: () => void }) {
             ) : null}
 
             {orbisVoice.subtitlesEnabled ? (
-              <p aria-live="polite" className="text-sm leading-relaxed text-foreground">
+              <p
+                aria-live="polite"
+                className="text-sm leading-relaxed tracking-normal text-foreground"
+              >
                 {displaySubtitle}
               </p>
             ) : null}
@@ -427,6 +504,24 @@ function OrbisVoiceOrbDialog({ onClose }: { readonly onClose: () => void }) {
             ) : null}
           </div>
         ) : null}
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Button
+            type="button"
+            size="sm-pill"
+            variant={requireWakeWord ? "secondary" : "outline"}
+            aria-pressed={requireWakeWord}
+            onClick={handleToggleWakeWord}
+          >
+            <MicIcon aria-hidden />
+            <T>Hands-free wake ('Orbis')</T>
+          </Button>
+          {uiState.followUpRemainingMs > 0 ? (
+            <span className="text-xs text-muted-foreground">
+              <T>Follow-up active</T>
+            </span>
+          ) : null}
+        </div>
 
         <form onSubmit={handleSendText} className="flex items-center gap-2">
           <div className="min-w-0 flex-1">
@@ -481,7 +576,7 @@ export function OrbisVoiceOrbOverlay() {
     window.addEventListener("keydown", handleKeyDown);
     const unsubscribeDesktop = window.desktopBridge?.onVoiceCaptureTrigger?.((payload) => {
       unlockOrbisAudioContext();
-      if (payload?.source === "settings-test") {
+      if (payload?.source === "settings-test" || payload?.source === "wake-word") {
         setOpen(true);
         return;
       }

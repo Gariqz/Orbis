@@ -1584,7 +1584,7 @@ fn check_frontmost_not_sensitive_with_extras(
     Ok(())
 }
 
-fn is_screen_locked() -> bool {
+pub fn is_screen_locked() -> bool {
     #[cfg(target_os = "macos")]
     {
         macos_is_screen_locked()
@@ -2203,19 +2203,69 @@ fn macos_screen_recording_granted() -> bool {
     unsafe { CGPreflightScreenCaptureAccess() }
 }
 
+fn map_av_authorization_status(raw: &str) -> &'static str {
+    match raw.trim() {
+        "3" => "granted",
+        "0" => "not_determined",
+        "1" | "2" => "denied",
+        _ => "unknown",
+    }
+}
+
+#[allow(dead_code)]
+pub fn microphone_permission_status() -> &'static str {
+    #[cfg(target_os = "macos")]
+    {
+        let mut cmd = std::process::Command::new("osascript");
+        cmd.args([
+            "-l",
+            "JavaScript",
+            "-e",
+            r#"ObjC.import("Foundation"); ObjC.import("AVFoundation"); var c = $.NSClassFromString("AVCaptureDevice"); c ? String(c.authorizationStatusForMediaType("soun")) : "unknown""#,
+        ]);
+        let Ok(output) = run_command_with_timeout(cmd, Duration::from_secs(3)) else {
+            return "unknown";
+        };
+        if !output.status.success() {
+            return "unknown";
+        }
+        map_av_authorization_status(&String::from_utf8_lossy(&output.stdout))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        "granted"
+    }
+}
+
+#[allow(dead_code)]
+pub fn request_microphone_permission() -> &'static str {
+    #[cfg(target_os = "macos")]
+    {
+        let current = microphone_permission_status();
+        if current == "granted" || current == "denied" {
+            return current;
+        }
+        if current == "not_determined" {
+            let mut cmd = std::process::Command::new("osascript");
+            cmd.args([
+                "-l",
+                "JavaScript",
+                "-e",
+                r#"ObjC.import("Foundation"); ObjC.import("AVFoundation"); ObjC.import("dispatch"); var c = $.NSClassFromString("AVCaptureDevice"); if (c) { var sem = $.dispatch_semaphore_create(0); c.requestAccessForMediaTypeCompletionHandler("soun", function(_granted) { $.dispatch_semaphore_signal(sem); }); $.dispatch_semaphore_wait(sem, $.dispatch_time(0, 14000000000)); }"#,
+            ]);
+            let _ = run_command_with_timeout(cmd, Duration::from_secs(15));
+        }
+        microphone_permission_status()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        microphone_permission_status()
+    }
+}
+
 #[cfg(target_os = "macos")]
 fn macos_microphone_granted() -> bool {
-    let mut cmd = std::process::Command::new("osascript");
-    cmd.args([
-        "-l",
-        "JavaScript",
-        "-e",
-        r#"ObjC.import("Foundation"); ObjC.import("AVFoundation"); var c = $.NSClassFromString("AVCaptureDevice"); c ? String(c.authorizationStatusForMediaType("soun")) : "0""#,
-    ]);
-    let Ok(output) = run_command_with_timeout(cmd, Duration::from_secs(3)) else {
-        return false;
-    };
-    output.status.success() && String::from_utf8_lossy(&output.stdout).trim() == "3"
+    microphone_permission_status() == "granted"
 }
 
 #[cfg(target_os = "macos")]
@@ -3672,5 +3722,15 @@ mod tests {
 
             let _ = server_handle.await;
         });
+    }
+
+    #[test]
+    fn map_av_authorization_status_maps_expected_codes() {
+        assert_eq!(map_av_authorization_status("3"), "granted");
+        assert_eq!(map_av_authorization_status("0"), "not_determined");
+        assert_eq!(map_av_authorization_status("1"), "denied");
+        assert_eq!(map_av_authorization_status("2"), "denied");
+        assert_eq!(map_av_authorization_status(""), "unknown");
+        assert_eq!(map_av_authorization_status("unexpected"), "unknown");
     }
 }

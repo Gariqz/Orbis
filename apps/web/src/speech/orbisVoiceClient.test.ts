@@ -1,10 +1,12 @@
 import { encodeTurnAudioFrame } from "@t3tools/shared/orbisVoice";
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   buildOrbisVoiceWsUrl,
   computeRmsEnergy,
   createInitialOrbisVoiceUiState,
+  createOrbisVoiceController,
+  type OrbisVoiceUiState,
   reduceOrbisVoiceEvent,
   shouldAcceptAudioFrame,
 } from "./orbisVoiceClient";
@@ -163,6 +165,312 @@ describe("reduceOrbisVoiceEvent", () => {
     });
     expect(state.phase).toBe("error");
     expect(state.errorMessage).toBe("Connection interrupted");
+  });
+
+  it("handles wake_ack, wake_miss, and follow_up_window cleanly", () => {
+    let state: OrbisVoiceUiState = {
+      ...createInitialOrbisVoiceUiState(),
+      phase: "listening",
+      activeTurnId: 1,
+      userSubtitle: "Previous question",
+      assistantSubtitle: "Previous answer",
+      standbyWakeWord: true,
+    };
+
+    // wake_miss keeps listening cleanly without overwriting subtitles or raising errors
+    state = reduceOrbisVoiceEvent(state, {
+      type: "wake_miss",
+      turnId: 2,
+    });
+    expect(state.phase).toBe("listening");
+    expect(state.activeTurnId).toBe(2);
+    expect(state.userSubtitle).toBe("Previous question");
+    expect(state.assistantSubtitle).toBe("Previous answer");
+    expect(state.errorMessage).toBeNull();
+    expect(state.standbyWakeWord).toBe(true);
+
+    // wake_ack exits standby wake-word mode and clears error state
+    state = reduceOrbisVoiceEvent(
+      { ...state, errorMessage: "stale error" },
+      {
+        type: "wake_ack",
+        turnId: 3,
+        matchedPhrase: "orbis",
+      },
+    );
+    expect(state.phase).toBe("listening");
+    expect(state.activeTurnId).toBe(3);
+    expect(state.standbyWakeWord).toBe(false);
+    expect(state.errorMessage).toBeNull();
+
+    // follow_up_window records remaining follow-up duration
+    state = reduceOrbisVoiceEvent(state, {
+      type: "follow_up_window",
+      turnId: 3,
+      durationMs: 6000,
+    });
+    expect(state.followUpRemainingMs).toBe(6000);
+    expect(state.standbyWakeWord).toBe(false);
+
+    // stale turnId wake events are ignored
+    const stale = reduceOrbisVoiceEvent(state, {
+      type: "follow_up_window",
+      turnId: 2,
+      durationMs: 9000,
+    });
+    expect(stale.followUpRemainingMs).toBe(6000);
+  });
+
+  it("handles agent_thread, approval_prompt, and clears pendingApproval on turn_done and user_transcript", () => {
+    let state = createInitialOrbisVoiceUiState();
+    expect(state.activeThread).toBeNull();
+    expect(state.pendingApproval).toBeNull();
+
+    state = reduceOrbisVoiceEvent(state, {
+      type: "agent_thread",
+      turnId: 1,
+      projectId: "proj_1",
+      threadId: "thread_1",
+      projectTitle: "T3 Code",
+      runId: "run_1",
+    });
+    expect(state.activeThread).toEqual({
+      projectId: "proj_1",
+      threadId: "thread_1",
+      projectTitle: "T3 Code",
+      runId: "run_1",
+    });
+
+    state = reduceOrbisVoiceEvent(state, {
+      type: "approval_prompt",
+      turnId: 1,
+      requestId: "req_1",
+      summary: "Run git push to origin",
+      risk: "high",
+    });
+    expect(state.pendingApproval).toEqual({
+      requestId: "req_1",
+      summary: "Run git push to origin",
+      risk: "high",
+    });
+
+    // Stale turn events do not overwrite activeThread or pendingApproval.
+    const staleThread = reduceOrbisVoiceEvent(state, {
+      type: "agent_thread",
+      turnId: 0,
+      projectId: "proj_old",
+      threadId: "thread_old",
+      projectTitle: "Old",
+    });
+    expect(staleThread.activeThread?.threadId).toBe("thread_1");
+
+    const staleApproval = reduceOrbisVoiceEvent(state, {
+      type: "approval_prompt",
+      turnId: 0,
+      requestId: "req_old",
+      summary: "Old prompt",
+      risk: "low",
+    });
+    expect(staleApproval.pendingApproval?.requestId).toBe("req_1");
+
+    // turn_done clears pendingApproval while preserving activeThread.
+    state = reduceOrbisVoiceEvent(state, {
+      type: "turn_done",
+      turnId: 1,
+      latencyMs: 210,
+      fastPath: false,
+    });
+    expect(state.pendingApproval).toBeNull();
+    expect(state.activeThread?.threadId).toBe("thread_1");
+
+    // user_transcript also clears any pendingApproval cleanly.
+    state = reduceOrbisVoiceEvent(state, {
+      type: "approval_prompt",
+      turnId: 2,
+      requestId: "req_2",
+      summary: "Install dependency",
+      risk: "medium",
+    });
+    expect(state.pendingApproval?.requestId).toBe("req_2");
+
+    state = reduceOrbisVoiceEvent(state, {
+      type: "user_transcript",
+      turnId: 3,
+      text: "yes go ahead",
+      final: true,
+    });
+    expect(state.pendingApproval).toBeNull();
+  });
+});
+
+describe("createOrbisVoiceController wake-word standby & follow-up", () => {
+  const originalWebSocket = globalThis.WebSocket;
+  const originalWindow = globalThis.window;
+
+  afterEach(() => {
+    vi.useRealTimers();
+    globalThis.WebSocket = originalWebSocket;
+    globalThis.window = originalWindow;
+  });
+
+  it("gates SpeechRecognition utterances by wake word and skips gate during armed & follow-up windows", async () => {
+    vi.useFakeTimers();
+
+    const sentMessages: Array<Record<string, unknown>> = [];
+    const wsMessageListeners: Array<(event: { data: string }) => void> = [];
+
+    class MockWebSocket {
+      static readonly OPEN = 1;
+      static readonly CONNECTING = 0;
+      readyState = 1;
+      binaryType = "arraybuffer";
+      private openListeners: Array<() => void> = [];
+
+      constructor(_url: string) {
+        queueMicrotask(() => {
+          for (const listener of this.openListeners) listener();
+        });
+      }
+
+      addEventListener(type: string, listener: (event: never) => void) {
+        if (type === "open") {
+          this.openListeners.push(listener as () => void);
+        } else if (type === "message") {
+          wsMessageListeners.push(listener as unknown as (event: { data: string }) => void);
+        }
+      }
+
+      send(data: string) {
+        sentMessages.push(JSON.parse(data) as Record<string, unknown>);
+      }
+
+      close() {
+        this.readyState = 3;
+      }
+    }
+
+    let activeRecognition: {
+      onresult:
+        | ((event: {
+            resultIndex: number;
+            results: Array<{ isFinal: boolean; length: number; 0: { transcript: string } }>;
+          }) => void)
+        | null;
+      start: () => void;
+      abort: () => void;
+    } | null = null;
+
+    class MockSpeechRecognition {
+      continuous = false;
+      interimResults = false;
+      lang = "";
+      onresult = null;
+      onerror = null;
+      onend = null;
+      onsoundstart = null;
+      start() {
+        activeRecognition = this;
+      }
+      stop() {}
+      abort() {}
+    }
+
+    globalThis.WebSocket = MockWebSocket as unknown as typeof WebSocket;
+    globalThis.window = {
+      SpeechRecognition: MockSpeechRecognition,
+    } as unknown as Window & typeof globalThis;
+
+    let latestState: OrbisVoiceUiState = createInitialOrbisVoiceUiState();
+    const controller = createOrbisVoiceController({
+      resolveWsUrl: () => "ws://localhost:3773/ws/orbis-voice",
+      requireWakeWord: true,
+      wakeWord: "orbis",
+      activeProjectId: "proj_initial",
+      activeThreadId: "thread_initial",
+      onStateChange: (next) => {
+        latestState = next;
+      },
+    });
+
+    await controller.start();
+
+    expect(sentMessages[0]).toMatchObject({
+      type: "start",
+      requireWakeWord: true,
+      wakeWord: "orbis",
+      activeProjectId: "proj_initial",
+      activeThreadId: "thread_initial",
+    });
+    expect(latestState.standbyWakeWord).toBe(true);
+
+    controller.updateContext?.({
+      activeProjectId: "proj_next",
+      activeThreadId: "thread_next",
+    });
+    expect(sentMessages[1]).toEqual({
+      type: "context_update",
+      activeProjectId: "proj_next",
+      activeThreadId: "thread_next",
+    });
+    sentMessages.length = 1;
+
+    const emitSpeech = (transcript: string, isFinal = true) => {
+      activeRecognition?.onresult?.({
+        resultIndex: 0,
+        results: [{ isFinal, length: 1, 0: { transcript } }],
+      });
+    };
+
+    // Unrelated speech in standby is ignored without touching subtitles or sending messages.
+    emitSpeech("hello world", true);
+    expect(latestState.userSubtitle).toBe("");
+    expect(sentMessages).toHaveLength(1);
+
+    // Standalone wake word arms the 8s window.
+    emitSpeech("Hey Orbis", true);
+    expect(latestState.phase).toBe("listening");
+    expect(latestState.standbyWakeWord).toBe(false);
+    expect(latestState.userSubtitle).toBe("");
+    expect(sentMessages).toHaveLength(1);
+
+    // Follow-up sentence inside the armed window goes straight through.
+    emitSpeech("check my calendar", true);
+    expect(latestState.userSubtitle).toBe("check my calendar");
+    expect(sentMessages).toHaveLength(2);
+    expect(sentMessages[1]).toMatchObject({
+      type: "utterance_text",
+      text: "orbis check my calendar",
+    });
+
+    const emitServerEvent = (payload: unknown) => {
+      const event = { data: JSON.stringify(payload) };
+      for (const listener of wsMessageListeners) {
+        listener(event);
+      }
+    };
+
+    // Server emits follow_up_window followed by listening state, keeping gate open for follow-up utterances.
+    emitServerEvent({ type: "follow_up_window", turnId: 1, durationMs: 6000 });
+    emitServerEvent({ type: "state", phase: "listening", turnId: 1 });
+    expect(latestState.followUpRemainingMs).toBe(6000);
+    expect(latestState.standbyWakeWord).toBe(false);
+
+    emitSpeech("and tomorrow", true);
+    expect(latestState.userSubtitle).toBe("and tomorrow");
+    expect(sentMessages).toHaveLength(3);
+
+    // Advancing past follow-up returns to wake-word standby, and wake+remainder strips prefix for UI.
+    emitServerEvent({ type: "follow_up_window", turnId: 2, durationMs: 2000 });
+    emitServerEvent({ type: "state", phase: "listening", turnId: 2 });
+    vi.advanceTimersByTime(2001);
+    expect(latestState.standbyWakeWord).toBe(true);
+    expect(latestState.followUpRemainingMs).toBe(0);
+
+    emitSpeech("Orbis, what is the weather", true);
+    expect(latestState.userSubtitle).toBe("what is the weather");
+    expect(sentMessages).toHaveLength(4);
+
+    controller.dispose();
   });
 });
 

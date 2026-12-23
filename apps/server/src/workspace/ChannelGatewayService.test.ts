@@ -43,6 +43,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SpeechService from "../speech/SpeechService.ts";
+import * as TtsService from "../speech/TtsService.ts";
 import * as ChannelGatewayService from "./ChannelGatewayService.ts";
 
 class MockWebSocket implements ChannelGatewayService.GatewayWebSocket {
@@ -95,8 +96,14 @@ class MockBaileysSocket implements ChannelGatewayService.BaileysSocketLike {
     readonly text: string;
     readonly id: string;
   }> = [];
+  readonly sentMedia: Array<{
+    readonly jid: string;
+    readonly content: ChannelGatewayService.BaileysOutboundContent;
+    readonly id: string;
+  }> = [];
+  readonly presenceSubscribes: Array<string> = [];
   readonly presenceUpdates: Array<{
-    readonly type: "available" | "composing" | "paused";
+    readonly type: "available" | "composing" | "recording" | "paused";
     readonly jid: string;
   }> = [];
   logoutCalled = false;
@@ -118,13 +125,24 @@ class MockBaileysSocket implements ChannelGatewayService.BaileysSocketLike {
     }
   }
 
-  async sendMessage(jid: string, content: { readonly text: string }) {
+  async sendMessage(jid: string, content: ChannelGatewayService.BaileysOutboundContent) {
     const id = `wa-out-${this.nextId++}`;
-    this.sentMessages.push({ jid, text: content.text, id });
+    if ("text" in content) {
+      this.sentMessages.push({ jid, text: content.text, id });
+    } else {
+      this.sentMedia.push({ jid, content, id });
+    }
     return { key: { id } };
   }
 
-  async sendPresenceUpdate(type: "available" | "composing" | "paused", jid: string): Promise<void> {
+  async presenceSubscribe(jid: string): Promise<void> {
+    this.presenceSubscribes.push(jid);
+  }
+
+  async sendPresenceUpdate(
+    type: "available" | "composing" | "recording" | "paused",
+    jid: string,
+  ): Promise<void> {
     this.presenceUpdates.push({ type, jid });
   }
 
@@ -442,13 +460,11 @@ describe("ChannelGatewayService", () => {
               },
             ]);
             yield* TestClock.adjust("500 millis");
-            const firstAck = yield* Queue.take(sentMessages);
-            expect(firstAck.text).toContain("Started new thread");
             const firstLaunch = yield* Queue.take(launchedQueue);
             expect(firstLaunch.projectId).toBe(ProjectId.make("proj-beta"));
             const firstThreadId = firstLaunch.threadId;
 
-            // Subsequent prompt routes to existing bound thread.
+            // Subsequent prompt routes to existing bound thread without filler acks.
             yield* Queue.offer(updatesQueue, [
               {
                 update_id: 6,
@@ -456,8 +472,7 @@ describe("ChannelGatewayService", () => {
               },
             ]);
             yield* TestClock.adjust("500 millis");
-            const followUpAck = yield* Queue.take(sentMessages);
-            expect(followUpAck.text).toContain("Sent to active thread");
+            expect((yield* Queue.poll(sentMessages))._tag).toBe("None");
             const followUp = yield* Queue.take(sentToThreadQueue);
             expect(followUp.threadId).toBe(firstThreadId);
             expect(followUp.text).toContain(
@@ -497,8 +512,7 @@ describe("ChannelGatewayService", () => {
               },
             ]);
             yield* TestClock.adjust("500 millis");
-            const secondAck = yield* Queue.take(sentMessages);
-            expect(secondAck.text).toContain("Started new thread");
+            expect((yield* Queue.poll(sentMessages))._tag).toBe("None");
             const secondLaunch = yield* Queue.take(launchedQueue);
             expect(secondLaunch.threadId).not.toBe(firstThreadId);
             expect(secondLaunch.projectId).toBe(ProjectId.make("proj-beta"));
@@ -676,12 +690,7 @@ describe("ChannelGatewayService", () => {
 
             // Send test message on Discord to verify REST outbound formatting.
             yield* service.sendTestMessage({ channel: "discord", text: "Hello Discord" });
-            const ackOrTest = yield* Queue.take(discordPosted);
-            const posted = String(JSON.parse(ackOrTest.bodyText).content).includes(
-              "Started new thread",
-            )
-              ? yield* Queue.take(discordPosted)
-              : ackOrTest;
+            const posted = yield* Queue.take(discordPosted);
             expect(JSON.parse(posted.bodyText)).toEqual({ content: "Hello Discord" });
 
             // Publish thread.needs_input for a known bound thread: launch via Discord message with fixed threadId.
@@ -776,8 +785,6 @@ describe("ChannelGatewayService", () => {
               },
             });
             expect(yield* Queue.take(launchedQueue)).toBe(fixedThreadId);
-            const launchAck = yield* Queue.take(discordMessages);
-            expect(String(launchAck.content)).toContain("Started new thread");
 
             // Agent pauses for approval.
             yield* hub.publish({
@@ -968,9 +975,6 @@ describe("ChannelGatewayService", () => {
             expect(dispatched).toContain('<remote_channel_message channel="slack" sender="U123">');
             expect(dispatched).toContain("Deploy staging");
 
-            const slackAck = yield* Queue.take(slackPosts);
-            expect(slackAck.text).toContain("Started new thread");
-
             yield* service.sendTestMessage({ channel: "slack", text: "Slack ping" });
             const posted = yield* Queue.take(slackPosts);
             expect(posted).toEqual({ channel: "C123", text: "Slack ping" });
@@ -1106,10 +1110,9 @@ describe("ChannelGatewayService", () => {
             yield* Deferred.succeed(replySeen, undefined);
             yield* Deferred.await(replySeen);
 
-            expect(mockSock.sentMessages).toHaveLength(2);
-            expect(mockSock.sentMessages[0]!.text).toContain("Started new thread");
-            expect(mockSock.sentMessages[1]!.text).toBe("WhatsApp assistant reply");
-            const outboundId = mockSock.sentMessages[1]!.id;
+            expect(mockSock.sentMessages).toHaveLength(1);
+            expect(mockSock.sentMessages[0]!.text).toBe("WhatsApp assistant reply");
+            const outboundId = mockSock.sentMessages[0]!.id;
 
             // Echo of our own outbound reply must be ignored (no loop).
             mockSock.emit("messages.upsert", {
@@ -1270,8 +1273,6 @@ describe("ChannelGatewayService", () => {
             ]);
             yield* TestClock.adjust("500 millis");
             expect(yield* Queue.take(tgLaunched)).toBe(fixedThreadId);
-            const tgStartAck = yield* Queue.take(sentMessages);
-            expect(tgStartAck.text).toContain("Started new thread");
 
             // Needs-input sends inline keyboard.
             yield* hub.publish({
@@ -1507,8 +1508,6 @@ describe("ChannelGatewayService", () => {
             ]);
             yield* TestClock.adjust("500 millis");
             expect((yield* Queue.take(chatActions)).action).toBe("typing");
-            const ack1 = yield* Queue.take(sentMessages);
-            expect(ack1.text).toContain("Started new thread");
             const launch1 = yield* Queue.take(launchedPrompts);
             expect(launch1.threadId).toBe(thread1);
             expect(launch1.useWorktree).toBe(true);
@@ -1543,7 +1542,6 @@ describe("ChannelGatewayService", () => {
             ]);
             yield* TestClock.adjust("500 millis");
             yield* Queue.take(chatActions);
-            yield* Queue.take(sentMessages);
             const launch2 = yield* Queue.take(launchedPrompts);
             expect(launch2.threadId).toBe(thread2);
             expect(launch2.text).toContain("<goal_autopilot>");
@@ -1565,9 +1563,8 @@ describe("ChannelGatewayService", () => {
               },
             ]);
             yield* TestClock.adjust("500 millis");
-            yield* Queue.take(sentMessages);
+            yield* Queue.take(sentMessages); // /new reply
             yield* Queue.take(chatActions);
-            yield* Queue.take(sentMessages);
             const launch3 = yield* Queue.take(launchedPrompts);
             expect(launch3.threadId).toBe(thread3);
             expect(launch3.text).toContain("[Assigned Role: Architect (@architect)]");
@@ -1614,7 +1611,6 @@ describe("ChannelGatewayService", () => {
             const sentFollowUp = yield* Queue.take(sentPrompts);
             expect(sentFollowUp.threadId).toBe(thread1);
             expect(sentFollowUp.runtimeModeCeiling).toBe("approval-required");
-            expect((yield* Queue.take(sentMessages)).text).toContain("Sent to active thread");
 
             // /diff, /verify, /stop
             yield* Queue.offer(updatesQueue, [
@@ -1820,7 +1816,6 @@ describe("ChannelGatewayService", () => {
               },
             ]);
             yield* TestClock.adjust("500 millis");
-            yield* Queue.take(sentMessages); // start ack
             const voiceLaunch = yield* Queue.take(launched);
             expect(voiceLaunch.text).toContain("Check why Vite dev server restarts");
 
@@ -1848,7 +1843,6 @@ describe("ChannelGatewayService", () => {
             ]);
             yield* TestClock.adjust("500 millis");
             yield* Queue.take(sentMessages); // /new reply
-            yield* Queue.take(sentMessages); // start ack
             const photoLaunch = yield* Queue.take(launched);
             expect(photoLaunch.text).toContain("Inspect screenshot");
             expect(photoLaunch.attachments).toHaveLength(1);
@@ -2142,6 +2136,7 @@ describe("ChannelGatewayService", () => {
           readonly decision: "accept" | "decline";
         }>();
         const boundThreadId = ThreadId.make("thread-slack-bk");
+        const slackLaunched = yield* Queue.unbounded<ThreadId>();
 
         const layer = buildChannelGatewayLayer({
           gatewayOverrides: {
@@ -2193,7 +2188,10 @@ describe("ChannelGatewayService", () => {
               return ws;
             },
             bridge: makeTestBridge({
-              launchThread: () => Effect.succeed({ threadId: boundThreadId }),
+              launchThread: () =>
+                Queue.offer(slackLaunched, boundThreadId).pipe(
+                  Effect.as({ threadId: boundThreadId }),
+                ),
               respondToRequest: (input) => Queue.offer(decisions, input).pipe(Effect.asVoid),
               getPendingRequestDetails: ({ requestId }) =>
                 Effect.succeed({
@@ -2229,7 +2227,7 @@ describe("ChannelGatewayService", () => {
                 },
               },
             });
-            expect(String((yield* Queue.take(postedSlack)).text)).toContain("Started new thread");
+            expect(yield* Queue.take(slackLaunched)).toBe(boundThreadId);
 
             yield* hub.publish({
               id: MilestoneId.make("m-slack-approve"),
@@ -3300,7 +3298,6 @@ describe("ChannelGatewayService", () => {
             ]);
             yield* TestClock.adjust("500 millis");
             expect(yield* Queue.take(launched)).toBe(thread1);
-            yield* Queue.take(sentAck);
 
             expect(yield* service.resolveOriginForThread(thread1)).toEqual({
               channel: "telegram",
@@ -3332,9 +3329,8 @@ describe("ChannelGatewayService", () => {
             ]);
             yield* TestClock.adjust("500 millis");
             expect(yield* Queue.take(launched)).toBe(thread2);
-            yield* Queue.take(sentAck);
-            yield* Queue.take(sentAck);
-            yield* Queue.take(sentAck);
+            yield* Queue.take(sentAck); // /new
+            yield* Queue.take(sentAck); // /project beta
 
             // Switch back and forth — thread1's origin must still resolve!
             yield* Queue.offer(updatesQueue, [
@@ -4020,6 +4016,11 @@ describe("ChannelGatewayService", () => {
             expect(prompt).not.toContain("Hijacked prompt");
             expect((yield* Queue.poll(launchedPrompts))._tag).toBe("None");
 
+            yield* service.deliverMessage({
+              channel: "whatsapp",
+              conversationId: "111222333444@lid",
+              text: "Outbound WhatsApp check",
+            });
             const sentOutId = yield* Queue.take(waSentIds);
             expect(sentOutId).toBe("wa-out-1");
 
@@ -4061,6 +4062,7 @@ describe("ChannelGatewayService", () => {
         const deleteWebhookCalls: Array<string> = [];
         const sentBodies = yield* Queue.unbounded<Record<string, unknown>>();
         const callbackAnswers = yield* Queue.unbounded<{ readonly text: string }>();
+        const topicLaunched = yield* Queue.unbounded<ThreadId>();
         let return409Once = true;
         const token = ["333444", "TG_HARDEN_TOKEN"].join(":");
         const longReply = "X".repeat(260);
@@ -4142,6 +4144,10 @@ describe("ChannelGatewayService", () => {
             }),
           testOptions: {
             bridge: makeTestBridge({
+              launchThread: (input) =>
+                Queue.offer(topicLaunched, input.threadId).pipe(
+                  Effect.as({ threadId: input.threadId }),
+                ),
               runScheduledTask: () =>
                 Effect.fail(new MessagingGatewayError({ message: longReply })),
             }),
@@ -4213,6 +4219,12 @@ describe("ChannelGatewayService", () => {
               },
             ]);
             yield* TestClock.adjust("500 millis");
+            const topicThreadId = yield* Queue.take(topicLaunched);
+            yield* service.deliverMessage({
+              channel: "telegram",
+              threadId: topicThreadId,
+              text: "Topic reply",
+            });
             const topicAck = yield* Queue.take(sentBodies);
             expect(topicAck.chat_id).toBe("-100123456");
             expect(topicAck.message_thread_id).toBe(777);
@@ -4424,9 +4436,7 @@ describe("ChannelGatewayService", () => {
             expect(slPrompt).toContain("Threaded work");
             expect(slPrompt).not.toContain("Own message");
             expect(slPrompt).not.toContain("Edited");
-            const slAck = yield* Queue.take(slPosted);
-            expect(slAck.channel).toBe("C-SL1");
-            expect(slAck.thread_ts).toBe("10.0");
+            expect((yield* Queue.poll(slPosted))._tag).toBe("None");
 
             // Deliver long message with inlineActions -> section.text.text <= 3000 chars.
             yield* service.deliverMessage({
@@ -4612,8 +4622,6 @@ describe("ChannelGatewayService", () => {
               },
             ]);
             yield* TestClock.adjust("500 millis");
-            const ack = yield* Queue.take(tgSent);
-            expect(ack.text).toContain("Started new thread");
             const boundThreadId = yield* Queue.take(launchedThreadIds);
 
             // Failed run_settled must NOT return run1's stale reply and MUST include turnItems error detail.
@@ -4952,10 +4960,9 @@ describe("ChannelGatewayService", () => {
             yield* TestClock.adjust("500 millis");
             const { threadId } = yield* Queue.take(launched);
             expect((yield* Queue.take(tgTyping)).chat_id).toBe("tg-stream");
-            expect((yield* Queue.take(tgSent)).text).toContain("Started new thread");
 
-            // Periodic 8s typing pulse fires while active.
-            yield* TestClock.adjust("8 seconds");
+            // Periodic typing pulse fires while active (Telegram 4.5s).
+            yield* TestClock.adjust("5 seconds");
             expect((yield* Queue.take(tgTyping)).chat_id).toBe("tg-stream");
 
             // Burst of progress updates coalesced over 1800ms debounce + secret redacted.
@@ -4968,10 +4975,9 @@ describe("ChannelGatewayService", () => {
               makeAssistantMsgEvent(2, threadId, "Draft 2 sk-secretalpha12345678901234567890"),
             );
             yield* TestClock.adjust("1700 millis");
-            expect(yield* Queue.size(tgEdits)).toBe(0);
+            expect(yield* Queue.size(tgSent)).toBe(0);
             yield* TestClock.adjust("200 millis");
-            const edit1 = yield* Queue.take(tgEdits);
-            expect(edit1.message_id).toBe(901);
+            const edit1 = yield* Queue.take(tgSent);
             expect(edit1.text).toContain("Draft 2");
             expect(edit1.text).not.toContain("sk-secretalpha");
             expect(edit1.text).toContain("[REDACTED]");
@@ -5031,6 +5037,10 @@ describe("ChannelGatewayService", () => {
         const wsCreated = yield* Queue.unbounded<MockWebSocket>();
         const dcPatches = yield* Queue.unbounded<{ readonly content: string }>();
         const dcPosts = yield* Queue.unbounded<{ readonly content: string }>();
+        const slkPosts = yield* Queue.unbounded<{
+          readonly channel: string;
+          readonly text: string;
+        }>();
         const slkUpdates = yield* Queue.unbounded<{
           readonly channel: string;
           readonly ts: string;
@@ -5106,6 +5116,13 @@ describe("ChannelGatewayService", () => {
                 );
               }
               if (request.url.endsWith("/chat.postMessage")) {
+                yield* Queue.offer(
+                  slkPosts,
+                  JSON.parse(decodeRequestBody(request)) as {
+                    readonly channel: string;
+                    readonly text: string;
+                  },
+                );
                 return HttpClientResponse.fromWeb(
                   request,
                   new Response(JSON.stringify({ ok: true, channel: "C-SLK", ts: "1700.100" }), {
@@ -5175,9 +5192,37 @@ describe("ChannelGatewayService", () => {
               d: { channel_id: "dc-s1", author: { id: "dc-u1", bot: false }, content: "DC prompt" },
             });
             const dcThreadId = yield* Queue.take(launched);
-            yield* Queue.take(dcPosts); // initial placeholder
             yield* Queue.offer(domainEvents, {
               id: EventId.make("evt-dc-1"),
+              threadId: dcThreadId,
+              runId: RunId.make("run-dc"),
+              occurredAt,
+              type: "turn-item.updated",
+              payload: {
+                id: TurnItemId.make("ti-dc-1"),
+                threadId: dcThreadId,
+                runId: RunId.make("run-dc"),
+                nodeId: null,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 1,
+                status: "running",
+                title: null,
+                startedAt: occurredAt,
+                completedAt: null,
+                updatedAt: occurredAt,
+                type: "assistant_message",
+                messageId: MessageId.make("m-dc-1"),
+                text: "Discord initial step",
+                streaming: true,
+              },
+            });
+            yield* TestClock.adjust("1900 millis");
+            expect((yield* Queue.take(dcPosts)).content).toBe("Discord initial step");
+            yield* Queue.offer(domainEvents, {
+              id: EventId.make("evt-dc-2"),
               threadId: dcThreadId,
               runId: RunId.make("run-dc"),
               occurredAt,
@@ -5260,10 +5305,9 @@ describe("ChannelGatewayService", () => {
               },
             });
             yield* TestClock.adjust("1900 millis");
-            const slkStream = yield* Queue.take(slkUpdates);
+            const slkStream = yield* Queue.take(slkPosts);
             expect(slkStream).toEqual({
               channel: "C-SLK",
-              ts: "1700.100",
               text: "Slack streaming step",
             });
 
@@ -5474,7 +5518,6 @@ describe("ChannelGatewayService", () => {
             // 1) auto with local ready -> local only, cloud NOT called.
             yield* sendVoice(1);
             yield* TestClock.adjust("500 millis");
-            yield* Queue.take(sentMessages);
             expect(yield* Queue.take(launched)).toContain("local transcript");
             expect(localCalls).toBe(1);
             expect(cloudCalls).toBe(0);
@@ -5485,7 +5528,6 @@ describe("ChannelGatewayService", () => {
             yield* sendVoice(3);
             yield* TestClock.adjust("500 millis");
             yield* Queue.take(sentMessages); // /new reply
-            yield* Queue.take(sentMessages); // start ack
             expect(yield* Queue.take(launched)).toContain("cloud transcript");
             expect(localCalls).toBe(1);
             expect(cloudCalls).toBe(1);
@@ -5510,7 +5552,6 @@ describe("ChannelGatewayService", () => {
             });
             yield* sendVoice(6);
             yield* TestClock.adjust("500 millis");
-            yield* Queue.take(sentMessages); // start ack
             expect(yield* Queue.take(launched)).toContain("cloud transcript");
             expect(localCalls).toBe(1);
             expect(cloudCalls).toBe(2);
@@ -5634,7 +5675,6 @@ describe("ChannelGatewayService", () => {
             ]);
             yield* TestClock.adjust("500 millis");
             yield* Queue.take(sentMessages); // /project reply
-            yield* Queue.take(sentMessages); // start ack
             const boundLaunch = yield* Queue.take(launched);
             expect(boundLaunch.projectId).toBe(ProjectId.make("proj-beta"));
             expect(boundLaunch.useWorktree).toBe(true);
@@ -5652,7 +5692,6 @@ describe("ChannelGatewayService", () => {
               },
             ]);
             yield* TestClock.adjust("500 millis");
-            yield* Queue.take(sentMessages);
             const defaultLaunch = yield* Queue.take(launched);
             expect(defaultLaunch.projectId).toBe(ProjectId.make("proj-beta"));
             expect(defaultLaunch.useWorktree).toBe(false);
@@ -5678,9 +5717,786 @@ describe("ChannelGatewayService", () => {
             ]);
             yield* TestClock.adjust("500 millis");
             yield* Queue.take(sentMessages); // /project reply
-            yield* Queue.take(sentMessages); // start ack
             const overrideLaunch = yield* Queue.take(launched);
             expect(overrideLaunch.projectId).toBe(ProjectId.make("proj-alpha"));
+          }),
+        ).pipe(Effect.provide(layer));
+      }),
+  );
+
+  it.effect(
+    "suppresses filler acks, runs decoupled 4.5s Telegram and 8s WhatsApp typing, sends WhatsApp presenceSubscribe/paused on settle, error, and /stop, and toggles Slack hourglass reaction",
+    () =>
+      Effect.gen(function* () {
+        const updatesQueue = yield* Queue.unbounded<ReadonlyArray<unknown>>();
+        const tgReady = yield* Deferred.make<void>();
+        const tgSent = yield* Queue.unbounded<string>();
+        const tgChatActions = yield* Queue.unbounded<{ readonly action: string }>();
+        const slackWsQueue = yield* Queue.unbounded<MockWebSocket>();
+        const slackReactions = yield* Queue.unbounded<{
+          readonly op: "add" | "remove";
+          readonly name: string;
+          readonly timestamp: string;
+        }>();
+        const launched = yield* Queue.unbounded<ThreadId>();
+        let mockSock!: MockBaileysSocket;
+        let failNextSendToThread = false;
+        const token = ["444555", "TG_SILENT_TOK"].join(":");
+
+        const layer = buildChannelGatewayLayer({
+          gatewayOverrides: {
+            streamingProgress: false,
+            progressMode: "silent",
+            telegram: {
+              enabled: true,
+              botToken: token,
+              allowedChatIds: ["tg-silent"],
+            },
+            slack: {
+              enabled: true,
+              botToken: "xoxb-silent-tok",
+              appToken: "xapp-silent-tok",
+              allowedChannelIds: ["C-SILENT"],
+              allowedUserIds: ["U-SILENT"],
+            },
+            whatsapp: {
+              enabled: false,
+              selfChatOnly: true,
+              allowedPhoneNumbers: [],
+            },
+          },
+          httpHandler: (request) =>
+            Effect.gen(function* () {
+              if (request.url.endsWith("/getMe")) {
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response(JSON.stringify({ ok: true, result: { username: "silent_bot" } }), {
+                    status: 200,
+                  }),
+                );
+              }
+              if (request.url.includes("/deleteWebhook")) {
+                yield* Deferred.succeed(tgReady, undefined);
+              }
+              if (request.url.includes("/getUpdates")) {
+                const batch = yield* Queue.poll(updatesQueue);
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response(
+                    JSON.stringify({ ok: true, result: batch._tag === "Some" ? batch.value : [] }),
+                    { status: 200 },
+                  ),
+                );
+              }
+              if (request.url.endsWith("/sendChatAction")) {
+                const body = JSON.parse(decodeRequestBody(request)) as { readonly action: string };
+                yield* Queue.offer(tgChatActions, body);
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response(JSON.stringify({ ok: true, result: true }), { status: 200 }),
+                );
+              }
+              if (request.url.endsWith("/sendMessage")) {
+                const body = JSON.parse(decodeRequestBody(request)) as { readonly text: string };
+                yield* Queue.offer(tgSent, body.text);
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response(JSON.stringify({ ok: true, result: { message_id: 101 } }), {
+                    status: 200,
+                  }),
+                );
+              }
+              if (request.url.endsWith("/auth.test")) {
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response(JSON.stringify({ ok: true, user_id: "U-BOT", user: "bot" }), {
+                    status: 200,
+                  }),
+                );
+              }
+              if (request.url.endsWith("/apps.connections.open")) {
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response(JSON.stringify({ ok: true, url: "wss://slack.example/silent" }), {
+                    status: 200,
+                  }),
+                );
+              }
+              if (
+                request.url.endsWith("/reactions.add") ||
+                request.url.endsWith("/reactions.remove")
+              ) {
+                const body = JSON.parse(decodeRequestBody(request)) as {
+                  readonly name: string;
+                  readonly timestamp: string;
+                };
+                yield* Queue.offer(slackReactions, {
+                  op: request.url.endsWith("/reactions.add") ? "add" : "remove",
+                  name: body.name,
+                  timestamp: body.timestamp,
+                });
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response(JSON.stringify({ ok: true }), { status: 200 }),
+                );
+              }
+              return HttpClientResponse.fromWeb(request, new Response("{}", { status: 200 }));
+            }),
+          testOptions: {
+            webSocketFactory: () => {
+              const ws = new MockWebSocket();
+              Queue.offerUnsafe(slackWsQueue, ws);
+              return ws;
+            },
+            whatsappLoader: async () => {
+              mockSock = new MockBaileysSocket();
+              return {
+                makeWASocket: () => mockSock,
+                useMultiFileAuthState: async () => ({ state: {}, saveCreds: async () => {} }),
+                DisconnectReason: { loggedOut: 401 },
+              };
+            },
+            bridge: makeTestBridge({
+              launchThread: (input) =>
+                Queue.offer(launched, input.threadId).pipe(Effect.as({ threadId: input.threadId })),
+              sendToThread: () =>
+                failNextSendToThread
+                  ? Effect.fail(new MessagingGatewayError({ message: "Send failed" }))
+                  : Effect.succeed({ runId: RunId.make("run-silent-2") }),
+              interruptThread: () =>
+                Effect.succeed({ interrupted: true, message: "Stopped cleanly." }),
+              readLatestAssistantReply: () => Effect.succeed("Silent reply done."),
+            }),
+          },
+        });
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const service = yield* ChannelGatewayService.ChannelGatewayService;
+            const hub = yield* MilestoneHub.MilestoneHub;
+            yield* service.startRuntime;
+            yield* Deferred.await(tgReady);
+
+            const slkWs = yield* Queue.take(slackWsQueue);
+            slkWs.emitMessage({ type: "hello" });
+            yield* service.performAction({ channel: "whatsapp", action: "connect" });
+            mockSock.emit("connection.update", { connection: "open" });
+            yield* Effect.yieldNow;
+            yield* Effect.yieldNow;
+
+            // Telegram silent mode: no filler ack, immediate typing, and 4.5s typing interval.
+            yield* Queue.offer(updatesQueue, [
+              {
+                update_id: 1,
+                message: { chat: { id: "tg-silent" }, from: { id: "tg-silent" }, text: "Check" },
+              },
+            ]);
+            yield* TestClock.adjust("500 millis");
+            const tgThreadId = yield* Queue.take(launched);
+            expect((yield* Queue.poll(tgSent))._tag).toBe("None");
+            expect((yield* Queue.take(tgChatActions)).action).toBe("typing");
+
+            yield* TestClock.adjust("4500 millis");
+            expect((yield* Queue.take(tgChatActions)).action).toBe("typing");
+
+            yield* hub.publish({
+              id: MilestoneId.make("m-tg-silent-done"),
+              type: "thread.run_settled",
+              occurredAt: "2026-12-23T00:00:00.000Z",
+              projectId: ProjectId.make("proj-alpha"),
+              threadId: tgThreadId,
+              parentThreadId: null,
+              actor: { type: "agent", label: "Codex" },
+              isSubagentChild: false,
+              runId: RunId.make("run-silent-1"),
+              outcome: "completed",
+            });
+            expect(yield* Queue.take(tgSent)).toBe("Silent reply done.");
+            yield* TestClock.adjust("10 seconds");
+            expect((yield* Queue.poll(tgChatActions))._tag).toBe("None");
+
+            // WhatsApp: presenceSubscribe once, composing pulse, paused on settle, paused on /stop, paused on error.
+            mockSock.emit("messages.upsert", {
+              type: "notify",
+              messages: [
+                {
+                  key: { id: "wa-s-1", remoteJid: "15551234567@s.whatsapp.net", fromMe: true },
+                  message: { conversation: "WA run 1" },
+                },
+              ],
+            });
+            const waThreadId = yield* Queue.take(launched);
+            expect(mockSock.sentMessages).toHaveLength(0);
+            expect(mockSock.presenceSubscribes).toEqual(["15551234567@s.whatsapp.net"]);
+            expect(mockSock.presenceUpdates.map((u) => u.type)).toEqual(["composing"]);
+
+            yield* TestClock.adjust("8 seconds");
+            expect(mockSock.presenceSubscribes).toHaveLength(1);
+            expect(mockSock.presenceUpdates.map((u) => u.type)).toEqual(["composing", "composing"]);
+
+            yield* hub.publish({
+              id: MilestoneId.make("m-wa-silent-done"),
+              type: "thread.run_settled",
+              occurredAt: "2026-12-23T00:00:10.000Z",
+              projectId: ProjectId.make("proj-alpha"),
+              threadId: waThreadId,
+              parentThreadId: null,
+              actor: { type: "agent" },
+              isSubagentChild: false,
+              runId: RunId.make("run-wa-s1"),
+              outcome: "completed",
+            });
+            yield* Effect.yieldNow;
+            yield* Effect.yieldNow;
+            expect(mockSock.presenceUpdates.at(-1)).toEqual({
+              type: "paused",
+              jid: "15551234567@s.whatsapp.net",
+            });
+
+            // Second WA message then /stop -> clears with paused immediately.
+            mockSock.emit("messages.upsert", {
+              type: "notify",
+              messages: [
+                {
+                  key: { id: "wa-s-2", remoteJid: "15551234567@s.whatsapp.net", fromMe: true },
+                  message: { conversation: "WA run 2" },
+                },
+              ],
+            });
+            yield* Effect.yieldNow;
+            yield* Effect.yieldNow;
+            const beforeStopCount = mockSock.presenceUpdates.length;
+            mockSock.emit("messages.upsert", {
+              type: "notify",
+              messages: [
+                {
+                  key: { id: "wa-s-stop", remoteJid: "15551234567@s.whatsapp.net", fromMe: true },
+                  message: { conversation: "/stop" },
+                },
+              ],
+            });
+            yield* Effect.yieldNow;
+            yield* Effect.yieldNow;
+            expect(mockSock.presenceUpdates.slice(beforeStopCount).map((u) => u.type)).toContain(
+              "paused",
+            );
+
+            // Third WA message where sendToThread fails -> clears with paused.
+            failNextSendToThread = true;
+            const beforeFailCount = mockSock.presenceUpdates.length;
+            mockSock.emit("messages.upsert", {
+              type: "notify",
+              messages: [
+                {
+                  key: { id: "wa-s-fail", remoteJid: "15551234567@s.whatsapp.net", fromMe: true },
+                  message: { conversation: "WA run fail" },
+                },
+              ],
+            });
+            yield* Effect.yieldNow;
+            yield* Effect.yieldNow;
+            expect(mockSock.presenceUpdates.slice(beforeFailCount).map((u) => u.type)).toEqual([
+              "composing",
+              "paused",
+            ]);
+
+            // Slack: transient :hourglass_flowing_sand: added on start, removed on settle.
+            slkWs.emitMessage({
+              envelope_id: "env-rx-1",
+              type: "events_api",
+              payload: {
+                event: {
+                  type: "message",
+                  channel: "C-SILENT",
+                  user: "U-SILENT",
+                  text: "Slack work",
+                  ts: "1700.55",
+                },
+              },
+            });
+            const slkThreadId = yield* Queue.take(launched);
+            expect(yield* Queue.take(slackReactions)).toEqual({
+              op: "add",
+              name: "hourglass_flowing_sand",
+              timestamp: "1700.55",
+            });
+            yield* hub.publish({
+              id: MilestoneId.make("m-slk-silent-done"),
+              type: "thread.run_settled",
+              occurredAt: "2026-12-23T00:00:20.000Z",
+              projectId: ProjectId.make("proj-alpha"),
+              threadId: slkThreadId,
+              parentThreadId: null,
+              actor: { type: "agent" },
+              isSubagentChild: false,
+              runId: RunId.make("run-slk-s1"),
+              outcome: "completed",
+            });
+            expect(yield* Queue.take(slackReactions)).toEqual({
+              op: "remove",
+              name: "hourglass_flowing_sand",
+              timestamp: "1700.55",
+            });
+          }),
+        ).pipe(Effect.provide(layer));
+      }),
+  );
+
+  it.effect(
+    "handles /voice commands, mirror mode Ogg/Opus voice delivery with record_voice presence, and text fallback when TtsService fails",
+    () =>
+      Effect.gen(function* () {
+        const updatesQueue = yield* Queue.unbounded<ReadonlyArray<unknown>>();
+        const tgReady = yield* Deferred.make<void>();
+        const tgSent = yield* Queue.unbounded<string>();
+        const tgVoices = yield* Queue.unbounded<{
+          readonly fileName: string;
+          readonly bytes: number;
+        }>();
+        const tgChatActions = yield* Queue.unbounded<string>();
+        const launched = yield* Queue.unbounded<{
+          readonly threadId: ThreadId;
+          readonly text: string;
+        }>();
+        let ttsFailNext = false;
+        let replyText = "Voice mirror answer";
+        const token = ["666777", "TG_VOICE_REPLY_TOK"].join(":");
+
+        const mockTtsLayer = Layer.mock(TtsService.TtsService)({
+          synthesize: (input) =>
+            ttsFailNext
+              ? Effect.fail(new TtsService.TtsError({ engine: "edge", reason: "synth_failed" }))
+              : Effect.succeed({
+                  bytes: new Uint8Array([0x4f, 0x67, 0x67, 0x53]),
+                  mimeType: "audio/ogg; codecs=opus",
+                  fileName: "voice.ogg",
+                  isOpus: true,
+                  engine: "edge" as const,
+                  language: input.language === "id" ? ("id" as const) : ("en" as const),
+                  voiceId: "en-US-AndrewNeural",
+                }),
+        });
+
+        const baseLayer = buildChannelGatewayLayer({
+          gatewayOverrides: {
+            voiceReplyMode: "mirror",
+            telegram: {
+              enabled: true,
+              botToken: token,
+              allowedChatIds: ["tg-vr"],
+            },
+          },
+          httpHandler: (request) =>
+            Effect.gen(function* () {
+              if (request.url.endsWith("/getMe")) {
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response(JSON.stringify({ ok: true, result: { username: "vr_bot" } }), {
+                    status: 200,
+                  }),
+                );
+              }
+              if (request.url.includes("/deleteWebhook")) {
+                yield* Deferred.succeed(tgReady, undefined);
+              }
+              if (request.url.includes("/getUpdates")) {
+                const batch = yield* Queue.poll(updatesQueue);
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response(
+                    JSON.stringify({ ok: true, result: batch._tag === "Some" ? batch.value : [] }),
+                    { status: 200 },
+                  ),
+                );
+              }
+              if (request.url.includes("/getFile")) {
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response(
+                    JSON.stringify({
+                      ok: true,
+                      result: { file_id: "vn-1", file_path: "voice/in.ogg", file_size: 4 },
+                    }),
+                    { status: 200 },
+                  ),
+                );
+              }
+              if (request.url.includes(`/file/bot${token}/voice/in.ogg`)) {
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 }),
+                );
+              }
+              if (request.url.endsWith("/sendChatAction")) {
+                const body = JSON.parse(decodeRequestBody(request)) as { readonly action: string };
+                yield* Queue.offer(tgChatActions, body.action);
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response(JSON.stringify({ ok: true, result: true }), { status: 200 }),
+                );
+              }
+              if (request.url.endsWith("/sendVoice")) {
+                const form =
+                  request.body._tag === "FormData" ? request.body.formData : new FormData();
+                const voiceFile = form.get("voice");
+                const fileName = voiceFile instanceof File ? voiceFile.name : "missing";
+                const bytes = voiceFile instanceof Blob ? voiceFile.size : 0;
+                yield* Queue.offer(tgVoices, { fileName, bytes });
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response(JSON.stringify({ ok: true, result: { message_id: 301 } }), {
+                    status: 200,
+                  }),
+                );
+              }
+              if (request.url.endsWith("/sendMessage")) {
+                const body = JSON.parse(decodeRequestBody(request)) as { readonly text: string };
+                yield* Queue.offer(tgSent, body.text);
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response(JSON.stringify({ ok: true, result: { message_id: 302 } }), {
+                    status: 200,
+                  }),
+                );
+              }
+              return HttpClientResponse.fromWeb(request, new Response("{}", { status: 200 }));
+            }),
+          testOptions: {
+            speechTranscriber: () => Effect.succeed("check build status"),
+            bridge: makeTestBridge({
+              launchThread: (input) =>
+                Queue.offer(launched, { threadId: input.threadId, text: input.text }).pipe(
+                  Effect.as({ threadId: input.threadId }),
+                ),
+              readLatestAssistantReply: () => Effect.succeed(replyText),
+            }),
+          },
+        });
+
+        const layer = baseLayer.pipe(Layer.provideMerge(mockTtsLayer));
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const service = yield* ChannelGatewayService.ChannelGatewayService;
+            const settingsSvc = yield* ServerSettings.ServerSettingsService;
+            const hub = yield* MilestoneHub.MilestoneHub;
+            yield* service.startRuntime;
+            yield* Deferred.await(tgReady);
+
+            // Bare /voice reports current mode & TTS config; /voice always/off/mirror updates settings.
+            yield* Queue.offer(updatesQueue, [
+              {
+                update_id: 1,
+                message: { chat: { id: "tg-vr" }, from: { id: "tg-vr" }, text: "/voice" },
+              },
+              {
+                update_id: 2,
+                message: { chat: { id: "tg-vr" }, from: { id: "tg-vr" }, text: "/voice always" },
+              },
+              {
+                update_id: 3,
+                message: { chat: { id: "tg-vr" }, from: { id: "tg-vr" }, text: "/voice off" },
+              },
+              {
+                update_id: 4,
+                message: { chat: { id: "tg-vr" }, from: { id: "tg-vr" }, text: "/voice mirror" },
+              },
+            ]);
+            yield* TestClock.adjust("500 millis");
+            const bareReply = yield* Queue.take(tgSent);
+            expect(bareReply).toContain("Voice reply mode: mirror");
+            expect(bareReply).toContain("TTS engine:");
+            expect(yield* Queue.take(tgSent)).toContain("always-voice");
+            expect(yield* Queue.take(tgSent)).toContain("text-only");
+            expect(yield* Queue.take(tgSent)).toContain("mirror");
+            expect((yield* settingsSvc.getSettings).messagingGateways.voiceReplyMode).toBe(
+              "mirror",
+            );
+
+            // Inbound voice note in mirror mode -> record_voice + sendVoice.
+            yield* Queue.offer(updatesQueue, [
+              {
+                update_id: 5,
+                message: {
+                  chat: { id: "tg-vr" },
+                  from: { id: "tg-vr" },
+                  voice: { file_id: "vn-1", mime_type: "audio/ogg", file_size: 4 },
+                },
+              },
+            ]);
+            yield* TestClock.adjust("500 millis");
+            const voiceLaunch = yield* Queue.take(launched);
+            expect(voiceLaunch.text).toContain("check build status");
+            yield* Queue.takeAll(tgChatActions);
+
+            yield* hub.publish({
+              id: MilestoneId.make("m-vr-1"),
+              type: "thread.run_settled",
+              occurredAt: "2026-12-23T00:01:00.000Z",
+              projectId: ProjectId.make("proj-alpha"),
+              threadId: voiceLaunch.threadId,
+              parentThreadId: null,
+              actor: { type: "agent" },
+              isSubagentChild: false,
+              runId: RunId.make("run-vr-1"),
+              outcome: "completed",
+            });
+            expect(yield* Queue.take(tgChatActions)).toBe("record_voice");
+            expect(yield* Queue.take(tgVoices)).toEqual({ fileName: "voice.ogg", bytes: 4 });
+            expect((yield* Queue.poll(tgSent))._tag).toBe("None");
+
+            // /voice <prompt> forces voice reply even for text input; TTS failure falls back to text.
+            yield* Queue.offer(updatesQueue, [
+              {
+                update_id: 6,
+                message: { chat: { id: "tg-vr" }, from: { id: "tg-vr" }, text: "/new" },
+              },
+              {
+                update_id: 7,
+                message: {
+                  chat: { id: "tg-vr" },
+                  from: { id: "tg-vr" },
+                  text: "/voice summarize release",
+                },
+              },
+            ]);
+            yield* TestClock.adjust("500 millis");
+            yield* Queue.take(tgSent); // /new
+            const promptVoiceLaunch = yield* Queue.take(launched);
+            expect(promptVoiceLaunch.text).toContain("summarize release");
+            expect(promptVoiceLaunch.text).not.toContain("/voice ");
+
+            ttsFailNext = true;
+            replyText = "Fallback text answer";
+            yield* hub.publish({
+              id: MilestoneId.make("m-vr-2"),
+              type: "thread.run_settled",
+              occurredAt: "2026-12-23T00:02:00.000Z",
+              projectId: ProjectId.make("proj-alpha"),
+              threadId: promptVoiceLaunch.threadId,
+              parentThreadId: null,
+              actor: { type: "agent" },
+              isSubagentChild: false,
+              runId: RunId.make("run-vr-2"),
+              outcome: "completed",
+            });
+            expect(yield* Queue.take(tgSent)).toBe("Fallback text answer");
+          }),
+        ).pipe(Effect.provide(layer));
+      }),
+  );
+
+  it.effect(
+    "deliverMedia delivers voice and image across WhatsApp (tracking sentWhatsAppIds), Telegram, Discord, and Slack 3-step upload",
+    () =>
+      Effect.gen(function* () {
+        let mockSock!: MockBaileysSocket;
+        const launched = yield* Queue.unbounded<string>();
+        const wsCreated = yield* Queue.unbounded<MockWebSocket>();
+        const recordedUploads = yield* Queue.unbounded<string>();
+        const token = ["555666", "TG_MEDIA_OUT_TOK"].join(":");
+
+        const layer = buildChannelGatewayLayer({
+          gatewayOverrides: {
+            telegram: { enabled: false, botToken: token, allowedChatIds: ["tg-m-out"] },
+            discord: {
+              enabled: false,
+              botToken: "dc-m-out-tok",
+              allowedChannelIds: ["dc-m-out"],
+              allowedUserIds: ["dc-u1"],
+            },
+            slack: {
+              enabled: false,
+              botToken: "xoxb-m-out",
+              appToken: "xapp-m-out",
+              allowedChannelIds: ["C-MOUT"],
+              allowedUserIds: ["U-MOUT"],
+            },
+            whatsapp: { enabled: false, selfChatOnly: true, allowedPhoneNumbers: [] },
+          },
+          httpHandler: (request) =>
+            Effect.gen(function* () {
+              if (request.url.endsWith("/getMe")) {
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response(JSON.stringify({ ok: true, result: { username: "m_bot" } }), {
+                    status: 200,
+                  }),
+                );
+              }
+              if (request.url.includes("/getUpdates")) {
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response(JSON.stringify({ ok: true, result: [] }), { status: 200 }),
+                );
+              }
+              if (request.url.endsWith("/users/@me")) {
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response(JSON.stringify({ id: "dc-bot", username: "MBot" }), { status: 200 }),
+                );
+              }
+              if (request.url.endsWith("/auth.test")) {
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response(JSON.stringify({ ok: true, user_id: "U-BOT", user: "mbot" }), {
+                    status: 200,
+                  }),
+                );
+              }
+              if (request.url.endsWith("/apps.connections.open")) {
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response(JSON.stringify({ ok: true, url: "wss://slack.example/m" }), {
+                    status: 200,
+                  }),
+                );
+              }
+              if (request.url.endsWith("/sendPhoto")) {
+                yield* Queue.offer(recordedUploads, "telegram:sendPhoto");
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response(JSON.stringify({ ok: true, result: { message_id: 1 } }), {
+                    status: 200,
+                  }),
+                );
+              }
+              if (request.url.endsWith("/channels/dc-m-out/messages")) {
+                yield* Queue.offer(recordedUploads, "discord:multipart");
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response(JSON.stringify({ id: "dc-img-1" }), { status: 200 }),
+                );
+              }
+              if (request.url.endsWith("/files.getUploadURLExternal")) {
+                yield* Queue.offer(recordedUploads, "slack:getUploadURLExternal");
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response(
+                    JSON.stringify({
+                      ok: true,
+                      upload_url: "https://files.slack.com/upload/v1/abc",
+                      file_id: "F123",
+                    }),
+                    { status: 200 },
+                  ),
+                );
+              }
+              if (request.url === "https://files.slack.com/upload/v1/abc") {
+                yield* Queue.offer(recordedUploads, "slack:binaryUpload");
+                return HttpClientResponse.fromWeb(request, new Response("OK", { status: 200 }));
+              }
+              if (request.url.endsWith("/files.completeUploadExternal")) {
+                yield* Queue.offer(recordedUploads, "slack:completeUploadExternal");
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response(JSON.stringify({ ok: true }), { status: 200 }),
+                );
+              }
+              return HttpClientResponse.fromWeb(request, new Response("{}", { status: 200 }));
+            }),
+          testOptions: {
+            webSocketFactory: () => {
+              const ws = new MockWebSocket();
+              Queue.offerUnsafe(wsCreated, ws);
+              return ws;
+            },
+            whatsappLoader: async () => {
+              mockSock = new MockBaileysSocket();
+              return {
+                makeWASocket: () => mockSock,
+                useMultiFileAuthState: async () => ({ state: {}, saveCreds: async () => {} }),
+                DisconnectReason: { loggedOut: 401 },
+              };
+            },
+            bridge: makeTestBridge({
+              launchThread: (input) =>
+                Queue.offer(launched, input.text).pipe(Effect.as({ threadId: input.threadId })),
+            }),
+          },
+        });
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const service = yield* ChannelGatewayService.ChannelGatewayService;
+            yield* service.startRuntime;
+
+            yield* service.performAction({ channel: "telegram", action: "connect" });
+            yield* service.performAction({ channel: "discord", action: "connect" });
+            const dcWs = yield* Queue.take(wsCreated);
+            dcWs.emitMessage({ op: 10, d: { heartbeat_interval: 30_000 } });
+            dcWs.emitMessage({ op: 0, s: 1, t: "READY", d: { user: { id: "dc-bot" } } });
+            yield* service.performAction({ channel: "slack", action: "connect" });
+            const slWs = yield* Queue.take(wsCreated);
+            slWs.emitMessage({ type: "hello" });
+            yield* service.performAction({ channel: "whatsapp", action: "connect" });
+            mockSock.emit("connection.update", { connection: "open" });
+            yield* Effect.yieldNow;
+            yield* Effect.yieldNow;
+
+            // WhatsApp voice + caption -> tracks sentWhatsAppIds so echo is ignored.
+            const waVoiceRes = yield* service.deliverMedia({
+              channel: "whatsapp",
+              conversationId: "15551234567@s.whatsapp.net",
+              kind: "voice",
+              bytes: new Uint8Array([1, 2, 3]),
+              mimeType: "audio/ogg; codecs=opus",
+              caption: "Voice caption",
+            });
+            expect(waVoiceRes).toEqual({ delivered: true });
+            expect(mockSock.sentMedia).toHaveLength(1);
+            expect(mockSock.sentMessages.map((m) => m.text)).toEqual(["Voice caption"]);
+            const sentVoiceId = mockSock.sentMedia[0]!.id;
+
+            mockSock.emit("messages.upsert", {
+              type: "notify",
+              messages: [
+                {
+                  key: { id: sentVoiceId, remoteJid: "15551234567@s.whatsapp.net", fromMe: true },
+                  message: { conversation: "echo" },
+                },
+              ],
+            });
+            yield* Effect.yieldNow;
+            expect((yield* Queue.poll(launched))._tag).toBe("None");
+
+            // Telegram, Discord, Slack image deliveries.
+            expect(
+              yield* service.deliverMedia({
+                channel: "telegram",
+                conversationId: "tg-m-out",
+                kind: "image",
+                bytes: new Uint8Array([9, 8, 7]),
+                mimeType: "image/png",
+                caption: "TG chart",
+              }),
+            ).toEqual({ delivered: true });
+            expect(yield* Queue.take(recordedUploads)).toBe("telegram:sendPhoto");
+
+            expect(
+              yield* service.deliverMedia({
+                channel: "discord",
+                conversationId: "dc-m-out",
+                kind: "image",
+                bytes: new Uint8Array([9, 8, 7]),
+                mimeType: "image/png",
+              }),
+            ).toEqual({ delivered: true });
+            expect(yield* Queue.take(recordedUploads)).toBe("discord:multipart");
+
+            expect(
+              yield* service.deliverMedia({
+                channel: "slack",
+                conversationId: "C-MOUT",
+                kind: "image",
+                bytes: new Uint8Array([9, 8, 7]),
+                mimeType: "image/png",
+                caption: "Slack chart",
+              }),
+            ).toEqual({ delivered: true });
+            expect(yield* Queue.take(recordedUploads)).toBe("slack:getUploadURLExternal");
+            expect(yield* Queue.take(recordedUploads)).toBe("slack:binaryUpload");
+            expect(yield* Queue.take(recordedUploads)).toBe("slack:completeUploadExternal");
           }),
         ).pipe(Effect.provide(layer));
       }),

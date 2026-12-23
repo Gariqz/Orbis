@@ -821,7 +821,23 @@ describe("mergeHarnessPackIntoSettings", () => {
         defaultProjectId: "proj-local-1" as ProjectId,
         requireApprovalForRemoteTools: true,
         streamingProgress: true,
+        progressMode: "compact",
+        voiceReplyMode: "always-voice",
         voiceTranscriptionMode: "local",
+        tts: {
+          engine: "edge",
+          language: "id",
+          voiceId: "id-ID-GadisNeural",
+        },
+        imageGeneration: {
+          provider: "cloudflare",
+          cloudflareAccountId: "cf-account-secret-123",
+          cloudflareApiToken: "cf-api-token-secret-456",
+          geminiApiKey: "gemini-api-secret-789",
+          openaiApiKey: "openai-api-secret-012",
+          allowKeylessPollinations: true,
+          localEndpointOrBin: "/Users/private-local/bin/sd-cli",
+        },
         channelBindings: [
           {
             id: "binding-secret-1",
@@ -877,7 +893,23 @@ describe("mergeHarnessPackIntoSettings", () => {
       defaultProjectId: null,
       requireApprovalForRemoteTools: true,
       streamingProgress: true,
+      progressMode: "compact",
+      voiceReplyMode: "always-voice",
       voiceTranscriptionMode: "local",
+      tts: {
+        engine: "edge",
+        language: "id",
+        voiceId: "id-ID-GadisNeural",
+      },
+      imageGeneration: {
+        provider: "cloudflare",
+        cloudflareAccountId: "",
+        cloudflareApiToken: "",
+        geminiApiKey: "",
+        openaiApiKey: "",
+        allowKeylessPollinations: true,
+        localEndpointOrBin: "",
+      },
       channelBindings: [],
       telegram: { enabled: true, botToken: "", allowedChatIds: [] },
       discord: { enabled: true, botToken: "", allowedChannelIds: [], allowedUserIds: [] },
@@ -893,6 +925,11 @@ describe("mergeHarnessPackIntoSettings", () => {
 
     const serialized = JSON.stringify(exported, null, 2);
     expect(serialized).not.toContain("private-local");
+    expect(serialized).not.toContain("cf-account-secret-123");
+    expect(serialized).not.toContain("cf-api-token-secret-456");
+    expect(serialized).not.toContain("gemini-api-secret-789");
+    expect(serialized).not.toContain("openai-api-secret-012");
+    expect(serialized).not.toContain("/bin/sd-cli");
     expect(serialized).not.toContain("TG_SUPER_SECRET_TOKEN");
     expect(serialized).not.toContain("DISCORD_SUPER_SECRET_TOKEN");
     expect(serialized).not.toContain("xoxb-SLACK-BOT-SECRET");
@@ -910,6 +947,15 @@ describe("mergeHarnessPackIntoSettings", () => {
       ...exported,
       messagingGateways: {
         ...exported.messagingGateways,
+        imageGeneration: {
+          provider: "gemini",
+          cloudflareAccountId: "LEAKED_CF_ACC",
+          cloudflareApiToken: "LEAKED_CF_TOKEN",
+          geminiApiKey: "LEAKED_GEMINI_KEY",
+          openaiApiKey: "LEAKED_OPENAI_KEY",
+          allowKeylessPollinations: false,
+          localEndpointOrBin: "http://127.0.0.1:9999/sd",
+        },
         channelBindings: [
           {
             id: "tampered-binding",
@@ -945,6 +991,15 @@ describe("mergeHarnessPackIntoSettings", () => {
       expect(parsedTampered.pack.messagingGateways?.discord.botToken).toBe("");
       expect(parsedTampered.pack.messagingGateways?.slack.botToken).toBe("");
       expect(parsedTampered.pack.messagingGateways?.slack.appToken).toBe("");
+      expect(parsedTampered.pack.messagingGateways?.imageGeneration).toEqual({
+        provider: "gemini",
+        cloudflareAccountId: "",
+        cloudflareApiToken: "",
+        geminiApiKey: "",
+        openaiApiKey: "",
+        allowKeylessPollinations: false,
+        localEndpointOrBin: "",
+      });
     }
   });
 
@@ -966,7 +1021,23 @@ describe("mergeHarnessPackIntoSettings", () => {
         defaultProjectId: "local-project" as ProjectId,
         requireApprovalForRemoteTools: false,
         streamingProgress: false,
+        progressMode: "silent",
+        voiceReplyMode: "text-only",
         voiceTranscriptionMode: "off",
+        tts: {
+          engine: "os",
+          language: "en",
+          voiceId: "Samantha",
+        },
+        imageGeneration: {
+          provider: "local",
+          cloudflareAccountId: "local-cf-account",
+          cloudflareApiToken: "local-cf-token",
+          geminiApiKey: "local-gemini-key",
+          openaiApiKey: "local-openai-key",
+          allowKeylessPollinations: false,
+          localEndpointOrBin: "http://127.0.0.1:7860",
+        },
         channelBindings: [
           {
             id: "local-binding-1",
@@ -1023,7 +1094,23 @@ describe("mergeHarnessPackIntoSettings", () => {
           defaultProjectId: "foreign-project" as ProjectId,
           requireApprovalForRemoteTools: true,
           streamingProgress: true,
+          progressMode: "compact",
+          voiceReplyMode: "always-voice",
           voiceTranscriptionMode: "cloud",
+          tts: {
+            engine: "openai",
+            language: "id",
+            voiceId: "alloy",
+          },
+          imageGeneration: {
+            provider: "pollinations",
+            cloudflareAccountId: "foreign-cf-account",
+            cloudflareApiToken: "foreign-cf-token",
+            geminiApiKey: "foreign-gemini-key",
+            openaiApiKey: "foreign-openai-key",
+            allowKeylessPollinations: true,
+            localEndpointOrBin: "/usr/local/bin/foreign-sd",
+          },
           channelBindings: [
             {
               id: "foreign-binding",
@@ -1079,7 +1166,23 @@ describe("mergeHarnessPackIntoSettings", () => {
       defaultProjectId: "local-project",
       requireApprovalForRemoteTools: true,
       streamingProgress: true,
+      progressMode: "compact",
+      voiceReplyMode: "always-voice",
       voiceTranscriptionMode: "cloud",
+      tts: {
+        engine: "openai",
+        language: "id",
+        voiceId: "alloy",
+      },
+      imageGeneration: {
+        provider: "pollinations",
+        cloudflareAccountId: "local-cf-account",
+        cloudflareApiToken: "local-cf-token",
+        geminiApiKey: "local-gemini-key",
+        openaiApiKey: "local-openai-key",
+        allowKeylessPollinations: true,
+        localEndpointOrBin: "http://127.0.0.1:7860",
+      },
       channelBindings: [
         {
           id: "local-binding-1",
@@ -1123,6 +1226,22 @@ describe("mergeHarnessPackIntoSettings", () => {
     });
     expect(replaced.projectMemory?.obsidianVaultPath).toBe("/Users/local-vault/Vault");
     expect(replaced.projectMemory?.selfImproveMode).toBe("auto-apply");
+    expect(replaced.messagingGateways?.progressMode).toBe("compact");
+    expect(replaced.messagingGateways?.voiceReplyMode).toBe("always-voice");
+    expect(replaced.messagingGateways?.tts).toEqual({
+      engine: "openai",
+      language: "id",
+      voiceId: "alloy",
+    });
+    expect(replaced.messagingGateways?.imageGeneration).toEqual({
+      provider: "pollinations",
+      cloudflareAccountId: "local-cf-account",
+      cloudflareApiToken: "local-cf-token",
+      geminiApiKey: "local-gemini-key",
+      openaiApiKey: "local-openai-key",
+      allowKeylessPollinations: true,
+      localEndpointOrBin: "http://127.0.0.1:7860",
+    });
     expect(replaced.messagingGateways?.telegram.botToken).toBe("local-tg-token");
     expect(replaced.messagingGateways?.discord.botToken).toBe("local-dc-token");
     expect(replaced.messagingGateways?.slack.botToken).toBe("local-slack-bot");

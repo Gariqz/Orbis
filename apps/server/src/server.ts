@@ -79,6 +79,8 @@ import * as PullRequestHttp from "./pullRequest/http.ts";
 import * as SpeechModelStore from "./speech/SpeechModelStore.ts";
 import * as SpeechService from "./speech/SpeechService.ts";
 import * as CloudSpeech from "./speech/CloudSpeech.ts";
+import * as TtsService from "./speech/TtsService.ts";
+import * as ImageGenerationService from "./media/ImageGenerationService.ts";
 import { speechHttpApiLayer } from "./speech/http.ts";
 import { speechStreamRouteLayer } from "./speech/stream.ts";
 import * as PullRequestProviderRegistry from "./pullRequest/PullRequestProviderRegistry.ts";
@@ -785,6 +787,7 @@ const layerApprovalGateway = ApprovalGatewayService.layer;
 const layerChannelGateway = ChannelGatewayService.layer.pipe(
   Layer.provideMerge(layerSelfImprovingMemory),
   Layer.provide(layerSpeechService),
+  Layer.provide(TtsService.layer),
 );
 const layerVerificationLoop = VerificationLoopService.layer.pipe(
   Layer.provide(ProjectionStoreV2.layer),
@@ -1155,7 +1158,7 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provideMerge(PeerLinks.layer),
     ),
   ),
-  Layer.provide(layerSpeechService),
+  Layer.provide(Layer.mergeAll(layerSpeechService, TtsService.layer, ImageGenerationService.layer)),
   Layer.provide(CloudSpeech.layer.pipe(Layer.provide(SecretResolver.layer))),
   Layer.provide(layerServerSettings),
   Layer.provide(PreviewAutomationBroker.layer),

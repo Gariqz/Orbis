@@ -14,14 +14,18 @@ import {
   ClientServerSettingsPatch,
   ClaudeSettings,
   DEFAULT_AGENT_ROLES,
+  DEFAULT_MESSAGING_GATEWAYS,
   DEFAULT_SERVER_SETTINGS,
   globalIdleCompaction,
   idleCompactionPatch,
+  ImageGenerationConfig,
+  MessagingGatewayTtsConfig,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   requiredScopesForProjectMutation,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
   resolveProviderInstanceEnabled,
+  secretSettingsFields,
   ServerSettings,
   ServerSettingsPatch,
   withIdleCompaction,
@@ -45,6 +49,7 @@ const decodeClientServerSettingsPatch = Schema.decodeUnknownSync(ClientServerSet
 const encodeServerSettings = Schema.encodeSync(ServerSettings);
 const encodeServerSettingsPatch = Schema.encodeSync(ServerSettingsPatch);
 const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
+const decodeMessagingGatewayTtsConfig = Schema.decodeSync(MessagingGatewayTtsConfig);
 
 it("drops theme defaults from a client's settings patch", () => {
   expect(
@@ -638,8 +643,20 @@ describe("harness upgrade settings defaults", () => {
       enabled: false,
       defaultProjectId: null,
       requireApprovalForRemoteTools: true,
-      streamingProgress: true,
+      streamingProgress: false,
+      progressMode: "silent",
+      voiceReplyMode: "mirror",
       voiceTranscriptionMode: "auto",
+      tts: { engine: "auto", language: "auto", voiceId: "" },
+      imageGeneration: {
+        provider: "auto",
+        cloudflareAccountId: "",
+        cloudflareApiToken: "",
+        geminiApiKey: "",
+        openaiApiKey: "",
+        allowKeylessPollinations: false,
+        localEndpointOrBin: "",
+      },
       channelBindings: [],
       telegram: { enabled: false, botToken: "", allowedChatIds: [] },
       discord: { enabled: false, botToken: "", allowedChannelIds: [], allowedUserIds: [] },
@@ -652,5 +669,16 @@ describe("harness upgrade settings defaults", () => {
       },
       whatsapp: { enabled: false, selfChatOnly: true, allowedPhoneNumbers: [] },
     });
+    expect(DEFAULT_MESSAGING_GATEWAYS).toEqual(decoded.messagingGateways);
+    expect(decodeMessagingGatewayTtsConfig({})).toEqual({
+      engine: "auto",
+      language: "auto",
+      voiceId: "",
+    });
+    expect(secretSettingsFields(ImageGenerationConfig)).toEqual([
+      "cloudflareApiToken",
+      "geminiApiKey",
+      "openaiApiKey",
+    ]);
   });
 });

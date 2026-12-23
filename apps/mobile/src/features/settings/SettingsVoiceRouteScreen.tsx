@@ -47,6 +47,7 @@ import {
   deviceMicrophoneOrder,
   localVoiceTranscriberAtom,
 } from "../voice-input/VoiceInputProvider";
+import { OrbisVoiceOrbModal } from "../voice-input/OrbisVoiceOrbModal";
 
 type MicrophonePermission = "checking" | "granted" | "ask" | "denied";
 
@@ -259,6 +260,7 @@ export function SettingsVoiceRouteScreen() {
   const [rowHeight, setRowHeight] = useState(0);
   // Each drop remounts the rows so the new order and the cleared offsets land in one frame.
   const [drops, setDrops] = useState(0);
+  const [orbOpen, setOrbOpen] = useState(false);
 
   // Transforms apply to the stored order, so a device recorded meanwhile is kept.
   const move = (key: string, steps: number) => {
@@ -302,6 +304,14 @@ export function SettingsVoiceRouteScreen() {
         contentContainerClassName="gap-3 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
+        <SettingsSection title={gt`Orbis Live`}>
+          <ListRow
+            icon="bolt.circle"
+            label={gt`Orbis Live Voice Orb`}
+            description={gt`Two-way live voice and text on iPhone 11 (iOS 16.4+) and Android with zero API key setup.`}
+            onPress={() => setOrbOpen(true)}
+          />
+        </SettingsSection>
         <SettingsSection title={gt`Transcribe on`}>
           <ListChoiceRow
             label={gt`This device`}
@@ -433,6 +443,11 @@ export function SettingsVoiceRouteScreen() {
           />
         </SettingsSection>
       </ScrollView>
+      <OrbisVoiceOrbModal
+        visible={orbOpen}
+        onClose={() => setOrbOpen(false)}
+        environmentId={lifeCaptureEnvironment?.environmentId ?? null}
+      />
     </SettingsScreen>
   );
 }

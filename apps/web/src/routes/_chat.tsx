@@ -3,6 +3,7 @@ import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
 import { ThreadRouteView } from "../components/ThreadRouteView";
 import { DesktopUpdateModal } from "../components/DesktopUpdateModal";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
+import { OrbisVoiceOrbOverlay } from "../components/voice/OrbisVoiceOrbOverlay";
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
 import { SidebarInset } from "../components/ui/sidebar";
 import { isTauri } from "../env";
@@ -36,6 +37,7 @@ function ChatRouteLayout() {
       )}
       {modalOpen ? <Outlet /> : null}
       <GlobalVoiceInputIndicator hidden={modalOpen} />
+      <OrbisVoiceOrbOverlay />
       {showDesktopUpdateModal ? <DesktopUpdateModal /> : null}
     </>
   );

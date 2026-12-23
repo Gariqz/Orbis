@@ -89,6 +89,7 @@ import * as TtsService from "./speech/TtsService.ts";
 import * as ImageGenerationService from "./media/ImageGenerationService.ts";
 import { speechHttpApiLayer } from "./speech/http.ts";
 import { speechStreamRouteLayer } from "./speech/stream.ts";
+import { orbisVoiceRouteLayer } from "./voice/OrbisVoiceSocket.ts";
 import * as PullRequestProviderRegistry from "./pullRequest/PullRequestProviderRegistry.ts";
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
 import * as IssueService from "./issue/IssueService.ts";
@@ -1129,6 +1130,7 @@ const layerMakeRoutes = Layer.mergeAll(
     WorkspaceUpload.layer,
     Ws.layer,
     speechStreamRouteLayer,
+    orbisVoiceRouteLayer.pipe(Layer.provide(TtsService.layer)),
   ),
   McpHttpServer.layer.pipe(
     Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),

@@ -45,3 +45,12 @@ it.each([
   ]);
   expect(assetLinks.map((link) => link.target.package_name)).toContain(identifier);
 });
+
+it("configures expo-build-properties with an iOS 16.4 deployment target", async () => {
+  const config = await loadConfig(undefined);
+  const buildPropertiesPlugin = config.plugins?.find(
+    (plugin): plugin is [string, { ios?: { deploymentTarget?: string } }] =>
+      Array.isArray(plugin) && plugin[0] === "expo-build-properties",
+  );
+  expect(buildPropertiesPlugin?.[1]?.ios?.deploymentTarget).toBe("16.4");
+});

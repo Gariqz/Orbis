@@ -1274,6 +1274,24 @@ export interface DesktopBridge {
     prepare: (locale: string) => Promise<DesktopAppleSpeechResult>;
     transcribe: (input: { locale: string; pcm: Uint8Array }) => Promise<DesktopAppleSpeechResult>;
   };
+  /** Desktop Tauri hands-free voice hotkey and opt-in wake-word controls. */
+  getVoiceSettings?: () => Promise<DesktopVoiceSettingsStatus>;
+  setVoiceSettings?: (input: {
+    readonly mode?: string;
+    readonly hotkey?: string;
+  }) => Promise<DesktopVoiceSettingsStatus>;
+  triggerVoiceCapture?: (source?: string) => Promise<void>;
+  onVoiceCaptureTrigger?: (listener: (payload: { readonly source: string }) => void) => () => void;
+}
+
+export interface DesktopVoiceSettingsStatus {
+  readonly mode: "ptt" | "wake-word" | "off";
+  readonly hotkey: string;
+  readonly hotkeyRegistered: boolean;
+  readonly hotkeyError: string | null;
+  readonly kwsBinaryInstalled: boolean;
+  readonly kwsRunning: boolean;
+  readonly kwsBinaryPath: string;
 }
 
 /** Renderer callback invoked by Electron with a fresh user gesture before display-media capture. */

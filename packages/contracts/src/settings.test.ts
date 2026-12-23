@@ -729,3 +729,30 @@ describe("lifeCapture settings", () => {
     ).toThrow();
   });
 });
+
+describe("cloudSpeechCredentials", () => {
+  it("defaults groq to empty string and accepts custom credentials", () => {
+    expect(decodeServerSettings({}).cloudSpeechCredentials).toEqual({
+      openai: "",
+      xai: "",
+      openrouter: "",
+      groq: "",
+    });
+    expect(DEFAULT_SERVER_SETTINGS.cloudSpeechCredentials.groq).toBe("");
+
+    const custom = decodeServerSettings({
+      cloudSpeechCredentials: { groq: "gsk_test_fixture" },
+    });
+    expect(custom.cloudSpeechCredentials).toEqual({
+      openai: "",
+      xai: "",
+      openrouter: "",
+      groq: "gsk_test_fixture",
+    });
+
+    expect(
+      decodeServerSettingsPatch({ cloudSpeechCredentials: { groq: "gsk_patch_fixture" } })
+        .cloudSpeechCredentials,
+    ).toEqual({ groq: "gsk_patch_fixture" });
+  });
+});

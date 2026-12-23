@@ -28,6 +28,7 @@ import { ScrollView, TextInput, View } from "react-native";
 import { Sheet } from "../../components/ui/Sheet";
 import * as Dialog from "../../components/ui/Dialog";
 import { ProviderIcon } from "../../components/ProviderIcon";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
@@ -301,7 +302,15 @@ function CloudChoices({ environment, active, onClose }: Props & { onClose: () =>
                 key={provider}
                 label={label}
                 leading={
-                  <ProviderIcon provider={provider === "openai" ? "codex" : provider} size={20} />
+                  provider === "groq" ? (
+                    <SymbolView
+                      name="bolt.circle"
+                      size={20}
+                      tintColorClassName="accent-foreground"
+                    />
+                  ) : (
+                    <ProviderIcon provider={provider === "openai" ? "codex" : provider} size={20} />
+                  )
                 }
                 selected={isActive}
                 separated={index > 0}
@@ -318,9 +327,13 @@ function CloudChoices({ environment, active, onClose }: Props & { onClose: () =>
                         : key
                           ? routed
                             ? gt`API key saved · choose a model to use it`
-                            : gt`API key saved`
+                            : provider === "groq"
+                              ? gt`API key saved · Fast whisper-large-v3-turbo`
+                              : gt`API key saved`
                           : canManage
-                            ? gt`Add an API key to use this provider`
+                            ? provider === "groq"
+                              ? gt`Fast free-tier whisper-large-v3-turbo · Add an API key`
+                              : gt`Add an API key to use this provider`
                             : gt`Ask an environment administrator to add an API key`
                 }
                 onPress={() => {
@@ -391,6 +404,14 @@ function CloudChoices({ environment, active, onClose }: Props & { onClose: () =>
     return (
       <>
         <Text className="px-2 text-sm text-foreground-muted">{disclosure}</Text>
+        {provider === "groq" ? (
+          <Text className="px-2 text-xs text-foreground-muted">
+            <T>
+              Uses Groq’s fast free-tier whisper-large-v3-turbo model with Indonesian and English
+              support.
+            </T>
+          </Text>
+        ) : null}
         {routed ? (
           catalog ? (
             <ModelPicker

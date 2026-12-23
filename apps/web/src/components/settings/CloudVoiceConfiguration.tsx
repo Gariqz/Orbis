@@ -86,6 +86,7 @@ function useCloudRead<A, E>(
 const isApiKey = Schema.is(CloudSpeechApiKey);
 const isModelId = Schema.is(CloudSpeechModelId);
 type CloudDestination = Extract<VoiceTranscriptionDestination, { kind: "cloud" }>;
+type FixedCloudProvider = Exclude<CloudDestination, { provider: "openrouter" }>["provider"];
 
 function ModelPicker({
   models,
@@ -231,7 +232,7 @@ export function CloudVoiceConfiguration({
   const destination = (): CloudDestination =>
     routed && isModelId(model)
       ? { kind: "cloud", provider: "openrouter", environmentId: id, model }
-      : { kind: "cloud", provider: provider as "openai" | "xai", environmentId: id };
+      : { kind: "cloud", provider: provider as FixedCloudProvider, environmentId: id };
   const enable = () => chooseAudioDestination(destination());
   const canSubmit = routed
     ? modelChosen && keyReady && (!active || modelChanged || keyChanged)
@@ -320,6 +321,14 @@ export function CloudVoiceConfiguration({
               ? gt`Leave blank to keep the saved key.`
               : gt`Anyone with dictation access to ${{ environment: environment.label }} can bill this key.`}
       </p>
+      {provider === "groq" ? (
+        <p className="text-xs text-muted-foreground">
+          <T>
+            Uses Groq’s fast free-tier <code>whisper-large-v3-turbo</code> model with Indonesian and
+            English support.
+          </T>
+        </p>
+      ) : null}
     </>
   );
 

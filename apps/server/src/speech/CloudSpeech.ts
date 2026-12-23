@@ -31,7 +31,12 @@ const endpoints = {
   openai: { url: "https://api.openai.com/v1/audio/transcriptions", model: "gpt-transcribe" },
   xai: { url: "https://api.x.ai/v1/stt", model: "grok-voice-transcribe-2.0" },
   openrouter: { url: "https://openrouter.ai/api/v1/audio/transcriptions" },
+  groq: {
+    url: "https://api.groq.com/openai/v1/audio/transcriptions",
+    model: "whisper-large-v3-turbo",
+  },
 };
+const GROQ_PROMPT_MAX_CHARS = 800;
 const OPENROUTER_CATALOG_URL =
   "https://openrouter.ai/api/v1/models?output_modalities=transcription&zdr=true";
 const isApiKey = Schema.is(CloudSpeechApiKey);
@@ -66,29 +71,47 @@ function wave(samples: Float32Array) {
   return buffer;
 }
 
+function joinGroqPromptWords(words: readonly string[]): string {
+  let prompt = "";
+  for (const word of words) {
+    const next = prompt.length === 0 ? word : `${prompt}, ${word}`;
+    if (next.length > GROQ_PROMPT_MAX_CHARS) break;
+    prompt = next;
+  }
+  return prompt;
+}
+
 function audioBody(
-  provider: "openai" | "xai",
+  provider: "openai" | "xai" | "groq",
   audio: ArrayBuffer,
   language: string,
   options: SpeechTranscriptionOptions,
 ) {
   const form = new FormData();
   form.set("model", endpoints[provider].model);
-  if (language !== "auto") form.set(provider === "openai" ? "languages[]" : "language", language);
-  for (const term of speechRecognitionWords(
+  const words = speechRecognitionWords(
     options.speechHints,
     options.speechCustomWords.map(({ term }) => term),
-  )) {
-    if (provider === "openai" && /[<>\r\n]/.test(term)) continue;
-    form.append(provider === "openai" ? "keywords[]" : "keyterm", term);
-  }
-  if (provider === "xai") {
-    if (language !== "auto") form.set("format", "true");
-    form.set(
-      "filler_words",
-      String(!options.speechRemoveFillerWords || Boolean(options.speechCorrectionWord)),
-    );
-    if (!options.speechSilenceFiltering) form.set("vad_threshold", "0");
+  );
+  if (provider === "groq") {
+    if (language !== "auto") form.set("language", language);
+    const prompt = joinGroqPromptWords(words);
+    if (prompt.length > 0) form.set("prompt", prompt);
+    form.set("response_format", "json");
+  } else {
+    if (language !== "auto") form.set(provider === "openai" ? "languages[]" : "language", language);
+    for (const term of words) {
+      if (provider === "openai" && /[<>\r\n]/.test(term)) continue;
+      form.append(provider === "openai" ? "keywords[]" : "keyterm", term);
+    }
+    if (provider === "xai") {
+      if (language !== "auto") form.set("format", "true");
+      form.set(
+        "filler_words",
+        String(!options.speechRemoveFillerWords || Boolean(options.speechCorrectionWord)),
+      );
+      if (!options.speechSilenceFiltering) form.set("vad_threshold", "0");
+    }
   }
   // xAI ignores options that follow the file part.
   form.set("file", new Blob([audio], { type: "audio/wav" }), "dictation.wav");
@@ -133,10 +156,11 @@ export const layer = Layer.effect(
       Effect.map((value) => value.cloudSpeechCredentials),
     );
     const configured = credentials.pipe(
-      Effect.map(({ openai, xai, openrouter }) => ({
+      Effect.map(({ openai, xai, openrouter, groq }) => ({
         openai: Boolean(openai),
         xai: Boolean(xai),
         openrouter: Boolean(openrouter),
+        groq: Boolean(groq),
       })),
     );
     const execute = (request: HttpClientRequest.HttpClientRequest) =>

@@ -16269,6 +16269,15 @@
     },
     ". Dictation stays off until you choose another model."
   ],
+  "8eadb522fafffd0b": [
+    "Uses Groq’s fast free-tier ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "whisper-large-v3-turbo"
+    },
+    " model with Indonesian and English support."
+  ],
   "abc5b1602a61a94e": [
     "Connect to ",
     {
@@ -17203,6 +17212,143 @@
   "ea08337bcadd35b4": "No fonts found.",
   "5d811833eb4dfd33": ["Apply ", ["title"], " preset"],
   "d77375988707a2e9": "Autopilot presets",
+  "a82741a1507ad700": "Invalid capture base URL.",
+  "e6b1bccbcaeb01b3": "Could not update desktop voice settings.",
+  "9ab20cc5b2403e11": "Could not trigger desktop voice capture.",
+  "d75090d7b0627ce2": "Push-to-Talk (0% idle CPU)",
+  "f63bc5046e51da3a": "Wake word (Opt-in local KWS)",
+  "30ecd91d640f72a6": "Hands-free & shortcuts",
+  "1e6f13a43890b46b": "Desktop trigger mode",
+  "a2b4251fc9adf67b": "Push-to-Talk uses 0% idle CPU. Wake-word runs an opt-in local keyword spotter.",
+  "26d784e393b82ec6": "Global hotkey & wake word",
+  "54deb9f1c607d154": "Press the global shortcut anywhere to open Orbis hands-free voice capture.",
+  "d88e08737935f6a0": "Global hotkey",
+  "dd262c5be8183201": "Phone hands-free setup",
+  "d31abcd67f31e26c": "Zero-build triggers for iOS Siri, Action Button, AirPods, CarPlay, and Android Side-Key or Quick Settings.",
+  "0bc0da96a51b4d8b": "Paste token to prefill snippets",
+  "327135e4e9340e47": "Phone platform",
+  "a323d2c278bb43ab": "Shortcut capture mode",
+  "7c0da91a34bb7294": "Push-to-Talk",
+  "586d203b84416d8d": "0% idle CPU, triggered by your global hotkey",
+  "429b3a93c7d5e8da": "Wake word",
+  "c355ed24ffba3cf4": "Opt-in local keyword spotter",
+  "8e73b883d41d4102": "Off",
+  "1b7494da22e37c28": "Status unavailable",
+  "fb40b26c1fb5f2f8": "Hotkey registered",
+  "56a1a5a01d1cebea": "Hotkey not registered",
+  "0bfbeac2f932e968": "KWS running",
+  "1679ede0b1986f8b": "KWS binary ready",
+  "34af4d4058901f0a": "KWS binary missing",
+  "a62519ce18490905": "Checking status…",
+  "e321d312eb7386a8": "Apply",
+  "5f7ed27b303660fe": "Test trigger",
+  "8593acd743c1b0ef": [
+    "Wake-word helper path:",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
+  "6914750b0192c8be": "Capture server URL",
+  "170e3cb04c1415f2": "Use your Tailscale HTTPS or T3 Connect URL for remote phone capture.",
+  "94868fabdcf0fb0a": "Held in local memory only and never saved to disk or settings.",
+  "40d78881ba7c504f": "iPhone / iPad (iOS)",
+  "ecb614f56ed54200": "Android",
+  "2c262f39450ed42a": "Dictate text",
+  "fa6275035daaa47a": "Record audio",
+  "68ec364d92176e39": "Siri phrases:",
+  "62e5d3be3c022a53": "Copy endpoint",
+  "f717762471c0bb1b": "Copy headers",
+  "5c4a5594f8008120": "Copy cURL",
+  "8f8048437dda737a": [
+    "Endpoint:",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
+  "eac20e542a7197e1": [
+    "Body:",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "· Spoken reply field:",
+    " ",
+    {
+      "t": "code",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    }
+  ],
+  "d5ef5e8a7b041f86": [
+    "Import into the Android ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "HTTP Shortcuts"
+    },
+    " app for instant capture."
+  ],
+  "47c24a5d13a3024e": "Download HTTP Shortcuts JSON",
+  "ac412f882fb14e29": "Copy JSON",
+  "c0b3a6eb87e498b9": [
+    "Install ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "HTTP Shortcuts"
+    },
+    " and import the downloaded JSON file to add the Orbis ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " Capture shortcut."
+  ],
+  "79b98f880f0dc367": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Side-Key:"
+    },
+    " Open Android Settings → Advanced features → Side button → Double press → choose HTTP Shortcuts or Orbis."
+  ],
+  "4a20153415d1d608": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Quick Settings Tile:"
+    },
+    " Swipe down twice from the status bar → Edit tiles → add the Orbis Voice or HTTP Shortcuts tile."
+  ],
+  "4c43b3ee330f639b": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Routines:"
+    },
+    " Trigger the shortcut from Modes & Routines or Google Assistant Routines on voice phrases, Bluetooth headset, or driving."
+  ],
   "8e99d4b3e7b4ff09": "Clipboard API is unavailable while copying harness pack.",
   "66eef2f5c0227f42": "Failed to copy harness pack to the clipboard.",
   "6ef703c4dcdae796": "Harness packs",
@@ -17258,7 +17404,6 @@
   ],
   "fa7abddc6635a0c7": "Preview",
   "650ac9f79e85658a": "Apply pack",
-  "ac412f882fb14e29": "Copy JSON",
   "1bb39b27878a7d42": "Download .orbis-pack.json",
   "20ec28f9947282bf": "Pack name",
   "ffab8ed47d1f054e": "Upload .orbis-pack.json",
@@ -18333,7 +18478,6 @@
     },
     " sets up worktree threads with its own commands. They run on this environment's machine with your permissions, and only as approved here: a command whose text changes needs approval again."
   ],
-  "8e73b883d41d4102": "Off",
   "f6a91589456cca50": "Approved",
   "c92657bb7f2293ff": "Needs approval",
   "fcb5f3c4d4753326": "This connection cannot approve commands. Use a client that can use the terminal.",
@@ -21305,6 +21449,7 @@
   "f48607f0cd00eb41": "Transcription",
   "4bd49aa9ad3673e4": "Transcribe with",
   "d8f0cf01b570f653": [["label"], " can’t transcribe audio locally. Choose another destination."],
+  "2037eff73fbf783b": "Fast free-tier whisper-large-v3-turbo with Indonesian and English support.",
   "74f386d545336418": "Where your speech is turned into text.",
   "2852779774344558": "Chosen environment (unavailable)",
   "53e6bb4bce806746": "unavailable environment",

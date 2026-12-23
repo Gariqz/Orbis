@@ -1,3 +1,4 @@
+import { useNavigation } from "@react-navigation/native";
 import { msg, useGT, useMessages, type Msg } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
@@ -38,6 +39,7 @@ import type { VoiceGrant } from "../voice-input/voiceGrantStorage";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
+import { ListRow } from "../../components/ui/ListRow";
 import { SettingsDragHandle } from "./components/SettingsDragHandle";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
@@ -219,6 +221,7 @@ function EnvironmentMethodSection({
 export function SettingsVoiceRouteScreen() {
   const gt = useGT();
   const m = useMessages();
+  const navigation = useNavigation();
   const transcriber = useAtomValue(localVoiceTranscriberAtom);
   const grant = useAtomValue(voiceGrantAtom);
   const { environments, isReady } = useEnvironments();
@@ -236,6 +239,12 @@ export function SettingsVoiceRouteScreen() {
       environment.serverConfig?.environment.capabilities.cloudVoiceTranscription === true,
   );
   const methodEnvironment = sheetEnvironment ?? grantEnvironment;
+  const lifeCaptureEnvironment =
+    methodEnvironment ??
+    grantEnvironment ??
+    environments.find((environment) => environment.connection.phase === "connected") ??
+    environments[0] ??
+    null;
   const insets = useSafeAreaInsets();
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
@@ -397,6 +406,32 @@ export function SettingsVoiceRouteScreen() {
             ? gt`Voice input uses the first connected microphone in this list. A wired or Bluetooth microphone is added by name the first time you dictate with it connected; until then it falls under Other. Swipe left on a named microphone to forget it. Android may still use a different microphone if the preferred one can’t be routed.`
             : gt`Voice input uses the first connected microphone in this list. A wired or Bluetooth microphone is added by name the first time you dictate with it connected; until then it falls under Other. Swipe left on a named microphone to forget it.`}
         </Text>
+        <SettingsSection
+          title={gt`Hands-free & shortcuts`}
+          footer={
+            Platform.OS === "ios"
+              ? gt`Use “Hey Siri, Note in Orbis” / “Catat di Orbis”, Action Button, or Back Tap to launch capture.`
+              : gt`Add the Orbis Voice tile in Quick Settings or long-press the app icon to launch capture.`
+          }
+        >
+          <ListRow
+            icon="bolt.circle"
+            label={gt`Quick voice capture`}
+            description={
+              lifeCaptureEnvironment
+                ? gt`Open Life & Vault capture`
+                : gt`Connect an environment first`
+            }
+            disabled={!lifeCaptureEnvironment}
+            onPress={() => {
+              if (lifeCaptureEnvironment) {
+                navigation.navigate("SettingsLifeCapture", {
+                  environmentId: lifeCaptureEnvironment.environmentId,
+                });
+              }
+            }}
+          />
+        </SettingsSection>
       </ScrollView>
     </SettingsScreen>
   );

@@ -53,6 +53,10 @@ pub struct DesktopSettingsDocument {
     pub launch_at_login: bool,
     #[serde(default)]
     pub automations_paused: bool,
+    #[serde(default = "default_voice_hands_free_mode")]
+    pub voice_hands_free_mode: String,
+    #[serde(default = "default_voice_hotkey")]
+    pub voice_hotkey: String,
 }
 
 fn default_true() -> bool {
@@ -75,6 +79,14 @@ fn default_tray_sleep_mode() -> String {
     "pause".to_string()
 }
 
+fn default_voice_hands_free_mode() -> String {
+    "ptt".to_string()
+}
+
+fn default_voice_hotkey() -> String {
+    crate::voice::DEFAULT_VOICE_HOTKEY.to_string()
+}
+
 impl Default for DesktopSettingsDocument {
     fn default() -> Self {
         Self {
@@ -88,7 +100,26 @@ impl Default for DesktopSettingsDocument {
             tray_sleep_mode: default_tray_sleep_mode(),
             launch_at_login: false,
             automations_paused: false,
+            voice_hands_free_mode: default_voice_hands_free_mode(),
+            voice_hotkey: default_voice_hotkey(),
         }
+    }
+}
+
+pub fn normalize_voice_hands_free_mode(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "wake-word" | "wake_word" | "wakeword" => "wake-word",
+        "off" => "off",
+        _ => "ptt",
+    }
+}
+
+pub fn normalize_voice_hotkey(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+        crate::voice::DEFAULT_VOICE_HOTKEY.to_string()
+    } else {
+        trimmed.to_string()
     }
 }
 
@@ -129,6 +160,9 @@ impl DesktopSettingsDocument {
         self.tailscale_serve_port = normalize_tailscale_serve_port(self.tailscale_serve_port);
         self.quit_shortcut_mode = normalize_quit_shortcut_mode(&self.quit_shortcut_mode).to_string();
         self.tray_sleep_mode = normalize_tray_sleep_mode(&self.tray_sleep_mode).to_string();
+        self.voice_hands_free_mode =
+            normalize_voice_hands_free_mode(&self.voice_hands_free_mode).to_string();
+        self.voice_hotkey = normalize_voice_hotkey(&self.voice_hotkey);
         self
     }
 }
@@ -495,6 +529,8 @@ mod tests {
         assert_eq!(defaults.tray_sleep_mode, "pause");
         assert!(!defaults.launch_at_login);
         assert!(!defaults.automations_paused);
+        assert_eq!(defaults.voice_hands_free_mode, "ptt");
+        assert_eq!(defaults.voice_hotkey, crate::voice::DEFAULT_VOICE_HOTKEY);
         assert!(defaults.main_window_bounds.is_none());
 
         // Legacy file with only localEnvironmentEnabled still loads with defaults
@@ -506,6 +542,8 @@ mod tests {
         assert_eq!(legacy.tray_sleep_mode, "pause");
         assert!(!legacy.launch_at_login);
         assert!(!legacy.automations_paused);
+        assert_eq!(legacy.voice_hands_free_mode, "ptt");
+        assert_eq!(legacy.voice_hotkey, crate::voice::DEFAULT_VOICE_HOTKEY);
 
         // Read-modify-write preserves unrelated fields
         update_desktop_settings(&paths, |doc| {
@@ -628,5 +666,56 @@ mod tests {
             maximized: false,
         };
         assert_eq!(clamp_window_bounds(&zero, &displays), None);
+    }
+
+    #[test]
+    fn desktop_settings_normalizes_voice_fields_and_round_trips() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "t3-tauri-voice-settings-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+
+        let paths = T3Paths {
+            home_dir: temp_dir.clone(),
+            base_dir: temp_dir.clone(),
+            client_settings_path: temp_dir.join("client-settings.json"),
+            desktop_settings_path: temp_dir.join("desktop-settings-tauri.json"),
+            connection_catalog_path: temp_dir.join("connection-catalog-tauri.json"),
+            environment_id_path: temp_dir.join("environment-id"),
+        };
+
+        fs::write(
+            &paths.desktop_settings_path,
+            r#"{"voiceHandsFreeMode":"  WAKE-WORD ","voiceHotkey":"   "}"#,
+        )
+        .unwrap();
+        let loaded = read_desktop_settings(&paths);
+        assert_eq!(loaded.voice_hands_free_mode, "wake-word");
+        assert_eq!(loaded.voice_hotkey, crate::voice::DEFAULT_VOICE_HOTKEY);
+
+        let updated = update_desktop_settings(&paths, |doc| {
+            doc.voice_hands_free_mode = "off".to_string();
+            doc.voice_hotkey = "  Alt+Space  ".to_string();
+        })
+        .unwrap();
+        assert_eq!(updated.voice_hands_free_mode, "off");
+        assert_eq!(updated.voice_hotkey, "Alt+Space");
+
+        let reread = read_desktop_settings(&paths);
+        assert_eq!(reread.voice_hands_free_mode, "off");
+        assert_eq!(reread.voice_hotkey, "Alt+Space");
+
+        fs::write(
+            &paths.desktop_settings_path,
+            r#"{"voiceHandsFreeMode":"unknown"}"#,
+        )
+        .unwrap();
+        let fallback = read_desktop_settings(&paths);
+        assert_eq!(fallback.voice_hands_free_mode, "ptt");
+        assert_eq!(fallback.voice_hotkey, crate::voice::DEFAULT_VOICE_HOTKEY);
+
+        let _ = fs::remove_dir_all(&temp_dir);
     }
 }

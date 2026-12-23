@@ -134,6 +134,7 @@ import { toastManager } from "../ui/toast";
 import { MicrophoneOrderList } from "./MicrophoneOrderList";
 import { MicrophoneTest } from "./MicrophoneTest";
 import { CloudVoiceConfiguration } from "./CloudVoiceConfiguration";
+import { HandsFreeVoiceSection } from "./HandsFreeVoiceSection";
 import { ModelBenchmarks, orderSpeechLanguages } from "./SpeechModelComparison";
 import { languageLabel, SpeechLanguageSelect } from "./SpeechLanguageSelect";
 import { filterSpeechModels, type SpeechModelSort } from "./speechModelBrowser";
@@ -162,6 +163,7 @@ function CloudSpeechLogo({ provider }: { provider: CloudSpeechProvider }) {
         iconClassName="size-4"
       />
     );
+  if (provider === "groq") return <AudioLinesIcon aria-hidden className="size-4 shrink-0" />;
   return (
     <ProviderPackageIcon
       icon={provider === "openrouter" ? openRouterIcon : xaiIcon}
@@ -1530,7 +1532,9 @@ export function VoiceSettingsPanel() {
           description={
             destination.environmentId && chosenUnsupported
               ? gt`${{ label: chosenEnvironment.label }} can’t transcribe audio locally. Choose another destination.`
-              : gt`Where your speech is turned into text.`
+              : (destination.cloudProvider as CloudSpeechProvider | undefined) === "groq"
+                ? gt`Fast free-tier whisper-large-v3-turbo with Indonesian and English support.`
+                : gt`Where your speech is turned into text.`
           }
           control={
             <div className="flex w-full min-w-0 items-center gap-1.5 @min-[32rem]/settings-row:w-auto">
@@ -1805,6 +1809,8 @@ export function VoiceSettingsPanel() {
         ) : null}
         {prepared && <AdvancedSpeechSettings prepared={prepared} catalog={catalog} />}
       </SettingsSection>
+
+      <HandsFreeVoiceSection />
 
       <SettingsSection id="voice-dictionary" title={gt`Dictionary`}>
         <SettingsRow

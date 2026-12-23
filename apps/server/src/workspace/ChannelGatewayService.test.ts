@@ -1,4 +1,6 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import type { LifeCaptureConfig } from "@t3tools/contracts/settings";
 import {
   EventId,
   MessageId,
@@ -44,6 +46,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SpeechService from "../speech/SpeechService.ts";
 import * as TtsService from "../speech/TtsService.ts";
+import * as LifeCaptureService from "../life/LifeCaptureService.ts";
 import * as ChannelGatewayService from "./ChannelGatewayService.ts";
 
 class MockWebSocket implements ChannelGatewayService.GatewayWebSocket {
@@ -6497,6 +6500,489 @@ describe("ChannelGatewayService", () => {
             expect(yield* Queue.take(recordedUploads)).toBe("slack:getUploadURLExternal");
             expect(yield* Queue.take(recordedUploads)).toBe("slack:binaryUpload");
             expect(yield* Queue.take(recordedUploads)).toBe("slack:completeUploadExternal");
+          }),
+        ).pipe(Effect.provide(layer));
+      }),
+  );
+
+  function buildLifeChannelGatewayLayer(options: {
+    readonly vaultDir: string;
+    readonly gatewayOverrides?: Partial<MessagingGatewaysConfig>;
+    readonly lifeCaptureOverrides?: Partial<LifeCaptureConfig>;
+    readonly testOptions?: ChannelGatewayService.ChannelGatewayTestOptions;
+    readonly ttsLayer?: Layer.Layer<TtsService.TtsService>;
+  }) {
+    const settingsLayer = ServerSettings.ServerSettingsService.layerTest({
+      projectMemory: {
+        obsidianVaultPath: options.vaultDir,
+      },
+      messagingGateways: {
+        enabled: true,
+        defaultProjectId: null,
+        requireApprovalForRemoteTools: true,
+        ...options.gatewayOverrides,
+      },
+      ...(options.lifeCaptureOverrides !== undefined
+        ? { lifeCapture: options.lifeCaptureOverrides }
+        : {}),
+    });
+    const configLayer = ServerConfig.layerTest("/tmp", { prefix: "t3-gw-life-test-" }).pipe(
+      Layer.provideMerge(NodeServices.layer),
+    );
+    const httpLayer = Layer.succeed(
+      HttpClient.HttpClient,
+      HttpClient.make((request) =>
+        Effect.succeed(HttpClientResponse.fromWeb(request, new Response("{}", { status: 200 }))),
+      ),
+    );
+    const sharedDeps = Layer.mergeAll(
+      SqlitePersistence.layerMemory,
+      settingsLayer,
+      configLayer,
+      MilestoneHub.layer,
+      httpLayer,
+      NodeCrypto.layer,
+    );
+    const lifeCaptureLayer = LifeCaptureService.makeLayerForTest().pipe(
+      Layer.provideMerge(sharedDeps),
+    );
+    const baseWithLife = options.ttsLayer
+      ? Layer.mergeAll(lifeCaptureLayer, options.ttsLayer)
+      : lifeCaptureLayer;
+    return ChannelGatewayService.makeLayerForTest(options.testOptions).pipe(
+      Layer.provideMerge(baseWithLife),
+    );
+  }
+
+  class ObservingBaileysSocket extends MockBaileysSocket {
+    private readonly onText: (entry: {
+      readonly jid: string;
+      readonly text: string;
+      readonly id: string;
+    }) => void;
+    private readonly onMedia?:
+      | ((entry: {
+          readonly jid: string;
+          readonly content: ChannelGatewayService.BaileysOutboundContent;
+          readonly id: string;
+        }) => void)
+      | undefined;
+
+    constructor(
+      onText: (entry: { readonly jid: string; readonly text: string; readonly id: string }) => void,
+      onMedia?: (entry: {
+        readonly jid: string;
+        readonly content: ChannelGatewayService.BaileysOutboundContent;
+        readonly id: string;
+      }) => void,
+    ) {
+      super();
+      this.onText = onText;
+      this.onMedia = onMedia;
+    }
+
+    override async sendMessage(jid: string, content: ChannelGatewayService.BaileysOutboundContent) {
+      const res = await super.sendMessage(jid, content);
+      const id = res?.key?.id ?? "";
+      if ("text" in content) {
+        this.onText({ jid, text: content.text, id });
+      } else {
+        this.onMedia?.({ jid, content, id });
+      }
+      return res;
+    }
+  }
+
+  it.effect(
+    "fast-paths WhatsApp personal capture to LifeCaptureService while bypassing coding prompts and /code",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-12-23T02:00:00.000Z"));
+        const fs = yield* FileSystem.FileSystem.pipe(Effect.provide(NodeServices.layer));
+        const path = yield* Path.Path.pipe(Effect.provide(NodeServices.layer));
+        const vaultDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-gw-life-vault-" });
+        let mockSock!: ObservingBaileysSocket;
+        const launchedPrompts = yield* Queue.unbounded<string>();
+        const sentPrompts = yield* Queue.unbounded<string>();
+        const waOutText = yield* Queue.unbounded<string>();
+
+        const layer = buildLifeChannelGatewayLayer({
+          vaultDir,
+          lifeCaptureOverrides: {
+            enabled: true,
+            gatewayFastPath: true,
+            defaultCurrency: "IDR",
+            timeZone: "Asia/Jakarta",
+            confidenceThreshold: 0.7,
+          },
+          gatewayOverrides: {
+            whatsapp: { enabled: false, selfChatOnly: true, allowedPhoneNumbers: [] },
+          },
+          testOptions: {
+            whatsappDriverInstalled: true,
+            whatsappLoader: async () => {
+              mockSock = new ObservingBaileysSocket((entry) =>
+                Queue.offerUnsafe(waOutText, entry.text),
+              );
+              return {
+                makeWASocket: () => mockSock,
+                useMultiFileAuthState: async () => ({ state: {}, saveCreds: async () => {} }),
+                DisconnectReason: { loggedOut: 401 },
+              };
+            },
+            bridge: makeTestBridge({
+              launchThread: (input) =>
+                Queue.offer(launchedPrompts, input.text).pipe(
+                  Effect.as({ threadId: input.threadId }),
+                ),
+              sendToThread: (input) =>
+                Queue.offer(sentPrompts, input.text).pipe(
+                  Effect.as({ runId: RunId.make("run-life-bypass") }),
+                ),
+            }),
+          },
+        });
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const gateway = yield* ChannelGatewayService.ChannelGatewayService;
+            const lifeCapture = yield* LifeCaptureService.LifeCaptureService;
+            yield* gateway.startRuntime;
+
+            yield* gateway.performAction({ channel: "whatsapp", action: "connect" });
+            mockSock.emit("connection.update", { connection: "open" });
+            yield* Effect.yieldNow;
+            yield* Effect.yieldNow;
+
+            // Personal capture -> fast-paths to LifeCaptureService, no coding thread launch.
+            mockSock.emit("messages.upsert", {
+              type: "notify",
+              messages: [
+                {
+                  key: { id: "wa-life-1", remoteJid: "15551234567@s.whatsapp.net", fromMe: true },
+                  message: { conversation: "barusan beli kopi 35rb" },
+                },
+              ],
+            });
+
+            const fastReply = yield* Queue.take(waOutText);
+            expect(fastReply).toContain("[expense]");
+            expect(fastReply).toContain("35000 IDR");
+            expect(fastReply).toContain("Finance/Ledger/2026-12.md");
+            expect((yield* Queue.poll(launchedPrompts))._tag).toBe("None");
+            expect((yield* Queue.poll(sentPrompts))._tag).toBe("None");
+
+            const listed = yield* lifeCapture.list({});
+            expect(listed.entries).toHaveLength(1);
+            expect(listed.entries[0]!.kind).toBe("expense");
+            expect(listed.entries[0]!.amount).toBe(35_000);
+            expect(listed.entries[0]!.source).toBe("whatsapp");
+
+            const ledgerText = yield* fs.readFileString(
+              path.join(vaultDir, "Finance/Ledger/2026-12.md"),
+            );
+            expect(ledgerText).toContain("[kind:: expense]");
+            expect(ledgerText).toContain("[amount:: 35000]");
+
+            // Coding prompt -> bypasses fast-path and launches coding thread normally.
+            mockSock.emit("messages.upsert", {
+              type: "notify",
+              messages: [
+                {
+                  key: { id: "wa-code-1", remoteJid: "15551234567@s.whatsapp.net", fromMe: true },
+                  message: { conversation: "fix TypeScript error in ChannelGatewayService.ts" },
+                },
+              ],
+            });
+
+            const launchedText = yield* Queue.take(launchedPrompts);
+            expect(launchedText).toContain("fix TypeScript error in ChannelGatewayService.ts");
+
+            // Explicit /code prefix -> never intercepted even if body looks personal.
+            mockSock.emit("messages.upsert", {
+              type: "notify",
+              messages: [
+                {
+                  key: { id: "wa-code-2", remoteJid: "15551234567@s.whatsapp.net", fromMe: true },
+                  message: { conversation: "/code barusan beli kopi 15rb" },
+                },
+              ],
+            });
+
+            const sentCodeText = yield* Queue.take(sentPrompts);
+            expect(sentCodeText).toContain("/code barusan beli kopi 15rb");
+            expect((yield* lifeCapture.list({})).entries).toHaveLength(1);
+          }),
+        ).pipe(Effect.provide(layer));
+      }),
+  );
+
+  it.effect(
+    "handles /rekap bulan, /move, and /undo gateway commands end-to-end without launching coding threads",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-12-23T02:00:00.000Z"));
+        const fs = yield* FileSystem.FileSystem.pipe(Effect.provide(NodeServices.layer));
+        const vaultDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-gw-life-cmds-" });
+        let mockSock!: ObservingBaileysSocket;
+        const launchedPrompts = yield* Queue.unbounded<string>();
+        const waOutText = yield* Queue.unbounded<string>();
+
+        const layer = buildLifeChannelGatewayLayer({
+          vaultDir,
+          lifeCaptureOverrides: {
+            enabled: true,
+            gatewayFastPath: true,
+            defaultCurrency: "IDR",
+            timeZone: "Asia/Jakarta",
+            confidenceThreshold: 0.7,
+          },
+          gatewayOverrides: {
+            whatsapp: { enabled: false, selfChatOnly: true, allowedPhoneNumbers: [] },
+          },
+          testOptions: {
+            whatsappDriverInstalled: true,
+            whatsappLoader: async () => {
+              mockSock = new ObservingBaileysSocket((entry) =>
+                Queue.offerUnsafe(waOutText, entry.text),
+              );
+              return {
+                makeWASocket: () => mockSock,
+                useMultiFileAuthState: async () => ({ state: {}, saveCreds: async () => {} }),
+                DisconnectReason: { loggedOut: 401 },
+              };
+            },
+            bridge: makeTestBridge({
+              launchThread: (input) =>
+                Queue.offer(launchedPrompts, input.text).pipe(
+                  Effect.as({ threadId: input.threadId }),
+                ),
+            }),
+          },
+        });
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const gateway = yield* ChannelGatewayService.ChannelGatewayService;
+            const lifeCapture = yield* LifeCaptureService.LifeCaptureService;
+            yield* gateway.startRuntime;
+
+            yield* gateway.performAction({ channel: "whatsapp", action: "connect" });
+            mockSock.emit("connection.update", { connection: "open" });
+            yield* Effect.yieldNow;
+            yield* Effect.yieldNow;
+
+            const coffee = yield* lifeCapture.capture({
+              text: "Beli kopi 35rb",
+              source: "whatsapp",
+            });
+            const salary = yield* lifeCapture.capture({
+              text: "Gajian 5 juta",
+              source: "whatsapp",
+            });
+
+            // /rekap bulan -> returns monthly markdown summary.
+            mockSock.emit("messages.upsert", {
+              type: "notify",
+              messages: [
+                {
+                  key: { id: "wa-cmd-1", remoteJid: "15551234567@s.whatsapp.net", fromMe: true },
+                  message: { conversation: "/rekap bulan" },
+                },
+              ],
+            });
+            const recapReply = yield* Queue.take(waOutText);
+            expect(recapReply).toContain("Life Recap (month)");
+            expect(recapReply).toContain("income 5000000");
+            expect(recapReply).toContain("expense 35000");
+
+            // /move without id -> resolves latest active capture (salary) and moves it to idea.
+            mockSock.emit("messages.upsert", {
+              type: "notify",
+              messages: [
+                {
+                  key: { id: "wa-cmd-2", remoteJid: "15551234567@s.whatsapp.net", fromMe: true },
+                  message: { conversation: "/move idea" },
+                },
+              ],
+            });
+            const moveIdeaReply = yield* Queue.take(waOutText);
+            expect(moveIdeaReply).toContain(`Moved ${salary.entry.id} (idea)`);
+            expect(moveIdeaReply).toContain("Ideas/Inbox.md");
+            expect(moveIdeaReply).toContain("Learned rule:");
+
+            // /move with explicit lc_ id -> moves coffee entry to project OrbisApp.
+            mockSock.emit("messages.upsert", {
+              type: "notify",
+              messages: [
+                {
+                  key: { id: "wa-cmd-3", remoteJid: "15551234567@s.whatsapp.net", fromMe: true },
+                  message: { conversation: `/move ${coffee.entry.id} OrbisApp` },
+                },
+              ],
+            });
+            const moveProjReply = yield* Queue.take(waOutText);
+            expect(moveProjReply).toContain(`Moved ${coffee.entry.id}`);
+
+            // /undo without id -> undoes latest active capture; then /undo <id> undoes remaining one.
+            mockSock.emit("messages.upsert", {
+              type: "notify",
+              messages: [
+                {
+                  key: { id: "wa-cmd-4", remoteJid: "15551234567@s.whatsapp.net", fromMe: true },
+                  message: { conversation: "/undo" },
+                },
+              ],
+            });
+            const undoLatestReply = yield* Queue.take(waOutText);
+            expect(undoLatestReply).toContain(salary.entry.id);
+            expect((yield* lifeCapture.list({})).entries.map((e) => e.id)).toEqual([
+              coffee.entry.id,
+            ]);
+
+            mockSock.emit("messages.upsert", {
+              type: "notify",
+              messages: [
+                {
+                  key: { id: "wa-cmd-5", remoteJid: "15551234567@s.whatsapp.net", fromMe: true },
+                  message: { conversation: `/undo ${coffee.entry.id}` },
+                },
+              ],
+            });
+            const undoIdReply = yield* Queue.take(waOutText);
+            expect(undoIdReply).toContain(coffee.entry.id);
+            expect((yield* lifeCapture.list({})).entries).toHaveLength(0);
+            expect((yield* Queue.poll(launchedPrompts))._tag).toBe("None");
+          }),
+        ).pipe(Effect.provide(layer));
+      }),
+  );
+
+  it.effect(
+    "replies to personal capture voice note via deliverMedia in mirror mode and falls back to text if TTS fails",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-12-23T02:00:00.000Z"));
+        const fs = yield* FileSystem.FileSystem.pipe(Effect.provide(NodeServices.layer));
+        const vaultDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-gw-life-voice-" });
+        let mockSock!: ObservingBaileysSocket;
+        let ttsFailNext = false;
+        const launchedPrompts = yield* Queue.unbounded<string>();
+        const waOutText = yield* Queue.unbounded<string>();
+        const waOutMedia = yield* Queue.unbounded<ChannelGatewayService.BaileysOutboundContent>();
+
+        const mockTtsLayer = Layer.mock(TtsService.TtsService)({
+          synthesize: (input) =>
+            ttsFailNext
+              ? Effect.fail(new TtsService.TtsError({ engine: "edge", reason: "synth_failed" }))
+              : Effect.succeed({
+                  bytes: new Uint8Array([0x4f, 0x67, 0x67, 0x53]),
+                  mimeType: "audio/ogg; codecs=opus",
+                  fileName: "voice.ogg",
+                  isOpus: true,
+                  engine: "edge" as const,
+                  language: input.language === "id" ? ("id" as const) : ("en" as const),
+                  voiceId: "id-ID-ArdiNeural",
+                }),
+        });
+
+        const layer = buildLifeChannelGatewayLayer({
+          vaultDir,
+          lifeCaptureOverrides: {
+            enabled: true,
+            gatewayFastPath: true,
+            defaultCurrency: "IDR",
+            timeZone: "Asia/Jakarta",
+            confidenceThreshold: 0.7,
+          },
+          gatewayOverrides: {
+            voiceReplyMode: "mirror",
+            whatsapp: { enabled: false, selfChatOnly: true, allowedPhoneNumbers: [] },
+          },
+          ttsLayer: mockTtsLayer,
+          testOptions: {
+            whatsappDriverInstalled: true,
+            speechTranscriber: () => Effect.succeed("barusan beli kopi 35rb"),
+            whatsappLoader: async () => {
+              mockSock = new ObservingBaileysSocket(
+                (entry) => Queue.offerUnsafe(waOutText, entry.text),
+                (entry) => Queue.offerUnsafe(waOutMedia, entry.content),
+              );
+              return {
+                makeWASocket: () => mockSock,
+                useMultiFileAuthState: async () => ({ state: {}, saveCreds: async () => {} }),
+                downloadMediaMessage: async () => new Uint8Array([1, 2, 3, 4]),
+                DisconnectReason: { loggedOut: 401 },
+              };
+            },
+            bridge: makeTestBridge({
+              launchThread: (input) =>
+                Queue.offer(launchedPrompts, input.text).pipe(
+                  Effect.as({ threadId: input.threadId }),
+                ),
+            }),
+          },
+        });
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const gateway = yield* ChannelGatewayService.ChannelGatewayService;
+            const lifeCapture = yield* LifeCaptureService.LifeCaptureService;
+            yield* gateway.startRuntime;
+
+            yield* gateway.performAction({ channel: "whatsapp", action: "connect" });
+            mockSock.emit("connection.update", { connection: "open" });
+            yield* Effect.yieldNow;
+            yield* Effect.yieldNow;
+
+            // Voice note -> fast-paths capture & replies via voice note (record_voice + deliverMedia).
+            mockSock.emit("messages.upsert", {
+              type: "notify",
+              messages: [
+                {
+                  key: { id: "wa-vn-1", remoteJid: "15551234567@s.whatsapp.net", fromMe: true },
+                  message: {
+                    audioMessage: {
+                      url: "https://example.invalid/voice-1.ogg",
+                      mimetype: "audio/ogg; codecs=opus",
+                    },
+                  },
+                },
+              ],
+            });
+
+            const sentVoice = yield* Queue.take(waOutMedia);
+            expect((yield* Queue.poll(launchedPrompts))._tag).toBe("None");
+            expect(sentVoice).toMatchObject({
+              mimetype: "audio/ogg; codecs=opus",
+              ptt: true,
+            });
+            expect(mockSock.presenceUpdates.some((p) => p.type === "recording")).toBe(true);
+            expect((yield* Queue.poll(waOutText))._tag).toBe("None");
+            expect((yield* lifeCapture.list({})).entries).toHaveLength(1);
+
+            // Second voice note when TTS fails -> cleanly falls back to text reply.
+            ttsFailNext = true;
+            mockSock.emit("messages.upsert", {
+              type: "notify",
+              messages: [
+                {
+                  key: { id: "wa-vn-2", remoteJid: "15551234567@s.whatsapp.net", fromMe: true },
+                  message: {
+                    audioMessage: {
+                      url: "https://example.invalid/voice-2.ogg",
+                      mimetype: "audio/ogg; codecs=opus",
+                    },
+                  },
+                },
+              ],
+            });
+
+            const fallbackText = yield* Queue.take(waOutText);
+            expect(mockSock.sentMedia).toHaveLength(1);
+            expect(fallbackText).toContain("[expense]");
+            expect(fallbackText).toContain("35000 IDR");
+            expect((yield* lifeCapture.list({})).entries).toHaveLength(2);
           }),
         ).pipe(Effect.provide(layer));
       }),

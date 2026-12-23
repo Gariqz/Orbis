@@ -19,6 +19,7 @@ const AUTOMATION_TABS = new Set<AutomationsTab>([
   "backlog",
   "history",
   "channels",
+  "life",
 ]);
 
 function parseAutomationsTab(value: unknown): AutomationsTab | undefined {

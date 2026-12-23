@@ -129,6 +129,19 @@ import {
   MessagingGatewayTestMessageInput,
 } from "./memoryAndGateways.ts";
 import {
+  LifeCaptureAddInput,
+  LifeCaptureAddResult,
+  LifeCaptureError,
+  LifeCaptureListInput,
+  LifeCaptureListResult,
+  LifeCaptureMoveInput,
+  LifeCaptureMoveResult,
+  LifeCaptureRecapInput,
+  LifeCaptureRecapResult,
+  LifeCaptureUndoInput,
+  LifeCaptureUndoResult,
+} from "./lifeCapture.ts";
+import {
   FilesystemGetMetadataInput,
   FilesystemGetMetadataResult,
   FilesystemBrowseInput,
@@ -662,6 +675,11 @@ export const WS_METHODS = {
   serverMemoryConsolidate: "server.memoryConsolidate",
   serverMemoryListProposals: "server.memoryListProposals",
   serverMemoryResolveProposal: "server.memoryResolveProposal",
+  serverLifeCaptureAdd: "server.lifeCaptureAdd",
+  serverLifeCaptureRecap: "server.lifeCaptureRecap",
+  serverLifeCaptureList: "server.lifeCaptureList",
+  serverLifeCaptureUndo: "server.lifeCaptureUndo",
+  serverLifeCaptureMove: "server.lifeCaptureMove",
   serverGatewaysStatus: "server.gatewaysStatus",
   serverGatewaysAction: "server.gatewaysAction",
   serverGatewaysSendTest: "server.gatewaysSendTest",
@@ -1070,6 +1088,31 @@ const WsServerMemoryResolveProposalRpc = Rpc.make(WS_METHODS.serverMemoryResolve
   payload: MemoryProposalResolveInput,
   success: MemoryProposalResolveResult,
   error: Schema.Union([MemoryServiceError, EnvironmentAuthorizationError]),
+});
+const WsServerLifeCaptureAddRpc = Rpc.make(WS_METHODS.serverLifeCaptureAdd, {
+  payload: LifeCaptureAddInput,
+  success: LifeCaptureAddResult,
+  error: Schema.Union([LifeCaptureError, EnvironmentAuthorizationError]),
+});
+const WsServerLifeCaptureRecapRpc = Rpc.make(WS_METHODS.serverLifeCaptureRecap, {
+  payload: LifeCaptureRecapInput,
+  success: LifeCaptureRecapResult,
+  error: Schema.Union([LifeCaptureError, EnvironmentAuthorizationError]),
+});
+const WsServerLifeCaptureListRpc = Rpc.make(WS_METHODS.serverLifeCaptureList, {
+  payload: LifeCaptureListInput,
+  success: LifeCaptureListResult,
+  error: Schema.Union([LifeCaptureError, EnvironmentAuthorizationError]),
+});
+const WsServerLifeCaptureUndoRpc = Rpc.make(WS_METHODS.serverLifeCaptureUndo, {
+  payload: LifeCaptureUndoInput,
+  success: LifeCaptureUndoResult,
+  error: Schema.Union([LifeCaptureError, EnvironmentAuthorizationError]),
+});
+const WsServerLifeCaptureMoveRpc = Rpc.make(WS_METHODS.serverLifeCaptureMove, {
+  payload: LifeCaptureMoveInput,
+  success: LifeCaptureMoveResult,
+  error: Schema.Union([LifeCaptureError, EnvironmentAuthorizationError]),
 });
 const WsServerGatewaysStatusRpc = Rpc.make(WS_METHODS.serverGatewaysStatus, {
   payload: Schema.Struct({}),
@@ -2850,6 +2893,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerMemoryConsolidateRpc,
   WsServerMemoryListProposalsRpc,
   WsServerMemoryResolveProposalRpc,
+  WsServerLifeCaptureAddRpc,
+  WsServerLifeCaptureRecapRpc,
+  WsServerLifeCaptureListRpc,
+  WsServerLifeCaptureUndoRpc,
+  WsServerLifeCaptureMoveRpc,
   WsServerGatewaysStatusRpc,
   WsServerGatewaysActionRpc,
   WsServerGatewaysSendTestRpc,

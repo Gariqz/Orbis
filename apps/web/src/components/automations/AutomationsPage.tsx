@@ -36,8 +36,9 @@ import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { AutomationRecipesStrip } from "./AutomationRecipesStrip";
 import { BackgroundServiceCard } from "./BackgroundServiceCard";
+import { LifeCapturePanel } from "../life/LifeCapturePanel";
 
-export type AutomationsTab = "schedules" | "hooks" | "backlog" | "history" | "channels";
+export type AutomationsTab = "schedules" | "hooks" | "backlog" | "history" | "channels" | "life";
 
 export interface AutomationsSearch {
   readonly tab?: AutomationsTab | undefined;
@@ -156,6 +157,7 @@ export function AutomationsPage() {
     { id: "backlog", label: gt`Backlog Queue` },
     { id: "history", label: gt`Run History` },
     { id: "channels", label: gt`Channels` },
+    { id: "life", label: gt`Life & Vault` },
   ];
 
   const focusTabByIndex = (nextIndex: number) => {
@@ -353,6 +355,16 @@ export function AutomationsPage() {
                       onStatusChange={setGatewaysStatus}
                     />
                     <ApprovalGatewaySettings environmentId={selectedEnvironmentId ?? null} />
+                  </div>
+                ) : null}
+
+                {activeTab === "life" ? (
+                  <div
+                    id={`${tabsId}-panel-life`}
+                    role="tabpanel"
+                    aria-labelledby={`${tabsId}-tab-life`}
+                  >
+                    <LifeCapturePanel environmentId={selectedEnvironmentId ?? null} />
                   </div>
                 ) : null}
               </SettingsScopeProvider>

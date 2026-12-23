@@ -2001,6 +2001,26 @@ export const DEFAULT_MESSAGING_GATEWAYS: MessagingGatewaysConfig = Schema.decode
   MessagingGatewaysConfig,
 )({});
 
+export const LifeCaptureConfig = Schema.Struct({
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  defaultCurrency: Schema.String.check(Schema.isMaxLength(8)).pipe(
+    Schema.withDecodingDefault(Effect.succeed("IDR")),
+  ),
+  // Empty string falls back to the host OS local timezone.
+  timeZone: Schema.String.check(Schema.isMaxLength(64)).pipe(
+    Schema.withDecodingDefault(Effect.succeed("")),
+  ),
+  autoCreateReminders: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  gatewayFastPath: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  confidenceThreshold: Schema.Number.check(
+    Schema.isFinite(),
+    Schema.isBetween({ minimum: 0, maximum: 1 }),
+  ).pipe(Schema.withDecodingDefault(Effect.succeed(0.7))),
+  dailyDigestEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+});
+export type LifeCaptureConfig = typeof LifeCaptureConfig.Type;
+export const DEFAULT_LIFE_CAPTURE: LifeCaptureConfig = Schema.decodeSync(LifeCaptureConfig)({});
+
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -2283,6 +2303,9 @@ export const ServerSettings = Schema.Struct({
   ),
   messagingGateways: MessagingGatewaysConfig.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_MESSAGING_GATEWAYS)),
+  ),
+  lifeCapture: LifeCaptureConfig.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_LIFE_CAPTURE)),
   ),
 });
 export type ServerSettings = typeof ServerSettings.Type;
@@ -2692,6 +2715,7 @@ export const ServerSettingsPatch = Schema.Struct({
   costBudget: Schema.optionalKey(CostBudgetConfig),
   approvalGateway: Schema.optionalKey(ApprovalGatewayConfig),
   messagingGateways: Schema.optionalKey(MessagingGatewaysConfig),
+  lifeCapture: Schema.optionalKey(LifeCaptureConfig),
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 

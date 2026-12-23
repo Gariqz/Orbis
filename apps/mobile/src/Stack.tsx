@@ -149,6 +149,7 @@ import { UsageRouteScreen } from "./features/usage/UsageRouteScreen";
 import { WorkflowRunRouteScreen } from "./features/workflows/WorkflowRunRouteScreen";
 import { WorkflowStepSheet } from "./features/workflows/WorkflowStepSheet";
 import { SettingsAboutRouteScreen } from "./features/settings/SettingsAboutRouteScreen";
+import { LifeCaptureSheet } from "./features/settings/LifeCaptureSheet";
 import { MemoryProposalsSheet } from "./features/settings/MemoryProposalsSheet";
 import { MessagingGatewaysSheet } from "./features/settings/MessagingGatewaysSheet";
 import { SettingsNotificationsRouteScreen } from "./features/settings/SettingsNotificationsRouteScreen";
@@ -190,6 +191,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsLabs: msg("Labs"),
   SettingsProviderAccounts: msg("Providers"),
   SettingsEnvironmentMaintenance: msg("Maintenance"),
+  SettingsLifeCapture: msg("Life & Vault"),
   SettingsMemoryProposals: msg("Memory proposals"),
   SettingsMessagingGateways: msg("Messaging gateways"),
   SettingsVerificationGates: msg("Verification gates"),
@@ -308,6 +310,10 @@ const SETTINGS_SCREENS = {
     screen: SettingsEnvironmentMaintenanceRouteScreen,
     linking: "settings/maintenance",
     options: settingsPage(),
+  }),
+  SettingsLifeCapture: createNativeStackScreen({
+    screen: LifeCaptureSheet,
+    options: sheetRoute({ detent: 0.78, androidMaxDetent: 0.94 }),
   }),
   SettingsMemoryProposals: createNativeStackScreen({
     screen: MemoryProposalsSheet,

@@ -139,6 +139,7 @@ import Migration0125 from "./Migrations/125_WorkflowRunReferenceLookup.ts";
 import Migration0126 from "./Migrations/126_MemoryChunksFts.ts";
 import Migration0127 from "./Migrations/127_TaskBacklog.ts";
 import Migration0128 from "./Migrations/128_AutomationPrimitives.ts";
+import Migration0129 from "./Migrations/129_LifeCaptures.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -270,6 +271,7 @@ const migrationEntries = [
   [126, "MemoryChunksFts", Migration0126],
   [127, "TaskBacklog", Migration0127],
   [128, "AutomationPrimitives", Migration0128],
+  [129, "LifeCaptures", Migration0129],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

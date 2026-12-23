@@ -505,6 +505,14 @@ function OrbisVoiceOrbDialog({ onClose }: { readonly onClose: () => void }) {
           </div>
         ) : null}
 
+        {uiState.phase === "listening" && !uiState.sttAvailable && !uiState.errorMessage ? (
+          <Alert variant="info" size="compact">
+            <AlertDescription>
+              <T>No voice model ready yet. Select one in Settings → Voice or type below.</T>
+            </AlertDescription>
+          </Alert>
+        ) : null}
+
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Button
             type="button"

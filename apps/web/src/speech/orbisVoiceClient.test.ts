@@ -341,7 +341,24 @@ describe("createOrbisVoiceController wake-word standby & follow-up", () => {
       }
 
       send(data: string) {
-        sentMessages.push(JSON.parse(data) as Record<string, unknown>);
+        const parsed = JSON.parse(data) as Record<string, unknown>;
+        sentMessages.push(parsed);
+        if (parsed.type === "start") {
+          queueMicrotask(() => {
+            const readyEvent = {
+              data: JSON.stringify({
+                type: "ready",
+                resolvedMode: "fast_free",
+                ttsEngine: "edge-tts",
+                sttAvailable: false,
+                greeting: "",
+              }),
+            };
+            for (const listener of wsMessageListeners) {
+              listener(readyEvent);
+            }
+          });
+        }
       }
 
       close() {
@@ -383,6 +400,7 @@ describe("createOrbisVoiceController wake-word standby & follow-up", () => {
     let latestState: OrbisVoiceUiState = createInitialOrbisVoiceUiState();
     const controller = createOrbisVoiceController({
       resolveWsUrl: () => "ws://localhost:3773/ws/orbis-voice",
+      preferServerPcm: false,
       requireWakeWord: true,
       wakeWord: "orbis",
       activeProjectId: "proj_initial",
@@ -470,6 +488,374 @@ describe("createOrbisVoiceController wake-word standby & follow-up", () => {
     expect(latestState.userSubtitle).toBe("what is the weather");
     expect(sentMessages).toHaveLength(4);
 
+    controller.dispose();
+  });
+});
+
+describe("createOrbisVoiceController capture routing & VAD", () => {
+  const createdAudioContexts: Array<{ state: string }> = [];
+
+  afterEach(() => {
+    for (const ctx of createdAudioContexts.splice(0)) {
+      ctx.state = "closed";
+    }
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  function setupVoiceTestHarness(options?: {
+    readonly emitReadyOnStart?: boolean;
+    readonly sttAvailable?: boolean;
+  }) {
+    const emitReadyOnStart = options?.emitReadyOnStart ?? true;
+    const sttAvailable = options?.sttAvailable ?? false;
+
+    const sentTextMessages: Array<Record<string, unknown>> = [];
+    const sentBinaryFrames: Array<Uint8Array> = [];
+    const wsMessageListeners: Array<(event: { data: string }) => void> = [];
+
+    class MockWebSocket {
+      static readonly OPEN = 1;
+      static readonly CONNECTING = 0;
+      readyState = 1;
+      binaryType = "arraybuffer";
+      private openListeners: Array<() => void> = [];
+
+      constructor(_url: string) {
+        queueMicrotask(() => {
+          for (const listener of this.openListeners) listener();
+        });
+      }
+
+      addEventListener(type: string, listener: (event: never) => void) {
+        if (type === "open") {
+          this.openListeners.push(listener as () => void);
+        } else if (type === "message") {
+          wsMessageListeners.push(listener as unknown as (event: { data: string }) => void);
+        }
+      }
+
+      send(data: string | ArrayBuffer | Uint8Array) {
+        if (typeof data === "string") {
+          const parsed = JSON.parse(data) as Record<string, unknown>;
+          sentTextMessages.push(parsed);
+          if (parsed.type === "start" && emitReadyOnStart) {
+            queueMicrotask(() => {
+              const event = {
+                data: JSON.stringify({
+                  type: "ready",
+                  resolvedMode: "fast_free",
+                  ttsEngine: "edge-tts",
+                  sttAvailable,
+                  greeting: "Ready.",
+                }),
+              };
+              for (const listener of wsMessageListeners) listener(event);
+            });
+          }
+        } else if (data instanceof Uint8Array) {
+          sentBinaryFrames.push(data);
+        }
+      }
+
+      close() {
+        this.readyState = 3;
+      }
+    }
+
+    const recognitionInstances: Array<{
+      onresult: ((event: never) => void) | null;
+      onerror: ((event: { error: string }) => void) | null;
+      onend: (() => void) | null;
+      startCount: number;
+      abortCount: number;
+    }> = [];
+
+    class MockSpeechRecognition {
+      continuous = false;
+      interimResults = false;
+      lang = "";
+      onresult: ((event: never) => void) | null = null;
+      onerror: ((event: { error: string }) => void) | null = null;
+      onend: (() => void) | null = null;
+      onsoundstart: (() => void) | null = null;
+      startCount = 0;
+      abortCount = 0;
+
+      constructor() {
+        recognitionInstances.push(this);
+      }
+
+      start() {
+        this.startCount += 1;
+      }
+      stop() {}
+      abort() {
+        this.abortCount += 1;
+      }
+    }
+
+    const trackStop = vi.fn();
+    const getUserMedia = vi.fn(async () => ({
+      getTracks: () => [{ stop: trackStop }],
+    }));
+
+    const destination = { kind: "destination" };
+    const createdGainNodes: Array<{
+      gain: { value: number };
+      connectedTo: Array<unknown>;
+      disconnected: boolean;
+      connect: (target: unknown) => void;
+      disconnect: () => void;
+    }> = [];
+    const createdScriptNodes: Array<{
+      onaudioprocess:
+        | ((event: { inputBuffer: { getChannelData: (ch: number) => Float32Array } }) => void)
+        | null;
+      connectedTo: Array<unknown>;
+      disconnected: boolean;
+      connect: (target: unknown) => void;
+      disconnect: () => void;
+    }> = [];
+
+    class MockAudioContext {
+      state = "running";
+      sampleRate = 16_000;
+      destination = destination;
+      constructor() {
+        createdAudioContexts.push(this);
+      }
+      resume = vi.fn(async () => undefined);
+      close = vi.fn(async () => undefined);
+      createBuffer = vi.fn(() => ({}));
+      createBufferSource = vi.fn(() => ({
+        buffer: null,
+        connect: vi.fn(),
+        start: vi.fn(),
+      }));
+      createMediaStreamSource = vi.fn(() => ({
+        connect: vi.fn(),
+        disconnect: vi.fn(),
+      }));
+      createGain = vi.fn(() => {
+        const gainNode = {
+          gain: { value: 1 },
+          connectedTo: [] as Array<unknown>,
+          disconnected: false,
+          connect: (target: unknown) => {
+            gainNode.connectedTo.push(target);
+          },
+          disconnect: () => {
+            gainNode.disconnected = true;
+          },
+        };
+        createdGainNodes.push(gainNode);
+        return gainNode;
+      });
+      createScriptProcessor = vi.fn(() => {
+        const scriptNode = {
+          onaudioprocess: null as
+            | ((event: { inputBuffer: { getChannelData: (ch: number) => Float32Array } }) => void)
+            | null,
+          connectedTo: [] as Array<unknown>,
+          disconnected: false,
+          connect: (target: unknown) => {
+            scriptNode.connectedTo.push(target);
+          },
+          disconnect: () => {
+            scriptNode.disconnected = true;
+          },
+        };
+        createdScriptNodes.push(scriptNode);
+        return scriptNode;
+      });
+    }
+
+    vi.stubGlobal("WebSocket", MockWebSocket);
+    vi.stubGlobal("AudioWorkletNode", undefined);
+    vi.stubGlobal("window", {
+      AudioContext: MockAudioContext,
+      SpeechRecognition: MockSpeechRecognition,
+      webkitSpeechRecognition: MockSpeechRecognition,
+    });
+    vi.stubGlobal("navigator", {
+      language: "en-US",
+      mediaDevices: { getUserMedia },
+    });
+
+    return {
+      sentTextMessages,
+      sentBinaryFrames,
+      recognitionInstances,
+      getUserMedia,
+      createdGainNodes,
+      createdScriptNodes,
+      destination,
+      trackStop,
+    };
+  }
+
+  it("bypasses SpeechRecognition and opens getUserMedia PCM capture when preferServerPcm is true", async () => {
+    const harness = setupVoiceTestHarness({ sttAvailable: false });
+    let latestState = createInitialOrbisVoiceUiState();
+    const controller = createOrbisVoiceController({
+      resolveWsUrl: () => "ws://localhost:3773/ws/orbis-voice",
+      preferServerPcm: true,
+      onStateChange: (next) => {
+        latestState = next;
+      },
+    });
+
+    await controller.start();
+
+    expect(harness.recognitionInstances).toHaveLength(0);
+    expect(harness.getUserMedia).toHaveBeenCalledTimes(1);
+    expect(latestState.phase).toBe("listening");
+    expect(harness.createdGainNodes).toHaveLength(1);
+    expect(harness.createdGainNodes[0]?.gain.value).toBe(0);
+    expect(harness.createdGainNodes[0]?.connectedTo).toEqual([harness.destination]);
+    expect(harness.createdScriptNodes[0]?.connectedTo).toEqual([harness.createdGainNodes[0]]);
+
+    controller.dispose();
+    expect(harness.createdGainNodes[0]?.disconnected).toBe(true);
+    expect(harness.trackStop).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits for server ready with sttAvailable: true and uses PCM capture even when SpeechRecognition exists", async () => {
+    const harness = setupVoiceTestHarness({ sttAvailable: true });
+    let latestState = createInitialOrbisVoiceUiState();
+    const controller = createOrbisVoiceController({
+      resolveWsUrl: () => "ws://localhost:3773/ws/orbis-voice",
+      preferServerPcm: false,
+      onStateChange: (next) => {
+        latestState = next;
+      },
+    });
+
+    await controller.start();
+
+    expect(latestState.sttAvailable).toBe(true);
+    expect(harness.recognitionInstances).toHaveLength(0);
+    expect(harness.getUserMedia).toHaveBeenCalledTimes(1);
+
+    controller.dispose();
+  });
+
+  it("uses SpeechRecognition in browser mode when preferServerPcm is false and sttAvailable is false", async () => {
+    const harness = setupVoiceTestHarness({ sttAvailable: false });
+    let latestState = createInitialOrbisVoiceUiState();
+    const controller = createOrbisVoiceController({
+      resolveWsUrl: () => "ws://localhost:3773/ws/orbis-voice",
+      preferServerPcm: false,
+      onStateChange: (next) => {
+        latestState = next;
+      },
+    });
+
+    await controller.start();
+
+    expect(latestState.sttAvailable).toBe(false);
+    expect(harness.recognitionInstances).toHaveLength(1);
+    expect(harness.recognitionInstances[0]?.startCount).toBe(1);
+    expect(harness.getUserMedia).not.toHaveBeenCalled();
+
+    controller.dispose();
+  });
+
+  it("resolves connect() after 2,000ms fallback when a partial mock server omits ready", async () => {
+    vi.useFakeTimers();
+    const harness = setupVoiceTestHarness({ emitReadyOnStart: false });
+    const controller = createOrbisVoiceController({
+      resolveWsUrl: () => "ws://localhost:3773/ws/orbis-voice",
+      preferServerPcm: false,
+      onStateChange: () => undefined,
+    });
+
+    let started = false;
+    const startPromise = controller.start().then(() => {
+      started = true;
+    });
+
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(started).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(1);
+    await startPromise;
+    expect(started).toBe(true);
+    expect(harness.recognitionInstances).toHaveLength(1);
+
+    controller.dispose();
+  });
+
+  it("falls back from SpeechRecognition to PCM capture on 2+ silent onend events or service-not-allowed", async () => {
+    vi.useFakeTimers();
+    const harness = setupVoiceTestHarness({ sttAvailable: false });
+    const controller = createOrbisVoiceController({
+      resolveWsUrl: () => "ws://localhost:3773/ws/orbis-voice",
+      preferServerPcm: false,
+      onStateChange: () => undefined,
+    });
+
+    await controller.start();
+    expect(harness.recognitionInstances).toHaveLength(1);
+    expect(harness.getUserMedia).not.toHaveBeenCalled();
+
+    // First silent onend schedules restart, second consecutive silent onend falls back to PCM.
+    harness.recognitionInstances[0]?.onend?.();
+    await vi.advanceTimersByTimeAsync(150);
+    expect(harness.getUserMedia).not.toHaveBeenCalled();
+
+    harness.recognitionInstances[0]?.onend?.();
+    await Promise.resolve();
+    expect(harness.getUserMedia).toHaveBeenCalledTimes(1);
+
+    controller.dispose();
+
+    // service-not-allowed also falls back directly to PCM capture.
+    const harness2 = setupVoiceTestHarness({ sttAvailable: false });
+    const controller2 = createOrbisVoiceController({
+      resolveWsUrl: () => "ws://localhost:3773/ws/orbis-voice",
+      preferServerPcm: false,
+      onStateChange: () => undefined,
+    });
+    await controller2.start();
+    harness2.recognitionInstances[0]?.onerror?.({ error: "service-not-allowed" });
+    await Promise.resolve();
+    expect(harness2.getUserMedia).toHaveBeenCalledTimes(1);
+    controller2.dispose();
+  });
+
+  it("triggers VAD at 0.008 RMS and caps continuous noise at 15,000ms", async () => {
+    vi.useFakeTimers();
+    const harness = setupVoiceTestHarness({ sttAvailable: true });
+    const controller = createOrbisVoiceController({
+      resolveWsUrl: () => "ws://localhost:3773/ws/orbis-voice",
+      preferServerPcm: true,
+      onStateChange: () => undefined,
+    });
+
+    await controller.start();
+    const scriptNode = harness.createdScriptNodes[0];
+    expect(scriptNode?.onaudioprocess).toBeTruthy();
+
+    // 0.01 RMS > 0.008 threshold (and < old 0.015 threshold) triggers speech capture.
+    const lowSpeech = new Float32Array(512).fill(0.01);
+    const emitFrame = () =>
+      scriptNode?.onaudioprocess?.({
+        inputBuffer: { getChannelData: () => lowSpeech },
+      });
+
+    emitFrame();
+    expect(harness.sentBinaryFrames.length).toBeGreaterThan(0);
+
+    // Keep feeding continuous frames every 500ms past 15,000ms; max utterance cap must commit.
+    for (let elapsed = 0; elapsed < 15_000; elapsed += 500) {
+      await vi.advanceTimersByTimeAsync(500);
+      emitFrame();
+    }
+
+    expect(harness.sentTextMessages.some((msg) => msg.type === "audio_commit")).toBe(true);
     controller.dispose();
   });
 });

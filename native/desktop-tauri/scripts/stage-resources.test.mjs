@@ -15,6 +15,7 @@ import {
   readPeMachine,
   resolveCatalogDependencies,
   shouldBundleNode,
+  verifyStagedSpeechRuntime,
 } from "./stage-resources.mjs";
 
 function makeTempDir(prefix) {
@@ -191,7 +192,8 @@ NodeTest.describe("pruneNonRuntimeArtifacts", () => {
           "node-pty/README.md",
           "node-pty/LICENSE.md",
           "koffi/index.js",
-          "koffi/src/cnoke.c",
+          "koffi/src/koffi/index.js",
+          "koffi/src/koffi/index.cjs",
           "koffi/doc/guide.md",
           "koffi/vendor/libffi/ffi.c",
           "koffi/build/koffi/darwin_arm64/koffi.node",
@@ -253,7 +255,14 @@ NodeTest.describe("pruneNonRuntimeArtifacts", () => {
           false,
         );
 
-        NodeAssert.equal(NodeFS.existsSync(NodePath.join(nodeModules, "koffi/src")), false);
+        NodeAssert.equal(
+          NodeFS.existsSync(NodePath.join(nodeModules, "koffi/src/koffi/index.js")),
+          true,
+        );
+        NodeAssert.equal(
+          NodeFS.existsSync(NodePath.join(nodeModules, "koffi/src/koffi/index.cjs")),
+          true,
+        );
         NodeAssert.equal(NodeFS.existsSync(NodePath.join(nodeModules, "koffi/doc")), false);
         NodeAssert.equal(NodeFS.existsSync(NodePath.join(nodeModules, "koffi/vendor")), false);
         NodeAssert.equal(
@@ -392,4 +401,84 @@ NodeTest.describe("dereferenceSymlinks and assertNoSymlinks", () => {
       }
     },
   );
+});
+
+NodeTest.describe("verifyStagedSpeechRuntime", () => {
+  function writeStagedSpeechFixture(stagedDir, { includeKoffiSrc = true, transcribeBody } = {}) {
+    const nm = NodePath.join(stagedDir, "node_modules");
+    const koffiDir = NodePath.join(nm, "koffi");
+    NodeFS.mkdirSync(NodePath.join(koffiDir, "src", "koffi"), { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(koffiDir, "package.json"),
+      JSON.stringify({
+        name: "koffi",
+        type: "module",
+        exports: { ".": { import: "./index.js", require: "./index.cjs" } },
+      }),
+    );
+    NodeFS.writeFileSync(
+      NodePath.join(koffiDir, "index.js"),
+      'export { default } from "./src/koffi/index.js";\n',
+    );
+    if (includeKoffiSrc) {
+      NodeFS.writeFileSync(
+        NodePath.join(koffiDir, "src", "koffi", "index.js"),
+        "export default { load: () => ({}) };\n",
+      );
+    } else {
+      NodeFS.rmSync(NodePath.join(koffiDir, "src"), { recursive: true, force: true });
+    }
+
+    const transcribeDir = NodePath.join(nm, "transcribe-cpp", "dist");
+    NodeFS.mkdirSync(transcribeDir, { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(nm, "transcribe-cpp", "package.json"),
+      JSON.stringify({
+        name: "transcribe-cpp",
+        type: "module",
+        exports: { ".": { import: "./dist/index.js" } },
+      }),
+    );
+    NodeFS.writeFileSync(
+      NodePath.join(transcribeDir, "index.js"),
+      transcribeBody ??
+        'import koffi from "koffi";\nexport function getAvailableBackends() { return koffi ? [{ name: "CPU" }] : []; }\n',
+    );
+  }
+
+  NodeTest.it("passes when koffi and transcribe-cpp load and return an array", () => {
+    const tempDir = makeTempDir("stage-res-speech-ok-");
+    try {
+      writeStagedSpeechFixture(tempDir);
+      NodeAssert.doesNotThrow(() => verifyStagedSpeechRuntime(tempDir, process.execPath));
+    } finally {
+      NodeFS.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  NodeTest.it("fails loudly when koffi/src is missing or transcribe-cpp is broken", () => {
+    const tempDir = makeTempDir("stage-res-speech-fail-");
+    try {
+      NodeAssert.throws(
+        () => verifyStagedSpeechRuntime(tempDir, process.execPath),
+        /missing transcribe-cpp entry/,
+      );
+
+      writeStagedSpeechFixture(tempDir, { includeKoffiSrc: false });
+      NodeAssert.throws(
+        () => verifyStagedSpeechRuntime(tempDir, process.execPath),
+        /ERR_MODULE_NOT_FOUND|Cannot find module/,
+      );
+
+      writeStagedSpeechFixture(tempDir, {
+        transcribeBody: "export function getAvailableBackends() { return null; }\n",
+      });
+      NodeAssert.throws(
+        () => verifyStagedSpeechRuntime(tempDir, process.execPath),
+        /Expected getAvailableBackends\(\) to return an array/,
+      );
+    } finally {
+      NodeFS.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
 });

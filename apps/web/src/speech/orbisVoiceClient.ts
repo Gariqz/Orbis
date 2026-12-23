@@ -15,6 +15,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
 
+import { isElectron, isTauri } from "../env";
 import { m } from "../i18n/messages";
 import { PcmResampler } from "./pcmResampler";
 
@@ -63,6 +64,7 @@ export interface OrbisVoiceControllerOptions {
   readonly wakeWord?: string;
   readonly requireWakeWord?: boolean;
   readonly bargeInEnabled?: boolean;
+  readonly preferServerPcm?: boolean;
   readonly activeProjectId?: string | null;
   readonly activeThreadId?: string | null;
   readonly onStateChange: (state: OrbisVoiceUiState) => void;
@@ -140,10 +142,12 @@ interface LegacyScriptProcessorAudioContext extends AudioContext {
 }
 
 const TARGET_PCM_SAMPLE_RATE = 16_000;
-const VAD_SPEECH_RMS_THRESHOLD = 0.015;
+const VAD_SPEECH_RMS_THRESHOLD = 0.008;
 const VAD_SILENCE_COMMIT_MS = 900;
+const MAX_VAD_UTTERANCE_MS = 15_000;
 const VAD_PRE_ROLL_CHUNKS = 2;
 const WAKE_ARM_WINDOW_MS = 8_000;
+const READY_WAIT_TIMEOUT_MS = 2_000;
 
 const decodeServerEvent = Schema.decodeUnknownOption(Schema.fromJsonString(OrbisVoiceServerEvent));
 
@@ -493,6 +497,7 @@ export function createOrbisVoiceController(
   const language: OrbisVoiceLanguage = options.language ?? "auto";
   const mode: OrbisVoiceMode = options.mode ?? "auto";
   const bargeInEnabled = options.bargeInEnabled ?? true;
+  const preferServerPcm = options.preferServerPcm ?? (isTauri || isElectron);
 
   let requireWakeWordEnabled = Boolean(options.requireWakeWord);
   let currentActiveProjectId = options.activeProjectId?.trim() || null;
@@ -509,6 +514,7 @@ export function createOrbisVoiceController(
   let socket: WebSocket | null = null;
   let socketReady = false;
   let connectPromise: Promise<void> | null = null;
+  let cancelPendingConnect: (() => void) | null = null;
   let listeningActive = false;
   let muted = options.voiceReply === false;
   let lastAudioMimeType = "audio/mpeg";
@@ -526,13 +532,16 @@ export function createOrbisVoiceController(
   let recognition: SpeechRecognitionLike | null = null;
   let recognitionRestartTimer: ReturnType<typeof setTimeout> | null = null;
   let recognitionErrorCount = 0;
+  let recognitionSilentEndCount = 0;
 
   // PCM fallback capture state
   let captureStream: MediaStream | null = null;
   let captureSourceNode: MediaStreamAudioSourceNode | null = null;
   let captureWorkletNode: AudioWorkletNode | null = null;
   let captureScriptNode: ScriptProcessorNode | null = null;
+  let captureSilentGainNode: GainNode | null = null;
   let vadSilenceTimer: ReturnType<typeof setTimeout> | null = null;
+  let vadMaxDurationTimer: ReturnType<typeof setTimeout> | null = null;
   let vadSpeechActive = false;
   let vadHasSentAudio = false;
   let vadPreRoll: Array<Uint8Array<ArrayBuffer>> = [];
@@ -686,6 +695,10 @@ export function createOrbisVoiceController(
       clearTimeout(vadSilenceTimer);
       vadSilenceTimer = null;
     }
+    if (vadMaxDurationTimer) {
+      clearTimeout(vadMaxDurationTimer);
+      vadMaxDurationTimer = null;
+    }
     vadSpeechActive = false;
     vadHasSentAudio = false;
     vadPreRoll = [];
@@ -709,6 +722,14 @@ export function createOrbisVoiceController(
       }
       captureScriptNode = null;
     }
+    if (captureSilentGainNode) {
+      try {
+        captureSilentGainNode.disconnect();
+      } catch {
+        // Ignore gain node disconnect errors.
+      }
+      captureSilentGainNode = null;
+    }
     if (captureSourceNode) {
       try {
         captureSourceNode.disconnect();
@@ -727,6 +748,7 @@ export function createOrbisVoiceController(
   };
 
   const stopSpeechRecognition = () => {
+    recognitionSilentEndCount = 0;
     if (recognitionRestartTimer) {
       clearTimeout(recognitionRestartTimer);
       recognitionRestartTimer = null;
@@ -810,6 +832,10 @@ export function createOrbisVoiceController(
       clearTimeout(vadSilenceTimer);
       vadSilenceTimer = null;
     }
+    if (vadMaxDurationTimer) {
+      clearTimeout(vadMaxDurationTimer);
+      vadMaxDurationTimer = null;
+    }
     if (!vadSpeechActive || !vadHasSentAudio) {
       vadSpeechActive = false;
       vadHasSentAudio = false;
@@ -854,6 +880,12 @@ export function createOrbisVoiceController(
     if (rms >= VAD_SPEECH_RMS_THRESHOLD) {
       if (!vadSpeechActive) {
         vadSpeechActive = true;
+        if (!vadMaxDurationTimer) {
+          vadMaxDurationTimer = setTimeout(() => {
+            vadMaxDurationTimer = null;
+            commitPcmTurn();
+          }, MAX_VAD_UTTERANCE_MS);
+        }
         if ((state.phase === "speaking" || state.phase === "thinking") && bargeInEnabled) {
           bargeIn();
         }
@@ -956,6 +988,11 @@ export function createOrbisVoiceController(
     captureStream = stream;
     const source = context.createMediaStreamSource(stream);
     captureSourceNode = source;
+    // Route capture through a 0-gain node so WebKit drives the audio graph without speaker echo.
+    const silentGain = context.createGain();
+    silentGain.gain.value = 0;
+    silentGain.connect(context.destination);
+    captureSilentGainNode = silentGain;
 
     let workletAttached = false;
     if (typeof AudioWorkletNode !== "undefined" && context.audioWorklet) {
@@ -980,7 +1017,7 @@ export function createOrbisVoiceController(
           }
         };
         source.connect(workletNode);
-        workletNode.connect(context.destination);
+        workletNode.connect(silentGain);
         // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
         workletNode.port.postMessage("start");
         captureWorkletNode = workletNode;
@@ -1006,10 +1043,13 @@ export function createOrbisVoiceController(
         }
       };
       source.connect(scriptNode);
-      scriptNode.connect(context.destination);
+      scriptNode.connect(silentGain);
       captureScriptNode = scriptNode;
     }
   };
+
+  const hasPcmCaptureSupport = (): boolean =>
+    typeof navigator !== "undefined" && typeof navigator.mediaDevices?.getUserMedia === "function";
 
   const startSpeechRecognition = (): boolean => {
     const RecognitionCtor = getSpeechRecognitionConstructor();
@@ -1027,6 +1067,7 @@ export function createOrbisVoiceController(
 
     instance.onresult = (event: SpeechRecognitionEventLike) => {
       if (disposed || !listeningActive) return;
+      recognitionSilentEndCount = 0;
       if (state.phase === "speaking" && !bargeInEnabled) {
         return;
       }
@@ -1090,6 +1131,11 @@ export function createOrbisVoiceController(
       if (event.error === "no-speech" || event.error === "aborted") {
         return;
       }
+      if (event.error === "service-not-allowed" && hasPcmCaptureSupport()) {
+        stopSpeechRecognition();
+        void startPcmCapture();
+        return;
+      }
       if (event.error === "not-allowed" || event.error === "service-not-allowed") {
         listeningActive = false;
         stopSpeechRecognition();
@@ -1109,6 +1155,12 @@ export function createOrbisVoiceController(
 
     instance.onend = () => {
       if (disposed || !listeningActive || recognition !== instance) return;
+      recognitionSilentEndCount += 1;
+      if (recognitionSilentEndCount >= 2 && hasPcmCaptureSupport()) {
+        stopSpeechRecognition();
+        void startPcmCapture();
+        return;
+      }
       recognitionRestartTimer = setTimeout(() => {
         recognitionRestartTimer = null;
         if (disposed || !listeningActive || recognition !== instance) return;
@@ -1139,6 +1191,10 @@ export function createOrbisVoiceController(
         phase: "listening",
         errorMessage: null,
       });
+    }
+    if (preferServerPcm || state.sttAvailable) {
+      await startPcmCapture();
+      return;
     }
     const startedRecognition = startSpeechRecognition();
     if (!startedRecognition) {
@@ -1183,14 +1239,43 @@ export function createOrbisVoiceController(
       socket = ws;
       socketReady = false;
       let settled = false;
+      let readyFallbackTimer: ReturnType<typeof setTimeout> | null = null;
+
+      const clearReadyFallbackTimer = () => {
+        if (readyFallbackTimer !== null) {
+          clearTimeout(readyFallbackTimer);
+          readyFallbackTimer = null;
+        }
+      };
+
+      const settleResolve = () => {
+        clearReadyFallbackTimer();
+        if (cancelPendingConnect === settleResolve) {
+          cancelPendingConnect = null;
+        }
+        if (!settled) {
+          settled = true;
+          resolve();
+        }
+      };
+
+      const settleReject = (error: Error) => {
+        clearReadyFallbackTimer();
+        if (cancelPendingConnect === settleResolve) {
+          cancelPendingConnect = null;
+        }
+        if (!settled) {
+          settled = true;
+          reject(error);
+        }
+      };
+
+      cancelPendingConnect = settleResolve;
 
       ws.addEventListener("open", () => {
         if (disposed) {
           ws.close();
-          if (!settled) {
-            settled = true;
-            resolve();
-          }
+          settleResolve();
           return;
         }
         socketReady = true;
@@ -1205,9 +1290,11 @@ export function createOrbisVoiceController(
           ...(currentActiveProjectId ? { activeProjectId: currentActiveProjectId } : {}),
           ...(currentActiveThreadId ? { activeThreadId: currentActiveThreadId } : {}),
         });
-        if (!settled) {
-          settled = true;
-          resolve();
+        if (!settled && readyFallbackTimer === null) {
+          readyFallbackTimer = setTimeout(() => {
+            readyFallbackTimer = null;
+            settleResolve();
+          }, READY_WAIT_TIMEOUT_MS);
         }
       });
 
@@ -1236,6 +1323,9 @@ export function createOrbisVoiceController(
               });
             } else {
               emitState(reduced);
+            }
+            if (parsed.value.type === "ready") {
+              settleResolve();
             }
           }
           return;
@@ -1267,10 +1357,7 @@ export function createOrbisVoiceController(
           phase: "error",
           errorMessage: message,
         });
-        if (!settled) {
-          settled = true;
-          reject(new Error(message));
-        }
+        settleReject(new Error(message));
       });
 
       ws.addEventListener("close", () => {
@@ -1279,10 +1366,7 @@ export function createOrbisVoiceController(
           socketReady = false;
           connectPromise = null;
         }
-        if (!settled) {
-          settled = true;
-          resolve();
-        }
+        settleResolve();
       });
     });
 
@@ -1392,6 +1476,8 @@ export function createOrbisVoiceController(
     dispose: () => {
       disposed = true;
       listeningActive = false;
+      cancelPendingConnect?.();
+      cancelPendingConnect = null;
       clearWakeArmTimer();
       stopPlayback();
       stopSpeechRecognition();

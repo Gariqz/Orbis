@@ -299,7 +299,12 @@ function waitForBootstrapRetry(delayMs: number): Promise<void> {
 
 function isTransientBootstrapError(error: unknown): boolean {
   if (isPrimaryEnvironmentRequestError(error)) {
-    return TRANSIENT_BOOTSTRAP_STATUS_CODES.has(error.status) || isTransportError(error.cause);
+    return (
+      error.status === 0 ||
+      TRANSIENT_BOOTSTRAP_STATUS_CODES.has(error.status) ||
+      error.cause instanceof TypeError ||
+      isTransportError(error.cause)
+    );
   }
 
   if (error instanceof TypeError) {

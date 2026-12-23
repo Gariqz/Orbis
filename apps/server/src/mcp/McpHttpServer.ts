@@ -110,6 +110,8 @@ import * as BacklogHandlers from "./toolkits/backlog/handlers.ts";
 import { BacklogToolkit } from "./toolkits/backlog/tools.ts";
 import * as RepoMapHandlers from "./toolkits/repoMap/handlers.ts";
 import { RepoMapToolkit } from "./toolkits/repoMap/tools.ts";
+import * as MediaHandlers from "./toolkits/media/handlers.ts";
+import { MediaToolkit } from "./toolkits/media/tools.ts";
 import * as PullRequestsHandlers from "./toolkits/pullRequests/handlers.ts";
 import * as ToolSearchHandlers from "./toolkits/toolSearch/handlers.ts";
 import { ToolSearchToolkit } from "./toolkits/toolSearch/tools.ts";
@@ -1580,6 +1582,10 @@ const layerBacklogToolkit = toolkitRegistration(BacklogToolkit, BacklogHandlers.
 
 const layerRepoMapToolkit = toolkitRegistration(RepoMapToolkit, RepoMapHandlers.layer);
 
+const layerMediaToolkit = toolkitRegistration(MediaToolkit, MediaHandlers.layer).pipe(
+  Layer.provide(HtmlRender.layer),
+);
+
 // Reports may name any tool this server advertises, read when a report arrives.
 const layerFeedbackToolkit = toolkitRegistration(FeedbackToolkit, FeedbackHandlers.layer).pipe(
   Layer.provide(
@@ -1668,6 +1674,7 @@ export const layerTools = Layer.mergeAll(
   layerMemoryToolkit,
   layerBacklogToolkit,
   layerRepoMapToolkit,
+  layerMediaToolkit,
 );
 
 const enabledWhenFallbackClient = {

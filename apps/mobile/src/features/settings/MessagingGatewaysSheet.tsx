@@ -12,12 +12,17 @@ import {
   MAX_GATEWAY_IDENTIFIER_LENGTH,
   isSecretReference,
   type EnvironmentId,
+  type ImageGenProvider,
   type MessagingGatewayActionKind,
   type MessagingGatewayChannel,
   type MessagingGatewayChannelStatus,
   type MessagingGatewayConnectionState,
   type MessagingGatewaysConfig,
+  type MessagingGatewayProgressMode,
   type MessagingGatewaysStatusResult,
+  type MessagingGatewayTtsEngine,
+  type MessagingGatewayTtsLanguage,
+  type MessagingGatewayVoiceReplyMode,
   type SettingsSecretValue,
 } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
@@ -54,10 +59,107 @@ import { useAtomCommand } from "../../state/use-atom-command";
 
 type MessagingGatewaysRouteParams = { readonly environmentId: EnvironmentId };
 
-type TokenFieldKey = "telegram.botToken" | "discord.botToken" | "slack.botToken" | "slack.appToken";
+type TokenFieldKey =
+  | "telegram.botToken"
+  | "discord.botToken"
+  | "slack.botToken"
+  | "slack.appToken"
+  | "imageGeneration.cloudflareApiToken"
+  | "imageGeneration.geminiApiKey"
+  | "imageGeneration.openaiApiKey";
+
+type TextFieldKey =
+  | "tts.voiceId"
+  | "imageGeneration.cloudflareAccountId"
+  | "imageGeneration.localEndpointOrBin";
 
 const SECRET_MASK = "••••••";
 const AUTO_FIRST_PROJECT_VALUE = "__first__";
+const MAX_TTS_VOICE_ID_LENGTH = 120;
+const MAX_CLOUDFLARE_ACCOUNT_ID_LENGTH = 128;
+const MAX_LOCAL_IMAGE_ENDPOINT_LENGTH = 512;
+
+const PROGRESS_MODE_OPTIONS: ReadonlyArray<{
+  readonly value: MessagingGatewayProgressMode;
+  readonly label: string | Msg;
+}> = [
+  { value: "silent", label: msg("Silent (native typing only)") },
+  { value: "compact", label: msg("Compact") },
+];
+
+const VOICE_REPLY_MODE_OPTIONS: ReadonlyArray<{
+  readonly value: MessagingGatewayVoiceReplyMode;
+  readonly label: string | Msg;
+}> = [
+  { value: "mirror", label: msg("Mirror voice notes") },
+  { value: "always-voice", label: msg("Always voice note") },
+  { value: "text-only", label: msg("Text only") },
+];
+
+const TTS_ENGINE_OPTIONS: ReadonlyArray<{
+  readonly value: MessagingGatewayTtsEngine;
+  readonly label: string | Msg;
+}> = [
+  { value: "auto", label: msg("Auto (Edge → Local → OpenAI → OS)") },
+  { value: "edge", label: msg("Edge TTS (Free)") },
+  { value: "local-onnx", label: msg("Local ONNX (Piper)") },
+  { value: "openai", label: msg("OpenAI BYOK") },
+  { value: "os", label: msg("OS Speech") },
+];
+
+const TTS_LANGUAGE_OPTIONS: ReadonlyArray<{
+  readonly value: MessagingGatewayTtsLanguage;
+  readonly label: string | Msg;
+}> = [
+  { value: "auto", label: msg("Auto (ID / EN)") },
+  { value: "id", label: msg("Indonesian") },
+  { value: "en", label: msg("English") },
+];
+
+const IMAGE_PROVIDER_OPTIONS: ReadonlyArray<{
+  readonly value: ImageGenProvider;
+  readonly label: string | Msg;
+}> = [
+  { value: "auto", label: msg("Auto") },
+  { value: "gemini", label: msg("Gemini") },
+  { value: "cloudflare", label: msg("Cloudflare Workers AI") },
+  { value: "openai", label: msg("OpenAI") },
+  { value: "local", label: msg("Local (HTTP/CLI)") },
+  { value: "pollinations", label: msg("Pollinations (Keyless)") },
+];
+
+function isProgressMode(value: unknown): value is MessagingGatewayProgressMode {
+  return value === "silent" || value === "compact";
+}
+
+function isVoiceReplyMode(value: unknown): value is MessagingGatewayVoiceReplyMode {
+  return value === "text-only" || value === "mirror" || value === "always-voice";
+}
+
+function isTtsEngine(value: unknown): value is MessagingGatewayTtsEngine {
+  return (
+    value === "auto" ||
+    value === "edge" ||
+    value === "local-onnx" ||
+    value === "openai" ||
+    value === "os"
+  );
+}
+
+function isTtsLanguage(value: unknown): value is MessagingGatewayTtsLanguage {
+  return value === "auto" || value === "id" || value === "en";
+}
+
+function isImageGenProvider(value: unknown): value is ImageGenProvider {
+  return (
+    value === "auto" ||
+    value === "cloudflare" ||
+    value === "gemini" ||
+    value === "pollinations" ||
+    value === "openai" ||
+    value === "local"
+  );
+}
 
 const CHANNELS: ReadonlyArray<{
   readonly id: MessagingGatewayChannel;
@@ -185,6 +287,87 @@ function GatewayTokenField({
         onSubmitEditing={(submitted) => {
           const trimmed = submitted.trim();
           if (trimmed.length > 0) {
+            void onCommit(trimmed);
+          }
+        }}
+      />
+    </View>
+  );
+}
+
+function GatewayTextField({
+  label,
+  savedValue,
+  placeholder,
+  maxLength,
+  draft,
+  editable,
+  onChangeDraft,
+  onCommit,
+}: {
+  readonly label: string;
+  readonly savedValue: string;
+  readonly placeholder: string;
+  readonly maxLength: number;
+  readonly draft: string | undefined;
+  readonly editable: boolean;
+  readonly onChangeDraft: (next: string) => void;
+  readonly onCommit: (nextValue: string) => Promise<void>;
+}) {
+  const gt = useGT();
+  const displayValue = draft ?? savedValue;
+  const trimmed = displayValue.trim().slice(0, maxLength);
+  const isDirty = draft !== undefined && trimmed !== savedValue;
+
+  return (
+    <View className="gap-1.5">
+      <View className="flex-row items-center justify-between gap-2">
+        <Text textRole="caption" className="font-t3-medium text-foreground-secondary">
+          {label}
+        </Text>
+        {isDirty ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt`Save ${{ label }}`}
+            disabled={!editable}
+            hitSlop={6}
+            onPress={() => void onCommit(trimmed)}
+            className="active:opacity-70"
+          >
+            <Text textRole="caption" className="font-t3-medium text-primary-text">
+              {gt`Save`}
+            </Text>
+          </Pressable>
+        ) : savedValue.length > 0 ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt`Clear ${{ label }}`}
+            disabled={!editable}
+            hitSlop={6}
+            onPress={() => void onCommit("")}
+            className="active:opacity-70"
+          >
+            <Text textRole="caption" className="font-t3-medium text-danger-foreground">
+              {gt`Clear`}
+            </Text>
+          </Pressable>
+        ) : null}
+      </View>
+      <AppTextInput
+        className="min-h-11 rounded-xl px-3 py-2 text-sm"
+        accessibilityLabel={label}
+        placeholder={placeholder}
+        value={displayValue}
+        onChangeText={onChangeDraft}
+        editable={editable}
+        maxLength={maxLength}
+        autoCapitalize="none"
+        autoCorrect={false}
+        autoComplete="off"
+        spellCheck={false}
+        returnKeyType="done"
+        onSubmitEditing={() => {
+          if (isDirty) {
             void onCommit(trimmed);
           }
         }}
@@ -411,12 +594,19 @@ export function MessagingGatewaysSheet({ route }: StaticScreenProps<MessagingGat
   const [expandedChannels, setExpandedChannels] = useState<
     Partial<Record<MessagingGatewayChannel, boolean>>
   >({});
+  const [voiceIdExpanded, setVoiceIdExpanded] = useState(false);
+  const [imageGenExpanded, setImageGenExpanded] = useState(false);
   const [tokenDrafts, setTokenDrafts] = useState<Partial<Record<TokenFieldKey, string>>>({});
+  const [textDrafts, setTextDrafts] = useState<Partial<Record<TextFieldKey, string>>>({});
   const [channelFeedback, setChannelFeedback] = useState<
     Partial<Record<MessagingGatewayChannel, { readonly ok: boolean; readonly message: string }>>
   >({});
 
   const config = serverConfig?.settings.messagingGateways ?? DEFAULT_MESSAGING_GATEWAYS;
+  const progressMode = config.progressMode ?? DEFAULT_MESSAGING_GATEWAYS.progressMode;
+  const voiceReplyMode = config.voiceReplyMode ?? DEFAULT_MESSAGING_GATEWAYS.voiceReplyMode;
+  const tts = config.tts ?? DEFAULT_MESSAGING_GATEWAYS.tts;
+  const imageGeneration = config.imageGeneration ?? DEFAULT_MESSAGING_GATEWAYS.imageGeneration;
   const channelEnabledMap: Readonly<Record<MessagingGatewayChannel, boolean>> = {
     telegram: config.telegram.enabled,
     discord: config.discord.enabled,
@@ -561,7 +751,7 @@ export function MessagingGatewaysSheet({ route }: StaticScreenProps<MessagingGat
 
   const commitTokenField = async (
     key: TokenFieldKey,
-    channel: MessagingGatewayChannel,
+    channel: MessagingGatewayChannel | undefined,
     nextValue: string,
   ) => {
     let patch: Partial<MessagingGatewaysConfig>;
@@ -578,10 +768,63 @@ export function MessagingGatewaysSheet({ route }: StaticScreenProps<MessagingGat
       case "slack.appToken":
         patch = { slack: { ...config.slack, appToken: nextValue } };
         break;
+      case "imageGeneration.cloudflareApiToken":
+        patch = {
+          imageGeneration: { ...imageGeneration, cloudflareApiToken: nextValue },
+        };
+        break;
+      case "imageGeneration.geminiApiKey":
+        patch = {
+          imageGeneration: { ...imageGeneration, geminiApiKey: nextValue },
+        };
+        break;
+      case "imageGeneration.openaiApiKey":
+        patch = {
+          imageGeneration: { ...imageGeneration, openaiApiKey: nextValue },
+        };
+        break;
     }
     const saved = await saveGatewaysPatch(patch, channel);
     if (saved) {
       setTokenDrafts((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+    }
+  };
+
+  const commitTextField = async (key: TextFieldKey, nextValue: string) => {
+    let patch: Partial<MessagingGatewaysConfig>;
+    switch (key) {
+      case "tts.voiceId":
+        patch = {
+          tts: {
+            ...tts,
+            voiceId: nextValue.trim().slice(0, MAX_TTS_VOICE_ID_LENGTH),
+          },
+        };
+        break;
+      case "imageGeneration.cloudflareAccountId":
+        patch = {
+          imageGeneration: {
+            ...imageGeneration,
+            cloudflareAccountId: nextValue.trim().slice(0, MAX_CLOUDFLARE_ACCOUNT_ID_LENGTH),
+          },
+        };
+        break;
+      case "imageGeneration.localEndpointOrBin":
+        patch = {
+          imageGeneration: {
+            ...imageGeneration,
+            localEndpointOrBin: nextValue.trim().slice(0, MAX_LOCAL_IMAGE_ENDPOINT_LENGTH),
+          },
+        };
+        break;
+    }
+    const saved = await saveGatewaysPatch(patch);
+    if (saved) {
+      setTextDrafts((prev) => {
         const next = { ...prev };
         delete next[key];
         return next;
@@ -778,6 +1021,159 @@ export function MessagingGatewaysSheet({ route }: StaticScreenProps<MessagingGat
         icon="folder"
         label={gt`Default project`}
         detail={selectedProjectLabel}
+        disabled={!canUpdateSettings || savingSettings}
+        accessory={
+          <SymbolView
+            name="chevron.down"
+            size={14}
+            tintColorClassName="accent-chevron"
+            type="monochrome"
+            weight="semibold"
+          />
+        }
+      />
+    </RowPressable>
+  );
+
+  const selectedProgressModeOption =
+    PROGRESS_MODE_OPTIONS.find((option) => option.value === progressMode) ??
+    PROGRESS_MODE_OPTIONS[0]!;
+  const selectedVoiceReplyOption =
+    VOICE_REPLY_MODE_OPTIONS.find((option) => option.value === voiceReplyMode) ??
+    VOICE_REPLY_MODE_OPTIONS[0]!;
+  const selectedTtsEngineOption =
+    TTS_ENGINE_OPTIONS.find((option) => option.value === tts.engine) ?? TTS_ENGINE_OPTIONS[0]!;
+  const selectedTtsLanguageOption =
+    TTS_LANGUAGE_OPTIONS.find((option) => option.value === tts.language) ??
+    TTS_LANGUAGE_OPTIONS[0]!;
+  const selectedImageProviderOption =
+    IMAGE_PROVIDER_OPTIONS.find((option) => option.value === imageGeneration.provider) ??
+    IMAGE_PROVIDER_OPTIONS[0]!;
+
+  const imageGenConfiguredCount = [
+    isTokenConfigured(imageGeneration.cloudflareApiToken) &&
+      imageGeneration.cloudflareAccountId.trim().length > 0,
+    isTokenConfigured(imageGeneration.geminiApiKey),
+    isTokenConfigured(imageGeneration.openaiApiKey),
+    imageGeneration.localEndpointOrBin.trim().length > 0,
+  ].filter(Boolean).length;
+
+  const progressModeRow = (
+    <RowPressable
+      accessibilityRole="button"
+      accessibilityLabel={gt`Progress indicator, ${{ mode: m(selectedProgressModeOption.label) }}`}
+      accessibilityState={{ disabled: !canUpdateSettings || savingSettings }}
+      disabled={!canUpdateSettings || savingSettings}
+      className="bg-grouped-card"
+    >
+      <ListRowLayout
+        icon="ellipsis.bubble"
+        label={gt`Progress indicator`}
+        detail={m(selectedProgressModeOption.label)}
+        disabled={!canUpdateSettings || savingSettings}
+        accessory={
+          <SymbolView
+            name="chevron.down"
+            size={14}
+            tintColorClassName="accent-chevron"
+            type="monochrome"
+            weight="semibold"
+          />
+        }
+      />
+    </RowPressable>
+  );
+
+  const voiceReplyModeRow = (
+    <RowPressable
+      accessibilityRole="button"
+      accessibilityLabel={gt`Voice reply mode, ${{ mode: m(selectedVoiceReplyOption.label) }}`}
+      accessibilityState={{ disabled: !canUpdateSettings || savingSettings }}
+      disabled={!canUpdateSettings || savingSettings}
+      className="border-t border-border bg-grouped-card"
+    >
+      <ListRowLayout
+        icon="mic"
+        label={gt`Voice reply mode`}
+        detail={m(selectedVoiceReplyOption.label)}
+        disabled={!canUpdateSettings || savingSettings}
+        accessory={
+          <SymbolView
+            name="chevron.down"
+            size={14}
+            tintColorClassName="accent-chevron"
+            type="monochrome"
+            weight="semibold"
+          />
+        }
+      />
+    </RowPressable>
+  );
+
+  const ttsEngineRow = (
+    <RowPressable
+      accessibilityRole="button"
+      accessibilityLabel={gt`TTS engine, ${{ engine: m(selectedTtsEngineOption.label) }}`}
+      accessibilityState={{ disabled: !canUpdateSettings || savingSettings }}
+      disabled={!canUpdateSettings || savingSettings}
+      className="border-t border-border bg-grouped-card"
+    >
+      <ListRowLayout
+        icon="headphones"
+        label={gt`TTS engine`}
+        detail={m(selectedTtsEngineOption.label)}
+        disabled={!canUpdateSettings || savingSettings}
+        accessory={
+          <SymbolView
+            name="chevron.down"
+            size={14}
+            tintColorClassName="accent-chevron"
+            type="monochrome"
+            weight="semibold"
+          />
+        }
+      />
+    </RowPressable>
+  );
+
+  const ttsLanguageRow = (
+    <RowPressable
+      accessibilityRole="button"
+      accessibilityLabel={gt`TTS language, ${{ language: m(selectedTtsLanguageOption.label) }}`}
+      accessibilityState={{ disabled: !canUpdateSettings || savingSettings }}
+      disabled={!canUpdateSettings || savingSettings}
+      className="border-t border-border bg-grouped-card"
+    >
+      <ListRowLayout
+        icon="globe"
+        label={gt`TTS language`}
+        detail={m(selectedTtsLanguageOption.label)}
+        disabled={!canUpdateSettings || savingSettings}
+        accessory={
+          <SymbolView
+            name="chevron.down"
+            size={14}
+            tintColorClassName="accent-chevron"
+            type="monochrome"
+            weight="semibold"
+          />
+        }
+      />
+    </RowPressable>
+  );
+
+  const imageProviderRow = (
+    <RowPressable
+      accessibilityRole="button"
+      accessibilityLabel={gt`Image provider, ${{ provider: m(selectedImageProviderOption.label) }}`}
+      accessibilityState={{ disabled: !canUpdateSettings || savingSettings }}
+      disabled={!canUpdateSettings || savingSettings}
+      className="bg-grouped-card"
+    >
+      <ListRowLayout
+        icon="photo"
+        label={gt`Image provider`}
+        detail={m(selectedImageProviderOption.label)}
         disabled={!canUpdateSettings || savingSettings}
         accessory={
           <SymbolView
@@ -1325,6 +1721,305 @@ export function MessagingGatewaysSheet({ route }: StaticScreenProps<MessagingGat
                 );
               })
             )}
+
+            <ListSection
+              title={gt`Presence & voice replies`}
+              footer={gt`Typing and recording indicators always run automatically; WhatsApp stays silent.`}
+            >
+              {canUpdateSettings ? (
+                <Menu
+                  title={gt`Progress indicator`}
+                  actions={PROGRESS_MODE_OPTIONS.map((option) => ({
+                    id: option.value,
+                    title: m(option.label),
+                    state: progressMode === option.value ? "on" : "off",
+                  }))}
+                  onPressAction={({ nativeEvent }) => {
+                    if (isProgressMode(nativeEvent.event)) {
+                      void saveGatewaysPatch({ progressMode: nativeEvent.event });
+                    }
+                  }}
+                >
+                  {progressModeRow}
+                </Menu>
+              ) : (
+                progressModeRow
+              )}
+
+              <View className="border-t border-border">
+                <ListToggleRow
+                  icon="bolt.circle"
+                  label={gt`Live status edits`}
+                  description={gt`Opt-in live message edits while tools run.`}
+                  value={config.streamingProgress}
+                  disabled={!canUpdateSettings || savingSettings}
+                  onValueChange={(streamingProgress) =>
+                    void saveGatewaysPatch({ streamingProgress })
+                  }
+                />
+              </View>
+
+              {canUpdateSettings ? (
+                <Menu
+                  title={gt`Voice reply mode`}
+                  actions={VOICE_REPLY_MODE_OPTIONS.map((option) => ({
+                    id: option.value,
+                    title: m(option.label),
+                    state: voiceReplyMode === option.value ? "on" : "off",
+                  }))}
+                  onPressAction={({ nativeEvent }) => {
+                    if (isVoiceReplyMode(nativeEvent.event)) {
+                      void saveGatewaysPatch({ voiceReplyMode: nativeEvent.event });
+                    }
+                  }}
+                >
+                  {voiceReplyModeRow}
+                </Menu>
+              ) : (
+                voiceReplyModeRow
+              )}
+
+              {canUpdateSettings ? (
+                <Menu
+                  title={gt`TTS engine`}
+                  actions={TTS_ENGINE_OPTIONS.map((option) => ({
+                    id: option.value,
+                    title: m(option.label),
+                    state: tts.engine === option.value ? "on" : "off",
+                  }))}
+                  onPressAction={({ nativeEvent }) => {
+                    if (isTtsEngine(nativeEvent.event)) {
+                      void saveGatewaysPatch({ tts: { ...tts, engine: nativeEvent.event } });
+                    }
+                  }}
+                >
+                  {ttsEngineRow}
+                </Menu>
+              ) : (
+                ttsEngineRow
+              )}
+
+              {canUpdateSettings ? (
+                <Menu
+                  title={gt`TTS language`}
+                  actions={TTS_LANGUAGE_OPTIONS.map((option) => ({
+                    id: option.value,
+                    title: m(option.label),
+                    state: tts.language === option.value ? "on" : "off",
+                  }))}
+                  onPressAction={({ nativeEvent }) => {
+                    if (isTtsLanguage(nativeEvent.event)) {
+                      void saveGatewaysPatch({ tts: { ...tts, language: nativeEvent.event } });
+                    }
+                  }}
+                >
+                  {ttsLanguageRow}
+                </Menu>
+              ) : (
+                ttsLanguageRow
+              )}
+
+              <RowPressable
+                accessibilityRole="button"
+                accessibilityLabel={gt`Voice ID override`}
+                accessibilityState={{ expanded: voiceIdExpanded }}
+                onPress={() => setVoiceIdExpanded((prev) => !prev)}
+                className="border-t border-border bg-grouped-card"
+              >
+                <ListRowLayout
+                  icon="textformat"
+                  label={gt`Voice ID`}
+                  detail={tts.voiceId.trim().length > 0 ? tts.voiceId : gt`Default`}
+                  accessory={
+                    <SymbolView
+                      name={voiceIdExpanded ? "chevron.up" : "chevron.down"}
+                      size={13}
+                      tintColorClassName="accent-icon-muted"
+                    />
+                  }
+                />
+              </RowPressable>
+
+              {voiceIdExpanded ? (
+                <View className="border-t border-border px-4 py-3.5">
+                  <GatewayTextField
+                    label={gt`Voice ID (optional)`}
+                    savedValue={tts.voiceId}
+                    placeholder={gt`e.g. id-ID-GadisNeural`}
+                    maxLength={MAX_TTS_VOICE_ID_LENGTH}
+                    draft={textDrafts["tts.voiceId"]}
+                    editable={canUpdateSettings && !savingSettings}
+                    onChangeDraft={(next) =>
+                      setTextDrafts((prev) => ({ ...prev, "tts.voiceId": next }))
+                    }
+                    onCommit={(nextValue) => commitTextField("tts.voiceId", nextValue)}
+                  />
+                </View>
+              ) : null}
+            </ListSection>
+
+            <ListSection
+              title={gt`Image generation`}
+              footer={gt`When Pollinations fallback is enabled, prompts are sent to a public third-party endpoint.`}
+            >
+              {canUpdateSettings ? (
+                <Menu
+                  title={gt`Image provider`}
+                  actions={IMAGE_PROVIDER_OPTIONS.map((option) => ({
+                    id: option.value,
+                    title: m(option.label),
+                    state: imageGeneration.provider === option.value ? "on" : "off",
+                  }))}
+                  onPressAction={({ nativeEvent }) => {
+                    if (isImageGenProvider(nativeEvent.event)) {
+                      void saveGatewaysPatch({
+                        imageGeneration: { ...imageGeneration, provider: nativeEvent.event },
+                      });
+                    }
+                  }}
+                >
+                  {imageProviderRow}
+                </Menu>
+              ) : (
+                imageProviderRow
+              )}
+
+              <View className="border-t border-border">
+                <ListToggleRow
+                  icon="cloud"
+                  label={gt`Allow keyless Pollinations`}
+                  description={gt`Fallback to public keyless endpoint.`}
+                  value={imageGeneration.allowKeylessPollinations}
+                  disabled={!canUpdateSettings || savingSettings}
+                  onValueChange={(allowKeylessPollinations) =>
+                    void saveGatewaysPatch({
+                      imageGeneration: { ...imageGeneration, allowKeylessPollinations },
+                    })
+                  }
+                />
+              </View>
+
+              <RowPressable
+                accessibilityRole="button"
+                accessibilityLabel={gt`API keys and local endpoint`}
+                accessibilityState={{ expanded: imageGenExpanded }}
+                onPress={() => setImageGenExpanded((prev) => !prev)}
+                className="border-t border-border bg-grouped-card"
+              >
+                <ListRowLayout
+                  icon="slider.horizontal.3"
+                  label={gt`API keys & local endpoint`}
+                  detail={
+                    imageGenConfiguredCount > 0
+                      ? gt`${{ count: imageGenConfiguredCount }} configured`
+                      : gt`None set`
+                  }
+                  accessory={
+                    <SymbolView
+                      name={imageGenExpanded ? "chevron.up" : "chevron.down"}
+                      size={13}
+                      tintColorClassName="accent-icon-muted"
+                    />
+                  }
+                />
+              </RowPressable>
+
+              {imageGenExpanded ? (
+                <View className="gap-3.5 border-t border-border px-4 py-3.5">
+                  <GatewayTextField
+                    label={gt`Cloudflare Account ID`}
+                    savedValue={imageGeneration.cloudflareAccountId}
+                    placeholder={gt`e.g. a1b2c3d4e5f6...`}
+                    maxLength={MAX_CLOUDFLARE_ACCOUNT_ID_LENGTH}
+                    draft={textDrafts["imageGeneration.cloudflareAccountId"]}
+                    editable={canUpdateSettings && !savingSettings}
+                    onChangeDraft={(next) =>
+                      setTextDrafts((prev) => ({
+                        ...prev,
+                        "imageGeneration.cloudflareAccountId": next,
+                      }))
+                    }
+                    onCommit={(nextValue) =>
+                      commitTextField("imageGeneration.cloudflareAccountId", nextValue)
+                    }
+                  />
+
+                  <GatewayTokenField
+                    label={gt`Cloudflare API Token`}
+                    savedValue={imageGeneration.cloudflareApiToken}
+                    placeholder={gt`Workers AI API token`}
+                    draft={tokenDrafts["imageGeneration.cloudflareApiToken"]}
+                    editable={canUpdateSettings && !savingSettings}
+                    onChangeDraft={(next) =>
+                      setTokenDrafts((prev) => ({
+                        ...prev,
+                        "imageGeneration.cloudflareApiToken": next,
+                      }))
+                    }
+                    onCommit={(nextValue) =>
+                      commitTokenField("imageGeneration.cloudflareApiToken", undefined, nextValue)
+                    }
+                  />
+
+                  <GatewayTokenField
+                    label={gt`Gemini API Key`}
+                    savedValue={imageGeneration.geminiApiKey}
+                    placeholder={gt`AIza...`}
+                    draft={tokenDrafts["imageGeneration.geminiApiKey"]}
+                    editable={canUpdateSettings && !savingSettings}
+                    onChangeDraft={(next) =>
+                      setTokenDrafts((prev) => ({
+                        ...prev,
+                        "imageGeneration.geminiApiKey": next,
+                      }))
+                    }
+                    onCommit={(nextValue) =>
+                      commitTokenField("imageGeneration.geminiApiKey", undefined, nextValue)
+                    }
+                  />
+
+                  <View className="gap-1">
+                    <GatewayTokenField
+                      label={gt`OpenAI API Key`}
+                      savedValue={imageGeneration.openaiApiKey}
+                      placeholder={gt`sk-...`}
+                      draft={tokenDrafts["imageGeneration.openaiApiKey"]}
+                      editable={canUpdateSettings && !savingSettings}
+                      onChangeDraft={(next) =>
+                        setTokenDrafts((prev) => ({
+                          ...prev,
+                          "imageGeneration.openaiApiKey": next,
+                        }))
+                      }
+                      onCommit={(nextValue) =>
+                        commitTokenField("imageGeneration.openaiApiKey", undefined, nextValue)
+                      }
+                    />
+                    <Text textRole="caption" className="text-foreground-muted">
+                      {gt`Reused for OpenAI TTS fallback & GPT Image.`}
+                    </Text>
+                  </View>
+
+                  <GatewayTextField
+                    label={gt`Local endpoint or binary`}
+                    savedValue={imageGeneration.localEndpointOrBin}
+                    placeholder={gt`http://127.0.0.1:7860 or mflux-generate / sd`}
+                    maxLength={MAX_LOCAL_IMAGE_ENDPOINT_LENGTH}
+                    draft={textDrafts["imageGeneration.localEndpointOrBin"]}
+                    editable={canUpdateSettings && !savingSettings}
+                    onChangeDraft={(next) =>
+                      setTextDrafts((prev) => ({
+                        ...prev,
+                        "imageGeneration.localEndpointOrBin": next,
+                      }))
+                    }
+                    onCommit={(nextValue) =>
+                      commitTextField("imageGeneration.localEndpointOrBin", nextValue)
+                    }
+                  />
+                </View>
+              ) : null}
+            </ListSection>
           </ScrollView>
         </KeyboardAvoidingView>
       </ScreenContent>

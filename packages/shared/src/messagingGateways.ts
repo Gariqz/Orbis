@@ -47,6 +47,7 @@ export type GatewayIncomingCommand =
       readonly target?: string;
     }
   | { readonly kind: "status" }
+  | { readonly kind: "voice"; readonly modeOrPrompt: string }
   | { readonly kind: "help" }
   | { readonly kind: "prompt"; readonly text: string };
 
@@ -335,6 +336,8 @@ export function parseGatewayIncomingCommand(rawText: string): GatewayIncomingCom
     }
     case "status":
       return { kind: "status" };
+    case "voice":
+      return { kind: "voice", modeOrPrompt: arg };
     case "help":
       return { kind: "help" };
     default:

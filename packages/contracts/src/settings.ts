@@ -1839,6 +1839,75 @@ export const MessagingGatewayVoiceTranscriptionMode = Schema.Literals([
 export type MessagingGatewayVoiceTranscriptionMode =
   typeof MessagingGatewayVoiceTranscriptionMode.Type;
 
+export const MessagingGatewayProgressMode = Schema.Literals(["silent", "compact"]);
+export type MessagingGatewayProgressMode = typeof MessagingGatewayProgressMode.Type;
+
+export const MessagingGatewayVoiceReplyMode = Schema.Literals([
+  "text-only",
+  "mirror",
+  "always-voice",
+]);
+export type MessagingGatewayVoiceReplyMode = typeof MessagingGatewayVoiceReplyMode.Type;
+
+export const MessagingGatewayTtsEngine = Schema.Literals([
+  "auto",
+  "edge",
+  "local-onnx",
+  "openai",
+  "os",
+]);
+export type MessagingGatewayTtsEngine = typeof MessagingGatewayTtsEngine.Type;
+
+export const MessagingGatewayTtsLanguage = Schema.Literals(["auto", "id", "en"]);
+export type MessagingGatewayTtsLanguage = typeof MessagingGatewayTtsLanguage.Type;
+
+export const MessagingGatewayTtsConfig = Schema.Struct({
+  engine: MessagingGatewayTtsEngine.pipe(
+    Schema.withDecodingDefault(Effect.succeed("auto" as const)),
+  ),
+  language: MessagingGatewayTtsLanguage.pipe(
+    Schema.withDecodingDefault(Effect.succeed("auto" as const)),
+  ),
+  voiceId: Schema.String.check(Schema.isMaxLength(120)).pipe(
+    Schema.withDecodingDefault(Effect.succeed("")),
+  ),
+});
+export type MessagingGatewayTtsConfig = typeof MessagingGatewayTtsConfig.Type;
+
+export const ImageGenProvider = Schema.Literals([
+  "auto",
+  "cloudflare",
+  "gemini",
+  "pollinations",
+  "openai",
+  "local",
+]);
+export type ImageGenProvider = typeof ImageGenProvider.Type;
+
+export const ImageGenerationConfig = Schema.Struct({
+  provider: ImageGenProvider.pipe(Schema.withDecodingDefault(Effect.succeed("auto" as const))),
+  cloudflareAccountId: Schema.String.check(Schema.isMaxLength(128)).pipe(
+    Schema.withDecodingDefault(Effect.succeed("")),
+  ),
+  cloudflareApiToken: SettingsSecretValue.pipe(
+    secretSetting,
+    Schema.withDecodingDefault(Effect.succeed("")),
+  ),
+  geminiApiKey: SettingsSecretValue.pipe(
+    secretSetting,
+    Schema.withDecodingDefault(Effect.succeed("")),
+  ),
+  openaiApiKey: SettingsSecretValue.pipe(
+    secretSetting,
+    Schema.withDecodingDefault(Effect.succeed("")),
+  ),
+  allowKeylessPollinations: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  localEndpointOrBin: Schema.String.check(Schema.isMaxLength(512)).pipe(
+    Schema.withDecodingDefault(Effect.succeed("")),
+  ),
+});
+export type ImageGenerationConfig = typeof ImageGenerationConfig.Type;
+
 export const MessagingGatewayChannelBinding = Schema.Struct({
   id: TrimmedNonEmptyString.check(Schema.isMaxLength(80)),
   channel: MessagingGatewayChannel,
@@ -1895,9 +1964,21 @@ export const MessagingGatewaysConfig = Schema.Struct({
   requireApprovalForRemoteTools: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(true)),
   ),
-  streamingProgress: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  streamingProgress: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  progressMode: MessagingGatewayProgressMode.pipe(
+    Schema.withDecodingDefault(Effect.succeed("silent" as const)),
+  ),
+  voiceReplyMode: MessagingGatewayVoiceReplyMode.pipe(
+    Schema.withDecodingDefault(Effect.succeed("mirror" as const)),
+  ),
   voiceTranscriptionMode: MessagingGatewayVoiceTranscriptionMode.pipe(
     Schema.withDecodingDefault(Effect.succeed("auto" as const)),
+  ),
+  tts: MessagingGatewayTtsConfig.pipe(
+    Schema.withDecodingDefault(Effect.succeed(Schema.decodeSync(MessagingGatewayTtsConfig)({}))),
+  ),
+  imageGeneration: ImageGenerationConfig.pipe(
+    Schema.withDecodingDefault(Effect.succeed(Schema.decodeSync(ImageGenerationConfig)({}))),
   ),
   channelBindings: Schema.Array(MessagingGatewayChannelBinding)
     .check(Schema.isMaxLength(MAX_GATEWAY_CHANNEL_BINDINGS))

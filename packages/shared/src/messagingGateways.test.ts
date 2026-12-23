@@ -159,6 +159,30 @@ describe("parseGatewayIncomingCommand", () => {
       subcommand: "off",
       target: "hook-2",
     });
+    expect(parseGatewayIncomingCommand("/voice")).toEqual({
+      kind: "voice",
+      modeOrPrompt: "",
+    });
+    expect(parseGatewayIncomingCommand("/voice@BotName")).toEqual({
+      kind: "voice",
+      modeOrPrompt: "",
+    });
+    expect(parseGatewayIncomingCommand("/voice mirror")).toEqual({
+      kind: "voice",
+      modeOrPrompt: "mirror",
+    });
+    expect(parseGatewayIncomingCommand("/voice@OrbisBot always")).toEqual({
+      kind: "voice",
+      modeOrPrompt: "always",
+    });
+    expect(parseGatewayIncomingCommand("/voice off")).toEqual({
+      kind: "voice",
+      modeOrPrompt: "off",
+    });
+    expect(parseGatewayIncomingCommand("/voice@MyBot  Summarize Auth Flow in PR #42  ")).toEqual({
+      kind: "voice",
+      modeOrPrompt: "Summarize Auth Flow in PR #42",
+    });
   });
 
   it("treats plain text, file paths, and unknown slash commands as prompts", () => {

@@ -16,13 +16,20 @@ import {
   DEFAULT_MESSAGING_GATEWAYS,
   MAX_GATEWAY_ALLOWLIST_ENTRIES,
   MAX_GATEWAY_IDENTIFIER_LENGTH,
+  type ImageGenProvider,
   type MessagingGatewaysConfig,
+  type MessagingGatewayProgressMode,
+  type MessagingGatewayTtsEngine,
+  type MessagingGatewayTtsLanguage,
+  type MessagingGatewayVoiceReplyMode,
   type TimestampFormat,
 } from "@t3tools/contracts/settings";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
 import {
   AlertTriangleIcon,
   CheckCircle2Icon,
+  ChevronDownIcon,
+  ImageIcon,
   KeyRoundIcon,
   MessageSquareIcon,
   PlusIcon,
@@ -30,6 +37,7 @@ import {
   RefreshCwIcon,
   SendIcon,
   ShieldAlertIcon,
+  Volume2Icon,
   XIcon,
 } from "lucide-react";
 import { use, useEffect, useRef, useState } from "react";
@@ -59,8 +67,100 @@ const SECRET_MASK = "••••••";
 const AUTO_FIRST_PROJECT_VALUE = "__first__";
 const FAST_CONNECT_POLL_DELAY_MS = 600;
 const ACTIVE_STATUS_POLL_INTERVAL_MS = 2_500;
+const MAX_TTS_VOICE_ID_LENGTH = 120;
+const MAX_CLOUDFLARE_ACCOUNT_ID_LENGTH = 128;
+const MAX_LOCAL_IMAGE_ENDPOINT_LENGTH = 512;
 
-type TokenDraftKey = "telegramBotToken" | "discordBotToken" | "slackBotToken" | "slackAppToken";
+const PROGRESS_MODE_OPTIONS: ReadonlyArray<{
+  readonly value: MessagingGatewayProgressMode;
+  readonly label: Msg | string;
+}> = [
+  { value: "silent", label: msg("Silent (native typing only)") },
+  { value: "compact", label: msg("Compact") },
+];
+
+const VOICE_REPLY_MODE_OPTIONS: ReadonlyArray<{
+  readonly value: MessagingGatewayVoiceReplyMode;
+  readonly label: Msg | string;
+}> = [
+  { value: "mirror", label: msg("Mirror voice notes") },
+  { value: "always-voice", label: msg("Always voice note") },
+  { value: "text-only", label: msg("Text only") },
+];
+
+const TTS_ENGINE_OPTIONS: ReadonlyArray<{
+  readonly value: MessagingGatewayTtsEngine;
+  readonly label: Msg | string;
+}> = [
+  { value: "auto", label: msg("Auto (Edge → Local → OpenAI → OS)") },
+  { value: "edge", label: msg("Edge TTS (Free)") },
+  { value: "local-onnx", label: msg("Local ONNX (Piper)") },
+  { value: "openai", label: msg("OpenAI BYOK") },
+  { value: "os", label: msg("OS Speech") },
+];
+
+const TTS_LANGUAGE_OPTIONS: ReadonlyArray<{
+  readonly value: MessagingGatewayTtsLanguage;
+  readonly label: Msg | string;
+}> = [
+  { value: "auto", label: msg("Auto (ID / EN)") },
+  { value: "id", label: msg("Indonesian") },
+  { value: "en", label: msg("English") },
+];
+
+const IMAGE_PROVIDER_OPTIONS: ReadonlyArray<{
+  readonly value: ImageGenProvider;
+  readonly label: Msg | string;
+}> = [
+  { value: "auto", label: msg("Auto") },
+  { value: "gemini", label: msg("Gemini") },
+  { value: "cloudflare", label: msg("Cloudflare Workers AI") },
+  { value: "openai", label: msg("OpenAI") },
+  { value: "local", label: msg("Local (HTTP/CLI)") },
+  { value: "pollinations", label: msg("Pollinations (Keyless)") },
+];
+
+function isProgressMode(value: unknown): value is MessagingGatewayProgressMode {
+  return value === "silent" || value === "compact";
+}
+
+function isVoiceReplyMode(value: unknown): value is MessagingGatewayVoiceReplyMode {
+  return value === "text-only" || value === "mirror" || value === "always-voice";
+}
+
+function isTtsEngine(value: unknown): value is MessagingGatewayTtsEngine {
+  return (
+    value === "auto" ||
+    value === "edge" ||
+    value === "local-onnx" ||
+    value === "openai" ||
+    value === "os"
+  );
+}
+
+function isTtsLanguage(value: unknown): value is MessagingGatewayTtsLanguage {
+  return value === "auto" || value === "id" || value === "en";
+}
+
+function isImageGenProvider(value: unknown): value is ImageGenProvider {
+  return (
+    value === "auto" ||
+    value === "cloudflare" ||
+    value === "gemini" ||
+    value === "pollinations" ||
+    value === "openai" ||
+    value === "local"
+  );
+}
+
+type TokenDraftKey =
+  | "telegramBotToken"
+  | "discordBotToken"
+  | "slackBotToken"
+  | "slackAppToken"
+  | "cloudflareApiToken"
+  | "geminiApiKey"
+  | "openaiApiKey";
 
 type TokenDraftsState = Readonly<Record<TokenDraftKey, string | null>>;
 
@@ -69,6 +169,19 @@ const EMPTY_TOKEN_DRAFTS: TokenDraftsState = {
   discordBotToken: null,
   slackBotToken: null,
   slackAppToken: null,
+  cloudflareApiToken: null,
+  geminiApiKey: null,
+  openaiApiKey: null,
+};
+
+type TextDraftKey = "ttsVoiceId" | "cloudflareAccountId" | "localEndpointOrBin";
+
+type TextDraftsState = Readonly<Record<TextDraftKey, string | null>>;
+
+const EMPTY_TEXT_DRAFTS: TextDraftsState = {
+  ttsVoiceId: null,
+  cloudflareAccountId: null,
+  localEndpointOrBin: null,
 };
 
 function isTokenConfigured(value: SettingsSecretValue | undefined): boolean {
@@ -460,6 +573,8 @@ function MessagingGatewaysSettingsContent({
     Partial<Record<MessagingGatewayChannel, { readonly ok: boolean; readonly message: string }>>
   >({});
   const [tokenDrafts, setTokenDrafts] = useState<TokenDraftsState>(EMPTY_TOKEN_DRAFTS);
+  const [textDrafts, setTextDrafts] = useState<TextDraftsState>(EMPTY_TEXT_DRAFTS);
+  const [imageGenOpen, setImageGenOpen] = useState(false);
 
   const tokenDraftsRef = useRef<Record<TokenDraftKey, string | null>>({ ...EMPTY_TOKEN_DRAFTS });
   const saveQueueRef = useRef<Promise<boolean>>(Promise.resolve(true));
@@ -679,6 +794,12 @@ function MessagingGatewaysSettingsContent({
           return { slack: { ...base.slack, botToken: trimmed } };
         case "slackAppToken":
           return { slack: { ...base.slack, appToken: trimmed } };
+        case "cloudflareApiToken":
+          return { imageGeneration: { ...base.imageGeneration, cloudflareApiToken: trimmed } };
+        case "geminiApiKey":
+          return { imageGeneration: { ...base.imageGeneration, geminiApiKey: trimmed } };
+        case "openaiApiKey":
+          return { imageGeneration: { ...base.imageGeneration, openaiApiKey: trimmed } };
       }
     });
   };
@@ -696,6 +817,40 @@ function MessagingGatewaysSettingsContent({
           return { slack: { ...base.slack, botToken: "" } };
         case "slackAppToken":
           return { slack: { ...base.slack, appToken: "" } };
+        case "cloudflareApiToken":
+          return { imageGeneration: { ...base.imageGeneration, cloudflareApiToken: "" } };
+        case "geminiApiKey":
+          return { imageGeneration: { ...base.imageGeneration, geminiApiKey: "" } };
+        case "openaiApiKey":
+          return { imageGeneration: { ...base.imageGeneration, openaiApiKey: "" } };
+      }
+    });
+  };
+
+  const setTextDraftValue = (key: TextDraftKey, value: string | null) => {
+    setTextDrafts((prev) => ({ ...prev, [key]: value }));
+  };
+
+  const commitTextField = (key: TextDraftKey, rawValue: string) => {
+    setTextDraftValue(key, null);
+    if (effectiveReadOnly) return;
+    void queueGatewaysUpdate((base) => {
+      switch (key) {
+        case "ttsVoiceId": {
+          const next = rawValue.trim().slice(0, MAX_TTS_VOICE_ID_LENGTH);
+          if (next === base.tts.voiceId) return {};
+          return { tts: { ...base.tts, voiceId: next } };
+        }
+        case "cloudflareAccountId": {
+          const next = rawValue.trim().slice(0, MAX_CLOUDFLARE_ACCOUNT_ID_LENGTH);
+          if (next === base.imageGeneration.cloudflareAccountId) return {};
+          return { imageGeneration: { ...base.imageGeneration, cloudflareAccountId: next } };
+        }
+        case "localEndpointOrBin": {
+          const next = rawValue.trim().slice(0, MAX_LOCAL_IMAGE_ENDPOINT_LENGTH);
+          if (next === base.imageGeneration.localEndpointOrBin) return {};
+          return { imageGeneration: { ...base.imageGeneration, localEndpointOrBin: next } };
+        }
       }
     });
   };
@@ -915,6 +1070,34 @@ function MessagingGatewaysSettingsContent({
     (tokenDrafts.slackAppToken?.trim().length ?? 0) > 0;
 
   const actionDisabled = effectiveReadOnly || !canRunAction || busyChannel !== null;
+
+  const progressMode = config.progressMode ?? DEFAULT_MESSAGING_GATEWAYS.progressMode;
+  const voiceReplyMode = config.voiceReplyMode ?? DEFAULT_MESSAGING_GATEWAYS.voiceReplyMode;
+  const tts = config.tts ?? DEFAULT_MESSAGING_GATEWAYS.tts;
+  const imageGeneration = config.imageGeneration ?? DEFAULT_MESSAGING_GATEWAYS.imageGeneration;
+
+  const selectedProgressModeOption =
+    PROGRESS_MODE_OPTIONS.find((option) => option.value === progressMode) ??
+    PROGRESS_MODE_OPTIONS[0]!;
+  const selectedVoiceReplyOption =
+    VOICE_REPLY_MODE_OPTIONS.find((option) => option.value === voiceReplyMode) ??
+    VOICE_REPLY_MODE_OPTIONS[0]!;
+  const selectedTtsEngineOption =
+    TTS_ENGINE_OPTIONS.find((option) => option.value === tts.engine) ?? TTS_ENGINE_OPTIONS[0]!;
+  const selectedTtsLanguageOption =
+    TTS_LANGUAGE_OPTIONS.find((option) => option.value === tts.language) ??
+    TTS_LANGUAGE_OPTIONS[0]!;
+  const selectedImageProviderOption =
+    IMAGE_PROVIDER_OPTIONS.find((option) => option.value === imageGeneration.provider) ??
+    IMAGE_PROVIDER_OPTIONS[0]!;
+
+  const imageGenConfiguredCount = [
+    isTokenConfigured(imageGeneration.cloudflareApiToken) &&
+      imageGeneration.cloudflareAccountId.trim().length > 0,
+    isTokenConfigured(imageGeneration.geminiApiKey),
+    isTokenConfigured(imageGeneration.openaiApiKey),
+    imageGeneration.localEndpointOrBin.trim().length > 0,
+  ].filter(Boolean).length;
 
   return (
     <SettingsSection
@@ -1675,6 +1858,388 @@ function MessagingGatewaysSettingsContent({
             </p>
           ) : null}
         </div>
+      </SettingsRow>
+
+      <SettingsRow
+        id="gateway-progress-mode"
+        serverScoped
+        settingKeys={["messagingGateways"]}
+        title={gt`Progress indicator`}
+        description={gt`Choose how agent progress appears in chat. Native typing and recording indicators run automatically regardless; WhatsApp always stays silent.`}
+        control={
+          <div className="w-60 shrink-0">
+            <Select
+              value={progressMode}
+              disabled={effectiveReadOnly}
+              onValueChange={(next) => {
+                if (isProgressMode(next)) {
+                  updateGateways({ progressMode: next });
+                }
+              }}
+            >
+              <SelectTrigger
+                size="sm"
+                aria-label={gt`Progress indicator`}
+                disabled={effectiveReadOnly}
+              >
+                <SelectValue>{m(selectedProgressModeOption.label)}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                {PROGRESS_MODE_OPTIONS.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {m(option.label)}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          </div>
+        }
+      />
+
+      <SettingsRow
+        id="gateway-voice-reply"
+        serverScoped
+        settingKeys={["messagingGateways"]}
+        title={
+          <span className="inline-flex items-center gap-2">
+            <Volume2Icon className="size-3.5 text-muted-foreground" aria-hidden />
+            <span>
+              <T>Voice replies & speech</T>
+            </span>
+          </span>
+        }
+        description={gt`Choose when the gateway replies with voice notes and configure text-to-speech synthesis.`}
+        control={
+          <div className="w-60 shrink-0">
+            <Select
+              value={voiceReplyMode}
+              disabled={effectiveReadOnly}
+              onValueChange={(next) => {
+                if (isVoiceReplyMode(next)) {
+                  updateGateways({ voiceReplyMode: next });
+                }
+              }}
+            >
+              <SelectTrigger
+                size="sm"
+                aria-label={gt`Voice reply mode`}
+                disabled={effectiveReadOnly}
+              >
+                <SelectValue>{m(selectedVoiceReplyOption.label)}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                {VOICE_REPLY_MODE_OPTIONS.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {m(option.label)}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          </div>
+        }
+      >
+        <div className="mt-2.5 space-y-3 rounded-lg border border-border/70 bg-muted/20 p-3">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="gateway-tts-engine">
+                <T>TTS engine</T>
+              </Label>
+              <Select
+                value={tts.engine}
+                disabled={effectiveReadOnly}
+                onValueChange={(next) => {
+                  if (isTtsEngine(next)) {
+                    updateGateways({ tts: { ...tts, engine: next } });
+                  }
+                }}
+              >
+                <SelectTrigger
+                  id="gateway-tts-engine"
+                  size="sm"
+                  aria-label={gt`TTS engine`}
+                  disabled={effectiveReadOnly}
+                >
+                  <SelectValue>{m(selectedTtsEngineOption.label)}</SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="start" alignItemWithTrigger={false}>
+                  {TTS_ENGINE_OPTIONS.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {m(option.label)}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="gateway-tts-language">
+                <T>TTS language</T>
+              </Label>
+              <Select
+                value={tts.language}
+                disabled={effectiveReadOnly}
+                onValueChange={(next) => {
+                  if (isTtsLanguage(next)) {
+                    updateGateways({ tts: { ...tts, language: next } });
+                  }
+                }}
+              >
+                <SelectTrigger
+                  id="gateway-tts-language"
+                  size="sm"
+                  aria-label={gt`TTS language`}
+                  disabled={effectiveReadOnly}
+                >
+                  <SelectValue>{m(selectedTtsLanguageOption.label)}</SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="start" alignItemWithTrigger={false}>
+                  {TTS_LANGUAGE_OPTIONS.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {m(option.label)}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="gateway-tts-voice-id">
+                <T>Voice ID (optional)</T>
+              </Label>
+              <Input
+                id="gateway-tts-voice-id"
+                size="sm"
+                autoCapitalize="none"
+                spellCheck={false}
+                maxLength={MAX_TTS_VOICE_ID_LENGTH}
+                disabled={effectiveReadOnly}
+                placeholder={gt`e.g. id-ID-GadisNeural`}
+                value={textDrafts.ttsVoiceId ?? tts.voiceId}
+                onChange={(event) => setTextDraftValue("ttsVoiceId", event.target.value)}
+                onBlur={(event) => commitTextField("ttsVoiceId", event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    event.currentTarget.blur();
+                  }
+                }}
+              />
+            </div>
+          </div>
+
+          {voiceReplyMode === "text-only" ? (
+            <p className="text-xs text-muted-foreground">
+              <T>
+                Voice replies are currently disabled; TTS engine settings apply when switching to
+                Mirror or Always voice note.
+              </T>
+            </p>
+          ) : tts.engine === "openai" || tts.engine === "auto" ? (
+            <p className="text-xs text-muted-foreground">
+              <T>OpenAI BYOK reuses the OpenAI API key configured under Image generation below.</T>
+            </p>
+          ) : null}
+        </div>
+      </SettingsRow>
+
+      <SettingsRow
+        id="gateway-image-generation"
+        serverScoped
+        settingKeys={["messagingGateways"]}
+        title={
+          <span className="inline-flex flex-wrap items-center gap-2">
+            <ImageIcon className="size-3.5 text-muted-foreground" aria-hidden />
+            <span>
+              <T>Image generation</T>
+            </span>
+            {imageGenConfiguredCount > 0 ? (
+              <Badge variant="outline" size="sm">
+                <T>
+                  <Var>{imageGenConfiguredCount}</Var> configured
+                </T>
+              </Badge>
+            ) : null}
+          </span>
+        }
+        description={gt`Generate images from messaging chats using Gemini, Cloudflare Workers AI, OpenAI, a local binary, or Pollinations.`}
+        control={
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <div className="w-48 shrink-0">
+              <Select
+                value={imageGeneration.provider}
+                disabled={effectiveReadOnly}
+                onValueChange={(next) => {
+                  if (isImageGenProvider(next)) {
+                    updateGateways({ imageGeneration: { ...imageGeneration, provider: next } });
+                    if (next !== "auto" && next !== "pollinations") {
+                      setImageGenOpen(true);
+                    }
+                  }
+                }}
+              >
+                <SelectTrigger
+                  size="sm"
+                  aria-label={gt`Image provider`}
+                  disabled={effectiveReadOnly}
+                >
+                  <SelectValue>{m(selectedImageProviderOption.label)}</SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  {IMAGE_PROVIDER_OPTIONS.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {m(option.label)}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </div>
+            <Button
+              size="sm"
+              variant="outline"
+              aria-expanded={imageGenOpen}
+              aria-controls="gateway-image-generation-panel"
+              onClick={() => setImageGenOpen((prev) => !prev)}
+            >
+              <span>{imageGenOpen ? <T>Hide options</T> : <T>Configure</T>}</span>
+              <ChevronDownIcon
+                className={
+                  imageGenOpen
+                    ? "size-3.5 rotate-180 transition-transform motion-reduce:transition-none"
+                    : "size-3.5 transition-transform motion-reduce:transition-none"
+                }
+                aria-hidden
+              />
+            </Button>
+          </div>
+        }
+      >
+        {imageGenOpen ? (
+          <div
+            id="gateway-image-generation-panel"
+            className="mt-2.5 space-y-3 rounded-lg border border-border/70 bg-muted/20 p-3"
+          >
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="gateway-image-cf-account">
+                  <T>Cloudflare Account ID</T>
+                </Label>
+                <Input
+                  id="gateway-image-cf-account"
+                  size="sm"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  maxLength={MAX_CLOUDFLARE_ACCOUNT_ID_LENGTH}
+                  disabled={effectiveReadOnly}
+                  placeholder={gt`e.g. a1b2c3d4e5f6...`}
+                  value={textDrafts.cloudflareAccountId ?? imageGeneration.cloudflareAccountId}
+                  onChange={(event) => setTextDraftValue("cloudflareAccountId", event.target.value)}
+                  onBlur={(event) => commitTextField("cloudflareAccountId", event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      event.currentTarget.blur();
+                    }
+                  }}
+                />
+              </div>
+
+              <GatewayTokenField
+                id="gateway-image-cf-token"
+                label={gt`Cloudflare API Token`}
+                savedValue={imageGeneration.cloudflareApiToken}
+                placeholder={gt`Workers AI API token`}
+                draft={tokenDrafts.cloudflareApiToken}
+                disabled={effectiveReadOnly}
+                onDraftChange={(next) => setTokenDraftValue("cloudflareApiToken", next)}
+                onCommit={() => commitTokenField("cloudflareApiToken")}
+                onClear={() => clearTokenField("cloudflareApiToken")}
+              />
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <GatewayTokenField
+                id="gateway-image-gemini-key"
+                label={gt`Gemini API Key`}
+                savedValue={imageGeneration.geminiApiKey}
+                placeholder={gt`AIza...`}
+                draft={tokenDrafts.geminiApiKey}
+                disabled={effectiveReadOnly}
+                onDraftChange={(next) => setTokenDraftValue("geminiApiKey", next)}
+                onCommit={() => commitTokenField("geminiApiKey")}
+                onClear={() => clearTokenField("geminiApiKey")}
+              />
+
+              <div className="space-y-1.5">
+                <GatewayTokenField
+                  id="gateway-image-openai-key"
+                  label={gt`OpenAI API Key`}
+                  savedValue={imageGeneration.openaiApiKey}
+                  placeholder={gt`sk-...`}
+                  draft={tokenDrafts.openaiApiKey}
+                  disabled={effectiveReadOnly}
+                  onDraftChange={(next) => setTokenDraftValue("openaiApiKey", next)}
+                  onCommit={() => commitTokenField("openaiApiKey")}
+                  onClear={() => clearTokenField("openaiApiKey")}
+                />
+                <p className="text-xs text-muted-foreground">
+                  <T>Reused for OpenAI TTS fallback & GPT Image.</T>
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="gateway-image-local-endpoint">
+                <T>Local endpoint or binary</T>
+              </Label>
+              <Input
+                id="gateway-image-local-endpoint"
+                size="sm"
+                autoCapitalize="none"
+                spellCheck={false}
+                maxLength={MAX_LOCAL_IMAGE_ENDPOINT_LENGTH}
+                disabled={effectiveReadOnly}
+                placeholder={gt`http://127.0.0.1:7860 or mflux-generate / sd`}
+                value={textDrafts.localEndpointOrBin ?? imageGeneration.localEndpointOrBin}
+                onChange={(event) => setTextDraftValue("localEndpointOrBin", event.target.value)}
+                onBlur={(event) => commitTextField("localEndpointOrBin", event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    event.currentTarget.blur();
+                  }
+                }}
+              />
+            </div>
+
+            <div className="flex items-center justify-between gap-4 rounded-md border border-border/60 bg-background/60 px-3 py-2">
+              <div className="space-y-0.5">
+                <Label htmlFor="gateway-image-pollinations">
+                  <T>Allow keyless Pollinations fallback</T>
+                </Label>
+                <p className="text-xs text-muted-foreground">
+                  <T>
+                    Privacy note: when enabled, image prompts are sent to a public third-party
+                    endpoint without an API key.
+                  </T>
+                </p>
+              </div>
+              <Switch
+                id="gateway-image-pollinations"
+                checked={imageGeneration.allowKeylessPollinations}
+                disabled={effectiveReadOnly}
+                onCheckedChange={(checked) =>
+                  updateGateways({
+                    imageGeneration: {
+                      ...imageGeneration,
+                      allowKeylessPollinations: Boolean(checked),
+                    },
+                  })
+                }
+                aria-label={gt`Allow keyless Pollinations fallback`}
+              />
+            </div>
+          </div>
+        ) : null}
       </SettingsRow>
 
       <ChannelBindingsSection

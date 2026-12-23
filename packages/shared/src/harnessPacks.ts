@@ -376,13 +376,29 @@ function extractProjectMemoryOptionsForExport(
 }
 
 function cloneMessagingGatewaysForExport(config: MessagingGatewaysConfig): MessagingGatewaysConfig {
-  // Never export bot/app tokens, local project IDs, allowlists, or per-chat bindings.
+  // Never export bot/app tokens, image API keys/account IDs/endpoints, local project IDs, allowlists, or per-chat bindings.
   return {
     enabled: config.enabled,
     defaultProjectId: null,
     requireApprovalForRemoteTools: config.requireApprovalForRemoteTools,
     streamingProgress: config.streamingProgress,
+    progressMode: config.progressMode,
+    voiceReplyMode: config.voiceReplyMode,
     voiceTranscriptionMode: config.voiceTranscriptionMode,
+    tts: {
+      engine: config.tts.engine,
+      language: config.tts.language,
+      voiceId: config.tts.voiceId,
+    },
+    imageGeneration: {
+      provider: config.imageGeneration.provider,
+      cloudflareAccountId: "",
+      cloudflareApiToken: "",
+      geminiApiKey: "",
+      openaiApiKey: "",
+      allowKeylessPollinations: config.imageGeneration.allowKeylessPollinations,
+      localEndpointOrBin: "",
+    },
     channelBindings: [],
     telegram: {
       enabled: config.telegram.enabled,
@@ -868,9 +884,33 @@ function mergeMessagingGatewaysPreservingSecrets(
       ? incoming.requireApprovalForRemoteTools
       : current.requireApprovalForRemoteTools,
     streamingProgress: adopt ? incoming.streamingProgress : current.streamingProgress,
+    progressMode: adopt ? incoming.progressMode : current.progressMode,
+    voiceReplyMode: adopt ? incoming.voiceReplyMode : current.voiceReplyMode,
     voiceTranscriptionMode: adopt
       ? incoming.voiceTranscriptionMode
       : current.voiceTranscriptionMode,
+    tts: adopt
+      ? {
+          engine: incoming.tts.engine,
+          language: incoming.tts.language,
+          voiceId: incoming.tts.voiceId,
+        }
+      : {
+          engine: current.tts.engine,
+          language: current.tts.language,
+          voiceId: current.tts.voiceId,
+        },
+    imageGeneration: {
+      provider: adopt ? incoming.imageGeneration.provider : current.imageGeneration.provider,
+      cloudflareAccountId: current.imageGeneration.cloudflareAccountId,
+      cloudflareApiToken: current.imageGeneration.cloudflareApiToken,
+      geminiApiKey: current.imageGeneration.geminiApiKey,
+      openaiApiKey: current.imageGeneration.openaiApiKey,
+      allowKeylessPollinations: adopt
+        ? incoming.imageGeneration.allowKeylessPollinations
+        : current.imageGeneration.allowKeylessPollinations,
+      localEndpointOrBin: current.imageGeneration.localEndpointOrBin,
+    },
     channelBindings: current.channelBindings.map((binding) => ({ ...binding })),
     telegram: {
       enabled: adopt

@@ -230,7 +230,7 @@ export interface OrbisVoiceSocketDeps {
         Partial<
           Pick<
             CloudSpeech.CloudSpeech["Service"],
-            "bestAvailableProvider" | "transcribeBestAvailable"
+            "bestAvailableProvider" | "transcribeBestAvailable" | "resolveProviderApiKey"
           >
         >)
     | undefined;
@@ -462,6 +462,24 @@ export const runOrbisVoiceSocket = Effect.fn("orbisVoice.runSocket")(function* (
       ? serverSettings.getSettings.pipe(Effect.orElseSucceed(() => DEFAULT_SERVER_SETTINGS))
       : Effect.succeed(DEFAULT_SERVER_SETTINGS);
 
+  const resolveTtsApiKeys = Effect.fnUntraced(function* (reuseProviderCredentials: boolean) {
+    if (!cloudSpeech?.resolveProviderApiKey) {
+      return { openAiApiKey: undefined, geminiApiKey: undefined };
+    }
+    const [openAiApiKey, geminiApiKey] = yield* Effect.all([
+      cloudSpeech
+        .resolveProviderApiKey("openai", reuseProviderCredentials)
+        .pipe(Effect.catchCause(() => Effect.succeed<string | undefined>(undefined))),
+      cloudSpeech
+        .resolveProviderApiKey("gemini", reuseProviderCredentials)
+        .pipe(Effect.catchCause(() => Effect.succeed<string | undefined>(undefined))),
+    ]);
+    return {
+      openAiApiKey: openAiApiKey?.trim() || undefined,
+      geminiApiKey: geminiApiKey?.trim() || undefined,
+    };
+  });
+
   const checkSttAvailable = Effect.fnUntraced(function* () {
     const settings = yield* readSettingsSafely();
     const reuseProviderCredentials =
@@ -613,6 +631,10 @@ export const runOrbisVoiceSocket = Effect.fn("orbisVoice.runSocket")(function* (
     nextSeq: () => number,
   ) {
     if (!tts) return;
+    const settings = yield* readSettingsSafely();
+    const reuseProviderCredentials =
+      (settings.orbisVoice ?? DEFAULT_ORBIS_VOICE).reuseProviderCredentials ?? true;
+    const { openAiApiKey, geminiApiKey } = yield* resolveTtsApiKeys(reuseProviderCredentials);
     const clauses = splitSpeechClauses(text);
     for (const clause of clauses) {
       if (!(yield* shouldContinue())) return;
@@ -623,6 +645,8 @@ export const runOrbisVoiceSocket = Effect.fn("orbisVoice.runSocket")(function* (
           language,
           format: "raw",
           maxChars: 240,
+          ...(openAiApiKey ? { openAiApiKey } : {}),
+          ...(geminiApiKey ? { geminiApiKey } : {}),
         })
         .pipe(Effect.result);
       if (Result.isFailure(audioResult)) {
@@ -1336,12 +1360,17 @@ export const runOrbisVoiceSocket = Effect.fn("orbisVoice.runSocket")(function* (
           activeProjectId = msg.activeProjectId ?? null;
           activeThreadId = msg.activeThreadId ?? null;
 
-          const sttAvailable = yield* checkSttAvailable();
+          const reuseProviderCredentials = voiceSettings.reuseProviderCredentials ?? true;
+          const [{ openAiApiKey, geminiApiKey }, sttAvailable] = yield* Effect.all([
+            resolveTtsApiKeys(reuseProviderCredentials),
+            checkSttAvailable(),
+          ]);
+          const ttsEngine = openAiApiKey ? "openai" : geminiApiKey ? "gemini" : "edge";
           const greeting = sessionLanguage === "id" ? "Orbis siap." : "Orbis ready.";
           yield* sendEvent({
             type: "ready",
             resolvedMode: "fast_free",
-            ttsEngine: "edge",
+            ttsEngine,
             sttAvailable,
             greeting,
           });

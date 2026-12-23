@@ -92,6 +92,7 @@ struct VoiceInner {
     kws_running: bool,
     kws_generation: u64,
     daemon: Option<VoiceDaemonHandle>,
+    daemon_is_one_shot: bool,
     daemon_state: DaemonPhase,
     daemon_error: Option<String>,
     muted_until_instant: Option<Instant>,
@@ -130,6 +131,7 @@ impl VoiceController {
                 kws_running: false,
                 kws_generation: 0,
                 daemon: None,
+                daemon_is_one_shot: false,
                 daemon_state: DaemonPhase::Off,
                 daemon_error: None,
                 muted_until_instant: None,
@@ -185,10 +187,20 @@ impl VoiceController {
         if let Some(ref daemon) = guard.daemon {
             let phase = daemon.current_phase();
             let err = daemon.current_error();
-            guard.daemon_state = phase;
-            guard.daemon_error = err;
-            guard.kws_running = !matches!(phase, DaemonPhase::Off | DaemonPhase::Error);
-            guard.engine_kind = "builtin-daemon".to_string();
+            if guard.daemon_is_one_shot && phase == DaemonPhase::Off {
+                let finished = guard.daemon.take();
+                guard.daemon_is_one_shot = false;
+                guard.daemon_state = DaemonPhase::Off;
+                guard.daemon_error = None;
+                guard.kws_running = false;
+                guard.engine_kind = "none".to_string();
+                drop(finished);
+            } else {
+                guard.daemon_state = phase;
+                guard.daemon_error = err;
+                guard.kws_running = !matches!(phase, DaemonPhase::Off | DaemonPhase::Error);
+                guard.engine_kind = "builtin-daemon".to_string();
+            }
         } else if let Some(child) = guard.kws_child.as_mut() {
             match child.try_wait() {
                 Ok(None) => {
@@ -255,7 +267,7 @@ impl VoiceController {
                 match gs.on_shortcut(normalized_hotkey.as_str(), move |_app, _shortcut, event| {
                     if event.state == ShortcutState::Pressed {
                         if let Some(ctrl) = app_for_hotkey.try_state::<VoiceController>()
-                            && ctrl.try_arm_hud_on_hotkey(&app_for_hotkey)
+                            && ctrl.trigger_standalone_hud(&app_for_hotkey, "hotkey")
                         {
                             return;
                         }
@@ -272,6 +284,7 @@ impl VoiceController {
             (false, Some("Global shortcut service is unavailable.".to_string()))
         };
 
+        let mut one_shot_to_stop = None;
         let daemon_already_running = {
             let mut guard = match self.inner.lock() {
                 Ok(guard) => guard,
@@ -283,7 +296,11 @@ impl VoiceController {
             guard.follow_up_window_seconds = normalized_follow_up;
             guard.hotkey_registered = hotkey_registered;
             guard.hotkey_error = hotkey_error;
-            if let Some(ref daemon) = guard.daemon {
+            if guard.daemon_is_one_shot && normalized_mode == "wake-word" {
+                guard.daemon_is_one_shot = false;
+                one_shot_to_stop = guard.daemon.take();
+                false
+            } else if let Some(ref daemon) = guard.daemon {
                 if normalized_mode == "wake-word" {
                     daemon.update_preferences(normalized_reaction.clone(), normalized_follow_up);
                 }
@@ -292,10 +309,20 @@ impl VoiceController {
                 false
             }
         };
+        if let Some(old_daemon) = one_shot_to_stop {
+            old_daemon.shutdown();
+        }
 
         if normalized_mode == "wake-word" {
             if !daemon_already_running {
-                self.start_builtin_daemon(app, normalized_reaction, normalized_follow_up);
+                let _ = self.start_builtin_daemon(
+                    app,
+                    normalized_reaction,
+                    normalized_follow_up,
+                    false,
+                    false,
+                    false,
+                );
             } else {
                 let (phase, muted) = match self.inner.lock() {
                     Ok(guard) => (
@@ -323,29 +350,45 @@ impl VoiceController {
         self.status()
     }
 
-    fn try_arm_hud_on_hotkey(&self, app: &AppHandle) -> bool {
-        let main_visible = app
-            .get_webview_window("main")
-            .and_then(|win| win.is_visible().ok())
-            .unwrap_or(false);
-        if main_visible {
-            return false;
-        }
-        let mut guard = match self.inner.lock() {
+    pub fn trigger_standalone_hud(&self, app: &AppHandle, source: &str) -> bool {
+        let _ = source;
+        let _op_guard = match self.op_lock.lock() {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
         };
-        if guard.mode == "wake-word"
-            && guard.background_reaction == "hud-pill"
-            && let Some(ref daemon) = guard.daemon
-            && !matches!(daemon.current_phase(), DaemonPhase::Off | DaemonPhase::Error)
-        {
-            daemon.arm_now();
+
+        let (reaction, follow_up, stale_daemon) = {
+            let mut guard = match self.inner.lock() {
+                Ok(guard) => guard,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            if guard.background_reaction == "open-orb" {
+                return false;
+            }
+            if let Some(ref daemon) = guard.daemon
+                && !matches!(daemon.current_phase(), DaemonPhase::Off | DaemonPhase::Error)
+            {
+                daemon.arm_now();
+                guard.muted_until_instant = None;
+                guard.muted_until_iso = None;
+                return true;
+            }
+            let stale = guard.daemon.take();
+            guard.daemon_is_one_shot = false;
             guard.muted_until_instant = None;
             guard.muted_until_iso = None;
-            return true;
+            (
+                guard.background_reaction.clone(),
+                guard.follow_up_window_seconds,
+                stale,
+            )
+        };
+
+        if let Some(old_daemon) = stale_daemon {
+            old_daemon.shutdown();
         }
-        false
+
+        self.start_builtin_daemon(app, reaction, follow_up, true, true, true)
     }
 
     fn start_builtin_daemon(
@@ -353,15 +396,19 @@ impl VoiceController {
         app: &AppHandle,
         background_reaction: String,
         follow_up_seconds: u32,
-    ) {
+        start_armed: bool,
+        auto_stop_on_standby: bool,
+        is_one_shot: bool,
+    ) -> bool {
         let Some(app_state) = app.try_state::<crate::commands::AppState>() else {
             if let Ok(mut guard) = self.inner.lock() {
+                guard.daemon_is_one_shot = false;
                 guard.daemon_state = DaemonPhase::Error;
                 guard.daemon_error = Some("Application state unavailable.".to_string());
                 guard.engine_kind = "none".to_string();
             }
             crate::update_tray_voice_status(app, DaemonPhase::Error, false);
-            return;
+            return false;
         };
 
         let app_hud = app.clone();
@@ -371,6 +418,8 @@ impl VoiceController {
             backend: app_state.backend.clone(),
             background_reaction,
             follow_up_seconds,
+            start_armed,
+            auto_stop_on_standby,
             on_hud_update: Arc::new(move |snapshot| {
                 if let Some(ctrl) = app_hud.try_state::<VoiceController>()
                     && let Ok(mut guard) = ctrl.inner.lock()
@@ -383,6 +432,7 @@ impl VoiceController {
                 trigger_capture(&app_orb, source);
             }),
             on_state_change: Arc::new(move |phase, err| {
+                let mut finished_daemon = None;
                 let muted = if let Some(ctrl) = app_phase.try_state::<VoiceController>()
                     && let Ok(mut guard) = ctrl.inner.lock()
                 {
@@ -392,10 +442,18 @@ impl VoiceController {
                         guard.muted_until_instant = None;
                         guard.muted_until_iso = None;
                     }
+                    if phase == DaemonPhase::Off && guard.daemon_is_one_shot {
+                        finished_daemon = guard.daemon.take();
+                        guard.daemon_is_one_shot = false;
+                        guard.kws_running = false;
+                        guard.engine_kind = "none".to_string();
+                        guard.daemon_state = DaemonPhase::Off;
+                    }
                     phase == DaemonPhase::Muted || guard.muted_until_instant.is_some()
                 } else {
                     phase == DaemonPhase::Muted
                 };
+                drop(finished_daemon);
                 crate::update_tray_voice_status(&app_phase, phase, muted);
             }),
             is_screen_locked: Arc::new(crate::os_control::is_screen_locked),
@@ -406,7 +464,12 @@ impl VoiceController {
                 self.stop_kws();
                 let mut muted_target = None;
                 if let Ok(mut guard) = self.inner.lock() {
-                    if let Some(until) = guard.muted_until_instant
+                    if start_armed {
+                        guard.muted_until_instant = None;
+                        guard.muted_until_iso = None;
+                        guard.daemon_state = handle.current_phase();
+                        guard.latest_hud_snapshot = handle.current_hud_snapshot();
+                    } else if let Some(until) = guard.muted_until_instant
                         && Instant::now() < until
                     {
                         muted_target = Some(until);
@@ -418,28 +481,36 @@ impl VoiceController {
                         guard.daemon_state = DaemonPhase::Standby;
                     }
                     guard.daemon = Some(handle);
+                    guard.daemon_is_one_shot = is_one_shot;
                     guard.daemon_error = None;
                     guard.engine_kind = "builtin-daemon".to_string();
                     guard.kws_running = true;
                 }
                 let is_muted = muted_target.is_some();
-                let phase = if is_muted {
+                let phase = if start_armed {
+                    DaemonPhase::Armed
+                } else if is_muted {
                     DaemonPhase::Muted
                 } else {
                     DaemonPhase::Standby
                 };
                 crate::update_tray_voice_status(app, phase, is_muted);
+                true
             }
             Err(err) => {
                 if let Ok(mut guard) = self.inner.lock() {
                     guard.daemon = None;
+                    guard.daemon_is_one_shot = false;
                     guard.daemon_state = DaemonPhase::Error;
                     guard.daemon_error = Some(err);
                     guard.engine_kind = "none".to_string();
                     guard.kws_running = false;
                 }
-                self.ensure_kws_running(Some(app));
+                if !is_one_shot {
+                    self.ensure_kws_running(Some(app));
+                }
                 crate::update_tray_voice_status(app, DaemonPhase::Error, false);
+                false
             }
         }
     }
@@ -603,6 +674,7 @@ impl VoiceController {
                 Err(poisoned) => poisoned.into_inner(),
             };
             guard.daemon_state = DaemonPhase::Off;
+            guard.daemon_is_one_shot = false;
             guard.daemon_error = None;
             guard.muted_until_instant = None;
             guard.muted_until_iso = None;

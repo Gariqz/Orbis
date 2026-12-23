@@ -18,9 +18,12 @@ import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
 import { encodeAudioToOggOpus, MAX_TTS_AUDIO_BYTES } from "./audioEncode.ts";
+import {
+  EDGE_SEC_MS_GEC_VERSION,
+  EDGE_TRUSTED_CLIENT_TOKEN,
+  generateEdgeSecMsGecV2,
+} from "./edgeDrm.ts";
 
-const EDGE_TRUSTED_CLIENT_TOKEN = "6A5AA1D4EAFF4E9FB37E23D68491D6F4";
-const EDGE_SEC_MS_GEC_VERSION = "1-143.0.3650.75";
 const EDGE_TTS_WS_BASE_URL =
   "wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1";
 const EDGE_CLOCK_SKEW_THRESHOLD_MS = 60_000;
@@ -33,11 +36,76 @@ const OpenAiTtsRequestJson = Schema.fromJsonString(
     voice: Schema.String,
     input: Schema.String,
     response_format: Schema.String,
+    instructions: Schema.String,
+    speed: Schema.Number,
   }),
 );
 const encodeOpenAiTtsRequest = Schema.encodeSync(OpenAiTtsRequestJson);
 const OPENAI_TTS_URL = "https://api.openai.com/v1/audio/speech";
 const OPENAI_TTS_TIMEOUT_MS = 20_000;
+const OPENAI_TTS_INSTRUCTIONS =
+  "Speak warmly, naturally, and at a crisp conversational pace like a helpful human assistant.";
+const GEMINI_TTS_URL =
+  "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent";
+const GEMINI_TTS_TIMEOUT_MS = 8_000;
+const GEMINI_TTS_CIRCUIT_BREAKER_MS = 3 * 60 * 1000;
+const GeminiTtsRequestJson = Schema.fromJsonString(
+  Schema.Struct({
+    contents: Schema.Array(
+      Schema.Struct({
+        parts: Schema.Array(
+          Schema.Struct({
+            text: Schema.String,
+          }),
+        ),
+      }),
+    ),
+    generationConfig: Schema.Struct({
+      responseModalities: Schema.Array(Schema.String),
+      speechConfig: Schema.Struct({
+        voiceConfig: Schema.Struct({
+          prebuiltVoiceConfig: Schema.Struct({
+            voiceName: Schema.String,
+          }),
+        }),
+      }),
+    }),
+  }),
+);
+const encodeGeminiTtsRequest = Schema.encodeSync(GeminiTtsRequestJson);
+const GeminiTtsResponseSchema = Schema.Struct({
+  candidates: Schema.optionalKey(
+    Schema.NullOr(
+      Schema.Array(
+        Schema.Struct({
+          content: Schema.optionalKey(
+            Schema.NullOr(
+              Schema.Struct({
+                parts: Schema.optionalKey(
+                  Schema.NullOr(
+                    Schema.Array(
+                      Schema.Struct({
+                        inlineData: Schema.optionalKey(
+                          Schema.NullOr(
+                            Schema.Struct({
+                              data: Schema.optionalKey(Schema.NullOr(Schema.String)),
+                              mimeType: Schema.optionalKey(Schema.NullOr(Schema.String)),
+                            }),
+                          ),
+                        ),
+                      }),
+                    ),
+                  ),
+                ),
+              }),
+            ),
+          ),
+        }),
+      ),
+    ),
+  ),
+});
+const decodeGeminiTtsResponse = Schema.decodeUnknownSync(GeminiTtsResponseSchema);
 const OS_TTS_TIMEOUT_MS = 20_000;
 
 const PIPER_MODEL_BY_LANG = {
@@ -112,7 +180,7 @@ const EN_LANGUAGE_MARKERS = new Set([
 
 const textDecoder = new TextDecoder();
 
-export type TtsEngine = "auto" | "edge" | "local-onnx" | "openai" | "os";
+export type TtsEngine = "auto" | "edge" | "local-onnx" | "openai" | "gemini" | "os";
 export type ConcreteTtsEngine = Exclude<TtsEngine, "auto">;
 export type TtsLanguage = "auto" | "id" | "en";
 
@@ -136,6 +204,7 @@ export interface TtsSynthesizeInput {
   readonly language?: TtsLanguage | undefined;
   readonly voiceId?: string | undefined;
   readonly openAiApiKey?: string | undefined;
+  readonly geminiApiKey?: string | undefined;
   readonly format?: "ogg-opus" | "raw" | undefined;
   readonly maxChars?: number | undefined;
   readonly localBinaryPath?: string | undefined;
@@ -297,17 +366,11 @@ export function escapeXmlForSsml(text: string): string {
 export function resolveEdgeVoice(lang: "id" | "en", overrideVoiceId?: string): string {
   const trimmed = overrideVoiceId?.trim();
   if (trimmed && trimmed.length > 0) return trimmed;
-  return lang === "id" ? "id-ID-GadisNeural" : "en-US-AndrewNeural";
+  return lang === "id" ? "id-ID-GadisNeural" : "en-US-AvaMultilingualNeural";
 }
 
 export function buildEdgeTtsWsUrl(nowMs: number, connectionId: string): string {
-  const unixPlusWinEpochSec = BigInt(Math.floor(nowMs / 1000) + 11_644_473_600);
-  const roundedSec = unixPlusWinEpochSec - (unixPlusWinEpochSec % 300n);
-  const ticks = roundedSec * 10_000_000n;
-  const secMsGec = NodeCrypto.createHash("sha256")
-    .update(`${ticks}${EDGE_TRUSTED_CLIENT_TOKEN}`)
-    .digest("hex")
-    .toUpperCase();
+  const secMsGec = generateEdgeSecMsGecV2(nowMs);
   const params = new URLSearchParams({
     TrustedClientToken: EDGE_TRUSTED_CLIENT_TOKEN,
     "Sec-MS-GEC": secMsGec,
@@ -323,6 +386,7 @@ function buildEdgeTtsHeaders(): Record<string, string> {
     Origin: "chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold",
     Pragma: "no-cache",
     "Cache-Control": "no-cache",
+    "Accept-Language": "en-US,en;q=0.9",
     Cookie: `muid=${muid};`,
     "User-Agent":
       "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0",
@@ -331,7 +395,64 @@ function buildEdgeTtsHeaders(): Record<string, string> {
 
 export function buildEdgeSsml(text: string, voice: string, lang: "id" | "en"): string {
   const xmlLang = lang === "id" ? "id-ID" : "en-US";
-  return `<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='${xmlLang}'><voice name='${escapeXmlForSsml(voice)}'>${escapeXmlForSsml(text)}</voice></speak>`;
+  const rate = lang === "id" ? "+16%" : "+14%";
+  return `<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='${xmlLang}'><voice name='${escapeXmlForSsml(voice)}'><prosody rate='${rate}'>${escapeXmlForSsml(text)}</prosody></voice></speak>`;
+}
+
+export function wrapPcm16AsWav(pcmBytes: Uint8Array, sampleRate: number, channels = 1): Uint8Array {
+  const out = new Uint8Array(44 + pcmBytes.byteLength);
+  const view = new DataView(out.buffer);
+  out.set([0x52, 0x49, 0x46, 0x46], 0); // RIFF
+  view.setUint32(4, 36 + pcmBytes.byteLength, true);
+  out.set([0x57, 0x41, 0x56, 0x45], 8); // WAVE
+  out.set([0x66, 0x6d, 0x74, 0x20], 12); // fmt
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, channels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * channels * 2, true);
+  view.setUint16(32, channels * 2, true);
+  view.setUint16(34, 16, true);
+  out.set([0x64, 0x61, 0x74, 0x61], 36); // data
+  view.setUint32(40, pcmBytes.byteLength, true);
+  out.set(pcmBytes, 44);
+  return out;
+}
+
+export function selectDarwinVoice(
+  voiceListOutput: string,
+  lang: "id" | "en",
+  overrideVoiceId?: string,
+): string | undefined {
+  const override = overrideVoiceId?.trim();
+  if (override && override.length > 0) return override;
+
+  const lines = voiceListOutput.split(/\r?\n/);
+  const localePattern = lang === "id" ? /\bid_ID\b/i : /\b(?:en_US|en_GB)\b/i;
+  const qualityTiers = [/\(siri\)/i, /\(premium\)/i, /\(enhanced\)/i] as const;
+
+  const extractVoiceName = (line: string): string | undefined => {
+    const beforeLocale = line.split(/\s+[a-z]{2}_[A-Z]{2}\b/)[0]?.trim();
+    if (!beforeLocale) return undefined;
+    const match = /^(.*?\((?:siri|premium|enhanced)\))/i.exec(beforeLocale);
+    if (match?.[1]) return match[1].trim();
+    return beforeLocale.replace(/\s*\([^)]*\)\s*$/, "").trim() || beforeLocale;
+  };
+
+  for (const tierPattern of qualityTiers) {
+    for (const line of lines) {
+      if (localePattern.test(line) && tierPattern.test(line)) {
+        const extracted = extractVoiceName(line);
+        if (extracted) return extracted;
+      }
+    }
+  }
+
+  const lower = voiceListOutput.toLowerCase();
+  if (lang === "id") {
+    return lower.includes("damayanti") ? "Damayanti" : undefined;
+  }
+  return lower.includes("samantha") ? "Samantha" : undefined;
 }
 
 function fileNameForMimeType(mimeType: string, isOpus: boolean): string {
@@ -420,6 +541,8 @@ const makeTtsService = Effect.fnUntraced(function* (testOptions?: TtsServiceTest
 
   let edgeCircuitOpenUntilMs = 0;
   let edgeClockSkewMs = 0;
+  let geminiCircuitOpenUntilMs = 0;
+  let darwinVoicesCache: string | null = null;
 
   const tripEdgeCircuit = () => {
     edgeCircuitOpenUntilMs = now() + EDGE_CIRCUIT_BREAKER_MS;
@@ -846,7 +969,7 @@ const makeTtsService = Effect.fnUntraced(function* (testOptions?: TtsServiceTest
 
   const synthesizeOpenAi = Effect.fn("TtsService.synthesizeOpenAi")(function* (
     text: string,
-    lang: "id" | "en",
+    _lang: "id" | "en",
     input: TtsSynthesizeInput,
   ): Effect.fn.Return<RawSynthesizeResult, TtsError> {
     const apiKey = input.openAiApiKey?.trim();
@@ -854,7 +977,9 @@ const makeTtsService = Effect.fnUntraced(function* (testOptions?: TtsServiceTest
       return yield* new TtsError({ engine: "openai", reason: "missing_api_key" });
     }
 
-    const voiceId = input.voiceId?.trim() || (lang === "id" ? "nova" : "alloy");
+    const voiceId = input.voiceId?.trim() || "coral";
+    const wantRaw = input.format === "raw";
+    const responseFormat = wantRaw ? "mp3" : "opus";
 
     const bytes = yield* Effect.tryPromise({
       try: async (signal) => {
@@ -868,7 +993,9 @@ const makeTtsService = Effect.fnUntraced(function* (testOptions?: TtsServiceTest
             model: "gpt-4o-mini-tts",
             voice: voiceId,
             input: text,
-            response_format: "opus",
+            response_format: responseFormat,
+            instructions: OPENAI_TTS_INSTRUCTIONS,
+            speed: 1.08,
           }),
           signal,
         });
@@ -895,6 +1022,16 @@ const makeTtsService = Effect.fnUntraced(function* (testOptions?: TtsServiceTest
       }),
     );
 
+    if (wantRaw) {
+      return {
+        bytes,
+        mimeType: "audio/mpeg",
+        isOpus: false,
+        engine: "openai",
+        voiceId,
+      };
+    }
+
     return {
       bytes,
       mimeType: "audio/ogg; codecs=opus",
@@ -904,11 +1041,136 @@ const makeTtsService = Effect.fnUntraced(function* (testOptions?: TtsServiceTest
     };
   });
 
-  const hasDarwinDamayanti = Effect.fnUntraced(function* () {
+  const synthesizeGemini = Effect.fn("TtsService.synthesizeGemini")(function* (
+    text: string,
+    input: TtsSynthesizeInput,
+  ): Effect.fn.Return<RawSynthesizeResult, TtsError> {
+    if (now() < geminiCircuitOpenUntilMs) {
+      return yield* new TtsError({ engine: "gemini", reason: "circuit_open" });
+    }
+
+    const apiKey = input.geminiApiKey?.trim();
+    if (!apiKey) {
+      return yield* new TtsError({ engine: "gemini", reason: "missing_api_key" });
+    }
+
+    const voiceId = input.voiceId?.trim() || "Aoede";
+
+    const result = yield* Effect.tryPromise({
+      try: async (signal) => {
+        const response = await fetchFn(GEMINI_TTS_URL, {
+          method: "POST",
+          headers: {
+            "x-goog-api-key": apiKey,
+            "Content-Type": "application/json",
+          },
+          body: encodeGeminiTtsRequest({
+            contents: [
+              {
+                parts: [
+                  {
+                    text: `Speak warmly, naturally, and at a crisp conversational pace: ${text}`,
+                  },
+                ],
+              },
+            ],
+            generationConfig: {
+              responseModalities: ["AUDIO"],
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: {
+                    voiceName: voiceId,
+                  },
+                },
+              },
+            },
+          }),
+          signal,
+        });
+        if (!response.ok) {
+          throw new TtsError({ engine: "gemini", reason: `http_${response.status}` });
+        }
+        const parsed = decodeGeminiTtsResponse(await response.json());
+        const inlineData = parsed.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+        const base64Data = inlineData?.data?.trim();
+        if (!base64Data) {
+          throw new TtsError({ engine: "gemini", reason: "empty_audio" });
+        }
+        const nodeBuf = Buffer.from(base64Data, "base64");
+        const rawBytes = new Uint8Array(nodeBuf.buffer, nodeBuf.byteOffset, nodeBuf.byteLength);
+        if (rawBytes.byteLength === 0) {
+          throw new TtsError({ engine: "gemini", reason: "empty_audio" });
+        }
+        if (rawBytes.byteLength > MAX_TTS_AUDIO_BYTES) {
+          throw new TtsError({ engine: "gemini", reason: "output_too_large" });
+        }
+
+        const rawMime = inlineData?.mimeType?.trim() || "audio/L16;rate=24000";
+        const lowerMime = rawMime.toLowerCase();
+        if (lowerMime.startsWith("audio/l16") || lowerMime.startsWith("audio/pcm")) {
+          const rateMatch = /rate=(\d+)/i.exec(rawMime);
+          const parsedRate = rateMatch?.[1] ? Number(rateMatch[1]) : 24_000;
+          const sampleRate = Number.isFinite(parsedRate) && parsedRate > 0 ? parsedRate : 24_000;
+          const wavBytes = wrapPcm16AsWav(rawBytes, sampleRate, 1);
+          if (wavBytes.byteLength > MAX_TTS_AUDIO_BYTES) {
+            throw new TtsError({ engine: "gemini", reason: "output_too_large" });
+          }
+          return {
+            bytes: wavBytes,
+            mimeType: "audio/wav",
+            isOpus: false,
+            engine: "gemini" as const,
+            voiceId,
+          };
+        }
+
+        const normalizedMime = lowerMime.includes("opus")
+          ? lowerMime
+          : rawMime.split(";", 1)[0]?.trim().toLowerCase() || "audio/wav";
+        return {
+          bytes: rawBytes,
+          mimeType: normalizedMime,
+          isOpus: normalizedMime.includes("opus"),
+          engine: "gemini" as const,
+          voiceId,
+        };
+      },
+      catch: (cause) =>
+        isTtsError(cause)
+          ? cause
+          : new TtsError({ engine: "gemini", reason: "request_failed", cause }),
+    }).pipe(
+      Effect.timeoutOrElse({
+        duration: Duration.millis(GEMINI_TTS_TIMEOUT_MS),
+        orElse: () => Effect.fail(new TtsError({ engine: "gemini", reason: "timeout" })),
+      }),
+      Effect.tapError((error) => {
+        if (
+          error.reason === "http_429" ||
+          error.reason === "http_403" ||
+          error.reason === "timeout" ||
+          error.reason === "request_failed"
+        ) {
+          geminiCircuitOpenUntilMs = now() + GEMINI_TTS_CIRCUIT_BREAKER_MS;
+          return Effect.logWarning(
+            `Gemini TTS failed (${error.reason}); circuit breaker open for 3 minutes.`,
+          );
+        }
+        return Effect.void;
+      }),
+    );
+
+    geminiCircuitOpenUntilMs = 0;
+    return result;
+  });
+
+  const getDarwinVoices = Effect.fnUntraced(function* () {
+    if (darwinVoicesCache !== null) return darwinVoicesCache;
     const out = yield* runSpawnWithStdin("os", "say", ["-v", "?"], undefined, 5_000).pipe(
       Effect.orElseSucceed(() => new Uint8Array(0)),
     );
-    return textDecoder.decode(out).toLowerCase().includes("damayanti");
+    darwinVoicesCache = textDecoder.decode(out);
+    return darwinVoicesCache;
   });
 
   const synthesizeOs = Effect.fn("TtsService.synthesizeOs")(function* (
@@ -918,9 +1180,9 @@ const makeTtsService = Effect.fnUntraced(function* (testOptions?: TtsServiceTest
   ): Effect.fn.Return<RawSynthesizeResult, TtsError> {
     if (platform === "darwin") {
       let voice = overrideVoiceId?.trim() || undefined;
-      if (!voice && lang === "id") {
-        const damayantiAvailable = yield* hasDarwinDamayanti();
-        if (damayantiAvailable) voice = "Damayanti";
+      if (!voice) {
+        const voiceList = yield* getDarwinVoices();
+        voice = selectDarwinVoice(voiceList, lang);
       }
       const tempWavPath = NodePath.join(
         NodeOS.tmpdir(),
@@ -930,6 +1192,8 @@ const makeTtsService = Effect.fnUntraced(function* (testOptions?: TtsServiceTest
         ...(voice ? ["-v", voice] : []),
         "--data-format=LEI16@22050",
         "--file-format=WAVE",
+        "-r",
+        "212",
         "-o",
         tempWavPath,
         "-f",
@@ -966,6 +1230,7 @@ const makeTtsService = Effect.fnUntraced(function* (testOptions?: TtsServiceTest
         "Add-Type -AssemblyName System.Speech; " +
         "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; " +
         "if ($env:T3_TTS_VOICE) { $s.SelectVoice($env:T3_TTS_VOICE) }; " +
+        "$s.Rate = 2; " +
         "$s.SetOutputToWaveFile($env:T3_TTS_OUT); " +
         "$s.Speak($env:T3_TTS_TEXT); " +
         "$s.Dispose()";
@@ -1017,6 +1282,8 @@ const makeTtsService = Effect.fnUntraced(function* (testOptions?: TtsServiceTest
         return synthesizeLocalOnnx(text, lang, input);
       case "openai":
         return synthesizeOpenAi(text, lang, input);
+      case "gemini":
+        return synthesizeGemini(text, input);
       case "os":
         return synthesizeOs(text, lang, input.voiceId);
     }
@@ -1038,11 +1305,10 @@ const makeTtsService = Effect.fnUntraced(function* (testOptions?: TtsServiceTest
       let rawResult: RawSynthesizeResult;
 
       if (requestedEngine === "auto") {
-        const cascade: Array<ConcreteTtsEngine> = ["edge", "local-onnx"];
-        if (input.openAiApiKey?.trim()) {
-          cascade.push("openai");
-        }
-        cascade.push("os");
+        const cascade: Array<ConcreteTtsEngine> = [];
+        if (input.openAiApiKey?.trim()) cascade.push("openai");
+        if (input.geminiApiKey?.trim()) cascade.push("gemini");
+        cascade.push("edge", "local-onnx", "os");
 
         let chosen: RawSynthesizeResult | undefined;
         let lastError: TtsError | undefined;

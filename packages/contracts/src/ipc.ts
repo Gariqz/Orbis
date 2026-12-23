@@ -1309,6 +1309,7 @@ export interface DesktopBridge {
     readonly muteMinutes?: number | null;
   }) => Promise<DesktopVoiceSettingsStatus>;
   triggerVoiceCapture?: (source?: string) => Promise<void>;
+  triggerVoiceHud?: (source?: string) => Promise<boolean>;
   onVoiceCaptureTrigger?: (listener: (payload: { readonly source: string }) => void) => () => void;
   requestMicrophonePermission?: () => Promise<DesktopVoiceMicrophonePermission>;
   getVoiceHudState?: () => Promise<DesktopVoiceHudState | null>;

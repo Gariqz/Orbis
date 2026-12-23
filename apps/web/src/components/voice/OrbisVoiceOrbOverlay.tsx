@@ -2,17 +2,16 @@ import { useAtomValue } from "@effect/atom-react";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { mintMediaTicket } from "@t3tools/client-runtime/state/deviceHubAccess";
-import { DEFAULT_SERVER_SETTINGS, type OrbisVoicePhase, ThreadId } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, ThreadId } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import { T, useGT, Var } from "gt-react";
 import {
   ArrowRightIcon,
-  AudioLinesIcon,
+  KeyboardIcon,
   MicIcon,
   SendIcon,
-  ShieldAlertIcon,
   Volume2Icon,
   VolumeXIcon,
   XIcon,
@@ -21,6 +20,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { useMergedSettings } from "~/hooks/useSettings";
 import { useThreadRouteRef } from "~/hooks/useThreadRouteTarget";
+import { cn } from "~/lib/utils";
 import {
   buildOrbisVoiceWsUrl,
   createInitialOrbisVoiceUiState,
@@ -35,13 +35,19 @@ import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { primaryServerSettingsAtom, serverEnvironment } from "~/state/server";
 import { usePreparedConnection } from "~/state/session";
 import { buildThreadRouteParams } from "~/threadRoutes";
-import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
-import { Badge } from "../ui/badge";
-import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { OrbisVoiceOrb, type OrbisVoiceOrbPhase } from "./OrbisVoiceOrb";
 
 const ORBIS_OPEN_VOICE_ORB_EVENT = "orbis:open-voice-orb";
+
+const FLOATING_TEXT_SHADOW =
+  // oxlint-disable-next-line shadcn/no-arbitrary-values -- borderless floating text requires multi-layer text-shadow for legibility on light and dark surfaces
+  "[text-shadow:0_1px_12px_rgba(0,0,0,0.92),0_0_3px_rgba(0,0,0,0.98)]";
+
+const MICRO_BUTTON_CLASS =
+  // oxlint-disable-next-line shadcn/no-arbitrary-values -- borderless transparent micro-buttons need drop-shadow contrast over arbitrary wallpapers
+  "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-white/75 transition-opacity hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/60 [filter:drop-shadow(0_1px_5px_rgba(0,0,0,0.92))]";
 
 interface OrbisVoiceOrbEventDetail {
   readonly action?: "open" | "toggle";
@@ -64,14 +70,30 @@ function nextOverlaySnapshot(prev: OverlaySnapshot, nextState: OrbisVoiceUiState
   return { uiState: nextState, followUpTotalMs: nextTotal };
 }
 
-export function openOrbisVoiceOrb(): void {
-  unlockOrbisAudioContext();
+function dispatchOpenOrbisEvent(): void {
   if (typeof window === "undefined") return;
   window.dispatchEvent(
     new CustomEvent<OrbisVoiceOrbEventDetail>(ORBIS_OPEN_VOICE_ORB_EVENT, {
       detail: { action: "open" },
     }),
   );
+}
+
+export function openOrbisVoiceOrb(): void {
+  unlockOrbisAudioContext();
+  if (typeof window === "undefined") return;
+  const triggerVoiceHud = window.desktopBridge?.triggerVoiceHud;
+  if (typeof triggerVoiceHud === "function") {
+    void triggerVoiceHud("manual")
+      .then((handled) => {
+        if (!handled) dispatchOpenOrbisEvent();
+      })
+      .catch(() => {
+        dispatchOpenOrbisEvent();
+      });
+    return;
+  }
+  dispatchOpenOrbisEvent();
 }
 
 async function resolveOrbisVoiceEnvironmentWsUrl(
@@ -99,24 +121,6 @@ async function resolveOrbisVoiceEnvironmentWsUrl(
       return buildOrbisVoiceWsUrl(prepared.httpBaseUrl, prepared.httpAuthorization.token);
     }
     throw error;
-  }
-}
-
-function getPhaseBadgeVariant(
-  phase: OrbisVoicePhase,
-): "default" | "info" | "success" | "warning" | "error" | "secondary" {
-  switch (phase) {
-    case "listening":
-      return "success";
-    case "thinking":
-      return "info";
-    case "speaking":
-      return "default";
-    case "error":
-      return "error";
-    case "connecting":
-    case "idle":
-      return "secondary";
   }
 }
 
@@ -152,10 +156,12 @@ function OrbisVoiceOrbDialog({ onClose }: { readonly onClose: () => void }) {
   const [rmsLevel, setRmsLevel] = useState(0);
   const [muted, setMuted] = useState(!orbisVoice.autoSpeakReplies);
   const [requireWakeWord, setRequireWakeWord] = useState(false);
+  const [showTextInput, setShowTextInput] = useState(false);
   const [draftText, setDraftText] = useState("");
 
   const controllerRef = useRef<OrbisVoiceController | null>(null);
   const orbButtonRef = useRef<HTMLButtonElement | null>(null);
+  const textInputRef = useRef<HTMLInputElement | null>(null);
   const latestConfigRef = useRef({
     prepared,
     language: orbisVoice.language,
@@ -182,11 +188,16 @@ function OrbisVoiceOrbDialog({ onClose }: { readonly onClose: () => void }) {
     };
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the Orbis Live overlay when Escape is pressed
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the text input or Orbis Live overlay when Escape is pressed
   useEffect(() => {
     const handleEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
+        if (showTextInput) {
+          setShowTextInput(false);
+          orbButtonRef.current?.focus();
+          return;
+        }
         onClose();
       }
     };
@@ -194,9 +205,9 @@ function OrbisVoiceOrbDialog({ onClose }: { readonly onClose: () => void }) {
     return () => {
       window.removeEventListener("keydown", handleEscape);
     };
-  }, [onClose]);
+  }, [onClose, showTextInput]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- manages the active Orbis Live WebSocket and Web Audio controller while the dialog is mounted
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- manages the active Orbis Live WebSocket and Web Audio controller while the overlay is mounted
   useEffect(() => {
     const config = latestConfigRef.current;
     const controller = createOrbisVoiceController({
@@ -261,6 +272,16 @@ function OrbisVoiceOrbDialog({ onClose }: { readonly onClose: () => void }) {
     controllerRef.current?.setRequireWakeWord(nextEnabled);
   };
 
+  const handleToggleTextInput = () => {
+    const next = !showTextInput;
+    setShowTextInput(next);
+    if (next) {
+      requestAnimationFrame(() => {
+        textInputRef.current?.focus();
+      });
+    }
+  };
+
   const handleSendText = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const trimmed = draftText.trim();
@@ -293,23 +314,6 @@ function OrbisVoiceOrbDialog({ onClose }: { readonly onClose: () => void }) {
       ? Math.min(1, Math.max(0, uiState.followUpRemainingMs / followUpTotalMs))
       : null;
 
-  const phaseLabel =
-    uiState.phase === "connecting" ? (
-      <T>Connecting</T>
-    ) : uiState.phase === "listening" && uiState.standbyWakeWord ? (
-      <T>Standby</T>
-    ) : uiState.phase === "listening" ? (
-      <T>Listening</T>
-    ) : uiState.phase === "thinking" ? (
-      <T>Thinking</T>
-    ) : uiState.phase === "speaking" ? (
-      <T>Speaking</T>
-    ) : uiState.phase === "error" ? (
-      <T>Attention</T>
-    ) : (
-      <T>Paused</T>
-    );
-
   const orbAriaLabel =
     uiState.phase === "speaking" || uiState.phase === "thinking"
       ? gt`Interrupt Orbis`
@@ -317,224 +321,249 @@ function OrbisVoiceOrbDialog({ onClose }: { readonly onClose: () => void }) {
         ? gt`Pause microphone`
         : gt`Start listening`;
 
-  const displaySubtitle =
-    uiState.assistantSubtitle || uiState.greeting || gt`Speak naturally or type below.`;
+  const trimmedError = uiState.errorMessage?.trim() ?? "";
+  const trimmedUserSubtitle = uiState.userSubtitle.trim();
+  const trimmedAssistantSubtitle = uiState.assistantSubtitle.trim();
+  const trimmedGreeting = uiState.greeting.trim();
+  const activeToolPill =
+    uiState.toolPills.find((pill) => pill.status === "running") ??
+    uiState.toolPills[uiState.toolPills.length - 1] ??
+    null;
+  const activeToolLabel = activeToolPill?.label.trim() ?? "";
+
+  const phaseStatusText =
+    uiState.phase === "connecting" ? (
+      <T>Connecting</T>
+    ) : uiState.phase === "listening" && uiState.standbyWakeWord ? (
+      <T>Standby</T>
+    ) : uiState.phase === "listening" && uiState.followUpRemainingMs > 0 ? (
+      <T>Listening for follow-up…</T>
+    ) : uiState.phase === "listening" ? (
+      <T>Listening</T>
+    ) : uiState.phase === "thinking" ? (
+      <T>Thinking</T>
+    ) : uiState.phase === "speaking" ? (
+      <T>Speaking</T>
+    ) : uiState.phase === "error" ? (
+      <T>Voice unavailable</T>
+    ) : (
+      <T>Paused</T>
+    );
+
+  const primaryLine =
+    orbisVoice.subtitlesEnabled && trimmedAssistantSubtitle.length > 0
+      ? trimmedAssistantSubtitle
+      : activeToolLabel.length > 0 && trimmedAssistantSubtitle.length === 0
+        ? activeToolLabel
+        : orbisVoice.subtitlesEnabled &&
+            trimmedGreeting.length > 0 &&
+            uiState.activeTurnId === 0 &&
+            uiState.phase !== "connecting" &&
+            !uiState.standbyWakeWord
+          ? trimmedGreeting
+          : phaseStatusText;
+
+  const muteLabel = muted ? gt`Unmute Orbis voice reply` : gt`Mute Orbis voice reply`;
+  const wakeWordLabel = gt`Hands-free wake ('Orbis')`;
+  const keyboardLabel = gt`Type a message`;
+  const closeLabel = gt`Close Orbis Live`;
 
   return (
     <div
-      className="fixed inset-0 z-110 flex items-center justify-center bg-background/80 p-4 backdrop-blur-md [-webkit-app-region:no-drag]"
-      onClick={(event) => {
-        if (event.target === event.currentTarget) {
-          onClose();
-        }
-      }}
+      role="region"
+      aria-label={gt`Orbis Live`}
+      className="pointer-events-none fixed inset-x-0 top-5 z-110 flex flex-col items-center gap-2 bg-transparent px-4 font-display select-none [-webkit-app-region:no-drag]"
     >
-      <section
-        role="dialog"
-        aria-modal="true"
-        aria-label={gt`Orbis Live`}
-        className="w-full max-w-md space-y-4 rounded-2xl border border-border/80 bg-popover/95 p-5 text-popover-foreground shadow-2xl"
-      >
-        <header className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2">
-            <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary/12 text-primary">
-              <AudioLinesIcon className="size-4" aria-hidden />
-            </div>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <h2 className="truncate font-display text-sm font-semibold tracking-tight text-foreground">
-                  <T>Orbis Live</T>
-                </h2>
-                <Badge variant={getPhaseBadgeVariant(uiState.phase)} size="sm">
-                  {phaseLabel}
-                </Badge>
-                {uiState.latencyMs !== null ? (
-                  <Badge variant="outline" size="sm">
-                    <span className="tabular-nums">
-                      <T>
-                        <Var>{uiState.latencyMs}</Var> ms
-                      </T>
-                    </span>
-                  </Badge>
-                ) : null}
-              </div>
-            </div>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1">
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label={muted ? gt`Unmute Orbis voice reply` : gt`Mute Orbis voice reply`}
-              aria-pressed={muted}
-              onClick={handleToggleMute}
-            >
-              {muted ? <VolumeXIcon aria-hidden /> : <Volume2Icon aria-hidden />}
-            </Button>
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label={gt`Close Orbis Live`}
-              onClick={onClose}
-            >
-              <XIcon aria-hidden />
-            </Button>
-          </div>
-        </header>
-
-        <div className="flex flex-col items-center justify-center gap-3 py-3">
-          <div className="flex h-36 items-center justify-center">
-            <OrbisVoiceOrb
-              size={96}
-              phase={orbPhase}
-              rmsLevel={clampedLevel}
-              active
-              followUpProgress={followUpProgress}
-              onClick={handleOrbPress}
-              ariaLabel={orbAriaLabel}
-              buttonRef={orbButtonRef}
-            />
-          </div>
-
-          <p className="text-center text-xs tracking-normal text-muted-foreground">
-            {uiState.phase === "speaking" || uiState.phase === "thinking" ? (
-              <T>Tap orb to interrupt</T>
-            ) : uiState.followUpRemainingMs > 0 ? (
-              <T>Listening for follow-up…</T>
-            ) : uiState.phase === "listening" && uiState.standbyWakeWord ? (
-              <T>Say “Orbis” followed by your request</T>
-            ) : uiState.phase === "listening" ? (
-              <T>Listening… tap orb to pause</T>
-            ) : uiState.phase === "connecting" ? (
-              <T>Connecting to Orbis Live…</T>
-            ) : (
-              <T>Tap orb to start listening</T>
-            )}
-          </p>
+      <div className="group pointer-events-auto relative flex items-center justify-center">
+        <div className="absolute right-full mr-2 flex items-center gap-1 opacity-0 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100 motion-reduce:transition-none">
+          <SharedTooltipTrigger
+            label={muteLabel}
+            side="bottom"
+            render={
+              <button
+                type="button"
+                aria-label={muteLabel}
+                aria-pressed={muted}
+                onClick={handleToggleMute}
+                className={MICRO_BUTTON_CLASS}
+              >
+                {muted ? (
+                  <VolumeXIcon className="size-3.5" aria-hidden />
+                ) : (
+                  <Volume2Icon className="size-3.5" aria-hidden />
+                )}
+              </button>
+            }
+          />
+          <SharedTooltipTrigger
+            label={wakeWordLabel}
+            side="bottom"
+            render={
+              <button
+                type="button"
+                aria-label={wakeWordLabel}
+                aria-pressed={requireWakeWord}
+                onClick={handleToggleWakeWord}
+                className={cn(MICRO_BUTTON_CLASS, requireWakeWord && "text-info hover:text-white")}
+              >
+                <MicIcon className="size-3.5" aria-hidden />
+              </button>
+            }
+          />
         </div>
 
-        {uiState.toolPills.length > 0 ? (
-          <div className="flex flex-wrap items-center justify-center gap-1.5">
-            {uiState.toolPills.map((pill) => (
-              <Badge
-                key={pill.label}
-                size="sm"
-                variant={
-                  pill.status === "done" ? "success" : pill.status === "error" ? "error" : "info"
-                }
+        <OrbisVoiceOrb
+          size={76}
+          phase={orbPhase}
+          rmsLevel={clampedLevel}
+          active
+          followUpProgress={followUpProgress}
+          onClick={handleOrbPress}
+          ariaLabel={orbAriaLabel}
+          buttonRef={orbButtonRef}
+        />
+
+        <div className="absolute left-full ml-2 flex items-center gap-1 opacity-0 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100 motion-reduce:transition-none">
+          <SharedTooltipTrigger
+            label={keyboardLabel}
+            side="bottom"
+            render={
+              <button
+                type="button"
+                aria-label={keyboardLabel}
+                aria-pressed={showTextInput}
+                aria-expanded={showTextInput}
+                onClick={handleToggleTextInput}
+                className={cn(MICRO_BUTTON_CLASS, showTextInput && "text-white")}
               >
-                {pill.label}
-              </Badge>
-            ))}
-          </div>
+                <KeyboardIcon className="size-3.5" aria-hidden />
+              </button>
+            }
+          />
+          <SharedTooltipTrigger
+            label={closeLabel}
+            side="bottom"
+            render={
+              <button
+                type="button"
+                aria-label={closeLabel}
+                onClick={onClose}
+                className={MICRO_BUTTON_CLASS}
+              >
+                <XIcon className="size-3.5" aria-hidden />
+              </button>
+            }
+          />
+        </div>
+      </div>
+
+      <div className="pointer-events-auto flex max-w-[340px] flex-col items-center gap-0.5 bg-transparent text-center">
+        {orbisVoice.subtitlesEnabled && trimmedUserSubtitle.length > 0 ? (
+          <p
+            className={cn(
+              "max-w-[310px] truncate text-2xs leading-tight text-white/75",
+              FLOATING_TEXT_SHADOW,
+            )}
+          >
+            {trimmedUserSubtitle}
+          </p>
+        ) : null}
+
+        {trimmedError.length > 0 ? (
+          <p
+            aria-live="polite"
+            className={cn(
+              "line-clamp-3 text-sm leading-snug font-medium tracking-tight text-error",
+              FLOATING_TEXT_SHADOW,
+            )}
+          >
+            {trimmedError}
+          </p>
+        ) : (
+          <p
+            aria-live="polite"
+            className={cn(
+              "line-clamp-3 text-sm leading-snug font-medium tracking-tight text-white",
+              FLOATING_TEXT_SHADOW,
+            )}
+          >
+            {primaryLine}
+          </p>
+        )}
+
+        {uiState.phase === "listening" && !uiState.sttAvailable && trimmedError.length === 0 ? (
+          <p className={cn("mt-0.5 text-2xs leading-tight text-white/75", FLOATING_TEXT_SHADOW)}>
+            <T>No voice model ready yet. Select one in Settings → Voice or type below.</T>
+          </p>
         ) : null}
 
         {uiState.activeThread && targetEnvironmentId ? (
-          <div className="flex justify-center">
-            <Button type="button" size="xs" variant="secondary" onClick={handleOpenActiveThread}>
-              <T>
-                Open <Var>{uiState.activeThread.projectTitle}</Var> thread
-              </T>
-              <ArrowRightIcon aria-hidden />
-            </Button>
-          </div>
+          <button
+            type="button"
+            onClick={handleOpenActiveThread}
+            className={cn(
+              "mt-1 inline-flex cursor-pointer items-center gap-1 border-0 bg-transparent text-2xs font-medium text-white/90 hover:text-white hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/60",
+              FLOATING_TEXT_SHADOW,
+            )}
+          >
+            <T>
+              Open <Var>{uiState.activeThread.projectTitle}</Var> thread
+            </T>
+            <ArrowRightIcon className="size-3" aria-hidden />
+          </button>
         ) : null}
 
         {uiState.pendingApproval ? (
-          <Alert
-            variant={
-              uiState.pendingApproval.risk === "high"
-                ? "error"
-                : uiState.pendingApproval.risk === "medium"
-                  ? "warning"
-                  : "info"
-            }
-            size="compact"
-          >
-            <ShieldAlertIcon aria-hidden />
-            <AlertTitle>
-              <T>Approval requested</T>
-            </AlertTitle>
-            <AlertDescription>{uiState.pendingApproval.summary}</AlertDescription>
-            <AlertAction>
-              <Button
+          <div className="mt-1.5 flex max-w-[320px] flex-col items-center gap-1 bg-transparent text-center">
+            <p
+              className={cn(
+                "text-xs leading-snug font-medium",
+                uiState.pendingApproval.risk === "high"
+                  ? "text-error"
+                  : uiState.pendingApproval.risk === "medium"
+                    ? "text-warning"
+                    : "text-white/90",
+                FLOATING_TEXT_SHADOW,
+              )}
+            >
+              {uiState.pendingApproval.summary}
+            </p>
+            <div className="flex items-center justify-center gap-3">
+              <button
                 type="button"
-                size="xs"
-                variant="default"
                 onClick={() => controllerRef.current?.sendText("yes")}
+                className={cn(
+                  "cursor-pointer border-0 bg-transparent text-xs font-semibold text-info hover:text-white hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/60",
+                  FLOATING_TEXT_SHADOW,
+                )}
               >
                 <T>Approve</T>
-              </Button>
-              <Button
+              </button>
+              <button
                 type="button"
-                size="xs"
-                variant="outline"
                 onClick={() => controllerRef.current?.sendText("cancel")}
+                className={cn(
+                  "cursor-pointer border-0 bg-transparent text-xs font-medium text-white/75 hover:text-white hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/60",
+                  FLOATING_TEXT_SHADOW,
+                )}
               >
                 <T>Cancel</T>
-              </Button>
-            </AlertAction>
-          </Alert>
-        ) : null}
-
-        {orbisVoice.subtitlesEnabled || uiState.errorMessage ? (
-          <div className="space-y-2 rounded-xl border border-border/60 bg-background/60 p-3.5">
-            {orbisVoice.subtitlesEnabled && uiState.userSubtitle ? (
-              <p className="text-xs leading-relaxed tracking-normal text-muted-foreground">
-                <span className="font-medium text-foreground">
-                  <T>You:</T>
-                </span>{" "}
-                {uiState.userSubtitle}
-              </p>
-            ) : null}
-
-            {orbisVoice.subtitlesEnabled ? (
-              <p
-                aria-live="polite"
-                className="text-sm leading-relaxed tracking-normal text-foreground"
-              >
-                {displaySubtitle}
-              </p>
-            ) : null}
-
-            {uiState.errorMessage ? (
-              <Alert variant="error" size="compact">
-                <AlertDescription>{uiState.errorMessage}</AlertDescription>
-              </Alert>
-            ) : null}
+              </button>
+            </div>
           </div>
         ) : null}
+      </div>
 
-        {uiState.phase === "listening" && !uiState.sttAvailable && !uiState.errorMessage ? (
-          <Alert variant="info" size="compact">
-            <AlertDescription>
-              <T>No voice model ready yet. Select one in Settings → Voice or type below.</T>
-            </AlertDescription>
-          </Alert>
-        ) : null}
-
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <Button
-            type="button"
-            size="sm-pill"
-            variant={requireWakeWord ? "secondary" : "outline"}
-            aria-pressed={requireWakeWord}
-            onClick={handleToggleWakeWord}
-          >
-            <MicIcon aria-hidden />
-            <T>Hands-free wake ('Orbis')</T>
-          </Button>
-          {uiState.followUpRemainingMs > 0 ? (
-            <span className="text-xs text-muted-foreground">
-              <T>Follow-up active</T>
-            </span>
-          ) : null}
-        </div>
-
-        <form onSubmit={handleSendText} className="flex items-center gap-2">
+      {showTextInput ? (
+        <form
+          onSubmit={handleSendText}
+          className="pointer-events-auto mt-1 flex w-64 items-center gap-1 rounded-full border border-white/15 bg-black/55 px-2.5 py-0.5 text-white shadow-lg backdrop-blur-md"
+        >
           <div className="min-w-0 flex-1">
             <Input
-              size="sm"
+              ref={textInputRef}
+              unstyled
+              size="compact"
               value={draftText}
               aria-label={gt`Message Orbis`}
               placeholder={gt`Type a message to Orbis…`}
@@ -542,12 +571,16 @@ function OrbisVoiceOrbDialog({ onClose }: { readonly onClose: () => void }) {
               onChange={(event) => setDraftText(event.target.value)}
             />
           </div>
-          <Button type="submit" size="sm" disabled={draftText.trim().length === 0}>
-            <SendIcon aria-hidden />
-            <T>Send</T>
-          </Button>
+          <button
+            type="submit"
+            disabled={draftText.trim().length === 0}
+            aria-label={gt`Send`}
+            className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-white/80 transition-colors hover:text-white disabled:cursor-default disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/60"
+          >
+            <SendIcon className="size-3.5" aria-hidden />
+          </button>
         </form>
-      </section>
+      ) : null}
     </div>
   );
 }

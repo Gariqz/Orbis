@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as TestClock from "effect/testing/TestClock";
 
+import { generateEdgeSecMsGecV2 } from "./edgeDrm.ts";
 import {
   buildEdgeSsml,
   buildEdgeTtsWsUrl,
@@ -15,8 +16,10 @@ import {
   makeLayerForTest,
   resolveEdgeVoice,
   sanitizeTextForSpeech,
+  selectDarwinVoice,
   TtsError,
   TtsService,
+  wrapPcm16AsWav,
   type EdgeWebSocketLike,
   type SpawnTtsProcess,
 } from "./TtsService.ts";
@@ -122,31 +125,89 @@ describe("TtsService pure helpers", () => {
     expect(detectSpeechLanguage("The PR is ready for review with updated tests.")).toBe("en");
   });
 
-  it("escapes XML special characters and builds Edge SSML", () => {
+  it("escapes XML special characters, generates v2 Sec-MS-GEC, and builds Edge SSML", () => {
     expect(escapeXmlForSsml(`Tom & Jerry <"friends"> 'forever'`)).toBe(
       "Tom &amp; Jerry &lt;&quot;friends&quot;&gt; &apos;forever&apos;",
     );
     expect(resolveEdgeVoice("id")).toBe("id-ID-GadisNeural");
-    expect(resolveEdgeVoice("en")).toBe("en-US-AndrewNeural");
+    expect(resolveEdgeVoice("en")).toBe("en-US-AvaMultilingualNeural");
     expect(resolveEdgeVoice("id", "id-ID-ArdiNeural")).toBe("id-ID-ArdiNeural");
 
-    const ssml = buildEdgeSsml("Halo & selamat <pagi>", "id-ID-GadisNeural", "id");
-    expect(ssml).toBe(
-      "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='id-ID'><voice name='id-ID-GadisNeural'>Halo &amp; selamat &lt;pagi&gt;</voice></speak>",
+    expect(buildEdgeSsml("Halo & selamat <pagi>", "id-ID-GadisNeural", "id")).toBe(
+      "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='id-ID'><voice name='id-ID-GadisNeural'><prosody rate='+16%'>Halo &amp; selamat &lt;pagi&gt;</prosody></voice></speak>",
+    );
+    expect(buildEdgeSsml("Hello world", "en-US-AvaMultilingualNeural", "en")).toBe(
+      "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'><voice name='en-US-AvaMultilingualNeural'><prosody rate='+14%'>Hello world</prosody></voice></speak>",
+    );
+
+    // Golden vector verified against Python rany2/edge-tts drm.py generate_sec_ms_gec_v2
+    expect(generateEdgeSecMsGecV2(1_700_000_123_000)).toBe(
+      "0919602B5750900A-EC9DD394F23CB5635CF62A0E8E24136DCD32B26D10C543B10082E482D7516397",
+    );
+    expect(generateEdgeSecMsGecV2(1_700_000_400_000)).toBe(
+      "73C7C85FE76CF347-452672184D494A9F80E179C2FBFEE2E98480C4D4AAFC1F4A577E43B023BEEEC9",
+    );
+    // Same 300s bucket produces identical token; next bucket changes it.
+    expect(generateEdgeSecMsGecV2(1_700_000_100_000)).toBe(
+      generateEdgeSecMsGecV2(1_700_000_123_456),
+    );
+    expect(generateEdgeSecMsGecV2(1_700_000_400_000)).not.toBe(
+      generateEdgeSecMsGecV2(1_700_000_123_456),
     );
 
     const wsUrl = new URL(buildEdgeTtsWsUrl(1_700_000_123_456, "abc123"));
     expect(wsUrl.searchParams.get("TrustedClientToken")).toBe("6A5AA1D4EAFF4E9FB37E23D68491D6F4");
-    expect(wsUrl.searchParams.get("Sec-MS-GEC-Version")).toBe("1-143.0.3650.75");
+    expect(wsUrl.searchParams.get("Sec-MS-GEC-Version")).toBe("2-143.0.3650.75");
     expect(wsUrl.searchParams.get("ConnectionId")).toBe("abc123");
-    expect(wsUrl.searchParams.get("Sec-MS-GEC")).toMatch(/^[0-9A-F]{64}$/);
-    // Same 300s bucket produces identical Sec-MS-GEC; different bucket changes it.
+    expect(wsUrl.searchParams.get("Sec-MS-GEC")).toMatch(/^[0-9A-F]{16}-[0-9A-F]{64}$/);
     expect(buildEdgeTtsWsUrl(1_700_000_100_000, "abc123")).toBe(
       buildEdgeTtsWsUrl(1_700_000_123_456, "abc123"),
     );
     expect(buildEdgeTtsWsUrl(1_700_000_400_000, "abc123")).not.toBe(
       buildEdgeTtsWsUrl(1_700_000_123_456, "abc123"),
     );
+  });
+
+  it("wraps PCM16 mono bytes in a valid 44-byte RIFF/WAVE header and selects best macOS voice", () => {
+    const pcm = new Uint8Array([0x01, 0x02, 0x03, 0x04]);
+    const wav = wrapPcm16AsWav(pcm, 24_000, 1);
+    expect(wav.byteLength).toBe(48);
+    expect(new TextDecoder().decode(wav.subarray(0, 4))).toBe("RIFF");
+    expect(new TextDecoder().decode(wav.subarray(8, 16))).toBe("WAVEfmt ");
+    expect(new TextDecoder().decode(wav.subarray(36, 40))).toBe("data");
+    const view = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);
+    expect(view.getUint32(4, true)).toBe(40);
+    expect(view.getUint16(20, true)).toBe(1);
+    expect(view.getUint16(22, true)).toBe(1);
+    expect(view.getUint32(24, true)).toBe(24_000);
+    expect(view.getUint32(28, true)).toBe(48_000);
+    expect(view.getUint16(32, true)).toBe(2);
+    expect(view.getUint16(34, true)).toBe(16);
+    expect(view.getUint32(40, true)).toBe(4);
+    expect(wav.subarray(44)).toEqual(pcm);
+
+    const sampleVoices = [
+      "Damayanti (Indonesian (Indonesia)) id_ID    # Halo",
+      "Damayanti (Enhanced) id_ID                  # Halo",
+      "Samantha (English (US)) en_US               # Hello",
+      "Ava (Premium)       en_US                   # Hello",
+      "Zoe (Siri)          en_US                   # Hello",
+    ].join("\n");
+    expect(selectDarwinVoice(sampleVoices, "id")).toBe("Damayanti (Enhanced)");
+    expect(selectDarwinVoice(sampleVoices, "en")).toBe("Zoe (Siri)");
+    expect(selectDarwinVoice(sampleVoices, "en", "Daniel")).toBe("Daniel");
+    expect(
+      selectDarwinVoice(
+        "Samantha (English (US)) en_US\nDamayanti (Indonesian (Indonesia)) id_ID",
+        "en",
+      ),
+    ).toBe("Samantha");
+    expect(
+      selectDarwinVoice(
+        "Samantha (English (US)) en_US\nDamayanti (Indonesian (Indonesia)) id_ID",
+        "id",
+      ),
+    ).toBe("Damayanti");
   });
 });
 
@@ -157,9 +218,10 @@ describe("TtsService", () => {
       const createWebSocket = vi.fn((url: string, headers: Readonly<Record<string, string>>) => {
         expect(url).toContain("TrustedClientToken=6A5AA1D4EAFF4E9FB37E23D68491D6F4");
         expect(url).toContain("Sec-MS-GEC=");
-        expect(url).toContain("Sec-MS-GEC-Version=1-143.0.3650.75");
+        expect(url).toContain("Sec-MS-GEC-Version=2-143.0.3650.75");
         expect(url).toContain("ConnectionId=");
         expect(headers.Origin).toContain("chrome-extension://");
+        expect(headers["Accept-Language"]).toBe("en-US,en;q=0.9");
         expect(headers.Cookie).toMatch(/^muid=[0-9A-F]{32};$/);
         expect(headers["User-Agent"]).toContain("Edg/143.0.0.0");
         socket = new MockEdgeWebSocket();
@@ -190,7 +252,9 @@ describe("TtsService", () => {
       expect(socket?.sentFrames[0]).toContain("Path:speech.config");
       expect(socket?.sentFrames[1]).toContain("Path:ssml");
       expect(socket?.sentFrames[1]).toContain("id-ID-GadisNeural");
-      expect(socket?.sentFrames[1]).toContain("Halo bro, ini sudah aman.");
+      expect(socket?.sentFrames[1]).toContain(
+        "<prosody rate='+16%'>Halo bro, ini sudah aman.</prosody>",
+      );
       expect(result).toEqual({
         bytes: new Uint8Array([1, 2, 3, 4, 5]),
         mimeType: "audio/mpeg",
@@ -204,33 +268,89 @@ describe("TtsService", () => {
   );
 
   it.effect(
-    "trips 5-minute Edge circuit breaker on HTTP 429 and cascades to OpenAI BYOK without ffmpeg",
+    "prefers OpenAI BYOK first in auto cascade (mp3 for raw, opus for ogg-opus) and supports Gemini TTS with 3-minute circuit breaker falling back to Edge v2",
     () =>
       Effect.gen(function* () {
+        let edgeCalls = 0;
         const createWebSocket = vi.fn(() => {
+          edgeCalls += 1;
           const socket = new MockEdgeWebSocket();
           queueMicrotask(() => {
-            socket.emit("unexpected-response", {}, { statusCode: 429 });
+            socket.emit("open");
+            socket.emit("message", buildEdgeAudioFrame(new Uint8Array([9, 8, 7])), true);
+            socket.emit("message", "X-RequestId:1\r\nPath:turn.end\r\n\r\n{}", false);
           });
           return socket;
         });
 
+        const mp3Payload = new Uint8Array([0x49, 0x44, 0x33, 1, 2, 3]);
         const oggPayload = new Uint8Array([0x4f, 0x67, 0x67, 0x53, 10, 20, 30]);
-        const fetchMock = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+        const pcm24k = new Uint8Array([0x10, 0x00, 0xf0, 0xff]);
+        let geminiStatus = 200;
+        let geminiCalls = 0;
+
+        const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+          const url = String(input);
           expect(init?.method).toBe("POST");
           const headers = init?.headers as Record<string, string>;
-          expect(headers.Authorization).toBe("Bearer sk-test-secret");
-          const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
-          expect(body).toEqual({
-            model: "gpt-4o-mini-tts",
-            voice: "alloy",
-            input: "Your build is green.",
-            response_format: "opus",
-          });
-          return new Response(oggPayload, {
-            status: 200,
-            headers: { "Content-Type": "audio/ogg" },
-          });
+
+          if (url.includes("api.openai.com")) {
+            expect(headers.Authorization).toBe("Bearer sk-test-secret");
+            const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+            expect(body).toEqual({
+              model: "gpt-4o-mini-tts",
+              voice: "coral",
+              input: "Your build is green.",
+              response_format: body.response_format,
+              instructions:
+                "Speak warmly, naturally, and at a crisp conversational pace like a helpful human assistant.",
+              speed: 1.08,
+            });
+            if (body.response_format === "mp3") {
+              return new Response(mp3Payload, {
+                status: 200,
+                headers: { "Content-Type": "audio/mpeg" },
+              });
+            }
+            return new Response(oggPayload, {
+              status: 200,
+              headers: { "Content-Type": "audio/ogg" },
+            });
+          }
+
+          geminiCalls += 1;
+          expect(url).toContain("gemini-2.5-flash-preview-tts:generateContent");
+          expect(headers["x-goog-api-key"]).toBe("AIza-test-key");
+          const body = JSON.parse(String(init?.body)) as {
+            generationConfig?: {
+              speechConfig?: { voiceConfig?: { prebuiltVoiceConfig?: { voiceName?: string } } };
+            };
+          };
+          expect(
+            body.generationConfig?.speechConfig?.voiceConfig?.prebuiltVoiceConfig?.voiceName,
+          ).toBe("Aoede");
+          if (geminiStatus !== 200) {
+            return new Response("quota exceeded", { status: geminiStatus });
+          }
+          return new Response(
+            JSON.stringify({
+              candidates: [
+                {
+                  content: {
+                    parts: [
+                      {
+                        inlineData: {
+                          mimeType: "audio/L16;rate=24000",
+                          data: Buffer.from(pcm24k).toString("base64"),
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
         }) as unknown as typeof globalThis.fetch;
 
         const layer = makeLayerForTest({
@@ -243,36 +363,85 @@ describe("TtsService", () => {
         yield* Effect.gen(function* () {
           const tts = yield* TtsService;
 
-          // First call hits Edge 429 -> trips circuit -> falls back to OpenAI.
-          const first = yield* tts.synthesize({
+          // 1. OpenAI runs first in auto cascade without touching Edge or Gemini.
+          const openAiRaw = yield* tts.synthesize({
             text: "Your build is green.",
             openAiApiKey: "sk-test-secret",
+            geminiApiKey: "AIza-test-key",
+            format: "raw",
           });
-          expect(first.engine).toBe("openai");
-          expect(first.isOpus).toBe(true);
-          expect(first.mimeType).toBe("audio/ogg; codecs=opus");
-          expect(first.fileName).toBe("voice.ogg");
-          expect(first.bytes).toEqual(oggPayload);
-          expect(createWebSocket).toHaveBeenCalledTimes(1);
-          expect(fetchMock).toHaveBeenCalledTimes(1);
+          expect(openAiRaw).toEqual({
+            bytes: mp3Payload,
+            mimeType: "audio/mpeg",
+            fileName: "voice.mp3",
+            isOpus: false,
+            engine: "openai",
+            language: "en",
+            voiceId: "coral",
+          });
+          expect(edgeCalls).toBe(0);
+          expect(geminiCalls).toBe(0);
 
-          // Second call within 5 minutes skips Edge completely due to circuit breaker.
-          const second = yield* tts.synthesize({
+          const openAiOpus = yield* tts.synthesize({
             text: "Your build is green.",
             openAiApiKey: "sk-test-secret",
           });
-          expect(second.engine).toBe("openai");
-          expect(createWebSocket).toHaveBeenCalledTimes(1);
-          expect(fetchMock).toHaveBeenCalledTimes(2);
+          expect(openAiOpus).toEqual({
+            bytes: oggPayload,
+            mimeType: "audio/ogg; codecs=opus",
+            fileName: "voice.ogg",
+            isOpus: true,
+            engine: "openai",
+            language: "en",
+            voiceId: "coral",
+          });
 
-          // After 5 minutes, Edge circuit closes and attempts Edge again.
-          yield* TestClock.adjust("5 minutes");
-          const third = yield* tts.synthesize({
+          // 2. Gemini runs second when only geminiApiKey is provided, wrapping L16 24kHz PCM as WAV.
+          const geminiOk = yield* tts.synthesize({
             text: "Your build is green.",
-            openAiApiKey: "sk-test-secret",
+            geminiApiKey: "AIza-test-key",
+            format: "raw",
           });
-          expect(third.engine).toBe("openai");
-          expect(createWebSocket).toHaveBeenCalledTimes(2);
+          expect(geminiOk.engine).toBe("gemini");
+          expect(geminiOk.voiceId).toBe("Aoede");
+          expect(geminiOk.mimeType).toBe("audio/wav");
+          expect(geminiOk.fileName).toBe("voice.wav");
+          expect(geminiOk.isOpus).toBe(false);
+          expect(geminiOk.bytes).toEqual(wrapPcm16AsWav(pcm24k, 24_000, 1));
+          expect(geminiCalls).toBe(1);
+          expect(edgeCalls).toBe(0);
+
+          // 3. Gemini HTTP 429 trips 3-minute circuit breaker and falls back cleanly to Edge v2.
+          geminiStatus = 429;
+          const fallback1 = yield* tts.synthesize({
+            text: "Your build is green.",
+            geminiApiKey: "AIza-test-key",
+            format: "raw",
+          });
+          expect(fallback1.engine).toBe("edge");
+          expect(geminiCalls).toBe(2);
+          expect(edgeCalls).toBe(1);
+
+          // 4. Within 3 minutes, Gemini is skipped immediately via circuit breaker.
+          const fallback2 = yield* tts.synthesize({
+            text: "Your build is green.",
+            geminiApiKey: "AIza-test-key",
+            format: "raw",
+          });
+          expect(fallback2.engine).toBe("edge");
+          expect(geminiCalls).toBe(2);
+          expect(edgeCalls).toBe(2);
+
+          // 5. After 3 minutes, Gemini circuit closes and succeeds again.
+          yield* TestClock.adjust("3 minutes");
+          geminiStatus = 200;
+          const recovered = yield* tts.synthesize({
+            text: "Your build is green.",
+            geminiApiKey: "AIza-test-key",
+            format: "raw",
+          });
+          expect(recovered.engine).toBe("gemini");
+          expect(geminiCalls).toBe(3);
         }).pipe(Effect.provide(layer));
       }),
   );
@@ -369,6 +538,8 @@ describe("TtsService", () => {
           "Damayanti",
           "--data-format=LEI16@22050",
           "--file-format=WAVE",
+          "-r",
+          "212",
           "-f",
           "-",
         ]),
@@ -402,6 +573,7 @@ describe("TtsService", () => {
       const [, winArgs, winOpts] = winSpawn.mock.calls[0]!;
       expect(winArgs).toContain("-WindowStyle");
       expect(winArgs).toContain("Hidden");
+      expect(winArgs.join(" ")).toContain("$s.Rate = 2;");
       expect(winArgs.join(" ")).not.toContain("Remove-Item");
       expect(winOpts.env?.T3_TTS_TEXT).toBe(dangerousText);
     }),

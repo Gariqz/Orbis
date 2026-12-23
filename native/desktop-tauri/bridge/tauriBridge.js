@@ -265,6 +265,9 @@
     },
     openSystemSettings: (pane) => invoke("open_system_settings", { pane }),
     checkSystemPermission: async () => false,
+    getOsControlStatus: () => invoke("get_os_control_status"),
+    openOsPermissionPane: (pane) => invoke("open_os_permission_pane", { pane: String(pane ?? "") }),
+    abortOsControl: () => invoke("abort_os_control"),
     probeRemoteEditors: async () => [],
     pasteAsText: async () => {
       try {

@@ -83,5 +83,6 @@ export * from "./verification.ts";
 export * from "./approvalGateway.ts";
 export * from "./memoryAndGateways.ts";
 export * from "./lifeCapture.ts";
+export * from "./osControl.ts";
 export * from "./harnessExecution.ts";
 export * from "./taskQueue.ts";

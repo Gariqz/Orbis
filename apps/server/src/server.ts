@@ -77,6 +77,7 @@ import * as SpawnWorker from "./process/SpawnWorker.ts";
 import * as NodePtyAdapter from "./terminal/NodePtyAdapter.ts";
 import * as CaptureHttp from "./capture/http.ts";
 import * as LifeCaptureService from "./life/LifeCaptureService.ts";
+import * as OsControlService from "./osControl/OsControlService.ts";
 import * as PullRequestHttp from "./pullRequest/http.ts";
 import * as SpeechModelStore from "./speech/SpeechModelStore.ts";
 import * as SpeechService from "./speech/SpeechService.ts";
@@ -881,7 +882,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ReplayMarkers.layer,
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),
 )
-  .pipe(Layer.provideMerge(LifeCaptureService.layer))
+  .pipe(Layer.provideMerge(Layer.mergeAll(LifeCaptureService.layer, OsControlService.layer)))
   .pipe(
     Layer.provideMerge(layerOrchestrationApplication),
     // One hub, which the feeders above and the workflow store inside the runtime publish to.

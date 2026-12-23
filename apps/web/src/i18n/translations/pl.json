@@ -19837,6 +19837,119 @@
   "c25215fb0fe7b236": "Uwagi open source są niedostępne",
   "dfabc4c20ab78d41": "Żadna licencja nie pasuje do tego wyszukiwania.",
   "a6f0345697704afa": "Wczytywanie uwag open source…",
+  "240f96a8f41422e0": "Sterowanie systemem i komputerem",
+  "46573ac33531b89d": "Sterowanie systemem i komputerem niedostępne",
+  "165caa6f40c3f807": "Połącz środowisko, aby skonfigurować uprawnienia i zabezpieczenia 3-poziomowego sterowania systemem.",
+  "5352480f7eff27c3": "Nie udało się odczytać stanu sterowania systemem na pulpicie.",
+  "a8555e450f98e4e7": "Nie udało się otworzyć Ustawień systemowych dla tego uprawnienia.",
+  "68f5c5c384acf3a3": "Nie udało się otworzyć Ustawień systemowych.",
+  "b53c727f98278347": "Nie udało się uruchomić zatrzymania awaryjnego.",
+  "69a369f4b19909de": "Nagrywanie ekranu",
+  "feac82ed5e82d3c9": "Uprawnienia TCC pulpitu i wyłącznik awaryjny",
+  "c114ca3d62972805": "Sprawdzaj na żywo uprawnienia systemowe pulpitu, przejdź bezpośrednio do Ustawień systemowych lub natychmiast zatrzymaj aktywną sesję.",
+  "4630e39d10507e9a": "Włącz sterowanie systemem i komputerem",
+  "f5ba231aaff45c7d": "Zezwól 3-poziomowemu agentowi na inspekcję drzewa dostępności, aktywację okien i wykonywanie akcji na pulpicie w tym środowisku.",
+  "b1d938f7c6746f49": "Zezwól na zrzuty ekranu (Poziom 3 Vision)",
+  "350ee3b5c8026be7": "Włącz wykonywanie zrzutów ekranu pulpitu, gdy inspekcja dostępności interfejsu nie może zidentyfikować elementu.",
+  "d5c5f7c5b3a32d7e": "Zezwól na zdalne wyzwalacze",
+  "7fb5629366497d69": "Zezwól na akcje sterowania systemem wywoływane zdalnie z WhatsApp, Telegrama lub skrótów telefonu podczas Twojej nieobecności.",
+  "2f0d4ac49929e4b9": "Automatycznie zatwierdzaj bezpieczne zmiany UI",
+  "e70e6aee44d1ec96": "Pomijaj monity o zatwierdzenie dla niskiego ryzyka kliknięć, przewijania i wpisywania w niewrażliwych aplikacjach. Polecenia terminala i wyzwalacze zdalne nadal wymagają wyraźnej zgody.",
+  "660c02cbb07c80c2": "Maks. liczba kroków na uruchomienie",
+  "61837a0b9974d529": "Maksymalna liczba akcji systemowych, jakie agent może wykonać w jednym uruchomieniu (1–30, domyślnie 15).",
+  "2d60eb58d2d8093f": "Przywróć domyślną maksymalną liczbę kroków",
+  "4db26f692d55bda1": "Zablokowane aplikacje",
+  "38d7df63cd77aa73": "Wymienione tu aplikacje są ściśle wykluczone z inspekcji, przechwytywania i wprowadzania danych. Wbudowana ochrona wrażliwych aplikacji pozostaje zawsze aktywna.",
+  "52b516d7c266a68c": "Przywróć domyślne zablokowane aplikacje",
+  "301206a2d08c31f8": "1Password, Bitwarden, Keychain Access",
+  "3d7956a4ac8f7811": "Punkt końcowy Vision poziomu 3 (opcjonalny)",
+  "3fb8ccb657b615b0": "Lokalny punkt końcowy HTTP dla OmniParser lub UI-TARS, gdy drzewa dostępności poziomu 1/2 nie wystarczają.",
+  "84af437c550c3051": "Wyczyść punkt końcowy Vision poziomu 3",
+  "feb18a0a5e574a85": "URL punktu końcowego Vision poziomu 3",
+  "b315a2c0d607b450": "Opcjonalne sterowanie systemem i komputerem",
+  "b69452666fb60225": [
+    "Sterowanie systemem i komputerem jest ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "domyślnie WYŁĄCZONE"
+    },
+    " i chronione nienadpisywalną listą blokowanych wrażliwych aplikacji (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ",",
+    " ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    ", bankowość oraz pola haseł)."
+  ],
+  "a5bc6ea0d1a492f4": [
+    "Wyłącznik awaryjny: naciśnij",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "lub powiedz",
+    " ",
+    {
+      "t": "strong",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    " ",
+    "/",
+    " ",
+    {
+      "t": "strong",
+      "i": 5,
+      "c": {
+        "i": 6,
+        "v": "v"
+      }
+    },
+    " ",
+    "w dowolnym momencie."
+  ],
+  "a97e9a2639ace8e6": "Zatrzymanie awaryjne aktywne",
+  "c8a68c137fabdaad": "Wyłącznik uzbrojony",
+  "a90f6d7036cbfed9": "Ekran zablokowany",
+  "106a3a93509069f0": "Mostek nieaktywny",
+  "1869c8a0e8a4bc33": "Zatrzymanie awaryjne",
+  "6f1b661d2c2cb538": "Nieznany",
+  "3293ed634860c2ef": "Przyznano",
+  "a72ad01a6ab0217a": "Nie przyznano",
+  "d9610359e93336f7": "Otwórz Ustawienia systemowe",
+  "a64cd4ce499fb678": "Włączone",
+  "a3fe20345f43419f": "Domyślnie wyłączone",
+  "d71c70edaaab4690": "Terminale i zdalne wyzwalacze zawsze wymagają wyraźnego zatwierdzenia.",
+  "b437921cb01d2205": [
+    "Oddziel nazwy aplikacji przecinkami lub nowymi liniami (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " /",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " wpisów)."
+  ],
+  "0c5dd5b9ee3b328d": "Wprowadź prawidłowy adres URL http:// lub https:// albo pozostaw puste, aby wyłączyć.",
   "b52370a0dcac31a2": "Podgląd animacji panelu powtórek",
   "922caf1a2374a15d": "Plan / Build model pair",
   "f101ea2f4293ef6c": "Auto-switch models by mode",
@@ -21035,7 +21148,6 @@
   "5a3f881a6bc1c4ff": "Utwórz nowy worktree",
   "3b91d2c532294f88": "Użyj checkoutu projektu",
   "08dfe6dcf5ae8c40": "Użyj konkretnego checkoutu",
-  "a64cd4ce499fb678": "Włączone",
   "a8fad08ceff4e04f": "Wyłączone zadania pozostają zapisane, ale się nie uruchamiają.",
   "2fc2dcadec83e487": "Connect messaging channel",
   "b9f5873aecdba561": "Connect or pair Telegram, Discord, Slack, or WhatsApp without losing your task draft.",
@@ -21844,7 +21956,6 @@
   "3964633b4932f1f8": "Użyj obu klawiszy Shift albo nagraj inny skrót.",
   "031f46152ebac07b": ["Skonfiguruj snapshoty dla ", ["desktop"]],
   "ac7de7ef2de8a7ff": "Skonfiguruj snapshoty",
-  "69a369f4b19909de": "Nagrywanie ekranu",
   "aa1b8a90a7b8453e": "Przechwytuj okno, z którego korzystasz.",
   "ee651b1d47da38e8": "Uwzględniaj tekst i kontrolki z przechwyconej aplikacji.",
   "29f56c2d422b090a": "Opcjonalne. Uwzględniaj tekst i kontrolki z przechwyconej aplikacji.",

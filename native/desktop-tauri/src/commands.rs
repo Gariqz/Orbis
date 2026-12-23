@@ -1910,7 +1910,9 @@ pub async fn set_voice_settings(
     let app_handle = app.clone();
     tokio::task::spawn_blocking(move || {
         let controller = app_handle.state::<crate::voice::VoiceController>();
-        controller.apply_settings(&app_handle, &next_mode, &next_hotkey)
+        let status = controller.apply_settings(&app_handle, &next_mode, &next_hotkey);
+        crate::os_control::register_kill_switch(&app_handle);
+        status
     })
     .await
     .map_err(|err| format!("Failed to update voice settings: {err}"))
@@ -1924,6 +1926,39 @@ pub fn trigger_voice_capture(app: AppHandle, source: Option<String>) {
         .filter(|s| !s.is_empty())
         .unwrap_or("manual");
     crate::voice::trigger_capture(&app, resolved_source);
+}
+
+#[tauri::command]
+pub async fn get_os_control_status(
+    os_control: State<'_, crate::os_control::OsControlState>,
+) -> Result<crate::os_control::OsControlStatus, String> {
+    let state = os_control.inner().clone();
+    tokio::task::spawn_blocking(move || state.status())
+        .await
+        .map_err(|err| format!("Failed to probe OS control status: {err}"))
+}
+
+#[tauri::command]
+pub async fn open_os_permission_pane(pane: String) -> Result<bool, String> {
+    tokio::task::spawn_blocking(move || crate::os_control::open_permission_pane(&pane))
+        .await
+        .map_err(|err| format!("Failed to open OS permission pane: {err}"))?
+}
+
+#[tauri::command]
+pub async fn abort_os_control(
+    app: AppHandle,
+    os_control: State<'_, crate::os_control::OsControlState>,
+) -> Result<crate::os_control::OsControlStatus, String> {
+    os_control.abort();
+    let _ = app.emit(
+        crate::os_control::OS_CONTROL_ABORTED_EVENT,
+        serde_json::json!({ "aborted": true }),
+    );
+    let state = os_control.inner().clone();
+    tokio::task::spawn_blocking(move || state.status())
+        .await
+        .map_err(|err| format!("Failed to probe OS control status: {err}"))
 }
 
 #[cfg(test)]

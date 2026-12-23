@@ -1,12 +1,21 @@
-import { DEFAULT_AUTONOMY_POLICY, type AutonomyPolicyConfig } from "@t3tools/contracts/settings";
+import {
+  DEFAULT_AUTONOMY_POLICY,
+  DEFAULT_OS_CONTROL,
+  type AutonomyPolicyConfig,
+  type OsControlConfig,
+} from "@t3tools/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  classifyOsControlRiskTier,
   evaluateAutonomyCommand,
+  evaluateOsControlAction,
   isBlockedPrivateOrMetadataUrl,
   isCloudMetadataUrl,
   isPathInsideRootReal,
   isResolvedPathInsideRoot,
+  isSensitiveOsTarget,
+  isVoiceStopPhrase,
 } from "./autonomyPolicy.ts";
 
 function makePolicy(overrides: Partial<AutonomyPolicyConfig> = {}): AutonomyPolicyConfig {
@@ -147,5 +156,248 @@ describe("isPathInsideRootReal & isResolvedPathInsideRoot", () => {
     expect(await isPathInsideRootReal("/workspace/missing.png", "/workspace", resolver)).toBe(
       false,
     );
+  });
+});
+
+function makeOsPolicy(overrides: Partial<OsControlConfig> = {}): OsControlConfig {
+  return {
+    ...DEFAULT_OS_CONTROL,
+    enabled: true,
+    ...overrides,
+  };
+}
+
+describe("isSensitiveOsTarget", () => {
+  it("blocks password managers, security panes, banking/crypto targets, and extraBlockedApps", () => {
+    expect(isSensitiveOsTarget({ appName: "1Password" })).toBe(true);
+    expect(isSensitiveOsTarget({ appName: "Bitwarden" })).toBe(true);
+    expect(isSensitiveOsTarget({ appName: "KeePassXC" })).toBe(true);
+    expect(isSensitiveOsTarget({ appName: "LastPass" })).toBe(true);
+    expect(isSensitiveOsTarget({ appName: "Dashlane" })).toBe(true);
+    expect(isSensitiveOsTarget({ appName: "Keychain Access" })).toBe(true);
+    expect(isSensitiveOsTarget({ appName: "Passwords" })).toBe(true);
+
+    expect(
+      isSensitiveOsTarget({ appName: "System Settings", windowTitle: "Privacy & Security" }),
+    ).toBe(true);
+    expect(
+      isSensitiveOsTarget({ appName: "System Preferences", windowTitle: "Security & Privacy" }),
+    ).toBe(true);
+    expect(isSensitiveOsTarget({ appName: "System Settings", windowTitle: "Appearance" })).toBe(
+      false,
+    );
+
+    expect(isSensitiveOsTarget({ url: "https://klikbca.com" })).toBe(true);
+    expect(isSensitiveOsTarget({ appName: "BRImo" })).toBe(true);
+    expect(isSensitiveOsTarget({ url: "https://ibank.bni.co.id" })).toBe(true);
+    expect(isSensitiveOsTarget({ url: "https://bankmandiri.co.id" })).toBe(true);
+    expect(isSensitiveOsTarget({ url: "https://www.paypal.com/checkout" })).toBe(true);
+    expect(isSensitiveOsTarget({ url: "https://dashboard.stripe.com" })).toBe(true);
+    expect(isSensitiveOsTarget({ windowTitle: "MetaMask Extension" })).toBe(true);
+    expect(isSensitiveOsTarget({ appName: "Phantom" })).toBe(true);
+    expect(isSensitiveOsTarget({ appName: "Ledger Live" })).toBe(true);
+    expect(isSensitiveOsTarget({ url: "https://www.coinbase.com" })).toBe(true);
+    expect(isSensitiveOsTarget({ url: "https://www.binance.com" })).toBe(true);
+
+    expect(
+      isSensitiveOsTarget({ appName: "Corporate HR", extraBlockedApps: ["corporate hr"] }),
+    ).toBe(true);
+    expect(isSensitiveOsTarget({ appName: "Safari", windowTitle: "Webcam Test" })).toBe(false);
+    expect(isSensitiveOsTarget({ appName: "Notes", windowTitle: "Brightness Notes" })).toBe(false);
+  });
+});
+
+describe("classifyOsControlRiskTier", () => {
+  it("classifies actions into read, focus_open, and mutate tiers", () => {
+    expect(classifyOsControlRiskTier("get_frontmost_app")).toBe("read");
+    expect(classifyOsControlRiskTier("list_windows")).toBe("read");
+    expect(classifyOsControlRiskTier("inspect_ui_tree")).toBe("read");
+    expect(classifyOsControlRiskTier("capture_screenshot")).toBe("read");
+
+    expect(classifyOsControlRiskTier("open_app")).toBe("focus_open");
+    expect(classifyOsControlRiskTier("open_url")).toBe("focus_open");
+    expect(classifyOsControlRiskTier("focus_window")).toBe("focus_open");
+    expect(classifyOsControlRiskTier("scroll")).toBe("focus_open");
+
+    expect(classifyOsControlRiskTier("click")).toBe("mutate");
+    expect(classifyOsControlRiskTier("type_text")).toBe("mutate");
+    expect(classifyOsControlRiskTier("press_key")).toBe("mutate");
+    expect(classifyOsControlRiskTier("run_shortcut")).toBe("mutate");
+  });
+});
+
+describe("evaluateOsControlAction", () => {
+  it("denies all actions when OS control is disabled", () => {
+    expect(
+      evaluateOsControlAction({
+        action: "get_frontmost_app",
+        policy: DEFAULT_OS_CONTROL,
+      }),
+    ).toMatchObject({ decision: "deny", riskTier: "read" });
+  });
+
+  it("denies secure fields, sensitive targets, disabled screen capture, and disabled remote triggers", () => {
+    const policy = makeOsPolicy();
+
+    expect(
+      evaluateOsControlAction({
+        action: "type_text",
+        targetApp: "Safari",
+        isSecureField: true,
+        policy,
+      }),
+    ).toMatchObject({ decision: "deny", riskTier: "mutate" });
+
+    expect(
+      evaluateOsControlAction({
+        action: "click",
+        targetApp: "1Password",
+        policy,
+      }),
+    ).toMatchObject({ decision: "deny", riskTier: "mutate" });
+
+    expect(
+      evaluateOsControlAction({
+        action: "capture_screenshot",
+        policy,
+      }),
+    ).toMatchObject({ decision: "deny", riskTier: "read" });
+
+    expect(
+      evaluateOsControlAction({
+        action: "capture_screenshot",
+        policy: makeOsPolicy({ allowScreenCapture: true }),
+      }),
+    ).toMatchObject({ decision: "allow", riskTier: "read" });
+
+    expect(
+      evaluateOsControlAction({
+        action: "open_app",
+        targetApp: "Notes",
+        isRemote: true,
+        policy,
+      }),
+    ).toMatchObject({ decision: "deny", riskTier: "focus_open" });
+
+    expect(
+      evaluateOsControlAction({
+        action: "open_app",
+        targetApp: "Notes",
+        isRemote: true,
+        policy: makeOsPolicy({ allowRemoteTrigger: true }),
+      }),
+    ).toMatchObject({ decision: "allow", riskTier: "focus_open" });
+  });
+
+  it("denies open_url for non-http/https schemes and allows http/https", () => {
+    const policy = makeOsPolicy();
+    for (const url of [
+      "javascript:alert(1)",
+      "file:///etc/passwd",
+      "data:text/html,hi",
+      "not-a-url",
+      "",
+    ]) {
+      expect(
+        evaluateOsControlAction({
+          action: "open_url",
+          url,
+          policy,
+        }),
+      ).toMatchObject({ decision: "deny", riskTier: "focus_open" });
+    }
+
+    expect(
+      evaluateOsControlAction({
+        action: "open_url",
+        url: "https://example.com",
+        policy,
+      }),
+    ).toMatchObject({ decision: "allow", riskTier: "focus_open" });
+  });
+
+  it("asks for mutations by default and auto-approves only local non-terminal mutations when enabled", () => {
+    expect(
+      evaluateOsControlAction({
+        action: "click",
+        targetApp: "Notes",
+        policy: makeOsPolicy({ autoApproveSafeMutations: false }),
+      }),
+    ).toMatchObject({ decision: "ask", riskTier: "mutate" });
+
+    expect(
+      evaluateOsControlAction({
+        action: "click",
+        targetApp: "Notes",
+        policy: makeOsPolicy({ autoApproveSafeMutations: true }),
+      }),
+    ).toMatchObject({ decision: "allow", riskTier: "mutate" });
+
+    expect(
+      evaluateOsControlAction({
+        action: "type_text",
+        targetApp: "Notes",
+        isRemote: true,
+        policy: makeOsPolicy({ allowRemoteTrigger: true, autoApproveSafeMutations: true }),
+      }),
+    ).toMatchObject({ decision: "ask", riskTier: "mutate" });
+
+    for (const terminalApp of [
+      "Terminal",
+      "iTerm2",
+      "Warp",
+      "Alacritty",
+      "kitty",
+      "PowerShell",
+      "cmd.exe",
+      "bash",
+      "zsh",
+      "Windows Terminal",
+    ]) {
+      expect(
+        evaluateOsControlAction({
+          action: "type_text",
+          targetApp: terminalApp,
+          policy: makeOsPolicy({ autoApproveSafeMutations: true }),
+        }),
+      ).toMatchObject({ decision: "ask", riskTier: "mutate" });
+    }
+  });
+});
+
+describe("isVoiceStopPhrase", () => {
+  it("detects clean short ID and EN stop utterances", () => {
+    for (const phrase of [
+      "stop",
+      "stop!",
+      "  STOP!! ",
+      "berhenti",
+      "berhenti!",
+      "batal",
+      "batalkan",
+      "cancel",
+      "abort",
+      "hentikan",
+      "stop orbis",
+      "orbis stop",
+      "Orbis, stop!",
+      "orbis berhenti",
+    ]) {
+      expect(isVoiceStopPhrase(phrase)).toBe(true);
+    }
+  });
+
+  it("rejects normal sentences containing stop words", () => {
+    for (const phrase of [
+      "",
+      "   ",
+      "please stop the background server",
+      "jangan berhenti sebelum semua test lulus",
+      "can you cancel the calendar event at 3pm",
+      "abort mission only if the build fails",
+      "saya mau batalkan pesanan kemarin",
+    ]) {
+      expect(isVoiceStopPhrase(phrase)).toBe(false);
+    }
   });
 });

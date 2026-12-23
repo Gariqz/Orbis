@@ -18510,6 +18510,118 @@
   "c25215fb0fe7b236": "Open-Source-Hinweise sind nicht verfügbar",
   "dfabc4c20ab78d41": "Keine Lizenzen entsprechen dieser Suche.",
   "a6f0345697704afa": "Open-Source-Hinweise werden geladen…",
+  "240f96a8f41422e0": "Betriebssystem- & Computersteuerung",
+  "46573ac33531b89d": "Betriebssystem- & Computersteuerung nicht verfügbar",
+  "165caa6f40c3f807": "Verbinde eine Umgebung, um Berechtigungen und Sicherheitsleitplanken für die 3-stufige Betriebssystemsteuerung zu konfigurieren.",
+  "5352480f7eff27c3": "Status der Desktop-Betriebssystemsteuerung konnte nicht gelesen werden.",
+  "a8555e450f98e4e7": "Systemeinstellungen für diese Berechtigung konnten nicht geöffnet werden.",
+  "68f5c5c384acf3a3": "Systemeinstellungen konnten nicht geöffnet werden.",
+  "b53c727f98278347": "Not-Aus konnte nicht ausgelöst werden.",
+  "69a369f4b19909de": "Bildschirmaufnahme",
+  "feac82ed5e82d3c9": "Desktop-TCC-Berechtigungen & Notausschalter",
+  "c114ca3d62972805": "Live-Berechtigungen des Desktop-Betriebssystems prüfen, direkt zu den Systemeinstellungen springen oder eine aktive Computersteuerung sofort anhalten.",
+  "4630e39d10507e9a": "Betriebssystem- & Computersteuerung aktivieren",
+  "f5ba231aaff45c7d": "Dem 3-stufigen Betriebssystem-Agenten erlauben, Barrierefreiheitsbäume zu prüfen, Fenster zu fokussieren und Desktop-Aktionen in dieser Umgebung auszuführen.",
+  "b1d938f7c6746f49": "Bildschirmaufnahme erlauben (Stufe 3 Vision)",
+  "350ee3b5c8026be7": "Opt-in für Desktop-Screenshots, wenn die Prüfung der UI-Barrierefreiheit ein Element nicht auflösen kann.",
+  "d5c5f7c5b3a32d7e": "Remote-Auslöser erlauben",
+  "7fb5629366497d69": "Aktionen der Betriebssystemsteuerung zulassen, die unterwegs über WhatsApp, Telegram oder Telefonkurzbefehle ausgelöst werden.",
+  "2f0d4ac49929e4b9": "Sichere UI-Änderungen automatisch genehmigen",
+  "e70e6aee44d1ec96": "Genehmigungsabfragen für risikoarme UI-Klicks, Scrollen und Tippen in unkritischen Apps überspringen. Terminalbefehle und Remote-Auslöser erfordern weiterhin eine ausdrückliche Genehmigung.",
+  "660c02cbb07c80c2": "Max. Schritte pro Ausführung",
+  "61837a0b9974d529": "Maximale Anzahl an Betriebssystem-Aktionen, die ein Agent in einer einzigen Computersteuerungs-Ausführung ausführen darf (1–30, Standard 15).",
+  "2d60eb58d2d8093f": "Max. Schritte pro Ausführung auf Standard zurücksetzen",
+  "4db26f692d55bda1": "Blockierte Anwendungen",
+  "38d7df63cd77aa73": "Hier aufgeführte Apps sind für Inspektion, Aufnahme und Eingaben strikt gesperrt. Integrierte sensible Apps bleiben automatisch geschützt.",
+  "52b516d7c266a68c": "Blockierte Anwendungen auf Standard zurücksetzen",
+  "301206a2d08c31f8": "1Password, Bitwarden, Keychain Access",
+  "3d7956a4ac8f7811": "Stufe-3-Vision-Endpunkt (optional)",
+  "3fb8ccb657b615b0": "Optionaler lokaler HTTP-Endpunkt für OmniParser- oder UI-TARS-Bildschirmanalyse, wenn Stufe-1/2-Barrierefreiheitsbäume nicht ausreichen.",
+  "84af437c550c3051": "Stufe-3-Vision-Endpunkt leeren",
+  "feb18a0a5e574a85": "Stufe-3-Vision-Endpunkt-URL",
+  "b315a2c0d607b450": "Opt-in-Betriebssystem- & Computersteuerung",
+  "b69452666fb60225": [
+    "Die Betriebssystem- & Computersteuerung ist ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "standardmäßig AUS"
+    },
+    " und durch eine nicht überschreibbare Sperrliste für sensible Apps (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ",",
+    " ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    ", Banking und Passwortfelder) geschützt."
+  ],
+  "a5bc6ea0d1a492f4": [
+    "Notausschalter: drücke jederzeit",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "oder sage",
+    " ",
+    {
+      "t": "strong",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    " ",
+    "/",
+    " ",
+    {
+      "t": "strong",
+      "i": 5,
+      "c": {
+        "i": 6,
+        "v": "v"
+      }
+    },
+    "."
+  ],
+  "a97e9a2639ace8e6": "Not-Aus aktiv",
+  "c8a68c137fabdaad": "Notausschalter scharf",
+  "a90f6d7036cbfed9": "Bildschirm gesperrt",
+  "106a3a93509069f0": "Bridge inaktiv",
+  "1869c8a0e8a4bc33": "Not-Aus",
+  "6f1b661d2c2cb538": "Unbekannt",
+  "3293ed634860c2ef": "Erteilt",
+  "a72ad01a6ab0217a": "Nicht erteilt",
+  "d9610359e93336f7": "Systemeinstellungen öffnen",
+  "a64cd4ce499fb678": "Aktiviert",
+  "a3fe20345f43419f": "Standardmäßig aus",
+  "d71c70edaaab4690": "Terminals und Remote-Auslöser erfordern immer eine ausdrückliche Genehmigung.",
+  "b437921cb01d2205": [
+    "App-Namen durch Kommas oder Zeilenumbrüche trennen (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " /",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " Einträge)."
+  ],
+  "0c5dd5b9ee3b328d": "Gib eine gültige http://- oder https://-URL ein oder lasse das Feld zum Deaktivieren leer.",
   "b52370a0dcac31a2": "Vorschau der Panel-Animation erneut abspielen",
   "922caf1a2374a15d": "Plan / Build model pair",
   "f101ea2f4293ef6c": "Auto-switch models by mode",
@@ -19681,7 +19793,6 @@
   "5a3f881a6bc1c4ff": "Neuen Worktree erstellen",
   "3b91d2c532294f88": "Projekt-Checkout verwenden",
   "08dfe6dcf5ae8c40": "Bestimmten Checkout verwenden",
-  "a64cd4ce499fb678": "Aktiviert",
   "a8fad08ceff4e04f": "Deaktivierte Aufgaben bleiben gespeichert, werden aber nicht ausgeführt.",
   "2fc2dcadec83e487": "Connect messaging channel",
   "b9f5873aecdba561": "Connect or pair Telegram, Discord, Slack, or WhatsApp without losing your task draft.",
@@ -20485,7 +20596,6 @@
   "3964633b4932f1f8": "Verwende beide Shift-Tasten oder nimm ein anderes Tastenkürzel auf.",
   "031f46152ebac07b": ["Snapshots für ", ["desktop"], " einrichten"],
   "ac7de7ef2de8a7ff": "Snapshots einrichten",
-  "69a369f4b19909de": "Bildschirmaufnahme",
   "aa1b8a90a7b8453e": "Das Fenster aufnehmen, das du gerade verwendest.",
   "ee651b1d47da38e8": "Text und Bedienelemente der aufgenommenen App einbeziehen.",
   "29f56c2d422b090a": "Optional. Text und Bedienelemente der aufgenommenen App einbeziehen.",

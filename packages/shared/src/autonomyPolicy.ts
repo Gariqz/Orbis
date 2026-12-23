@@ -1,4 +1,5 @@
-import type { AutonomyPolicyConfig } from "@t3tools/contracts/settings";
+import type { OsControlActionKind, OsControlDecision, OsControlRiskTier } from "@t3tools/contracts";
+import type { AutonomyPolicyConfig, OsControlConfig } from "@t3tools/contracts/settings";
 
 import { isLocalLoopbackHost, normalizeHostname } from "./hostClassification.ts";
 import { parseUrl } from "./url.ts";
@@ -301,4 +302,258 @@ export async function isPathInsideRootReal(
   } catch {
     return false;
   }
+}
+
+const SENSITIVE_SUBSTRING_TARGETS: ReadonlyArray<string> = [
+  "1password",
+  "bitwarden",
+  "keepass",
+  "lastpass",
+  "dashlane",
+  "keychain",
+  "passwords",
+  "bank",
+  "mandiri",
+  "paypal",
+  "stripe",
+  "metamask",
+  "phantom",
+  "ledger",
+  "coinbase",
+  "binance",
+];
+
+const SENSITIVE_ACRONYM_PATTERN =
+  /(?:^|[^a-z])(bca|bni|bri)(?:$|[^a-z])|(?:klik|my)bca|brimo|bnidirect/i;
+
+export interface SensitiveOsTargetInput {
+  readonly appName?: string | null | undefined;
+  readonly windowTitle?: string | null | undefined;
+  readonly url?: string | null | undefined;
+  readonly extraBlockedApps?: ReadonlyArray<string> | undefined;
+}
+
+export function isSensitiveOsTarget(input: SensitiveOsTargetInput): boolean {
+  const combined = [input.appName, input.windowTitle, input.url]
+    .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
+    .join(" ")
+    .toLowerCase();
+
+  if (combined.length === 0) {
+    return false;
+  }
+
+  for (const needle of SENSITIVE_SUBSTRING_TARGETS) {
+    if (combined.includes(needle)) {
+      return true;
+    }
+  }
+
+  if (SENSITIVE_ACRONYM_PATTERN.test(combined)) {
+    return true;
+  }
+
+  const isSystemSettings =
+    combined.includes("system settings") || combined.includes("system preferences");
+  if (isSystemSettings && (combined.includes("privacy") || combined.includes("security"))) {
+    return true;
+  }
+
+  for (const extra of input.extraBlockedApps ?? []) {
+    const normalized = extra.trim().toLowerCase();
+    if (normalized.length > 0 && combined.includes(normalized)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+export function classifyOsControlRiskTier(action: OsControlActionKind): OsControlRiskTier {
+  switch (action) {
+    case "get_frontmost_app":
+    case "list_windows":
+    case "inspect_ui_tree":
+    case "capture_screenshot":
+      return "read";
+    case "open_app":
+    case "open_url":
+    case "focus_window":
+    case "scroll":
+      return "focus_open";
+    case "click":
+    case "type_text":
+    case "press_key":
+    case "run_shortcut":
+      return "mutate";
+  }
+}
+
+const TERMINAL_APP_PATTERNS: ReadonlyArray<RegExp> = [
+  /\bwindows\s+terminal\b/i,
+  /terminal/i,
+  /iterm/i,
+  /\bwarp\b/i,
+  /alacritty/i,
+  /\bkitty\b/i,
+  /powershell/i,
+  /\bcmd\b/i,
+  /\bbash\b/i,
+  /\bzsh\b/i,
+];
+
+function isTerminalOsTarget(
+  targetApp: string | null | undefined,
+  windowTitle: string | null | undefined,
+): boolean {
+  const candidate =
+    typeof targetApp === "string" && targetApp.trim().length > 0
+      ? targetApp.trim()
+      : typeof windowTitle === "string"
+        ? windowTitle.trim()
+        : "";
+  if (candidate.length === 0) {
+    return false;
+  }
+  return TERMINAL_APP_PATTERNS.some((pattern) => pattern.test(candidate));
+}
+
+export interface OsControlEvaluationInput {
+  readonly action: OsControlActionKind;
+  readonly targetApp?: string | null | undefined;
+  readonly windowTitle?: string | null | undefined;
+  readonly url?: string | null | undefined;
+  readonly isSecureField?: boolean | undefined;
+  readonly isRemote?: boolean | undefined;
+  readonly policy: OsControlConfig;
+}
+
+export interface OsControlEvaluation {
+  readonly decision: OsControlDecision;
+  readonly riskTier: OsControlRiskTier;
+  readonly reason: string;
+}
+
+export function evaluateOsControlAction(input: OsControlEvaluationInput): OsControlEvaluation {
+  const riskTier = classifyOsControlRiskTier(input.action);
+
+  if (!input.policy.enabled) {
+    return {
+      decision: "deny",
+      riskTier,
+      reason: "OS control is disabled in settings.",
+    };
+  }
+
+  if (input.isSecureField === true) {
+    return {
+      decision: "deny",
+      riskTier,
+      reason: "OS control is blocked on secure input fields.",
+    };
+  }
+
+  if (
+    isSensitiveOsTarget({
+      appName: input.targetApp,
+      windowTitle: input.windowTitle,
+      url: input.url,
+      extraBlockedApps: input.policy.blockedApps,
+    })
+  ) {
+    return {
+      decision: "deny",
+      riskTier,
+      reason: "Target app, window, or URL is on the sensitive target blocklist.",
+    };
+  }
+
+  if (input.action === "capture_screenshot" && !input.policy.allowScreenCapture) {
+    return {
+      decision: "deny",
+      riskTier,
+      reason: "Screen capture is disabled in OS control settings.",
+    };
+  }
+
+  if (input.isRemote === true && !input.policy.allowRemoteTrigger) {
+    return {
+      decision: "deny",
+      riskTier,
+      reason: "Remote OS control triggers are disabled in settings.",
+    };
+  }
+
+  if (input.action === "open_url") {
+    const parsed = parseUrl((input.url ?? "").trim());
+    if (parsed === null || (parsed.protocol !== "http:" && parsed.protocol !== "https:")) {
+      return {
+        decision: "deny",
+        riskTier,
+        reason: "Only http: and https: URLs are allowed for open_url.",
+      };
+    }
+  }
+
+  if (riskTier === "read" || riskTier === "focus_open") {
+    return {
+      decision: "allow",
+      riskTier,
+      reason: `Action '${input.action}' is allowed under '${riskTier}' tier.`,
+    };
+  }
+
+  const terminalTarget = isTerminalOsTarget(input.targetApp, input.windowTitle);
+  if (input.policy.autoApproveSafeMutations && input.isRemote !== true && !terminalTarget) {
+    return {
+      decision: "allow",
+      riskTier,
+      reason: "Safe mutation auto-approved by OS control settings.",
+    };
+  }
+
+  return {
+    decision: "ask",
+    riskTier,
+    reason: terminalTarget
+      ? "Terminal mutations require explicit approval."
+      : input.isRemote === true
+        ? "Remote mutations require explicit approval."
+        : "Mutating OS control actions require explicit approval.",
+  };
+}
+
+const VOICE_STOP_PHRASES = new Set([
+  "stop",
+  "berhenti",
+  "batal",
+  "batalkan",
+  "cancel",
+  "abort",
+  "hentikan",
+  "stop orbis",
+  "orbis stop",
+  "orbis berhenti",
+  "berhenti orbis",
+  "orbis batal",
+  "batal orbis",
+  "orbis batalkan",
+  "batalkan orbis",
+  "orbis cancel",
+  "cancel orbis",
+  "orbis abort",
+  "abort orbis",
+  "orbis hentikan",
+  "hentikan orbis",
+]);
+
+export function isVoiceStopPhrase(text: string): boolean {
+  const normalized = text
+    .trim()
+    .replace(/^[.,!?;:…"'`~-]+|[.,!?;:…"'`~-]+$/gu, "")
+    .replace(/[.,!?;:…]+/gu, " ")
+    .replace(/\s+/gu, " ")
+    .trim()
+    .toLowerCase();
+  return VOICE_STOP_PHRASES.has(normalized);
 }

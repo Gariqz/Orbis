@@ -18357,6 +18357,119 @@
   "c25215fb0fe7b236": "Meddelanden om öppen källkod är inte tillgängliga",
   "dfabc4c20ab78d41": "Inga licenser matchar sökningen.",
   "a6f0345697704afa": "Läser in meddelanden om öppen källkod…",
+  "240f96a8f41422e0": "OS- och datorstyrning",
+  "46573ac33531b89d": "OS- och datorstyrning ej tillgänglig",
+  "165caa6f40c3f807": "Anslut en miljö för att konfigurera behörigheter och säkerhetsgränser för 3-stegs OS-styrning.",
+  "5352480f7eff27c3": "Kunde inte läsa status för OS-styrning på skrivbordet.",
+  "a8555e450f98e4e7": "Kunde inte öppna Systeminställningar för denna behörighet.",
+  "68f5c5c384acf3a3": "Kunde inte öppna Systeminställningar.",
+  "b53c727f98278347": "Kunde inte utlösa nödstopp.",
+  "69a369f4b19909de": "Skärminspelning",
+  "feac82ed5e82d3c9": "Desktop-TCC-behörigheter & nödstopp",
+  "c114ca3d62972805": "Granska skrivbordets OS-behörigheter i realtid, hoppa direkt till Systeminställningar eller avbryt en aktiv körning omedelbart.",
+  "4630e39d10507e9a": "Aktivera OS- och datorstyrning",
+  "f5ba231aaff45c7d": "Tillåt att 3-stegs OS-agenten inspekterar tillgänglighetsträd, fokuserar fönster och utför skrivbordsåtgärder i denna miljö.",
+  "b1d938f7c6746f49": "Tillåt skärminspelning (Nivå 3 Vision)",
+  "350ee3b5c8026be7": "Välj att tillåta skärmdumpar när granskning av UI-tillgänglighet inte kan identifiera ett element.",
+  "d5c5f7c5b3a32d7e": "Tillåt fjärrutlösare",
+  "7fb5629366497d69": "Tillåt OS-styrningsåtgärder som startas på distans från WhatsApp, Telegram eller telefongenvägar när du är borta.",
+  "2f0d4ac49929e4b9": "Godkänn säkra UI-ändringar automatiskt",
+  "e70e6aee44d1ec96": "Hoppa över godkännandefrågor för lågriskklick, rullning och textinmatning i icke-känsliga appar. Terminalkommandon och fjärrutlösare kräver fortfarande uttryckligt godkännande.",
+  "660c02cbb07c80c2": "Max antal steg per körning",
+  "61837a0b9974d529": "Maximalt antal OS-åtgärder som en agent kan utföra under en enskild körning (1–30, standard 15).",
+  "2d60eb58d2d8093f": "Återställ max antal steg per körning",
+  "4db26f692d55bda1": "Blockerade appar",
+  "38d7df63cd77aa73": "Appar som anges här är strikt spärrade från inspektion, bildfångst och inmatning. Inbyggt skydd för känsliga appar fortsätter alltid att gälla.",
+  "52b516d7c266a68c": "Återställ blockerade appar till standard",
+  "301206a2d08c31f8": "1Password, Bitwarden, Keychain Access",
+  "3d7956a4ac8f7811": "Slutpunkt för Nivå 3 Vision (valfritt)",
+  "3fb8ccb657b615b0": "Valfri lokal HTTP-slutpunkt för OmniParser eller UI-TARS när tillgänglighetsträd i Nivå 1/2 inte räcker till.",
+  "84af437c550c3051": "Rensa slutpunkt för Nivå 3 Vision",
+  "feb18a0a5e574a85": "URL för slutpunkt för Nivå 3 Vision",
+  "b315a2c0d607b450": "Frivillig OS- och datorstyrning",
+  "b69452666fb60225": [
+    "OS- och datorstyrning är ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "AV som standard"
+    },
+    " och skyddas av en icke-åsidosättbar spärrlista för känsliga appar (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ",",
+    " ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    ", bankappar och lösenordsfält)."
+  ],
+  "a5bc6ea0d1a492f4": [
+    "Nödstopp: tryck på",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "eller säg",
+    " ",
+    {
+      "t": "strong",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    " ",
+    "/",
+    " ",
+    {
+      "t": "strong",
+      "i": 5,
+      "c": {
+        "i": 6,
+        "v": "v"
+      }
+    },
+    " ",
+    "när som helst."
+  ],
+  "a97e9a2639ace8e6": "Nödstopp aktivt",
+  "c8a68c137fabdaad": "Nödstopp redo",
+  "a90f6d7036cbfed9": "Skärmen låst",
+  "106a3a93509069f0": "Brygga inaktiv",
+  "1869c8a0e8a4bc33": "Nödstopp",
+  "6f1b661d2c2cb538": "Okänd",
+  "3293ed634860c2ef": "Beviljad",
+  "a72ad01a6ab0217a": "Ej beviljad",
+  "d9610359e93336f7": "Öppna Systeminställningar",
+  "a64cd4ce499fb678": "Aktiverad",
+  "a3fe20345f43419f": "Av som standard",
+  "d71c70edaaab4690": "Terminaler och fjärrutlösare kräver alltid uttryckligt godkännande.",
+  "b437921cb01d2205": [
+    "Separera appnamn med kommatecken eller radbrytningar (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " /",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " poster)."
+  ],
+  "0c5dd5b9ee3b328d": "Ange en giltig http://- eller https://-URL, eller lämna tomt för att inaktivera.",
   "b52370a0dcac31a2": "Spela upp förhandsvisningen av panelanimeringen igen",
   "922caf1a2374a15d": "Plan / Build model pair",
   "f101ea2f4293ef6c": "Auto-switch models by mode",
@@ -19540,7 +19653,6 @@
   "5a3f881a6bc1c4ff": "Skapa en ny worktree",
   "3b91d2c532294f88": "Använd projektets utcheckning",
   "08dfe6dcf5ae8c40": "Använd en specifik utcheckning",
-  "a64cd4ce499fb678": "Aktiverad",
   "a8fad08ceff4e04f": "Inaktiverade uppgifter sparas men körs inte.",
   "2fc2dcadec83e487": "Connect messaging channel",
   "b9f5873aecdba561": "Connect or pair Telegram, Discord, Slack, or WhatsApp without losing your task draft.",
@@ -20340,7 +20452,6 @@
   "3964633b4932f1f8": "Använd båda Shift-tangenterna eller spela in ett annat kortkommando.",
   "031f46152ebac07b": ["Konfigurera ögonblicksbilder för ", ["desktop"]],
   "ac7de7ef2de8a7ff": "Konfigurera ögonblicksbilder",
-  "69a369f4b19909de": "Skärminspelning",
   "aa1b8a90a7b8453e": "Fånga fönstret du använder.",
   "ee651b1d47da38e8": "Ta med text och kontroller från den fångade appen.",
   "29f56c2d422b090a": "Valfritt. Ta med text och kontroller från den fångade appen.",

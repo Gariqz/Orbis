@@ -114,6 +114,8 @@ import * as MediaHandlers from "./toolkits/media/handlers.ts";
 import { MediaToolkit } from "./toolkits/media/tools.ts";
 import * as LifeHandlers from "./toolkits/life/handlers.ts";
 import { LifeToolkit } from "./toolkits/life/tools.ts";
+import * as OsControlHandlers from "./toolkits/osControl/handlers.ts";
+import { OsControlToolkit } from "./toolkits/osControl/tools.ts";
 import * as PullRequestsHandlers from "./toolkits/pullRequests/handlers.ts";
 import * as ToolSearchHandlers from "./toolkits/toolSearch/handlers.ts";
 import { ToolSearchToolkit } from "./toolkits/toolSearch/tools.ts";
@@ -1590,6 +1592,8 @@ const layerMediaToolkit = toolkitRegistration(MediaToolkit, MediaHandlers.layer)
 
 const layerLifeToolkit = toolkitRegistration(LifeToolkit, LifeHandlers.layer);
 
+const layerOsControlToolkit = toolkitRegistration(OsControlToolkit, OsControlHandlers.layer);
+
 // Reports may name any tool this server advertises, read when a report arrives.
 const layerFeedbackToolkit = toolkitRegistration(FeedbackToolkit, FeedbackHandlers.layer).pipe(
   Layer.provide(
@@ -1680,6 +1684,7 @@ export const layerTools = Layer.mergeAll(
   layerRepoMapToolkit,
   layerMediaToolkit,
   layerLifeToolkit,
+  layerOsControlToolkit,
 );
 
 const enabledWhenFallbackClient = {

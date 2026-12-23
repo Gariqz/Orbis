@@ -29,14 +29,24 @@ import { applySpeechAliases, speechRecognitionWords } from "./customWords.ts";
 import { removeSpeechFillerWords } from "./fillerWords.ts";
 import { decodeSpeechPcm, SpeechInvalidAudioError } from "./SpeechService.ts";
 
-export type EffectiveCloudSpeechProvider = "groq" | "openai" | "gemini" | "openrouter" | "xai";
+const DEFAULT_ORBIS_VOICE_RELAY_URL = process.env.ORBIS_VOICE_RELAY_URL?.trim() ?? "";
+
+export type EffectiveCloudSpeechProvider =
+  | "groq"
+  | "openai"
+  | "gemini"
+  | "openrouter"
+  | "xai"
+  | "relay";
 
 export type EffectiveCloudSpeechResult = {
   readonly text: string;
   readonly provider: EffectiveCloudSpeechProvider;
 };
 
-const EFFECTIVE_PROVIDER_PRIORITY: ReadonlyArray<EffectiveCloudSpeechProvider> = [
+type ByoCloudSpeechProvider = Exclude<EffectiveCloudSpeechProvider, "relay">;
+
+const EFFECTIVE_PROVIDER_PRIORITY: ReadonlyArray<ByoCloudSpeechProvider> = [
   "groq",
   "openai",
   "gemini",
@@ -56,6 +66,8 @@ const endpoints = {
 const GEMINI_TRANSCRIBE_URL =
   "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent";
 const GEMINI_TIMEOUT = "12 seconds";
+const RELAY_TIMEOUT = "12 seconds";
+const CONTROL_CHAR_PATTERN = /[\u0000-\u001F\u007F]/u;
 const GEMINI_TRANSCRIBE_PROMPT =
   "Transcribe this audio verbatim in its spoken language (Indonesian or English). Output ONLY the exact spoken words with normal punctuation, no commentary, no markdown, no translation. If the audio is silent or has no intelligible speech, output an empty string.";
 const GROQ_PROMPT_MAX_CHARS = 800;
@@ -232,7 +244,7 @@ function extractGeminiConfigKey(instance: ProviderInstanceConfig): SettingsSecre
 
 function collectCredentialCandidates(
   settings: ServerSettingsContract,
-  provider: EffectiveCloudSpeechProvider,
+  provider: ByoCloudSpeechProvider,
   reuseProviderCredentials: boolean,
 ): ReadonlyArray<SettingsSecretValue> {
   if (!reuseProviderCredentials) {
@@ -293,6 +305,121 @@ function collectCredentialCandidates(
       return [settings.cloudSpeechCredentials.xai, ...collectEnv("XAI_API_KEY")];
   }
 }
+
+function validateOrbisRelayUrl(rawUrl: string | undefined): string | null {
+  if (rawUrl === undefined || CONTROL_CHAR_PATTERN.test(rawUrl)) {
+    return null;
+  }
+  const trimmed = rawUrl.trim();
+  if (trimmed.length === 0) {
+    return null;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.username !== "" || parsed.password !== "") {
+    return null;
+  }
+  const protocol = parsed.protocol.toLowerCase();
+  const hostname = parsed.hostname.toLowerCase();
+  if (protocol === "https:") {
+    return trimmed.replace(/\/+$/u, "");
+  }
+  if (
+    protocol === "http:" &&
+    (hostname === "127.0.0.1" ||
+      hostname === "localhost" ||
+      hostname === "[::1]" ||
+      hostname === "::1")
+  ) {
+    return trimmed.replace(/\/+$/u, "");
+  }
+  return null;
+}
+
+function resolveOrbisRelaySttUrl(settings: ServerSettingsContract): string | null {
+  const explicitSetting = settings.orbisVoice?.relaySttUrl?.trim() ?? "";
+  const candidate =
+    explicitSetting.length > 0
+      ? explicitSetting
+      : process.env.ORBIS_VOICE_RELAY_URL?.trim() || DEFAULT_ORBIS_VOICE_RELAY_URL;
+  return validateOrbisRelayUrl(candidate);
+}
+
+function hasConfiguredSecretCandidate(candidate: SettingsSecretValue): boolean {
+  if (!candidate) return false;
+  if (isSecretReference(candidate)) return true;
+  const trimmed = candidate.trim();
+  return trimmed.length > 0 && isApiKey(trimmed);
+}
+
+export function hasAvailableStt(
+  settings: ServerSettingsContract,
+  options?: { readonly reuseProviderCredentials?: boolean },
+): boolean {
+  const reuse =
+    options?.reuseProviderCredentials ?? settings.orbisVoice?.reuseProviderCredentials ?? true;
+  for (const provider of EFFECTIVE_PROVIDER_PRIORITY) {
+    const candidates = collectCredentialCandidates(settings, provider, reuse);
+    if (candidates.some(hasConfiguredSecretCandidate)) {
+      return true;
+    }
+  }
+  return resolveOrbisRelaySttUrl(settings) !== null;
+}
+
+export const transcribeWithRelay = Effect.fn("CloudSpeech.transcribeWithRelay")(
+  function* (
+    relayUrl: string,
+    audioBytes: ArrayBuffer | Uint8Array,
+    options: SpeechTranscriptionOptions,
+    mimeType = "audio/wav",
+  ) {
+    const validBase = validateOrbisRelayUrl(relayUrl);
+    if (validBase === null) {
+      return yield* new CloudSpeechError({ provider: "openai", reason: "unavailable" });
+    }
+    const http = yield* HttpClient.HttpClient;
+    const language = effectiveSpeechLanguage(cloudSpeechLanguages, options.speechLanguage);
+    const bodyBytes = audioBytes instanceof Uint8Array ? audioBytes : new Uint8Array(audioBytes);
+    const normalizedMime = mimeType.trim() || "audio/wav";
+    let request = HttpClientRequest.post(`${validBase}/v1/transcribe`).pipe(
+      HttpClientRequest.bodyUint8Array(bodyBytes, normalizedMime),
+    );
+    if (language !== "auto") {
+      request = request.pipe(HttpClientRequest.setHeader("X-Orbis-Language", language));
+    }
+    const unavailable = () => new CloudSpeechError({ provider: "openai", reason: "unavailable" });
+    const response = yield* http
+      .execute(request)
+      .pipe(
+        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+        Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+        Effect.mapError(unavailable),
+      );
+    if (response.status < 200 || response.status >= 300) {
+      return yield* new CloudSpeechError({
+        provider: "openai",
+        reason: mapHttpStatusToReason("openai", response.status),
+      });
+    }
+    const { text } = yield* HttpClientResponse.schemaBodyJson(EnvironmentSpeechTranscriptionResult)(
+      response,
+    ).pipe(Effect.mapError(unavailable));
+    return postProcessTranscript(text, language, options);
+  },
+  (effect) =>
+    effect.pipe(
+      Effect.timeoutOrElse({
+        duration: RELAY_TIMEOUT,
+        orElse: () =>
+          Effect.fail(new CloudSpeechError({ provider: "openai", reason: "unavailable" })),
+      }),
+    ),
+);
 
 const transcribeWithGemini = Effect.fn("CloudSpeech.transcribeWithGemini")(
   function* (
@@ -473,7 +600,7 @@ export const layer = Layer.effect(
 
     const resolveProviderKey = Effect.fnUntraced(function* (
       serverSettings: ServerSettingsContract,
-      provider: EffectiveCloudSpeechProvider,
+      provider: ByoCloudSpeechProvider,
       reuseProviderCredentials: boolean,
       invalidateSecret: boolean,
     ) {
@@ -576,7 +703,7 @@ export const layer = Layer.effect(
           const key = yield* resolveProviderKey(serverSettings, provider, reuse, false);
           if (key !== null) return provider;
         }
-        return null;
+        return resolveOrbisRelaySttUrl(serverSettings) !== null ? "relay" : null;
       },
     );
 
@@ -590,16 +717,17 @@ export const layer = Layer.effect(
         Effect.mapError(() => new CloudSpeechError({ provider: "openai", reason: "unavailable" })),
       );
       const candidates: Array<{
-        readonly provider: EffectiveCloudSpeechProvider;
+        readonly provider: ByoCloudSpeechProvider;
         readonly key: string;
       }> = [];
       for (const provider of EFFECTIVE_PROVIDER_PRIORITY) {
         const key = yield* resolveProviderKey(serverSettings, provider, reuse, true);
         if (key !== null) candidates.push({ provider, key });
       }
-      if (candidates.length === 0) return null;
+      const relayUrl = resolveOrbisRelaySttUrl(serverSettings);
+      if (candidates.length === 0 && relayUrl === null) return null;
 
-      const firstProvider = candidates[0]!.provider;
+      const firstProvider = candidates[0]?.provider ?? "openai";
       const samples = yield* Effect.try({
         try: () => decodeSpeechPcm(pcmBytes),
         catch: () =>
@@ -659,6 +787,20 @@ export const layer = Layer.effect(
         }
         if (provider !== "gemini" || lastError === null) {
           lastError = outcome.error;
+        }
+      }
+
+      if (relayUrl !== null) {
+        const relayOutcome = yield* transcribeWithRelay(relayUrl, audio, options, "audio/wav").pipe(
+          Effect.provideService(HttpClient.HttpClient, http),
+          Effect.map((text) => ({ ok: true as const, text })),
+          Effect.catch((error) => Effect.succeed({ ok: false as const, error })),
+        );
+        if (relayOutcome.ok) {
+          return { text: relayOutcome.text, provider: "relay" as const };
+        }
+        if (lastError === null) {
+          lastError = relayOutcome.error;
         }
       }
 

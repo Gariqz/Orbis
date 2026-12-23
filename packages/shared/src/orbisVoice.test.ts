@@ -1,13 +1,16 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  buildOrbisConversationPrompt,
   classifyOrbisFastIntent,
   classifyVoiceIntentTier,
   decodeTurnAudioFrame,
+  detectMixedOrIndonesianLanguage,
   encodeTurnAudioFrame,
   float32ToPcm16,
   isHallucinatedTranscript,
   matchOrbisWakeWord,
+  ORBIS_VOICE_MAX_HISTORY_TURNS,
   parseVoiceApprovalDecision,
   pcm16ToFloat32,
   splitSpeechClauses,
@@ -509,5 +512,37 @@ describe("isHallucinatedTranscript", () => {
     for (const input of ["ya", "no", "ok", "stop", "orbis", "Cek git status.", "orbis (test)"]) {
       expect(isHallucinatedTranscript(input)).toBe(false);
     }
+  });
+});
+
+describe("detectMixedOrIndonesianLanguage", () => {
+  it("classifies pure Indonesian, pure English, and mixed code-switching", () => {
+    expect(detectMixedOrIndonesianLanguage("Tolong catat pengeluaran kopi hari ini ya")).toBe("id");
+    expect(detectMixedOrIndonesianLanguage("What is on my schedule tomorrow morning?")).toBe("en");
+    expect(detectMixedOrIndonesianLanguage("Tolong check schedule meeting hari ini for me")).toBe(
+      "mixed",
+    );
+    expect(detectMixedOrIndonesianLanguage("")).toBe("en");
+  });
+});
+
+describe("buildOrbisConversationPrompt", () => {
+  it("omits conversation_history when empty and includes bounded recent turns otherwise", () => {
+    const empty = buildOrbisConversationPrompt([], "Halo Orbis");
+    expect(empty).not.toContain("<conversation_history>");
+    expect(empty).toContain("<user_message>\nHalo Orbis\n</user_message>");
+
+    const history = Array.from({ length: ORBIS_VOICE_MAX_HISTORY_TURNS + 3 }, (_, idx) => [
+      { role: "user" as const, text: `pesan user ${idx}` },
+      { role: "assistant" as const, text: `balasan orbis ${idx}` },
+    ]).flat();
+
+    const prompt = buildOrbisConversationPrompt(history, "lanjutkan yang tadi");
+    expect(prompt).toContain("<conversation_history>");
+    expect(prompt).not.toContain("pesan user 0");
+    expect(prompt).not.toContain("pesan user 2");
+    expect(prompt).toContain("User: pesan user 3");
+    expect(prompt).toContain("Orbis: balasan orbis 12");
+    expect(prompt).toContain("<user_message>\nlanjutkan yang tadi\n</user_message>");
   });
 });

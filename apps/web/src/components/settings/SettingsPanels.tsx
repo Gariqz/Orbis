@@ -40,6 +40,7 @@ import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../..
 import { AboutVersionTitle } from "./AboutVersionTitle";
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
 import { MobileAppSettingsRow } from "./MobileAppSettingsRow";
+import { openDesktopUpdateModal } from "../../components/DesktopUpdateModal";
 import {
   canCheckForUpdate,
   getDesktopUpdateActionError,
@@ -225,6 +226,11 @@ function AboutVersionSection() {
     const bridge = window.desktopBridge;
     if (!bridge) return;
 
+    if (isTauri) {
+      openDesktopUpdateModal({ checkIfIdle: true });
+      return;
+    }
+
     const action = updateState ? resolveDesktopUpdateButtonAction(updateState) : "none";
 
     if (action === "download") {
@@ -323,8 +329,12 @@ function AboutVersionSection() {
 
   const action = updateState ? resolveDesktopUpdateButtonAction(updateState) : "none";
   const buttonTooltip = updateState ? getDesktopUpdateButtonTooltip(updateState, messages) : null;
-  const buttonDisabled =
-    action === "none"
+  const buttonDisabled = isTauri
+    ? !hasDesktopBridge ||
+      typeof window.desktopBridge?.checkForUpdate !== "function" ||
+      updateState?.enabled === false ||
+      updateState?.status === "disabled"
+    : action === "none"
       ? !canCheckForUpdate(updateState)
       : isDesktopUpdateButtonDisabled(updateState);
 
@@ -333,7 +343,7 @@ function AboutVersionSection() {
     checking: gt`Checking…`,
     downloading: gt`Downloading…`,
     // Off its track, "up to date" only means no switch is pending; Review moves it.
-    ...(appOffTrack ? {} : { "up-to-date": gt`Up to Date` }),
+    ...(appOffTrack || isTauri ? {} : { "up-to-date": gt`Up to Date` }),
   };
   const buttonLabel =
     actionLabel[action] ?? statusLabel[updateState?.status ?? ""] ?? gt`Check for Updates`;
@@ -2709,7 +2719,7 @@ export function AboutSettingsPanel() {
             }
           />
         ) : null}
-        {isElectron || HOSTED_APP_CHANNEL ? (
+        {isElectron || isTauri || HOSTED_APP_CHANNEL ? (
           <AboutVersionSection />
         ) : (
           <>

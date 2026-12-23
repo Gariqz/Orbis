@@ -3,6 +3,7 @@ mod backend;
 mod commands;
 mod deeplink;
 mod drop_files;
+mod macos_speech;
 mod menu;
 mod notifications;
 mod os_control;
@@ -55,7 +56,8 @@ const VOICE_HUD_HEIGHT: f64 = 200.0;
 const VOICE_HUD_TOP_MARGIN: f64 = 8.0;
 const AUTO_UNLOAD_GRACE_SECS: u64 = 180;
 const BACKGROUND_UPDATE_INITIAL_DELAY_SECS: u64 = 12;
-const BACKGROUND_UPDATE_INTERVAL_SECS: u64 = 4 * 60 * 60;
+const BACKGROUND_UPDATE_INTERVAL_SECS: u64 = 30 * 60;
+const FOCUS_UPDATE_COOLDOWN_SECS: u64 = 15 * 60;
 
 const VOICE_BRIDGE_PATCH_SCRIPT: &str = r#"(() => {
   if (typeof window === "undefined" || !window.desktopBridge) return;
@@ -117,6 +119,8 @@ const VOICE_BRIDGE_PATCH_SCRIPT: &str = r#"(() => {
     });
   window.desktopBridge.requestMicrophonePermission = () =>
     invoke("request_microphone_permission");
+  window.desktopBridge.requestSpeechRecognitionPermission = () =>
+    invoke("request_speech_recognition_permission");
   window.desktopBridge.getVoiceHudState = () => invoke("get_voice_hud_state");
   window.desktopBridge.sendVoiceHudAction = (action) =>
     invoke("send_voice_hud_action", { action: String(action ?? "") });
@@ -316,6 +320,7 @@ fn attach_main_window_events(app: &AppHandle, window: &WebviewWindow) {
         }
         WindowEvent::Focused(true) => {
             cancel_auto_unload_timer(&app_for_events);
+            trigger_debounced_focus_update_check(&app_for_events);
         }
         WindowEvent::CloseRequested { api, .. } => {
             capture_and_save_window_bounds(&app_for_events, &window_for_events);
@@ -654,6 +659,45 @@ pub fn update_voice_hud(app: &AppHandle, snapshot: crate::voice_daemon::VoiceHud
     });
 }
 
+fn should_run_focus_update_check(
+    last_epoch: &AtomicU64,
+    now_epoch: u64,
+    cooldown_secs: u64,
+) -> bool {
+    loop {
+        let prev = last_epoch.load(Ordering::Acquire);
+        if now_epoch.saturating_sub(prev) < cooldown_secs {
+            return false;
+        }
+        if last_epoch
+            .compare_exchange(prev, now_epoch, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            return true;
+        }
+    }
+}
+
+fn trigger_debounced_focus_update_check(app: &AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    if state.explicit_quit.load(Ordering::Acquire) {
+        return;
+    }
+    let now_epoch = os_control::current_epoch_secs();
+    if should_run_focus_update_check(
+        &state.last_focus_update_check_epoch_secs,
+        now_epoch,
+        FOCUS_UPDATE_COOLDOWN_SECS,
+    ) {
+        let app_for_update = app.clone();
+        tauri::async_runtime::spawn(async move {
+            run_background_update_check(&app_for_update).await;
+        });
+    }
+}
+
 pub fn cancel_auto_unload_timer(app: &AppHandle) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
@@ -747,6 +791,10 @@ fn hide_main_window_to_tray(
 
 pub fn reveal_main_window(app: &AppHandle) {
     reveal_main_window_to(app, None);
+}
+
+pub fn reveal_main_window_to_route(app: &AppHandle, route: &str) {
+    reveal_main_window_to(app, Some(route));
 }
 
 fn reveal_main_window_to(app: &AppHandle, route: Option<&str>) {
@@ -1551,6 +1599,9 @@ pub fn run() {
                 tray_pause_automations: Mutex::new(Some(tray_handles.pause_automations)),
                 tray_voice_toggle: Mutex::new(Some(tray_handles.voice_toggle)),
                 tray_voice_mute: Mutex::new(Some(tray_handles.voice_mute)),
+                last_focus_update_check_epoch_secs: AtomicU64::new(
+                    os_control::current_epoch_secs(),
+                ),
             });
 
             let handle_for_voice = app.handle().clone();
@@ -1604,6 +1655,10 @@ pub fn run() {
                 if backend_for_ready.wait_until_ready().await.is_ok() {
                     let updated = backend_for_ready.bootstraps();
                     let _ = handle_for_ready.emit("t3:bootstraps-changed", updated);
+                    let handle_for_hud = handle_for_ready.clone();
+                    let _ = handle_for_ready.run_on_main_thread(move || {
+                        let _ = ensure_voice_hud_window(&handle_for_hud);
+                    });
                 }
             });
 
@@ -1683,6 +1738,7 @@ pub fn run() {
             commands::trigger_voice_capture,
             commands::trigger_voice_hud,
             commands::request_microphone_permission,
+            commands::request_speech_recognition_permission,
             commands::get_voice_hud_state,
             commands::send_voice_hud_action,
             commands::get_os_control_status,
@@ -1770,6 +1826,7 @@ mod tests {
         assert!(script.contains(r#""baseName":"Orbis""#));
         assert!(!script.contains("T3 Code Rust"));
         assert!(script.contains("requestMicrophonePermission"));
+        assert!(script.contains("requestSpeechRecognitionPermission"));
         assert!(script.contains("getVoiceHudState"));
         assert!(script.contains("sendVoiceHudAction"));
         assert!(script.contains("triggerVoiceHud"));
@@ -1893,5 +1950,26 @@ mod tests {
         );
         assert_eq!(select_monitor_rect_for_point(9999.0, 9999.0, &monitors), None);
         assert_eq!(select_monitor_rect_for_point(f64::NAN, 100.0, &monitors), None);
+    }
+
+    #[test]
+    fn focus_update_check_respects_15_minute_cooldown() {
+        let last = AtomicU64::new(1_000);
+        assert!(!should_run_focus_update_check(
+            &last,
+            1_000 + 899,
+            FOCUS_UPDATE_COOLDOWN_SECS
+        ));
+        assert!(should_run_focus_update_check(
+            &last,
+            1_000 + 900,
+            FOCUS_UPDATE_COOLDOWN_SECS
+        ));
+        assert_eq!(last.load(Ordering::Acquire), 1_900);
+        assert!(!should_run_focus_update_check(
+            &last,
+            1_900 + 100,
+            FOCUS_UPDATE_COOLDOWN_SECS
+        ));
     }
 }

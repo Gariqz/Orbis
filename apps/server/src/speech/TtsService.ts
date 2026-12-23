@@ -6,6 +6,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { detectMixedOrIndonesianLanguage } from "@t3tools/shared/orbisVoice";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -363,7 +364,7 @@ export function escapeXmlForSsml(text: string): string {
   });
 }
 
-export function resolveEdgeVoice(lang: "id" | "en", overrideVoiceId?: string): string {
+export function resolveEdgeVoice(lang: "id" | "en" | "mixed", overrideVoiceId?: string): string {
   const trimmed = overrideVoiceId?.trim();
   if (trimmed && trimmed.length > 0) return trimmed;
   return lang === "id" ? "id-ID-GadisNeural" : "en-US-AvaMultilingualNeural";
@@ -393,9 +394,9 @@ function buildEdgeTtsHeaders(): Record<string, string> {
   };
 }
 
-export function buildEdgeSsml(text: string, voice: string, lang: "id" | "en"): string {
+export function buildEdgeSsml(text: string, voice: string, lang: "id" | "en" | "mixed"): string {
   const xmlLang = lang === "id" ? "id-ID" : "en-US";
-  const rate = lang === "id" ? "+16%" : "+14%";
+  const rate = lang === "id" ? "+16%" : "+12%";
   return `<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='${xmlLang}'><voice name='${escapeXmlForSsml(voice)}'><prosody rate='${rate}'>${escapeXmlForSsml(text)}</prosody></voice></speak>`;
 }
 
@@ -652,7 +653,7 @@ const makeTtsService = Effect.fnUntraced(function* (testOptions?: TtsServiceTest
 
   const synthesizeEdge = Effect.fn("TtsService.synthesizeEdge")(function* (
     text: string,
-    lang: "id" | "en",
+    lang: "id" | "en" | "mixed",
     overrideVoiceId?: string,
   ): Effect.fn.Return<RawSynthesizeResult, TtsError> {
     if (now() < edgeCircuitOpenUntilMs) {
@@ -1273,11 +1274,12 @@ const makeTtsService = Effect.fnUntraced(function* (testOptions?: TtsServiceTest
     engine: ConcreteTtsEngine,
     text: string,
     lang: "id" | "en",
+    edgeLang: "id" | "en" | "mixed",
     input: TtsSynthesizeInput,
   ): Effect.Effect<RawSynthesizeResult, TtsError> => {
     switch (engine) {
       case "edge":
-        return synthesizeEdge(text, lang, input.voiceId);
+        return synthesizeEdge(text, edgeLang, input.voiceId);
       case "local-onnx":
         return synthesizeLocalOnnx(text, lang, input);
       case "openai":
@@ -1296,10 +1298,16 @@ const makeTtsService = Effect.fnUntraced(function* (testOptions?: TtsServiceTest
         return yield* new TtsError({ reason: "empty_text" });
       }
 
+      const detectedMixed = detectMixedOrIndonesianLanguage(sanitizedText);
       const language: "id" | "en" =
         input.language && input.language !== "auto"
           ? input.language
-          : detectSpeechLanguage(sanitizedText);
+          : detectedMixed === "id"
+            ? "id"
+            : detectedMixed === "en"
+              ? "en"
+              : detectSpeechLanguage(sanitizedText);
+      const edgeLanguage: "id" | "en" | "mixed" = detectedMixed === "mixed" ? "mixed" : language;
 
       const requestedEngine = input.engine ?? "auto";
       let rawResult: RawSynthesizeResult;
@@ -1313,9 +1321,13 @@ const makeTtsService = Effect.fnUntraced(function* (testOptions?: TtsServiceTest
         let chosen: RawSynthesizeResult | undefined;
         let lastError: TtsError | undefined;
         for (const candidate of cascade) {
-          const attempt = yield* runEngine(candidate, sanitizedText, language, input).pipe(
-            Effect.result,
-          );
+          const attempt = yield* runEngine(
+            candidate,
+            sanitizedText,
+            language,
+            edgeLanguage,
+            input,
+          ).pipe(Effect.result);
           if (Result.isSuccess(attempt)) {
             chosen = attempt.success;
             break;
@@ -1327,7 +1339,7 @@ const makeTtsService = Effect.fnUntraced(function* (testOptions?: TtsServiceTest
         }
         rawResult = chosen;
       } else {
-        rawResult = yield* runEngine(requestedEngine, sanitizedText, language, input);
+        rawResult = yield* runEngine(requestedEngine, sanitizedText, language, edgeLanguage, input);
       }
 
       if (input.format !== "raw" && !rawResult.isOpus) {

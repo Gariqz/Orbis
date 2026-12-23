@@ -2137,6 +2137,7 @@ export const OrbisVoiceConfig = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_ORBIS_WAKE_LOCAL_MODEL_ID)),
   ),
   reuseProviderCredentials: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  relaySttUrl: Schema.optionalKey(Schema.String),
 });
 export type OrbisVoiceConfig = typeof OrbisVoiceConfig.Type;
 export const DEFAULT_ORBIS_VOICE: OrbisVoiceConfig = Schema.decodeSync(OrbisVoiceConfig)({});

@@ -1,31 +1,49 @@
 import {
   AuthOrchestrationOperateScope,
+  DEFAULT_MODEL_BY_PROVIDER,
   DEFAULT_ORBIS_VOICE,
   DEFAULT_ORBIS_WAKE_LOCAL_MODEL_ID,
   DEFAULT_PRIVACY_FIREWALL,
   DEFAULT_SERVER_SETTINGS,
   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+  DEFAULT_TEXT_GENERATION_MODEL,
+  DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
+  isProviderAvailable,
+  isProviderTextGenerationCapable,
+  type ModelSelection,
   ORBIS_VOICE_MAX_AUDIO_BYTES,
   ORBIS_VOICE_WS_PATH,
   OrbisVoiceClientMessage,
   type OrbisVoiceLanguage,
   type OrbisVoiceMode,
   OrbisVoiceServerEvent,
+  ProviderInstanceId,
+  resolveProviderInstanceEnabled,
+  type ServerProvider,
+  type ServerSettings as ServerSettingsContract,
   type SpeechTranscriptionOptions,
+  textGeneratorForSelection,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
+import { readCustomModelEntries } from "@t3tools/shared/model";
 import {
+  buildOrbisConversationPrompt,
   classifyOrbisFastIntent,
   classifyVoiceIntentTier,
   encodeTurnAudioFrame,
   isHallucinatedTranscript,
   matchOrbisWakeWord,
+  ORBIS_VOICE_MAX_HISTORY_TURNS,
+  type OrbisVoiceHistoryEntry,
   parseVoiceApprovalDecision,
   pcm16ToFloat32,
   splitSpeechClauses,
 } from "@t3tools/shared/orbisVoice";
 import { scrubSensitiveContent } from "@t3tools/shared/privacyFirewall";
-import { resolveSpeechPostProcessingModelSelection } from "@t3tools/shared/serverSettings";
+import {
+  isModelSelectionProviderEnabled,
+  resolveSpeechPostProcessingModelSelection,
+} from "@t3tools/shared/serverSettings";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
@@ -62,6 +80,7 @@ import * as ProactivePredictionService from "../life/ProactivePredictionService.
 import * as TimeTravelRecallService from "../life/TimeTravelRecallService.ts";
 import * as OsControlService from "../osControl/OsControlService.ts";
 import * as EphemeralClipboardService from "../peer/EphemeralClipboardService.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { decodeAudioTo16kMonoFloat32Pcm } from "../speech/audioDecode.ts";
 import * as CloudSpeech from "../speech/CloudSpeech.ts";
@@ -101,14 +120,201 @@ const decodeBootstrapWakeModelBody = Schema.decodeUnknownEffect(
   Schema.fromJsonString(BootstrapWakeModelBody),
 );
 
-function buildOrbisChatPrompt(userText: string): string {
-  return `You are Orbis, a concise bilingual (Indonesian & English) voice assistant. Reply directly to the user's message in 1-2 short natural spoken sentences matching the user's language. No markdown, no bullet lists, no code blocks.
+const MAX_CONVERSATION_SESSIONS = 64;
+const CONVERSATION_HISTORY_TTL_MS = 5 * 60 * 1000;
+const MAX_CONVERSATION_ENTRIES = ORBIS_VOICE_MAX_HISTORY_TURNS * 2;
+const conversationHistories = new Map<
+  string,
+  { readonly entries: Array<OrbisVoiceHistoryEntry>; updatedAt: number }
+>();
 
-<user_message>
-${userText}
-</user_message>
+export function resetOrbisConversationHistoriesForTest(): void {
+  conversationHistories.clear();
+}
 
-Return only a JSON object with a single "transcription" string containing your spoken reply. Do not include Markdown fences or commentary.`;
+function pruneExpiredConversationHistories(nowMs: number): void {
+  for (const [key, value] of conversationHistories) {
+    if (nowMs - value.updatedAt > CONVERSATION_HISTORY_TTL_MS) {
+      conversationHistories.delete(key);
+    }
+  }
+}
+
+function getOrbisConversationHistory(
+  sessionId: string,
+  nowMs: number,
+): ReadonlyArray<OrbisVoiceHistoryEntry> {
+  pruneExpiredConversationHistories(nowMs);
+  const existing = conversationHistories.get(sessionId);
+  if (!existing) return [];
+  return existing.entries.slice();
+}
+
+function appendOrbisConversationHistory(
+  sessionId: string,
+  userText: string,
+  assistantText: string,
+  nowMs: number,
+): void {
+  pruneExpiredConversationHistories(nowMs);
+  const cleanUser = userText.trim();
+  const cleanAssistant = assistantText.trim();
+  if (cleanUser.length === 0 && cleanAssistant.length === 0) return;
+
+  const existing = conversationHistories.get(sessionId);
+  const nextEntries = existing ? [...existing.entries] : [];
+  if (cleanUser.length > 0) {
+    nextEntries.push({ role: "user", text: cleanUser });
+  }
+  if (cleanAssistant.length > 0) {
+    nextEntries.push({ role: "assistant", text: cleanAssistant });
+  }
+  const boundedEntries =
+    nextEntries.length > MAX_CONVERSATION_ENTRIES
+      ? nextEntries.slice(-MAX_CONVERSATION_ENTRIES)
+      : nextEntries;
+
+  // Refresh insertion order so LRU eviction drops the oldest session.
+  conversationHistories.delete(sessionId);
+  conversationHistories.set(sessionId, { entries: boundedEntries, updatedAt: nowMs });
+  while (conversationHistories.size > MAX_CONVERSATION_SESSIONS) {
+    const oldestKey = conversationHistories.keys().next().value;
+    if (oldestKey === undefined) break;
+    conversationHistories.delete(oldestKey);
+  }
+}
+
+const ORBIS_CHAT_PROVIDER_PREFERENCE: ReadonlyArray<string> = [
+  "antigravity",
+  "gemini",
+  "opencode",
+  "claudeAgent",
+  "codex",
+  "cursor",
+  "muse",
+  "pi",
+  "kiro",
+  "fx",
+  "acpRegistry",
+];
+
+function providerPreferenceRank(driver: string): number {
+  const index = ORBIS_CHAT_PROVIDER_PREFERENCE.indexOf(driver);
+  return index === -1 ? ORBIS_CHAT_PROVIDER_PREFERENCE.length : index;
+}
+
+function isSnapshotChatUsable(snapshot: ServerProvider, requireAuthenticated: boolean): boolean {
+  return (
+    snapshot.enabled &&
+    snapshot.installed &&
+    snapshot.status !== "error" &&
+    isProviderAvailable(snapshot) &&
+    isProviderTextGenerationCapable(snapshot) &&
+    (requireAuthenticated
+      ? snapshot.auth.status === "authenticated"
+      : snapshot.auth.status !== "unauthenticated")
+  );
+}
+
+function pickModelForSnapshot(snapshot: ServerProvider): string {
+  const preferred =
+    DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[snapshot.driver] ??
+    DEFAULT_MODEL_BY_PROVIDER[snapshot.driver];
+  if (preferred) {
+    const listed = snapshot.models.find((model) => model.slug === preferred);
+    if (!listed || listed.supportsTextGeneration !== false) {
+      return preferred;
+    }
+  }
+  return (
+    snapshot.models.find((model) => model.isDefault && model.supportsTextGeneration !== false)
+      ?.slug ??
+    snapshot.models.find((model) => model.supportsTextGeneration !== false)?.slug ??
+    DEFAULT_TEXT_GENERATION_MODEL
+  );
+}
+
+export function resolveOrbisChatModelSelection(
+  settings: ServerSettingsContract,
+  snapshots?: ReadonlyArray<ServerProvider>,
+): ModelSelection | null {
+  const isUsableSelection = (
+    selection: ModelSelection | null | undefined,
+  ): selection is ModelSelection => {
+    if (!selection) return false;
+    if (!isModelSelectionProviderEnabled(settings, selection)) return false;
+    if (
+      snapshots === undefined ||
+      textGeneratorForSelection(settings, selection.instanceId) !== undefined
+    ) {
+      return true;
+    }
+    const snap = snapshots.find((candidate) => candidate.instanceId === selection.instanceId);
+    return snap !== undefined && isSnapshotChatUsable(snap, false);
+  };
+
+  if (isUsableSelection(settings.speechPostProcessingModelSelection)) {
+    return settings.speechPostProcessingModelSelection;
+  }
+  if (isUsableSelection(settings.defaultModelSelection)) {
+    return settings.defaultModelSelection;
+  }
+  const speechPost = resolveSpeechPostProcessingModelSelection(settings, snapshots);
+  if (isUsableSelection(speechPost)) {
+    return speechPost;
+  }
+
+  if (snapshots && snapshots.length > 0) {
+    for (const requireAuthenticated of [true, false]) {
+      const candidates = snapshots
+        .filter(
+          (snap) => snap.driver !== "grok" && isSnapshotChatUsable(snap, requireAuthenticated),
+        )
+        .toSorted((a, b) => providerPreferenceRank(a.driver) - providerPreferenceRank(b.driver));
+      const best = candidates[0];
+      if (best) {
+        return { instanceId: best.instanceId, model: pickModelForSnapshot(best) };
+      }
+    }
+  }
+
+  for (const [id, generator] of Object.entries(settings.textGenerators)) {
+    if (generator.enabled !== false) {
+      return {
+        instanceId: ProviderInstanceId.make(id),
+        model: DEFAULT_TEXT_GENERATION_MODEL,
+      };
+    }
+  }
+
+  const enabledInstances = Object.entries(settings.providerInstances)
+    .filter(
+      ([, instance]) => instance.driver !== "grok" && resolveProviderInstanceEnabled(instance),
+    )
+    .toSorted(
+      ([, a], [, b]) => providerPreferenceRank(a.driver) - providerPreferenceRank(b.driver),
+    );
+  const firstInstance = enabledInstances[0];
+  if (firstInstance) {
+    const [id, instance] = firstInstance;
+    const customModels = (instance.config as { readonly customModels?: unknown } | undefined)
+      ?.customModels;
+    const model =
+      DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[instance.driver] ??
+      DEFAULT_MODEL_BY_PROVIDER[instance.driver] ??
+      readCustomModelEntries(customModels)[0]?.slug ??
+      DEFAULT_TEXT_GENERATION_MODEL;
+    return {
+      instanceId: ProviderInstanceId.make(id),
+      model,
+    };
+  }
+
+  if (isUsableSelection(settings.fallbackModelSelection)) {
+    return settings.fallbackModelSelection;
+  }
+
+  return null;
 }
 
 function defaultChatFallbackReply(scrubbed: string, lang: "id" | "en"): string {
@@ -221,8 +427,12 @@ const ENGLISH_CUES = new Set([
 ]);
 
 export interface OrbisVoiceSocketDeps {
+  readonly sessionId?: string | undefined;
   readonly serverSettings?:
     | Pick<ServerSettings.ServerSettingsService["Service"], "getSettings">
+    | undefined;
+  readonly providerInstanceRegistry?:
+    | Pick<ProviderInstanceRegistry.ProviderInstanceRegistry["Service"], "listInstances">
     | undefined;
   readonly tts?: Pick<TtsService.TtsService["Service"], "synthesize"> | undefined;
   readonly cloudSpeech?:
@@ -378,6 +588,11 @@ export const runOrbisVoiceSocket = Effect.fn("orbisVoice.runSocket")(function* (
   const serverSettings =
     deps?.serverSettings ??
     Option.getOrUndefined(yield* Effect.serviceOption(ServerSettings.ServerSettingsService));
+  const providerInstanceRegistry =
+    deps?.providerInstanceRegistry ??
+    Option.getOrUndefined(
+      yield* Effect.serviceOption(ProviderInstanceRegistry.ProviderInstanceRegistry),
+    );
   const tts =
     deps?.tts ?? Option.getOrUndefined(yield* Effect.serviceOption(TtsService.TtsService));
   const cloudSpeech =
@@ -424,8 +639,10 @@ export const runOrbisVoiceSocket = Effect.fn("orbisVoice.runSocket")(function* (
   const activeAgentRunningRef = yield* Ref.make(false);
   const stoppedDeferred = yield* Deferred.make<void>();
 
+  const sessionKey = deps?.sessionId?.trim() || "anonymous";
   let ended = false;
   let sessionLanguage: OrbisVoiceLanguage = DEFAULT_ORBIS_VOICE.language;
+  let lastReplyLanguage: "id" | "en" = "en";
   let _sessionMode: OrbisVoiceMode = DEFAULT_ORBIS_VOICE.mode;
   let sessionVoiceReply = true;
   let sessionWakeWord: string | undefined = DEFAULT_ORBIS_VOICE.wakeWord;
@@ -487,6 +704,9 @@ export const runOrbisVoiceSocket = Effect.fn("orbisVoice.runSocket")(function* (
     if (yield* hasCloudSttConfigured(cloudSpeech, reuseProviderCredentials)) {
       return true;
     }
+    if (cloudSpeech && CloudSpeech.hasAvailableStt(settings, { reuseProviderCredentials })) {
+      return true;
+    }
     if (!speech) {
       return false;
     }
@@ -496,10 +716,23 @@ export const runOrbisVoiceSocket = Effect.fn("orbisVoice.runSocket")(function* (
     return status.supported && status.state !== "missing-model";
   });
 
+  const readProviderSnapshotsSafely = Effect.fnUntraced(function* () {
+    if (!providerInstanceRegistry) return undefined;
+    return yield* providerInstanceRegistry.listInstances.pipe(
+      Effect.flatMap((instances) =>
+        Effect.forEach(instances, (instance) => instance.snapshot.getSnapshot, {
+          concurrency: "unbounded",
+        }),
+      ),
+      Effect.orElseSucceed(() => undefined),
+    );
+  });
+
   const transcribeBufferedAudio = Effect.fn("orbisVoice.transcribeBufferedAudio")(function* (
     audioBytes: Uint8Array,
     language: OrbisVoiceLanguage,
     mimeType?: string,
+    localOnly = false,
   ) {
     const normalizedMime = mimeType?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
     let float32Bytes: Uint8Array;
@@ -551,7 +784,7 @@ export const runOrbisVoiceSocket = Effect.fn("orbisVoice.runSocket")(function* (
 
     let lastCloudError: string | null = null;
     let usedBestAvailable = false;
-    if (cloudSpeech?.transcribeBestAvailable) {
+    if (!localOnly && cloudSpeech?.transcribeBestAvailable) {
       const exit = yield* cloudSpeech
         .transcribeBestAvailable(float32Bytes, options, { reuseProviderCredentials })
         .pipe(Effect.exit);
@@ -575,7 +808,7 @@ export const runOrbisVoiceSocket = Effect.fn("orbisVoice.runSocket")(function* (
       }
     }
 
-    if (cloudSpeech && !usedBestAvailable) {
+    if (!localOnly && cloudSpeech && !usedBestAvailable) {
       const cloudKeys = yield* cloudSpeech.configured.pipe(
         Effect.orElseSucceed(() => ({ openai: false, xai: false, groq: false })),
       );
@@ -612,6 +845,10 @@ export const runOrbisVoiceSocket = Effect.fn("orbisVoice.runSocket")(function* (
       }
     }
 
+    if (localOnly) {
+      return { ok: false as const, reason: "local_unavailable" as const, message: "" };
+    }
+
     if (lastCloudError !== null) {
       return { ok: false as const, reason: "error" as const, message: lastCloudError };
     }
@@ -623,7 +860,7 @@ export const runOrbisVoiceSocket = Effect.fn("orbisVoice.runSocket")(function* (
     };
   });
 
-  const speakTextClauses = Effect.fnUntraced(function* (
+  const streamSpokenReply = Effect.fnUntraced(function* (
     turnId: number,
     text: string,
     language: "id" | "en",
@@ -636,9 +873,10 @@ export const runOrbisVoiceSocket = Effect.fn("orbisVoice.runSocket")(function* (
       (settings.orbisVoice ?? DEFAULT_ORBIS_VOICE).reuseProviderCredentials ?? true;
     const { openAiApiKey, geminiApiKey } = yield* resolveTtsApiKeys(reuseProviderCredentials);
     const clauses = splitSpeechClauses(text);
-    for (const clause of clauses) {
-      if (!(yield* shouldContinue())) return;
-      const audioResult = yield* tts
+    if (clauses.length === 0) return;
+
+    const synthesizeClause = (clause: string) =>
+      tts
         .synthesize({
           text: clause,
           engine: "auto",
@@ -649,34 +887,128 @@ export const runOrbisVoiceSocket = Effect.fn("orbisVoice.runSocket")(function* (
           ...(geminiApiKey ? { geminiApiKey } : {}),
         })
         .pipe(Effect.result);
-      if (Result.isFailure(audioResult)) {
-        yield* Effect.logWarning("Orbis voice clause TTS synthesis failed", {
-          cause: audioResult.failure,
-        });
-        continue;
+
+    const maxPrefetch = 2;
+    const fibers = new Array<
+      | Fiber.Fiber<Result.Result<TtsService.TtsSynthesizeResult, TtsService.TtsError>, never>
+      | undefined
+    >(clauses.length);
+    let nextToStart = 0;
+
+    const cleanupFibers = Effect.suspend(() =>
+      Effect.forEach(
+        fibers,
+        (fiber) => (fiber ? Fiber.interrupt(fiber).pipe(Effect.ignore) : Effect.void),
+        { concurrency: "unbounded", discard: true },
+      ),
+    );
+
+    yield* Effect.gen(function* () {
+      for (let i = 0; i < clauses.length; i += 1) {
+        if (!(yield* shouldContinue())) return;
+        while (nextToStart < clauses.length && nextToStart - i < maxPrefetch) {
+          if (!(yield* shouldContinue())) return;
+          const idx = nextToStart;
+          nextToStart += 1;
+          fibers[idx] = yield* synthesizeClause(clauses[idx]!).pipe(Effect.forkChild);
+        }
+        const fiber = fibers[i];
+        if (!fiber) return;
+        const audioResult = yield* Fiber.join(fiber);
+        fibers[i] = undefined;
+
+        if (!(yield* shouldContinue())) return;
+        if (Result.isFailure(audioResult)) {
+          yield* Effect.logWarning("Orbis voice clause TTS synthesis failed", {
+            cause: audioResult.failure,
+          });
+          continue;
+        }
+        const synthesized = audioResult.success;
+        const seq = nextSeq();
+        const binaryFrame = encodeTurnAudioFrame(turnId, synthesized.bytes);
+        yield* writeSemaphore.withPermits(1)(
+          Effect.gen(function* () {
+            if (ended || !(yield* shouldContinue())) return;
+            const metaEvent: OrbisVoiceServerEvent = {
+              type: "audio_meta",
+              turnId,
+              seq,
+              mimeType: synthesized.mimeType,
+              byteLength: synthesized.bytes.byteLength,
+            };
+            const metaJson = yield* encodeServerEvent(metaEvent).pipe(Effect.option);
+            if (Option.isSome(metaJson)) {
+              yield* writer.write(metaJson.value).pipe(Effect.ignore);
+              yield* writer.write(binaryFrame).pipe(Effect.ignore);
+            }
+          }),
+        );
       }
-      if (!(yield* shouldContinue())) return;
-      const synthesized = audioResult.success;
-      const seq = nextSeq();
-      const binaryFrame = encodeTurnAudioFrame(turnId, synthesized.bytes);
-      yield* writeSemaphore.withPermits(1)(
-        Effect.gen(function* () {
-          if (ended || !(yield* shouldContinue())) return;
-          const metaEvent: OrbisVoiceServerEvent = {
-            type: "audio_meta",
-            turnId,
-            seq,
-            mimeType: synthesized.mimeType,
-            byteLength: synthesized.bytes.byteLength,
-          };
-          const metaJson = yield* encodeServerEvent(metaEvent).pipe(Effect.option);
-          if (Option.isSome(metaJson)) {
-            yield* writer.write(metaJson.value).pipe(Effect.ignore);
-            yield* writer.write(binaryFrame).pipe(Effect.ignore);
-          }
-        }),
+    }).pipe(Effect.ensuring(cleanupFibers));
+  });
+
+  const handleApprovalReply = Effect.fnUntraced(function* (msg: {
+    readonly turnId: number;
+    readonly requestId: string;
+    readonly decision: "approve" | "deny";
+  }) {
+    const startMs = yield* Clock.currentTimeMillis;
+    const settings = yield* readSettingsSafely();
+    const replyLang: "id" | "en" =
+      sessionLanguage === "id" || sessionLanguage === "en" ? sessionLanguage : lastReplyLanguage;
+    const agentDecision = msg.decision === "approve" ? "accept" : "decline";
+    const res = orbisVoiceAgent
+      ? yield* orbisVoiceAgent.respondToPendingApproval(agentDecision, replyLang)
+      : {
+          handled: false,
+          spokenReply:
+            replyLang === "id"
+              ? "Tidak ada permintaan izin yang sedang menunggu."
+              : "There is no pending approval request.",
+        };
+
+    const replyText = res.handled
+      ? msg.decision === "approve"
+        ? replyLang === "id"
+          ? "Oke, dilanjutkan."
+          : "Okay, approved."
+        : replyLang === "id"
+          ? "Oke, dibatalkan."
+          : "Okay, cancelled."
+      : res.spokenReply;
+
+    yield* sendEvent({
+      type: "tool_pill",
+      turnId: msg.turnId,
+      label: "Approval",
+      status: res.handled ? "done" : "error",
+    });
+    yield* sendEvent({
+      type: "assistant_delta",
+      turnId: msg.turnId,
+      text: replyText,
+      final: true,
+    });
+
+    const orbisVoiceSettings = settings.orbisVoice ?? DEFAULT_ORBIS_VOICE;
+    const shouldSpeak =
+      sessionVoiceReply && orbisVoiceSettings.autoSpeakReplies && tts !== undefined;
+    if (shouldSpeak) {
+      let seq = 0;
+      yield* streamSpokenReply(
+        msg.turnId,
+        replyText,
+        replyLang,
+        () => Effect.succeed(!ended),
+        () => seq++,
       );
     }
+
+    const endMs = yield* Clock.currentTimeMillis;
+    const latencyMs = Math.max(0, Math.round(endMs - startMs));
+    yield* sendEvent({ type: "turn_done", turnId: msg.turnId, latencyMs, fastPath: true });
+    yield* sendEvent({ type: "state", phase: "listening", turnId: msg.turnId });
   });
 
   const tryHandlePendingApproval = Effect.fnUntraced(function* (
@@ -717,7 +1049,7 @@ export const runOrbisVoiceSocket = Effect.fn("orbisVoice.runSocket")(function* (
       sessionVoiceReply && orbisVoiceSettings.autoSpeakReplies && tts !== undefined;
     if (shouldSpeak) {
       let seq = 0;
-      yield* speakTextClauses(
+      yield* streamSpokenReply(
         turnId,
         res.spokenReply,
         replyLang,
@@ -752,7 +1084,7 @@ export const runOrbisVoiceSocket = Effect.fn("orbisVoice.runSocket")(function* (
           readonly audioBytes: Uint8Array;
           readonly mimeType?: string | undefined;
         },
-    options?: { readonly requireWakeWord?: boolean },
+    options?: { readonly requireWakeWord?: boolean; readonly localOnly?: boolean },
   ) {
     const startMs = yield* Clock.currentTimeMillis;
     const isCurrentTurn = () => Ref.get(activeTurnIdRef).pipe(Effect.map((id) => id === turnId));
@@ -764,10 +1096,18 @@ export const runOrbisVoiceSocket = Effect.fn("orbisVoice.runSocket")(function* (
     if (input.kind === "text") {
       rawText = input.text;
     } else {
-      const stt = yield* transcribeBufferedAudio(input.audioBytes, sessionLanguage, input.mimeType);
+      const localOnly = options?.localOnly === true || options?.requireWakeWord === true;
+      const stt = yield* transcribeBufferedAudio(
+        input.audioBytes,
+        sessionLanguage,
+        input.mimeType,
+        localOnly,
+      );
       if (!(yield* isCurrentTurn())) return;
       if (!stt.ok) {
-        if (stt.reason !== "empty") {
+        if (stt.reason === "local_unavailable") {
+          yield* sendEvent({ type: "wake_miss", turnId });
+        } else if (stt.reason !== "empty") {
           yield* sendEvent({ type: "error", turnId, message: stt.message });
         }
         yield* sendEvent({ type: "state", phase: "listening", turnId });
@@ -793,12 +1133,12 @@ export const runOrbisVoiceSocket = Effect.fn("orbisVoice.runSocket")(function* (
         yield* sendEvent({ type: "state", phase: "listening", turnId });
         return;
       }
+      yield* sendEvent({
+        type: "wake_ack",
+        turnId,
+        matchedPhrase: wakeMatch.matchedPhrase,
+      });
       if (wakeMatch.isStandaloneWake) {
-        yield* sendEvent({
-          type: "wake_ack",
-          turnId,
-          matchedPhrase: wakeMatch.matchedPhrase,
-        });
         yield* sendEvent({ type: "state", phase: "listening", turnId });
         return;
       }
@@ -821,6 +1161,7 @@ export const runOrbisVoiceSocket = Effect.fn("orbisVoice.runSocket")(function* (
         : commandText;
 
     const replyLang = resolveReplyLanguage(scrubbed, sessionLanguage);
+    lastReplyLanguage = replyLang;
     const intent = classifyOrbisFastIntent(scrubbed);
     const orbisVoiceSettings = settings.orbisVoice ?? DEFAULT_ORBIS_VOICE;
     const shouldSpeak =
@@ -1131,7 +1472,7 @@ export const runOrbisVoiceSocket = Effect.fn("orbisVoice.runSocket")(function* (
             replyLang === "id" ? "Siap, Orbis kerjakan sekarang." : "Got it, working on that now.";
           yield* sendEvent({ type: "assistant_delta", turnId, text: ackText, final: false });
           if (shouldSpeak) {
-            yield* speakTextClauses(turnId, ackText, replyLang, isCurrentTurn, () => nextTtsSeq++);
+            yield* streamSpokenReply(turnId, ackText, replyLang, isCurrentTurn, () => nextTtsSeq++);
           }
           if (!(yield* isCurrentTurn())) return;
           yield* sendEvent({ type: "state", phase: "thinking", turnId });
@@ -1171,13 +1512,18 @@ export const runOrbisVoiceSocket = Effect.fn("orbisVoice.runSocket")(function* (
                   risk: prompt.risk,
                 });
                 yield* sendEvent({
+                  type: "follow_up_window",
+                  turnId,
+                  durationMs: 12_000,
+                });
+                yield* sendEvent({
                   type: "assistant_delta",
                   turnId,
                   text: prompt.summary,
                   final: false,
                 });
                 if (shouldSpeak) {
-                  yield* speakTextClauses(
+                  yield* streamSpokenReply(
                     turnId,
                     prompt.summary,
                     replyLang,
@@ -1214,8 +1560,10 @@ export const runOrbisVoiceSocket = Effect.fn("orbisVoice.runSocket")(function* (
         }
 
         const fallbackReply = defaultChatFallbackReply(scrubbed, replyLang);
-        const modelSelection =
-          resolveSpeechPostProcessingModelSelection(settings) ?? settings.defaultModelSelection;
+        const snapshots = yield* readProviderSnapshotsSafely();
+        const modelSelection = resolveOrbisChatModelSelection(settings, snapshots);
+        const nowMs = yield* Clock.currentTimeMillis;
+        const history = getOrbisConversationHistory(sessionKey, nowMs);
 
         if (textGeneration && modelSelection) {
           yield* sendEvent({ type: "tool_pill", turnId, label: "Orbis AI", status: "running" });
@@ -1227,7 +1575,7 @@ export const runOrbisVoiceSocket = Effect.fn("orbisVoice.runSocket")(function* (
               return yield* textGeneration.generateTranscriptionPostProcessing({
                 cwd,
                 modelSelection,
-                prompt: buildOrbisChatPrompt(scrubbed),
+                prompt: buildOrbisConversationPrompt(history, scrubbed),
               });
             }),
           ).pipe(Effect.timeoutOption("8 seconds"), Effect.result);
@@ -1253,11 +1601,19 @@ export const runOrbisVoiceSocket = Effect.fn("orbisVoice.runSocket")(function* (
     }
 
     if (!(yield* isCurrentTurn())) return;
+    if (intent.kind !== "stop" && scrubbed.trim().length > 0) {
+      const historyNowMs = yield* Clock.currentTimeMillis;
+      const scrubbedReply =
+        privacy.enabled && privacy.strictPiiScrubbing
+          ? scrubSensitiveContent(reply, { strict: true }).scrubbedText
+          : reply;
+      appendOrbisConversationHistory(sessionKey, scrubbed, scrubbedReply, historyNowMs);
+    }
     yield* sendEvent({ type: "assistant_delta", turnId, text: reply, final: true });
 
     if (shouldSpeak && tts) {
       yield* sendEvent({ type: "state", phase: "speaking", turnId });
-      yield* speakTextClauses(turnId, reply, replyLang, isCurrentTurn, () => nextTtsSeq++);
+      yield* streamSpokenReply(turnId, reply, replyLang, isCurrentTurn, () => nextTtsSeq++);
     }
 
     if (!(yield* isCurrentTurn())) return;
@@ -1289,7 +1645,7 @@ export const runOrbisVoiceSocket = Effect.fn("orbisVoice.runSocket")(function* (
           readonly audioBytes: Uint8Array;
           readonly mimeType?: string | undefined;
         },
-    options?: { readonly requireWakeWord?: boolean },
+    options?: { readonly requireWakeWord?: boolean; readonly localOnly?: boolean },
   ) {
     latestTurnId = Math.max(latestTurnId, turnId);
     yield* cancelActiveTurn(turnId);
@@ -1388,17 +1744,29 @@ export const runOrbisVoiceSocket = Effect.fn("orbisVoice.runSocket")(function* (
         }
         case "utterance_text": {
           clearAudioBuffer();
+          const effectiveRequireWakeWord = msg.requireWakeWord ?? sessionRequireWakeWord;
           const hasPending = orbisVoiceAgent
             ? yield* orbisVoiceAgent.hasPendingApproval.pipe(Effect.orElseSucceed(() => false))
             : false;
           if (hasPending) {
             yield* Effect.gen(function* () {
+              if (effectiveRequireWakeWord) {
+                const wakeMatch = matchOrbisWakeWord(msg.text, sessionWakeWord);
+                if (!wakeMatch.matched) {
+                  yield* launchTurn(
+                    msg.turnId,
+                    { kind: "text", text: msg.text },
+                    { requireWakeWord: true },
+                  );
+                  return;
+                }
+              }
               const handled = yield* tryHandlePendingApproval(msg.turnId, msg.text);
               if (!handled) {
                 yield* launchTurn(
                   msg.turnId,
                   { kind: "text", text: msg.text },
-                  { requireWakeWord: sessionRequireWakeWord },
+                  { requireWakeWord: effectiveRequireWakeWord },
                 );
               }
             }).pipe(Effect.ignore, Effect.forkIn(scope));
@@ -1407,7 +1775,7 @@ export const runOrbisVoiceSocket = Effect.fn("orbisVoice.runSocket")(function* (
           yield* launchTurn(
             msg.turnId,
             { kind: "text", text: msg.text },
-            { requireWakeWord: sessionRequireWakeWord },
+            { requireWakeWord: effectiveRequireWakeWord },
           );
           return;
         }
@@ -1423,33 +1791,49 @@ export const runOrbisVoiceSocket = Effect.fn("orbisVoice.runSocket")(function* (
             yield* sendEvent({ type: "state", phase: "listening", turnId: msg.turnId });
             return;
           }
-          const requireWakeWord = msg.requireWakeWord ?? sessionRequireWakeWord;
+          const effectiveRequireWakeWord = msg.requireWakeWord ?? sessionRequireWakeWord;
+          const localOnly = effectiveRequireWakeWord === true || msg.localOnly === true;
           const hasPending = orbisVoiceAgent
             ? yield* orbisVoiceAgent.hasPendingApproval.pipe(Effect.orElseSucceed(() => false))
             : false;
           if (hasPending) {
             yield* Effect.gen(function* () {
-              const stt = yield* transcribeBufferedAudio(audioBytes, sessionLanguage, msg.mimeType);
+              const stt = yield* transcribeBufferedAudio(
+                audioBytes,
+                sessionLanguage,
+                msg.mimeType,
+                localOnly,
+              );
               if (!stt.ok) {
-                if (stt.reason !== "empty") {
+                if (stt.reason === "local_unavailable") {
+                  yield* sendEvent({ type: "wake_miss", turnId: msg.turnId });
+                } else if (stt.reason !== "empty") {
                   yield* sendEvent({ type: "error", turnId: msg.turnId, message: stt.message });
                 }
                 yield* sendEvent({ type: "state", phase: "listening", turnId: msg.turnId });
                 return;
               }
               if (isDroppedTranscript(stt.text)) {
-                if (requireWakeWord) {
+                if (effectiveRequireWakeWord) {
                   yield* sendEvent({ type: "wake_miss", turnId: msg.turnId });
                 }
                 yield* sendEvent({ type: "state", phase: "listening", turnId: msg.turnId });
                 return;
+              }
+              if (effectiveRequireWakeWord) {
+                const wakeMatch = matchOrbisWakeWord(stt.text, sessionWakeWord);
+                if (!wakeMatch.matched) {
+                  yield* sendEvent({ type: "wake_miss", turnId: msg.turnId });
+                  yield* sendEvent({ type: "state", phase: "listening", turnId: msg.turnId });
+                  return;
+                }
               }
               const handled = yield* tryHandlePendingApproval(msg.turnId, stt.text);
               if (!handled) {
                 yield* launchTurn(
                   msg.turnId,
                   { kind: "text", text: stt.text },
-                  { requireWakeWord },
+                  { requireWakeWord: effectiveRequireWakeWord },
                 );
               }
             }).pipe(Effect.ignore, Effect.forkIn(scope));
@@ -1458,8 +1842,13 @@ export const runOrbisVoiceSocket = Effect.fn("orbisVoice.runSocket")(function* (
           yield* launchTurn(
             msg.turnId,
             { kind: "audio", audioBytes, mimeType: msg.mimeType },
-            { requireWakeWord },
+            { requireWakeWord: effectiveRequireWakeWord, localOnly },
           );
+          return;
+        }
+        case "approval_reply": {
+          clearAudioBuffer();
+          yield* handleApprovalReply(msg).pipe(Effect.ignore, Effect.forkIn(scope));
           return;
         }
         case "barge_in": {
@@ -1563,9 +1952,13 @@ export const orbisVoiceRouteLayer = Layer.unwrap(
     const ephemeralClipboard = Option.getOrUndefined(
       yield* Effect.serviceOption(EphemeralClipboardService.EphemeralClipboardService),
     );
+    const providerInstanceRegistry = Option.getOrUndefined(
+      yield* Effect.serviceOption(ProviderInstanceRegistry.ProviderInstanceRegistry),
+    );
 
     const deps: OrbisVoiceSocketDeps = {
       serverSettings,
+      providerInstanceRegistry,
       tts,
       cloudSpeech,
       speech,
@@ -1593,7 +1986,10 @@ export const orbisVoiceRouteLayer = Layer.unwrap(
         if (!session.success.scopes.includes(AuthOrchestrationOperateScope))
           return HttpServerResponse.empty({ status: 403 });
         const socket = yield* request.upgrade;
-        yield* runOrbisVoiceSocket(socket, deps).pipe(Effect.scoped);
+        yield* runOrbisVoiceSocket(socket, {
+          ...deps,
+          sessionId: session.success.sessionId,
+        }).pipe(Effect.scoped);
         return HttpServerResponse.empty();
       }),
     );

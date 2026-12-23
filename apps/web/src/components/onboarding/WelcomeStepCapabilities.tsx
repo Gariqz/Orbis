@@ -116,8 +116,10 @@ export async function applyCapabilitiesSelection(input: {
     ]);
   }
 
-  if (!selection.alwaysOnVoice && window.desktopBridge?.setVoiceSettings) {
-    await window.desktopBridge.setVoiceSettings({ mode: "ptt" }).catch(() => undefined);
+  if (window.desktopBridge?.setVoiceSettings) {
+    await window.desktopBridge
+      .setVoiceSettings({ mode: selection.alwaysOnVoice ? "wake-word" : "ptt" })
+      .catch(() => undefined);
   }
 }
 

@@ -77,6 +77,8 @@ pub struct VoiceSettingsStatus {
     pub daemon_error: Option<String>,
     pub muted_until: Option<String>,
     pub microphone_permission: String,
+    pub speech_recognition_permission: String,
+    pub native_speech_available: bool,
     pub engine_kind: String,
 }
 
@@ -161,12 +163,15 @@ impl VoiceController {
                     )
                 }
             };
-        self.apply_settings(
+        let allow_daemon_start =
+            mode != "wake-word" || crate::os_control::microphone_permission_status() == "granted";
+        self.apply_settings_inner(
             app,
             &mode,
             &hotkey,
             &background_reaction,
             follow_up_window_seconds,
+            allow_daemon_start,
         )
     }
 
@@ -234,6 +239,9 @@ impl VoiceController {
             daemon_error: guard.daemon_error.clone(),
             muted_until: guard.muted_until_iso.clone(),
             microphone_permission: crate::os_control::microphone_permission_status().to_string(),
+            speech_recognition_permission: crate::os_control::speech_recognition_permission_status()
+                .to_string(),
+            native_speech_available: crate::macos_speech::supports_on_device_en(),
             engine_kind: guard.engine_kind.clone(),
         }
     }
@@ -245,6 +253,25 @@ impl VoiceController {
         hotkey: &str,
         background_reaction: &str,
         follow_up_window_seconds: u32,
+    ) -> VoiceSettingsStatus {
+        self.apply_settings_inner(
+            app,
+            mode,
+            hotkey,
+            background_reaction,
+            follow_up_window_seconds,
+            true,
+        )
+    }
+
+    fn apply_settings_inner(
+        &self,
+        app: &AppHandle,
+        mode: &str,
+        hotkey: &str,
+        background_reaction: &str,
+        follow_up_window_seconds: u32,
+        allow_daemon_start: bool,
     ) -> VoiceSettingsStatus {
         let _op_guard = match self.op_lock.lock() {
             Ok(guard) => guard,
@@ -315,14 +342,18 @@ impl VoiceController {
 
         if normalized_mode == "wake-word" {
             if !daemon_already_running {
-                let _ = self.start_builtin_daemon(
-                    app,
-                    normalized_reaction,
-                    normalized_follow_up,
-                    false,
-                    false,
-                    false,
-                );
+                if allow_daemon_start {
+                    let _ = self.start_builtin_daemon(
+                        app,
+                        normalized_reaction,
+                        normalized_follow_up,
+                        false,
+                        false,
+                        false,
+                    );
+                } else {
+                    crate::update_tray_voice_status(app, DaemonPhase::Off, false);
+                }
             } else {
                 let (phase, muted) = match self.inner.lock() {
                     Ok(guard) => (
@@ -388,6 +419,13 @@ impl VoiceController {
             old_daemon.shutdown();
         }
 
+        if crate::os_control::microphone_permission_status() == "not_determined" {
+            let _ = crate::os_control::request_microphone_permission();
+        }
+        if crate::os_control::speech_recognition_permission_status() == "not_determined" {
+            let _ = crate::os_control::request_speech_recognition_permission();
+        }
+
         self.start_builtin_daemon(app, reaction, follow_up, true, true, true)
     }
 
@@ -416,6 +454,11 @@ impl VoiceController {
         let app_phase = app.clone();
         let config = VoiceDaemonConfig {
             backend: app_state.backend.clone(),
+            state_dir: app_state
+                .paths
+                .desktop_settings_path
+                .parent()
+                .map(Path::to_path_buf),
             background_reaction,
             follow_up_seconds,
             start_armed,
@@ -631,6 +674,43 @@ impl VoiceController {
                 if let Some(ref daemon) = guard.daemon {
                     daemon.stop_or_barge_in();
                 }
+            }
+            "barge_in" => {
+                let guard = match self.inner.lock() {
+                    Ok(guard) => guard,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+                if let Some(ref daemon) = guard.daemon {
+                    daemon.barge_in();
+                }
+            }
+            "approve" | "deny" => {
+                let decision = action.trim();
+                let guard = match self.inner.lock() {
+                    Ok(guard) => guard,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+                if let Some(ref daemon) = guard.daemon {
+                    daemon.send_approval_reply(decision);
+                }
+            }
+            "open_thread" => {
+                let active_thread = self.hud_snapshot().active_thread;
+                let env_id = app
+                    .try_state::<crate::commands::AppState>()
+                    .and_then(|s| crate::settings::read_host_environment_id(&s.paths));
+                let route = match (env_id, active_thread) {
+                    (Some(env), Some(thread))
+                        if !env.trim().is_empty() && !thread.thread_id.trim().is_empty() =>
+                    {
+                        format!("/{}/{}", env.trim(), thread.thread_id.trim())
+                    }
+                    _ => "/".to_string(),
+                };
+                let app_for_main = app.clone();
+                let _ = app.run_on_main_thread(move || {
+                    crate::reveal_main_window_to_route(&app_for_main, &route);
+                });
             }
             "dismiss" => {
                 let guard = match self.inner.lock() {
@@ -1041,6 +1121,8 @@ mod tests {
             daemon_error: None,
             muted_until: None,
             microphone_permission: "granted".to_string(),
+            speech_recognition_permission: "granted".to_string(),
+            native_speech_available: true,
             engine_kind: "none".to_string(),
         };
         let value: Value = serde_json::to_value(&status).expect("serialize status");
@@ -1057,6 +1139,8 @@ mod tests {
         assert!(value["daemonError"].is_null());
         assert!(value["mutedUntil"].is_null());
         assert_eq!(value["microphonePermission"], "granted");
+        assert_eq!(value["speechRecognitionPermission"], "granted");
+        assert_eq!(value["nativeSpeechAvailable"], true);
         assert_eq!(value["engineKind"], "none");
     }
 

@@ -11,6 +11,9 @@ import {
   LifeCaptureId,
   ORBIS_VOICE_MAX_AUDIO_BYTES,
   OrbisVoiceServerEvent,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerProvider,
   type SpeechTranscriptionOptions,
   TextGenerationError,
   type AuthEnvironmentScope,
@@ -32,6 +35,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Socket from "effect/socket/Socket";
+import * as TestClock from "effect/testing/TestClock";
 import { HttpRouter, HttpServer } from "effect/http";
 import { expect } from "vite-plus/test";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
@@ -43,6 +47,8 @@ import type { VoiceAgentDispatchInput } from "./OrbisVoiceAgentService.ts";
 import {
   type OrbisVoiceSocketDeps,
   orbisVoiceRouteLayer,
+  resetOrbisConversationHistoriesForTest,
+  resolveOrbisChatModelSelection,
   runOrbisVoiceSocket,
 } from "./OrbisVoiceSocket.ts";
 
@@ -725,22 +731,48 @@ it.effect(
 );
 
 it.effect(
-  "enforces requireWakeWord on audio turns: wake_miss, standalone wake_ack, and stripped wake command",
+  "enforces requireWakeWord on audio turns via local SpeechService only (hard privacy gate): wake_miss, standalone wake_ack, and stripped wake command",
   () =>
     Effect.gen(function* () {
       const pcm16 = float32ToPcm16(new Float32Array([0.1, -0.1, 0.2, -0.2]));
-      let transcriptQueue = [
+      const transcriptQueue = [
         "ya terus kemarin gimana kabarnya",
         "Orbis",
         "Orvis, catat beli kopi 35 ribu",
       ];
       let ttsCalls = 0;
+      let cloudCalls = 0;
       const captureInputs: Array<LifeCaptureAddInput> = [];
 
       const deps: OrbisVoiceSocketDeps = {
         serverSettings: { getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS) },
         cloudSpeech: {
           configured: Effect.succeed({ openai: false, xai: false, groq: true }),
+          transcribe: () =>
+            Effect.sync(() => {
+              cloudCalls += 1;
+              return "unexpected cloud";
+            }),
+          transcribeBestAvailable: () =>
+            Effect.sync(() => {
+              cloudCalls += 1;
+              return { text: "unexpected cloud", provider: "groq" as const };
+            }),
+        },
+        speech: {
+          status: Effect.succeed({
+            supported: true as const,
+            state: "ready" as const,
+            modelId: DEFAULT_ORBIS_WAKE_LOCAL_MODEL_ID,
+            model: "Qwen3 ASR",
+            size: 100,
+            supportsStreaming: false,
+            supportsTranslation: false,
+            acceleration: "auto" as const,
+            benchmarkTier: "cpu" as const,
+            modelUnloadTimeout: "min_15" as const,
+            gpuDevices: [],
+          }),
           transcribe: () => Effect.sync(() => transcriptQueue.shift() ?? ""),
         },
         tts: {
@@ -888,6 +920,7 @@ it.effect(
         event: { type: "follow_up_window", turnId: 3, durationMs: 6000 },
       });
       expect(ttsCalls).toBeGreaterThan(0);
+      expect(cloudCalls).toBe(0);
     }),
 );
 
@@ -1456,7 +1489,7 @@ it.effect(
 );
 
 it.effect(
-  "drops hallucinated transcripts cleanly (wake_miss when requireWakeWord: true, silent listening otherwise)",
+  "drops hallucinated transcripts cleanly (wake_miss when requireWakeWord: true via local STT, silent listening otherwise)",
   () =>
     Effect.gen(function* () {
       const pcm16 = float32ToPcm16(new Float32Array([0.1, -0.1, 0.2, -0.2]));
@@ -1466,6 +1499,22 @@ it.effect(
         serverSettings: { getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS) },
         cloudSpeech: {
           configured: Effect.succeed({ openai: false, xai: false, groq: true }),
+          transcribe: () => Effect.sync(() => nextTranscript),
+        },
+        speech: {
+          status: Effect.succeed({
+            supported: true as const,
+            state: "ready" as const,
+            modelId: DEFAULT_ORBIS_WAKE_LOCAL_MODEL_ID,
+            model: "Qwen3 ASR",
+            size: 100,
+            supportsStreaming: false,
+            supportsTranslation: false,
+            acceleration: "auto" as const,
+            benchmarkTier: "cpu" as const,
+            modelUnloadTimeout: "min_15" as const,
+            gpuDevices: [],
+          }),
           transcribe: () => Effect.sync(() => nextTranscript),
         },
       };
@@ -1704,6 +1753,14 @@ it.effect(
           requestId: "req-1",
           summary: "Agen meminta izin menjalankan git push.",
           risk: "high",
+        },
+      });
+      expect(frames).toContainEqual({
+        kind: "text",
+        event: {
+          type: "follow_up_window",
+          turnId: 1,
+          durationMs: 12_000,
         },
       });
       expect(frames).toContainEqual({
@@ -2072,5 +2129,622 @@ it.effect(
       expect(seenTtsInputs[2]?.openAiApiKey).toBeUndefined();
       expect(seenTtsInputs[2]?.geminiApiKey).toBeUndefined();
       expect(seenResolveCalls.some((c) => c.reuse === false)).toBe(true);
+    }),
+);
+
+it.effect(
+  "hard standby privacy gate never uploads to cloudSpeech when requireWakeWord: true or localOnly: true and emits wake_miss when local STT is unavailable",
+  () =>
+    Effect.gen(function* () {
+      const pcm16 = float32ToPcm16(new Float32Array([0.1, -0.1, 0.2, -0.2]));
+      let cloudCalls = 0;
+
+      const deps: OrbisVoiceSocketDeps = {
+        serverSettings: { getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS) },
+        cloudSpeech: {
+          configured: Effect.succeed({ openai: false, xai: false, groq: true }),
+          transcribe: () =>
+            Effect.sync(() => {
+              cloudCalls += 1;
+              return "should never upload";
+            }),
+          bestAvailableProvider: () => Effect.succeed("relay" as const),
+          transcribeBestAvailable: () =>
+            Effect.sync(() => {
+              cloudCalls += 1;
+              return { text: "should never upload", provider: "relay" as const };
+            }),
+        },
+        speech: {
+          status: Effect.succeed({
+            supported: true as const,
+            state: "missing-model" as const,
+            modelId: DEFAULT_ORBIS_WAKE_LOCAL_MODEL_ID,
+            model: "Qwen3 ASR",
+            size: 100,
+            supportsStreaming: false,
+            supportsTranslation: false,
+            acceleration: "auto" as const,
+            benchmarkTier: "cpu" as const,
+            modelUnloadTimeout: "min_15" as const,
+            gpuDevices: [],
+          }),
+          transcribe: () => Effect.succeed(""),
+        },
+      };
+
+      const harness = yield* makeMockSocketHarness();
+      yield* runOrbisVoiceSocket(harness.socket, deps).pipe(Effect.scoped, Effect.forkScoped);
+      yield* harness.sendJson({
+        type: "start",
+        language: "id",
+        voiceReply: false,
+        requireWakeWord: true,
+      });
+      yield* harness.collectUntil(
+        (f) => f.kind === "text" && f.event.type === "state" && f.event.phase === "listening",
+      );
+
+      // 1. requireWakeWord: true with missing local model -> silent wake_miss, zero cloud calls
+      yield* harness.sendBinary(pcm16);
+      yield* harness.sendJson({ type: "audio_commit", turnId: 1 });
+      const wakeFrames = yield* harness.collectUntil(
+        (f) =>
+          f.kind === "text" &&
+          f.event.type === "state" &&
+          f.event.phase === "listening" &&
+          f.event.turnId === 1,
+      );
+      expect(wakeFrames).toContainEqual({ kind: "text", event: { type: "wake_miss", turnId: 1 } });
+      expect(wakeFrames.some((f) => f.kind === "text" && f.event.type === "error")).toBe(false);
+      expect(cloudCalls).toBe(0);
+
+      // 2. localOnly: true overrides requireWakeWord: false -> still silent wake_miss, zero cloud calls
+      yield* harness.sendBinary(pcm16);
+      yield* harness.sendJson({
+        type: "audio_commit",
+        turnId: 2,
+        requireWakeWord: false,
+        localOnly: true,
+      });
+      const localOnlyFrames = yield* harness.collectUntil(
+        (f) =>
+          f.kind === "text" &&
+          f.event.type === "state" &&
+          f.event.phase === "listening" &&
+          f.event.turnId === 2,
+      );
+      expect(localOnlyFrames).toContainEqual({
+        kind: "text",
+        event: { type: "wake_miss", turnId: 2 },
+      });
+      expect(localOnlyFrames.some((f) => f.kind === "text" && f.event.type === "error")).toBe(
+        false,
+      );
+      expect(cloudCalls).toBe(0);
+    }),
+);
+
+it.effect(
+  "utterance_text supports per-message requireWakeWord (wake_miss, wake_ack, and immediate trailing command execution)",
+  () =>
+    Effect.gen(function* () {
+      const captureInputs: Array<LifeCaptureAddInput> = [];
+      const deps: OrbisVoiceSocketDeps = {
+        serverSettings: { getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS) },
+        lifeCapture: {
+          capture: (input) =>
+            Effect.sync(() => {
+              captureInputs.push(input);
+              return {
+                entry: {
+                  id: LifeCaptureId.make("cap-utt-wake"),
+                  kind: "expense",
+                  title: "Beli bakso",
+                  rawText: input.text,
+                  amount: 20_000,
+                  currency: "IDR",
+                  category: "food",
+                  projectName: null,
+                  dueAt: null,
+                  obsidianPath: "Finance/2026-12.md",
+                  confidence: 0.95,
+                  source: "http_voice",
+                  scheduledTaskId: null,
+                  undoneAt: null,
+                  createdAt: "2026-12-24T00:00:00.000Z",
+                },
+                createdReminderId: null,
+                summary: "expense | Beli bakso | 20000 IDR",
+                needsConfirmation: false,
+              };
+            }),
+          recap: () => Effect.die("unused"),
+        },
+      };
+
+      const harness = yield* makeMockSocketHarness();
+      yield* runOrbisVoiceSocket(harness.socket, deps).pipe(Effect.scoped, Effect.forkScoped);
+      yield* harness.sendJson({
+        type: "start",
+        language: "id",
+        voiceReply: false,
+        requireWakeWord: false,
+      });
+      yield* harness.collectUntil(
+        (f) => f.kind === "text" && f.event.type === "state" && f.event.phase === "listening",
+      );
+
+      // 1. Ambient utterance with requireWakeWord: true -> wake_miss
+      yield* harness.sendJson({
+        type: "utterance_text",
+        turnId: 1,
+        text: "catat beli bakso 20rb",
+        requireWakeWord: true,
+        source: "native_speech",
+      });
+      const missFrames = yield* harness.collectUntil(
+        (f) =>
+          f.kind === "text" &&
+          f.event.type === "state" &&
+          f.event.phase === "listening" &&
+          f.event.turnId === 1,
+      );
+      expect(missFrames).toContainEqual({ kind: "text", event: { type: "wake_miss", turnId: 1 } });
+      expect(captureInputs).toHaveLength(0);
+
+      // 2. Standalone wake -> wake_ack
+      yield* harness.sendJson({
+        type: "utterance_text",
+        turnId: 2,
+        text: "Hey Orbis",
+        requireWakeWord: true,
+        source: "browser_speech",
+      });
+      const ackFrames = yield* harness.collectUntil(
+        (f) =>
+          f.kind === "text" &&
+          f.event.type === "state" &&
+          f.event.phase === "listening" &&
+          f.event.turnId === 2,
+      );
+      expect(ackFrames).toContainEqual({
+        kind: "text",
+        event: { type: "wake_ack", turnId: 2, matchedPhrase: "Hey Orbis" },
+      });
+      expect(captureInputs).toHaveLength(0);
+
+      // 3. Wake + trailing command -> wake_ack + immediate command execution
+      yield* harness.sendJson({
+        type: "utterance_text",
+        turnId: 3,
+        text: "Orbis, catat beli bakso 20rb",
+        requireWakeWord: true,
+        source: "native_speech",
+      });
+      const cmdFrames = yield* harness.collectUntil(
+        (f) =>
+          f.kind === "text" &&
+          f.event.type === "state" &&
+          f.event.phase === "listening" &&
+          f.event.turnId === 3,
+      );
+      expect(cmdFrames).toContainEqual({
+        kind: "text",
+        event: { type: "wake_ack", turnId: 3, matchedPhrase: "Orbis" },
+      });
+      expect(cmdFrames).toContainEqual({
+        kind: "text",
+        event: {
+          type: "user_transcript",
+          turnId: 3,
+          text: "catat beli bakso 20rb",
+          final: true,
+        },
+      });
+      expect(captureInputs).toEqual([{ text: "catat beli bakso 20rb", source: "http_voice" }]);
+    }),
+);
+
+it.effect(
+  "handles approval_reply messages directly via respondToPendingApproval and speaks concise bilingual confirmation",
+  () =>
+    Effect.gen(function* () {
+      const decisions: Array<{
+        readonly decision: "accept" | "decline";
+        readonly lang: "id" | "en";
+      }> = [];
+      const spokenTexts: Array<string> = [];
+
+      const makeDeps = (): OrbisVoiceSocketDeps => ({
+        serverSettings: { getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS) },
+        tts: {
+          synthesize: (input) =>
+            Effect.sync(() => {
+              spokenTexts.push(input.text);
+              return {
+                bytes: new TextEncoder().encode(`tts:${input.text}`),
+                mimeType: "audio/mpeg",
+                fileName: "voice.mp3",
+                isOpus: false,
+                engine: "edge",
+                language: input.language === "id" ? "id" : "en",
+                voiceId: "en-US-AvaMultilingualNeural",
+              };
+            }),
+        },
+        orbisVoiceAgent: {
+          hasPendingApproval: Effect.succeed(true),
+          respondToPendingApproval: (decision, language) =>
+            Effect.sync(() => {
+              decisions.push({ decision, lang: language });
+              return { handled: true, spokenReply: "handled" };
+            }),
+          dispatchVoiceTask: () =>
+            Effect.succeed({ spokenSummary: "", threadRef: null, status: "completed" as const }),
+          interruptActiveRun: () => Effect.succeed({ interrupted: false, message: "" }),
+        },
+      });
+
+      // Indonesian approve
+      const idHarness = yield* makeMockSocketHarness();
+      yield* runOrbisVoiceSocket(idHarness.socket, makeDeps()).pipe(
+        Effect.scoped,
+        Effect.forkScoped,
+      );
+      yield* idHarness.sendJson({ type: "start", language: "id", voiceReply: true });
+      yield* idHarness.collectUntil(
+        (f) => f.kind === "text" && f.event.type === "state" && f.event.phase === "listening",
+      );
+      yield* idHarness.sendJson({
+        type: "approval_reply",
+        turnId: 5,
+        requestId: "req-approve",
+        decision: "approve",
+      });
+      const idFrames = yield* idHarness.collectUntil(
+        (f) =>
+          f.kind === "text" &&
+          f.event.type === "state" &&
+          f.event.phase === "listening" &&
+          f.event.turnId === 5,
+      );
+      expect(decisions[0]).toEqual({ decision: "accept", lang: "id" });
+      expect(idFrames).toContainEqual({
+        kind: "text",
+        event: {
+          type: "assistant_delta",
+          turnId: 5,
+          text: "Oke, dilanjutkan.",
+          final: true,
+        },
+      });
+      expect(spokenTexts).toContain("Oke, dilanjutkan.");
+
+      // English deny
+      const enHarness = yield* makeMockSocketHarness();
+      yield* runOrbisVoiceSocket(enHarness.socket, makeDeps()).pipe(
+        Effect.scoped,
+        Effect.forkScoped,
+      );
+      yield* enHarness.sendJson({ type: "start", language: "en", voiceReply: true });
+      yield* enHarness.collectUntil(
+        (f) => f.kind === "text" && f.event.type === "state" && f.event.phase === "listening",
+      );
+      yield* enHarness.sendJson({
+        type: "approval_reply",
+        turnId: 6,
+        requestId: "req-deny",
+        decision: "deny",
+      });
+      const enFrames = yield* enHarness.collectUntil(
+        (f) =>
+          f.kind === "text" &&
+          f.event.type === "state" &&
+          f.event.phase === "listening" &&
+          f.event.turnId === 6,
+      );
+      expect(decisions[1]).toEqual({ decision: "decline", lang: "en" });
+      expect(enFrames).toContainEqual({
+        kind: "text",
+        event: {
+          type: "assistant_delta",
+          turnId: 6,
+          text: "Okay, cancelled.",
+          final: true,
+        },
+      });
+      expect(spokenTexts).toContain("Okay, cancelled.");
+    }),
+);
+
+it.effect(
+  "retains 10-turn sliding conversation memory across turns and reconnects and expires after 5 minutes",
+  () =>
+    Effect.gen(function* () {
+      resetOrbisConversationHistoriesForTest();
+      const seenPrompts: Array<string> = [];
+      let replyIndex = 0;
+
+      const makeDeps = (sessionId: string): OrbisVoiceSocketDeps => ({
+        sessionId,
+        serverSettings: { getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS) },
+        textGeneration: {
+          generateTranscriptionPostProcessing: (input) =>
+            Effect.sync(() => {
+              seenPrompts.push(input.prompt);
+              replyIndex += 1;
+              return { transcription: `Reply-${replyIndex}` };
+            }),
+        },
+      });
+
+      const harness1 = yield* makeMockSocketHarness();
+      yield* runOrbisVoiceSocket(harness1.socket, makeDeps("sess-memory-1")).pipe(
+        Effect.scoped,
+        Effect.forkScoped,
+      );
+      yield* harness1.sendJson({ type: "start", language: "en", voiceReply: false });
+      yield* harness1.collectUntil(
+        (f) => f.kind === "text" && f.event.type === "state" && f.event.phase === "listening",
+      );
+
+      // Run 11 turns so turn 1 is evicted by the 10-turn sliding window on turn 12.
+      for (let i = 1; i <= 11; i += 1) {
+        yield* harness1.sendJson({
+          type: "utterance_text",
+          turnId: i,
+          text: `Question-${i}`,
+        });
+        yield* harness1.collectUntil(
+          (f) =>
+            f.kind === "text" &&
+            f.event.type === "state" &&
+            f.event.phase === "listening" &&
+            f.event.turnId === i,
+        );
+      }
+
+      // Reconnect with same sessionId -> history is preserved (turns 2..11 only, turn 1 evicted)
+      const harness2 = yield* makeMockSocketHarness();
+      yield* runOrbisVoiceSocket(harness2.socket, makeDeps("sess-memory-1")).pipe(
+        Effect.scoped,
+        Effect.forkScoped,
+      );
+      yield* harness2.sendJson({ type: "start", language: "en", voiceReply: false });
+      yield* harness2.collectUntil(
+        (f) => f.kind === "text" && f.event.type === "state" && f.event.phase === "listening",
+      );
+      yield* harness2.sendJson({ type: "utterance_text", turnId: 12, text: "Question-12" });
+      yield* harness2.collectUntil(
+        (f) =>
+          f.kind === "text" &&
+          f.event.type === "state" &&
+          f.event.phase === "listening" &&
+          f.event.turnId === 12,
+      );
+
+      const reconnectPrompt = seenPrompts[11]!;
+      expect(reconnectPrompt).toContain("<conversation_history>");
+      expect(reconnectPrompt).not.toContain("User: Question-1\n");
+      expect(reconnectPrompt).toContain("User: Question-2");
+      expect(reconnectPrompt).toContain("Orbis: Reply-11");
+
+      // After 5+ minutes TTL, history expires on reconnect
+      yield* TestClock.adjust("6 minutes");
+      const harness3 = yield* makeMockSocketHarness();
+      yield* runOrbisVoiceSocket(harness3.socket, makeDeps("sess-memory-1")).pipe(
+        Effect.scoped,
+        Effect.forkScoped,
+      );
+      yield* harness3.sendJson({ type: "start", language: "en", voiceReply: false });
+      yield* harness3.collectUntil(
+        (f) => f.kind === "text" && f.event.type === "state" && f.event.phase === "listening",
+      );
+      yield* harness3.sendJson({ type: "utterance_text", turnId: 13, text: "Fresh start" });
+      yield* harness3.collectUntil(
+        (f) =>
+          f.kind === "text" &&
+          f.event.type === "state" &&
+          f.event.phase === "listening" &&
+          f.event.turnId === 13,
+      );
+      expect(seenPrompts[12]).not.toContain("<conversation_history>");
+    }),
+);
+
+it.effect(
+  "auto-reuses logged-in AI provider when speechPostProcessing/defaultModelSelection is unset or default provider is unauthenticated",
+  () =>
+    Effect.gen(function* () {
+      const seenSelections: Array<{ readonly instanceId: string; readonly model: string }> = [];
+
+      const unauthCodex: ServerProvider = {
+        instanceId: ProviderInstanceId.make("codex"),
+        driver: ProviderDriverKind.make("codex"),
+        enabled: true,
+        installed: false,
+        version: null,
+        status: "error",
+        auth: { status: "unauthenticated" },
+        checkedAt: "2026-12-24T00:00:00.000Z",
+        models: [],
+      };
+      const authAntigravity: ServerProvider = {
+        instanceId: ProviderInstanceId.make("antigravity"),
+        driver: ProviderDriverKind.make("antigravity"),
+        enabled: true,
+        installed: true,
+        version: "1.0.0",
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: "2026-12-24T00:00:00.000Z",
+        models: [
+          {
+            slug: TrimmedNonEmptyString.make("antigravity-default"),
+            name: TrimmedNonEmptyString.make("Antigravity Default"),
+            isCustom: false,
+            isDefault: true,
+            capabilities: null,
+          },
+        ],
+      };
+
+      // Unit check with snapshots
+      const picked = resolveOrbisChatModelSelection(DEFAULT_SERVER_SETTINGS, [
+        unauthCodex,
+        authAntigravity,
+      ]);
+      expect(picked).toEqual({
+        instanceId: ProviderInstanceId.make("antigravity"),
+        model: "antigravity-default",
+      });
+
+      // Unit check without snapshots when codex is disabled and opencode is enabled in providerInstances
+      const pickedFromSettings = resolveOrbisChatModelSelection({
+        ...DEFAULT_SERVER_SETTINGS,
+        providerInstances: {
+          [ProviderInstanceId.make("codex")]: {
+            driver: ProviderDriverKind.make("codex"),
+            enabled: false,
+          },
+          [ProviderInstanceId.make("opencode")]: {
+            driver: ProviderDriverKind.make("opencode"),
+            enabled: true,
+          },
+        },
+      });
+      expect(pickedFromSettings).toEqual({
+        instanceId: ProviderInstanceId.make("opencode"),
+        model: "opencode/big-pickle",
+      });
+
+      // End-to-end socket check using ProviderInstanceRegistry snapshots
+      const harness = yield* makeMockSocketHarness();
+      yield* runOrbisVoiceSocket(harness.socket, {
+        sessionId: "sess-auto-provider",
+        serverSettings: { getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS) },
+        providerInstanceRegistry: {
+          listInstances: Effect.succeed([
+            { snapshot: { getSnapshot: Effect.succeed(unauthCodex) } },
+            { snapshot: { getSnapshot: Effect.succeed(authAntigravity) } },
+          ] as unknown as ReadonlyArray<never>),
+        },
+        textGeneration: {
+          generateTranscriptionPostProcessing: (input) =>
+            Effect.sync(() => {
+              seenSelections.push({
+                instanceId: input.modelSelection.instanceId,
+                model: input.modelSelection.model,
+              });
+              return { transcription: "Halo dari Antigravity." };
+            }),
+        },
+      }).pipe(Effect.scoped, Effect.forkScoped);
+
+      yield* harness.sendJson({ type: "start", language: "id", voiceReply: false });
+      yield* harness.collectUntil(
+        (f) => f.kind === "text" && f.event.type === "state" && f.event.phase === "listening",
+      );
+      yield* harness.sendJson({ type: "utterance_text", turnId: 1, text: "ceritakan kabar" });
+      const frames = yield* harness.collectUntil(
+        (f) =>
+          f.kind === "text" &&
+          f.event.type === "state" &&
+          f.event.phase === "listening" &&
+          f.event.turnId === 1,
+      );
+
+      expect(seenSelections).toEqual([{ instanceId: "antigravity", model: "antigravity-default" }]);
+      expect(frames).toContainEqual({
+        kind: "text",
+        event: {
+          type: "assistant_delta",
+          turnId: 1,
+          text: "Halo dari Antigravity.",
+          final: true,
+        },
+      });
+    }),
+);
+
+it.effect(
+  "concurrent pipelined clause TTS synthesizes up to 2 clauses concurrently while strictly preserving sequential seq order",
+  () =>
+    Effect.gen(function* () {
+      const clause1Gate = yield* Deferred.make<void>();
+      const clause2Started = yield* Deferred.make<void>();
+      const startedClauses: Array<string> = [];
+
+      const deps: OrbisVoiceSocketDeps = {
+        serverSettings: { getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS) },
+        calendar: {
+          getUpcoming: () =>
+            Effect.succeed({
+              events: [],
+              lastSyncedAt: "2026-12-24T00:00:00.000Z",
+              briefSummary: "Clause one. Clause two. Clause three.",
+            }),
+        },
+        tts: {
+          synthesize: (input) =>
+            Effect.gen(function* () {
+              startedClauses.push(input.text);
+              if (input.text === "Clause one.") {
+                yield* Deferred.await(clause1Gate);
+              } else if (input.text === "Clause two.") {
+                // Clause 2 resolves IMMEDIATELY before Clause 1, proving concurrency AND ordered emission!
+                yield* Deferred.succeed(clause2Started, undefined).pipe(Effect.ignore);
+              }
+              return {
+                bytes: new TextEncoder().encode(`audio:${input.text}`),
+                mimeType: "audio/mpeg",
+                fileName: "voice.mp3",
+                isOpus: false,
+                engine: "edge",
+                language: "en",
+                voiceId: "en-US-AvaMultilingualNeural",
+              };
+            }),
+        },
+      };
+
+      const harness = yield* makeMockSocketHarness();
+      yield* runOrbisVoiceSocket(harness.socket, deps).pipe(Effect.scoped, Effect.forkScoped);
+      yield* harness.sendJson({ type: "start", language: "en", voiceReply: true });
+      yield* harness.collectUntil(
+        (f) => f.kind === "text" && f.event.type === "state" && f.event.phase === "listening",
+      );
+
+      yield* harness.sendJson({ type: "utterance_text", turnId: 9, text: "calendar" });
+      // Wait until Clause 2 has started (and resolved) BEFORE releasing Clause 1!
+      yield* Deferred.await(clause2Started);
+      expect(startedClauses).toEqual(["Clause one.", "Clause two."]);
+
+      // Clause 2 must NOT have been emitted before Clause 1
+      expect(harness.recorded.some((f) => f.kind === "binary")).toBe(false);
+
+      // Release Clause 1 -> Clause 1, 2, 3 all emit in strict seq 0, 1, 2 order
+      yield* Deferred.succeed(clause1Gate, undefined);
+      const frames = yield* harness.collectUntil(
+        (f) =>
+          f.kind === "text" &&
+          f.event.type === "state" &&
+          f.event.phase === "listening" &&
+          f.event.turnId === 9,
+      );
+
+      const metas = frames
+        .filter(
+          (f): f is Extract<RecordedFrame, { kind: "text" }> =>
+            f.kind === "text" && f.event.type === "audio_meta",
+        )
+        .map((f) => (f.event.type === "audio_meta" ? f.event.seq : -1));
+      expect(metas).toEqual([0, 1, 2]);
+
+      const binaries = frames
+        .filter((f): f is Extract<RecordedFrame, { kind: "binary" }> => f.kind === "binary")
+        .map((f) => new TextDecoder().decode(decodeTurnAudioFrame(f.bytes)!.payload));
+      expect(binaries).toEqual(["audio:Clause one.", "audio:Clause two.", "audio:Clause three."]);
     }),
 );

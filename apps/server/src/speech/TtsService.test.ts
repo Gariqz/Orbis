@@ -131,13 +131,17 @@ describe("TtsService pure helpers", () => {
     );
     expect(resolveEdgeVoice("id")).toBe("id-ID-GadisNeural");
     expect(resolveEdgeVoice("en")).toBe("en-US-AvaMultilingualNeural");
+    expect(resolveEdgeVoice("mixed")).toBe("en-US-AvaMultilingualNeural");
     expect(resolveEdgeVoice("id", "id-ID-ArdiNeural")).toBe("id-ID-ArdiNeural");
 
     expect(buildEdgeSsml("Halo & selamat <pagi>", "id-ID-GadisNeural", "id")).toBe(
       "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='id-ID'><voice name='id-ID-GadisNeural'><prosody rate='+16%'>Halo &amp; selamat &lt;pagi&gt;</prosody></voice></speak>",
     );
     expect(buildEdgeSsml("Hello world", "en-US-AvaMultilingualNeural", "en")).toBe(
-      "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'><voice name='en-US-AvaMultilingualNeural'><prosody rate='+14%'>Hello world</prosody></voice></speak>",
+      "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'><voice name='en-US-AvaMultilingualNeural'><prosody rate='+12%'>Hello world</prosody></voice></speak>",
+    );
+    expect(buildEdgeSsml("Bro gua udah fix bug ini.", "en-US-AvaMultilingualNeural", "mixed")).toBe(
+      "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'><voice name='en-US-AvaMultilingualNeural'><prosody rate='+12%'>Bro gua udah fix bug ini.</prosody></voice></speak>",
     );
 
     // Golden vector verified against Python rany2/edge-tts drm.py generate_sec_ms_gec_v2
@@ -265,6 +269,56 @@ describe("TtsService", () => {
         voiceId: "id-ID-GadisNeural",
       });
     }),
+  );
+
+  it.effect(
+    "selects en-US-AvaMultilingualNeural (+12%) for mixed Indonesian+English text and respects explicit voiceId override",
+    () =>
+      Effect.gen(function* () {
+        const sentSsml: Array<string> = [];
+        const createWebSocket = vi.fn(() => {
+          const socket = new MockEdgeWebSocket();
+          const origSend = socket.send;
+          socket.send = vi.fn((data: string) => {
+            origSend(data);
+            if (data.includes("Path:ssml")) {
+              sentSsml.push(data);
+            }
+          });
+          queueMicrotask(() => {
+            socket.emit("open");
+            socket.emit("message", buildEdgeAudioFrame(new Uint8Array([1, 2, 3])), true);
+            socket.emit("message", "X-RequestId:1\r\nPath:turn.end\r\n\r\n{}", false);
+          });
+          return socket;
+        });
+
+        const layer = makeLayerForTest({
+          createWebSocket,
+          ffmpegPath: "t3code-nonexistent-ffmpeg-in-test",
+        });
+
+        yield* Effect.gen(function* () {
+          const tts = yield* TtsService;
+
+          const mixed = yield* tts.synthesize({
+            text: "Gua udah fix bug di React component ini dan check tests.",
+            format: "raw",
+          });
+          expect(mixed.voiceId).toBe("en-US-AvaMultilingualNeural");
+          expect(sentSsml[0]).toContain("en-US-AvaMultilingualNeural");
+          expect(sentSsml[0]).toContain("<prosody rate='+12%'>");
+
+          const overridden = yield* tts.synthesize({
+            text: "Halo ini teks Indonesia.",
+            language: "id",
+            voiceId: "id-ID-ArdiNeural",
+            format: "raw",
+          });
+          expect(overridden.voiceId).toBe("id-ID-ArdiNeural");
+          expect(sentSsml[1]).toContain("id-ID-ArdiNeural");
+        }).pipe(Effect.provide(layer));
+      }),
   );
 
   it.effect(

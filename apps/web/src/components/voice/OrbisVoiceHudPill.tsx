@@ -89,8 +89,11 @@ export function OrbisVoiceHudPill() {
   const hud = snapshot.hud;
   const clampedRms = Number.isFinite(hud.rmsLevel) ? Math.min(1, Math.max(0, hud.rmsLevel)) : 0;
   const trimmedUserSubtitle = hud.userSubtitle.trim();
+  const trimmedInterimSubtitle = hud.interimSubtitle?.trim() ?? "";
   const trimmedAssistantSubtitle = hud.assistantSubtitle.trim();
   const trimmedError = hud.errorMessage?.trim() ?? "";
+  const pendingApproval = hud.pendingApproval ?? null;
+  const activeThread = hud.activeThread ?? null;
 
   const isBusyPhase = hud.phase === "speaking" || hud.phase === "thinking";
   const followUpProgress =
@@ -127,8 +130,11 @@ export function OrbisVoiceHudPill() {
 
   const hasTextBlock =
     trimmedError.length > 0 ||
+    pendingApproval !== null ||
+    activeThread !== null ||
     trimmedAssistantSubtitle.length > 0 ||
     trimmedUserSubtitle.length > 0 ||
+    trimmedInterimSubtitle.length > 0 ||
     activeToolLabel.length > 0 ||
     statusText !== null;
 
@@ -139,7 +145,7 @@ export function OrbisVoiceHudPill() {
   const handleOrbClick = () => {
     if (!hud.visible) return;
     if (isBusyPhase) {
-      sendAction("stop");
+      sendAction("barge_in");
       return;
     }
     if (hasErrorAction) {
@@ -150,7 +156,7 @@ export function OrbisVoiceHudPill() {
   };
 
   const orbAriaLabel = isBusyPhase
-    ? gt`Stop Orbis`
+    ? gt`Interrupt Orbis`
     : hasErrorAction
       ? gt`Expand Orbis Live`
       : gt`Dismiss Orbis HUD`;
@@ -162,6 +168,10 @@ export function OrbisVoiceHudPill() {
   const floatingTextShadow =
     // oxlint-disable-next-line shadcn/no-arbitrary-values -- borderless floating text requires multi-layer text-shadow for legibility on light and dark surfaces
     "[text-shadow:0_1px_12px_rgba(0,0,0,0.92),0_0_3px_rgba(0,0,0,0.98)]";
+
+  const floatingActionClass =
+    // oxlint-disable-next-line shadcn/no-arbitrary-values -- borderless action link needs text-shadow contrast over arbitrary wallpapers
+    "inline-flex cursor-pointer items-center gap-1 border-0 bg-transparent text-2xs font-medium text-white/90 hover:text-white hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/60 [text-shadow:0_1px_8px_rgba(0,0,0,0.95)]";
 
   return (
     <div
@@ -261,6 +271,54 @@ export function OrbisVoiceHudPill() {
                     {trimmedError}
                   </p>
                 </>
+              ) : pendingApproval !== null ? (
+                <>
+                  {trimmedUserSubtitle.length > 0 ? (
+                    <p
+                      className={cn(
+                        "max-w-[290px] truncate text-2xs leading-tight text-white/75",
+                        floatingTextShadow,
+                      )}
+                    >
+                      {trimmedUserSubtitle}
+                    </p>
+                  ) : null}
+                  <p
+                    aria-live="polite"
+                    className={cn(
+                      "line-clamp-2 text-sm leading-snug font-medium tracking-tight text-white",
+                      floatingTextShadow,
+                    )}
+                  >
+                    {pendingApproval.summary}
+                  </p>
+                  <div className="mt-1 flex items-center justify-center gap-3 bg-transparent">
+                    <button
+                      type="button"
+                      tabIndex={hud.visible ? 0 : -1}
+                      disabled={!hud.visible}
+                      onClick={() => sendAction("approve")}
+                      className={cn(
+                        floatingActionClass,
+                        "text-xs font-semibold text-white hover:text-white",
+                      )}
+                    >
+                      <T>Approve</T>
+                    </button>
+                    <button
+                      type="button"
+                      tabIndex={hud.visible ? 0 : -1}
+                      disabled={!hud.visible}
+                      onClick={() => sendAction("deny")}
+                      className={cn(
+                        floatingActionClass,
+                        "text-xs font-medium text-white/75 hover:text-white",
+                      )}
+                    >
+                      <T>Deny</T>
+                    </button>
+                  </div>
+                </>
               ) : trimmedAssistantSubtitle.length > 0 ? (
                 <>
                   {trimmedUserSubtitle.length > 0 ? (
@@ -283,7 +341,7 @@ export function OrbisVoiceHudPill() {
                     {trimmedAssistantSubtitle}
                   </p>
                 </>
-              ) : trimmedUserSubtitle.length > 0 ? (
+              ) : trimmedUserSubtitle.length > 0 || trimmedInterimSubtitle.length > 0 ? (
                 activeToolLabel.length > 0 || hud.phase === "thinking" ? (
                   <>
                     <p
@@ -292,7 +350,7 @@ export function OrbisVoiceHudPill() {
                         floatingTextShadow,
                       )}
                     >
-                      {trimmedUserSubtitle}
+                      {trimmedUserSubtitle || trimmedInterimSubtitle}
                     </p>
                     <p
                       aria-live="polite"
@@ -304,15 +362,39 @@ export function OrbisVoiceHudPill() {
                       {activeToolLabel.length > 0 ? activeToolLabel : statusText}
                     </p>
                   </>
+                ) : trimmedUserSubtitle.length > 0 ? (
+                  <>
+                    <p
+                      aria-live="polite"
+                      className={cn(
+                        "line-clamp-2 text-sm leading-snug font-medium tracking-tight text-white",
+                        floatingTextShadow,
+                      )}
+                    >
+                      {trimmedUserSubtitle}
+                    </p>
+                    {trimmedInterimSubtitle.length > 0 &&
+                    trimmedInterimSubtitle !== trimmedUserSubtitle ? (
+                      <p
+                        aria-live="polite"
+                        className={cn(
+                          "line-clamp-2 text-xs leading-snug font-normal text-white/75",
+                          floatingTextShadow,
+                        )}
+                      >
+                        {trimmedInterimSubtitle}
+                      </p>
+                    ) : null}
+                  </>
                 ) : (
                   <p
                     aria-live="polite"
                     className={cn(
-                      "line-clamp-2 text-sm leading-snug font-medium tracking-tight text-white",
+                      "line-clamp-2 text-sm leading-snug font-medium tracking-tight text-white/75",
                       floatingTextShadow,
                     )}
                   >
-                    {trimmedUserSubtitle}
+                    {trimmedInterimSubtitle}
                   </p>
                 )
               ) : (
@@ -328,17 +410,31 @@ export function OrbisVoiceHudPill() {
               )}
             </div>
 
-            {hasThreadToolPill || hasErrorAction ? (
-              <button
-                type="button"
-                tabIndex={hud.visible ? 0 : -1}
-                disabled={!hud.visible}
-                onClick={() => sendAction("expand")}
-                // oxlint-disable-next-line shadcn/no-arbitrary-values -- borderless action link needs text-shadow contrast over arbitrary wallpapers
-                className="mt-1 inline-flex cursor-pointer items-center gap-1 border-0 bg-transparent text-2xs font-medium text-white/90 hover:text-white hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/60 [text-shadow:0_1px_8px_rgba(0,0,0,0.95)]"
-              >
-                {hasErrorAction ? <T>Expand</T> : <T>Open</T>}
-              </button>
+            {activeThread !== null || hasThreadToolPill || hasErrorAction ? (
+              <div className="mt-1 flex items-center justify-center gap-3 bg-transparent">
+                {activeThread !== null ? (
+                  <button
+                    type="button"
+                    tabIndex={hud.visible ? 0 : -1}
+                    disabled={!hud.visible}
+                    onClick={() => sendAction("open_thread")}
+                    className={floatingActionClass}
+                  >
+                    <T>Open thread</T>
+                  </button>
+                ) : null}
+                {hasErrorAction || (hasThreadToolPill && activeThread === null) ? (
+                  <button
+                    type="button"
+                    tabIndex={hud.visible ? 0 : -1}
+                    disabled={!hud.visible}
+                    onClick={() => sendAction("expand")}
+                    className={floatingActionClass}
+                  >
+                    {hasErrorAction ? <T>Expand</T> : <T>Open</T>}
+                  </button>
+                ) : null}
+              </div>
             ) : null}
           </div>
         ) : null}

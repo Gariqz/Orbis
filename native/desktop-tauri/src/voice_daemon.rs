@@ -1,4 +1,5 @@
 use std::io::Cursor;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -14,6 +15,7 @@ use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::backend::BackendManager;
+use crate::macos_speech::{NativeSpeechEvent, NativeSpeechSession};
 
 pub const TARGET_SAMPLE_RATE: u32 = 16_000;
 pub const PRE_ROLL_SAMPLES: usize = 6_400;
@@ -37,6 +39,8 @@ const ARMED_TIMEOUT_MS: u64 = 8_000;
 const IDLE_WS_DISCONNECT_SECS: u64 = 120;
 const PLAYBACK_DUCK_COOLDOWN_MS: u64 = 350;
 const HUD_RMS_THROTTLE_MS: u64 = 66;
+const NATIVE_STABILITY_COMMIT_MS: u64 = 900;
+const SCREEN_LOCK_CACHE_MS: u64 = 1_500;
 const MAX_TOOL_PILLS: usize = 6;
 const MAX_UTTERANCE_SAMPLES: usize = 5 * 1024 * 1024;
 const WS_AUDIO_FRAME_SAMPLES: usize = 3_200;
@@ -463,6 +467,126 @@ pub fn decode_turn_audio_frame(bytes: &[u8]) -> Option<(u32, &[u8])> {
     Some((turn_id, &bytes[4..]))
 }
 
+pub fn contains_orbis_wake(text: &str) -> Option<(String, String)> {
+    let mut tokens: Vec<(usize, usize, String)> = Vec::new();
+    let mut word_start: Option<usize> = None;
+    let mut word_buf = String::new();
+
+    for (idx, ch) in text.char_indices() {
+        if ch.is_alphanumeric() {
+            if word_start.is_none() {
+                word_start = Some(idx);
+            }
+            for lc in ch.to_lowercase() {
+                word_buf.push(lc);
+            }
+        } else if let Some(start) = word_start.take() {
+            tokens.push((start, idx, std::mem::take(&mut word_buf)));
+        }
+    }
+    if let Some(start) = word_start {
+        tokens.push((start, text.len(), word_buf));
+    }
+
+    let is_greeting = |tok: &str| {
+        matches!(
+            tok,
+            "hey" | "hai" | "halo" | "hello" | "ok" | "oke" | "okay" | "hi"
+        )
+    };
+    let is_direct_wake = |tok: &str| {
+        matches!(
+            tok,
+            "orbis" | "orbiz" | "orvis" | "orbes" | "orbies" | "arbis"
+        )
+    };
+    let is_prefixed_two_word = |a: &str, b: &str| {
+        matches!(
+            (a, b),
+            ("or", "base") | ("or", "this") | ("for", "this")
+        )
+    };
+
+    let mut matched_span: Option<(usize, usize)> = None;
+    for i in 0..tokens.len() {
+        if is_greeting(&tokens[i].2) {
+            if i + 2 < tokens.len()
+                && is_prefixed_two_word(&tokens[i + 1].2, &tokens[i + 2].2)
+            {
+                matched_span = Some((tokens[i].0, tokens[i + 2].1));
+                break;
+            }
+            if i + 1 < tokens.len() && is_direct_wake(&tokens[i + 1].2) {
+                matched_span = Some((tokens[i].0, tokens[i + 1].1));
+                break;
+            }
+        }
+        if is_direct_wake(&tokens[i].2) {
+            matched_span = Some((tokens[i].0, tokens[i].1));
+            break;
+        }
+    }
+
+    let (start, end) = matched_span?;
+    let matched_phrase = text[start..end].trim().to_string();
+    let remainder = text[end..]
+        .trim_start_matches(|c: char| {
+            c.is_whitespace() || matches!(c, ',' | '.' | '!' | '?' | ':' | ';' | '-' | '—')
+        })
+        .trim_end()
+        .to_string();
+    Some((matched_phrase, remainder))
+}
+
+pub fn is_voice_barge_in_transcript(text: &str) -> bool {
+    if contains_orbis_wake(text).is_some() {
+        return true;
+    }
+    let mut word_count = 0usize;
+    let mut word = String::new();
+    let mut has_cue = false;
+    let is_cue = |w: &str| {
+        matches!(
+            w,
+            "stop"
+                | "berhenti"
+                | "tunggu"
+                | "wait"
+                | "cancel"
+                | "batal"
+                | "diam"
+                | "pause"
+                | "quiet"
+                | "orbis"
+                | "orbiz"
+                | "orvis"
+                | "orbes"
+                | "orbies"
+                | "arbis"
+        )
+    };
+    for ch in text.chars() {
+        if ch.is_alphanumeric() {
+            for lc in ch.to_lowercase() {
+                word.push(lc);
+            }
+        } else if !word.is_empty() {
+            word_count += 1;
+            if is_cue(&word) {
+                has_cue = true;
+            }
+            word.clear();
+        }
+    }
+    if !word.is_empty() {
+        word_count += 1;
+        if is_cue(&word) {
+            has_cue = true;
+        }
+    }
+    word_count >= 2 || has_cue
+}
+
 // ---------------------------------------------------------------------------
 // HUD & Daemon State Types
 // ---------------------------------------------------------------------------
@@ -474,6 +598,22 @@ pub struct VoiceHudToolPill {
     pub status: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct HudApprovalPrompt {
+    pub request_id: String,
+    pub summary: String,
+    pub risk: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct HudActiveThread {
+    pub project_id: String,
+    pub thread_id: String,
+    pub project_title: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct VoiceHudSnapshot {
@@ -481,11 +621,14 @@ pub struct VoiceHudSnapshot {
     pub phase: String,
     pub rms_level: f32,
     pub user_subtitle: String,
+    pub interim_subtitle: String,
     pub assistant_subtitle: String,
     pub tool_pills: Vec<VoiceHudToolPill>,
     pub follow_up_remaining_ms: u64,
     pub muted: bool,
     pub error_message: Option<String>,
+    pub pending_approval: Option<HudApprovalPrompt>,
+    pub active_thread: Option<HudActiveThread>,
 }
 
 impl VoiceHudSnapshot {
@@ -495,11 +638,14 @@ impl VoiceHudSnapshot {
             phase: phase.to_string(),
             rms_level: 0.0,
             user_subtitle: String::new(),
+            interim_subtitle: String::new(),
             assistant_subtitle: String::new(),
             tool_pills: Vec::new(),
             follow_up_remaining_ms: 0,
             muted,
             error_message: None,
+            pending_approval: None,
+            active_thread: None,
         }
     }
 }
@@ -541,6 +687,7 @@ pub enum StateEffect {
     SendBargeIn(u32),
     SetVadSilenceCommitMs(u64),
     ResetVad,
+    SwitchSpeechMode { standby: bool },
     NotifyStateChanged,
     NotifyHudChanged,
 }
@@ -554,6 +701,7 @@ pub struct DaemonStateMachine {
     muted: bool,
     next_utterance_require_wake_word: bool,
     user_subtitle: String,
+    interim_subtitle: String,
     assistant_subtitle: String,
     tool_pills: Vec<VoiceHudToolPill>,
     follow_up_total_ms: u64,
@@ -563,6 +711,8 @@ pub struct DaemonStateMachine {
     pending_follow_up_ms: Option<u64>,
     turn_done_received: bool,
     error_message: Option<String>,
+    pending_approval: Option<HudApprovalPrompt>,
+    active_thread: Option<HudActiveThread>,
 }
 
 impl DaemonStateMachine {
@@ -575,6 +725,7 @@ impl DaemonStateMachine {
             muted: false,
             next_utterance_require_wake_word: true,
             user_subtitle: String::new(),
+            interim_subtitle: String::new(),
             assistant_subtitle: String::new(),
             tool_pills: Vec::new(),
             follow_up_total_ms: 0,
@@ -584,6 +735,8 @@ impl DaemonStateMachine {
             pending_follow_up_ms: None,
             turn_done_received: false,
             error_message: None,
+            pending_approval: None,
+            active_thread: None,
         }
     }
 
@@ -635,11 +788,14 @@ impl DaemonStateMachine {
                 0.0
             },
             user_subtitle: self.user_subtitle.clone(),
+            interim_subtitle: self.interim_subtitle.clone(),
             assistant_subtitle: self.assistant_subtitle.clone(),
             tool_pills: self.tool_pills.clone(),
             follow_up_remaining_ms: self.follow_up_remaining_ms,
             muted: self.muted,
             error_message: self.error_message.clone(),
+            pending_approval: self.pending_approval.clone(),
+            active_thread: self.active_thread.clone(),
         }
     }
 
@@ -657,10 +813,14 @@ impl DaemonStateMachine {
         self.pending_follow_up_ms = None;
         self.turn_done_received = false;
         self.user_subtitle.clear();
+        self.interim_subtitle.clear();
         self.assistant_subtitle.clear();
         self.tool_pills.clear();
+        self.pending_approval = None;
+        self.active_thread = None;
         vec![
             StateEffect::SetVadSilenceCommitMs(STANDBY_SILENCE_COMMIT_MS),
+            StateEffect::SwitchSpeechMode { standby: true },
             StateEffect::NotifyStateChanged,
             StateEffect::NotifyHudChanged,
         ]
@@ -677,15 +837,19 @@ impl DaemonStateMachine {
         self.pending_follow_up_ms = None;
         self.turn_done_received = false;
         self.user_subtitle.clear();
+        self.interim_subtitle.clear();
         self.assistant_subtitle.clear();
         self.tool_pills.clear();
         self.error_message = None;
+        self.pending_approval = None;
+        self.active_thread = None;
 
         let mut effects = vec![
             StateEffect::StopPlayback,
             StateEffect::PlayChime,
             StateEffect::SetVadSilenceCommitMs(ARMED_SILENCE_COMMIT_MS),
             StateEffect::ResetVad,
+            StateEffect::SwitchSpeechMode { standby: false },
             StateEffect::NotifyStateChanged,
             StateEffect::NotifyHudChanged,
         ];
@@ -704,8 +868,10 @@ impl DaemonStateMachine {
         self.follow_up_remaining_ms = duration_ms;
         self.pending_follow_up_ms = None;
         self.turn_done_received = false;
+        self.interim_subtitle.clear();
         vec![
             StateEffect::SetVadSilenceCommitMs(ARMED_SILENCE_COMMIT_MS),
+            StateEffect::SwitchSpeechMode { standby: false },
             StateEffect::NotifyStateChanged,
             StateEffect::NotifyHudChanged,
         ]
@@ -752,6 +918,28 @@ impl DaemonStateMachine {
     pub fn on_arm_now(&mut self, now: Instant) -> Vec<StateEffect> {
         self.active_turn_id = self.active_turn_id.saturating_add(1);
         self.enter_armed(now, false)
+    }
+
+    pub fn on_native_wake_matched(&mut self, now: Instant) -> Vec<StateEffect> {
+        self.active_turn_id = self.active_turn_id.saturating_add(1);
+        self.enter_armed(now, true)
+    }
+
+    pub fn set_interim_subtitle(&mut self, text: String) -> Vec<StateEffect> {
+        if self.interim_subtitle == text {
+            return Vec::new();
+        }
+        self.interim_subtitle = text;
+        vec![StateEffect::NotifyHudChanged]
+    }
+
+    pub fn set_user_subtitle(&mut self, text: String) {
+        self.user_subtitle = text;
+        self.interim_subtitle.clear();
+    }
+
+    pub fn take_pending_approval_id(&mut self) -> Option<String> {
+        self.pending_approval.take().map(|p| p.request_id)
     }
 
     pub fn on_speech_started(&mut self) -> Vec<StateEffect> {
@@ -854,9 +1042,12 @@ impl DaemonStateMachine {
             self.active_turn_id = turn_id;
         }
         let was_standby = self.phase == DaemonPhase::Standby;
+        self.next_utterance_require_wake_word = false;
         self.user_subtitle = text;
+        self.interim_subtitle.clear();
         self.assistant_subtitle.clear();
         self.tool_pills.clear();
+        self.pending_approval = None;
         self.error_message = None;
 
         let mut effects = Vec::new();
@@ -976,6 +1167,51 @@ impl DaemonStateMachine {
         }
     }
 
+    pub fn on_approval_prompt(
+        &mut self,
+        turn_id: u32,
+        request_id: String,
+        summary: String,
+        risk: String,
+        is_playing: bool,
+        now: Instant,
+    ) -> Vec<StateEffect> {
+        if turn_id < self.active_turn_id || self.muted {
+            return Vec::new();
+        }
+        self.pending_approval = Some(HudApprovalPrompt {
+            request_id,
+            summary,
+            risk,
+        });
+        self.next_utterance_require_wake_word = false;
+        let duration_ms = (self.follow_up_seconds.max(6) as u64) * 1000;
+        if self.phase != DaemonPhase::Speaking && !is_playing {
+            self.enter_follow_up(duration_ms, now)
+        } else {
+            self.pending_follow_up_ms = Some(duration_ms);
+            vec![StateEffect::NotifyHudChanged]
+        }
+    }
+
+    pub fn on_agent_thread(
+        &mut self,
+        turn_id: u32,
+        project_id: String,
+        thread_id: String,
+        project_title: String,
+    ) -> Vec<StateEffect> {
+        if turn_id < self.active_turn_id || self.muted {
+            return Vec::new();
+        }
+        self.active_thread = Some(HudActiveThread {
+            project_id,
+            thread_id,
+            project_title,
+        });
+        vec![StateEffect::NotifyHudChanged]
+    }
+
     pub fn on_turn_done(
         &mut self,
         turn_id: u32,
@@ -991,6 +1227,7 @@ impl DaemonStateMachine {
             return Vec::new();
         }
         self.turn_done_received = true;
+        self.pending_approval = None;
         if is_playing {
             return Vec::new();
         }
@@ -1023,7 +1260,8 @@ impl DaemonStateMachine {
             }
             return self.enter_standby();
         }
-        Vec::new()
+        self.phase = DaemonPhase::Thinking;
+        vec![StateEffect::NotifyStateChanged, StateEffect::NotifyHudChanged]
     }
 
     pub fn on_barge_in(&mut self, re_arm: bool, now: Instant) -> Vec<StateEffect> {
@@ -1031,6 +1269,8 @@ impl DaemonStateMachine {
         self.active_turn_id = self.active_turn_id.saturating_add(1);
         self.pending_follow_up_ms = None;
         self.turn_done_received = false;
+        self.interim_subtitle.clear();
+        self.pending_approval = None;
 
         let mut effects = vec![
             StateEffect::StopPlayback,
@@ -1079,6 +1319,7 @@ impl DaemonStateMachine {
 #[derive(Clone)]
 pub struct VoiceDaemonConfig {
     pub backend: BackendManager,
+    pub state_dir: Option<PathBuf>,
     pub background_reaction: String,
     pub follow_up_seconds: u32,
     pub start_armed: bool,
@@ -1091,6 +1332,16 @@ pub struct VoiceDaemonConfig {
 
 fn should_auto_stop_on_phase(auto_stop_on_standby: bool, phase: DaemonPhase) -> bool {
     auto_stop_on_standby && phase == DaemonPhase::Standby
+}
+
+fn read_configured_voice_language(state_dir: Option<&Path>) -> Option<String> {
+    let dir = state_dir?;
+    let raw = std::fs::read_to_string(dir.join("settings.json")).ok()?;
+    let val: Value = serde_json::from_str(&raw).ok()?;
+    val.get("orbisVoice")?
+        .get("language")?
+        .as_str()
+        .map(|s| s.trim().to_ascii_lowercase())
 }
 
 struct AudioChunk {
@@ -1108,7 +1359,9 @@ enum PlaybackCmd {
 enum DaemonCmd {
     ArmNow,
     StopOrBargeIn,
+    BargeIn,
     DismissHud,
+    ApprovalReply { decision: String },
     SetMutedUntil(Option<Instant>),
     UpdatePreferences {
         background_reaction: String,
@@ -1129,7 +1382,7 @@ pub struct VoiceDaemonHandle {
     playback_tx: std::sync::mpsc::Sender<PlaybackCmd>,
     shutdown_flag: Arc<AtomicBool>,
     shared: Arc<Mutex<SharedStatus>>,
-    capture_thread: Mutex<Option<std::thread::JoinHandle<()>>>,
+    runtime_done_rx: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
     playback_thread: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
@@ -1137,8 +1390,8 @@ impl VoiceDaemonHandle {
     pub fn start(config: VoiceDaemonConfig) -> Result<Self, String> {
         let shutdown_flag = Arc::new(AtomicBool::new(false));
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
-        let (audio_tx, audio_rx) = mpsc::channel::<AudioChunk>(64);
         let (playback_tx, playback_rx) = std::sync::mpsc::channel::<PlaybackCmd>();
+        let (runtime_done_tx, runtime_done_rx) = std::sync::mpsc::channel::<()>();
 
         let is_playing = Arc::new(AtomicBool::new(false));
         let playback_rms_bits = Arc::new(AtomicU32::new(0.0f32.to_bits()));
@@ -1169,13 +1422,8 @@ impl VoiceDaemonHandle {
             Arc::clone(&playback_finished_notify),
         )?;
 
-        let capture_thread = spawn_capture_thread(
-            audio_tx,
-            cmd_tx.clone(),
-            Arc::clone(&shutdown_flag),
-        )?;
-
-        let runtime = DaemonRuntime {
+        let cached_screen_locked = (config.is_screen_locked)();
+        let mut runtime = DaemonRuntime {
             config,
             state,
             vad: AdaptiveVad::default(),
@@ -1193,16 +1441,28 @@ impl VoiceDaemonHandle {
             playback_finished_notify,
             shared: Arc::clone(&shared),
             shutdown_flag: Arc::clone(&shutdown_flag),
+            cmd_tx: Some(cmd_tx.clone()),
+            active_capture: ActiveCapture::None,
+            capture_enabled: true,
+            native_failed: false,
+            native_wake_prefix_consumed: false,
+            pending_dictation: String::new(),
+            last_dictation_at: None,
+            server_lang_is_id: false,
+            cached_screen_locked,
+            last_screen_lock_check: Instant::now(),
+            runtime_done_tx: Some(runtime_done_tx),
         };
+        runtime.reconcile_capture();
 
-        tauri::async_runtime::spawn(runtime.run(cmd_rx, audio_rx, initial_effects));
+        tauri::async_runtime::spawn(runtime.run(cmd_rx, initial_effects));
 
         Ok(Self {
             cmd_tx,
             playback_tx,
             shutdown_flag,
             shared,
-            capture_thread: Mutex::new(Some(capture_thread)),
+            runtime_done_rx: Mutex::new(Some(runtime_done_rx)),
             playback_thread: Mutex::new(Some(playback_thread)),
         })
     }
@@ -1216,9 +1476,20 @@ impl VoiceDaemonHandle {
         let _ = self.cmd_tx.send(DaemonCmd::StopOrBargeIn);
     }
 
+    pub fn barge_in(&self) {
+        let _ = self.playback_tx.send(PlaybackCmd::Stop);
+        let _ = self.cmd_tx.send(DaemonCmd::BargeIn);
+    }
+
     pub fn dismiss_hud(&self) {
         let _ = self.playback_tx.send(PlaybackCmd::Stop);
         let _ = self.cmd_tx.send(DaemonCmd::DismissHud);
+    }
+
+    pub fn send_approval_reply(&self, decision: &str) {
+        let _ = self.cmd_tx.send(DaemonCmd::ApprovalReply {
+            decision: decision.to_string(),
+        });
     }
 
     pub fn set_muted_until(&self, until: Option<Instant>) {
@@ -1261,10 +1532,10 @@ impl VoiceDaemonHandle {
         let _ = self.playback_tx.send(PlaybackCmd::Shutdown);
         let _ = self.cmd_tx.send(DaemonCmd::Shutdown);
 
-        if let Ok(mut guard) = self.capture_thread.lock()
-            && let Some(handle) = guard.take()
+        if let Ok(mut guard) = self.runtime_done_rx.lock()
+            && let Some(rx) = guard.take()
         {
-            let _ = handle.join();
+            let _ = rx.recv_timeout(Duration::from_millis(1_500));
         }
         if let Ok(mut guard) = self.playback_thread.lock()
             && let Some(handle) = guard.take()
@@ -1318,6 +1589,7 @@ impl ChunkEmitter {
 fn spawn_capture_thread(
     audio_tx: mpsc::Sender<AudioChunk>,
     cmd_tx: mpsc::UnboundedSender<DaemonCmd>,
+    stop_flag: Arc<AtomicBool>,
     shutdown_flag: Arc<AtomicBool>,
 ) -> Result<std::thread::JoinHandle<()>, String> {
     std::thread::Builder::new()
@@ -1413,7 +1685,7 @@ fn spawn_capture_thread(
                 return;
             }
 
-            while !shutdown_flag.load(Ordering::Acquire) {
+            while !stop_flag.load(Ordering::Acquire) && !shutdown_flag.load(Ordering::Acquire) {
                 std::thread::sleep(Duration::from_millis(50));
             }
             drop(stream);
@@ -1601,6 +1873,22 @@ type WsStream =
 type WsWriter = futures_util::stream::SplitSink<WsStream, Message>;
 type WsReader = futures_util::stream::SplitStream<WsStream>;
 
+enum ActiveCapture {
+    None,
+    Native {
+        session: NativeSpeechSession,
+        rx: mpsc::UnboundedReceiver<NativeSpeechEvent>,
+        standby: bool,
+    },
+    Cpal {
+        stop_flag: Arc<AtomicBool>,
+        thread: Option<std::thread::JoinHandle<()>>,
+        rx: mpsc::Receiver<AudioChunk>,
+    },
+    #[cfg(test)]
+    External(mpsc::Receiver<AudioChunk>),
+}
+
 struct DaemonRuntime {
     config: VoiceDaemonConfig,
     state: DaemonStateMachine,
@@ -1619,13 +1907,165 @@ struct DaemonRuntime {
     playback_finished_notify: Arc<Notify>,
     shared: Arc<Mutex<SharedStatus>>,
     shutdown_flag: Arc<AtomicBool>,
+    cmd_tx: Option<mpsc::UnboundedSender<DaemonCmd>>,
+    active_capture: ActiveCapture,
+    capture_enabled: bool,
+    native_failed: bool,
+    native_wake_prefix_consumed: bool,
+    pending_dictation: String,
+    last_dictation_at: Option<Instant>,
+    server_lang_is_id: bool,
+    cached_screen_locked: bool,
+    last_screen_lock_check: Instant,
+    runtime_done_tx: Option<std::sync::mpsc::Sender<()>>,
 }
 
 impl DaemonRuntime {
+    fn is_using_native_speech(&self) -> bool {
+        matches!(self.active_capture, ActiveCapture::Native { .. })
+    }
+
+    fn active_dictation_target(&self) -> (&'static str, bool) {
+        let configured = read_configured_voice_language(self.config.state_dir.as_deref());
+        match configured.as_deref() {
+            Some("id") => ("id-ID", false),
+            Some("en") => ("en-US", crate::macos_speech::supports_on_device_en()),
+            _ => {
+                if self.server_lang_is_id {
+                    ("id-ID", false)
+                } else {
+                    let lang_env = std::env::var("LC_ALL")
+                        .or_else(|_| std::env::var("LANG"))
+                        .unwrap_or_default()
+                        .to_ascii_lowercase();
+                    if lang_env.starts_with("id") {
+                        ("id-ID", false)
+                    } else {
+                        ("id-ID", false)
+                    }
+                }
+            }
+        }
+    }
+
+    fn should_capture(&self) -> bool {
+        !self.shutdown_flag.load(Ordering::Acquire)
+            && !self.state.is_muted()
+            && !matches!(self.state.phase(), DaemonPhase::Off | DaemonPhase::Error)
+            && !self.cached_screen_locked
+    }
+
+    fn stop_capture(&mut self) {
+        let prev = std::mem::replace(&mut self.active_capture, ActiveCapture::None);
+        match prev {
+            ActiveCapture::None => {}
+            ActiveCapture::Native { session, .. } => {
+                session.stop();
+            }
+            ActiveCapture::Cpal {
+                stop_flag,
+                mut thread,
+                ..
+            } => {
+                stop_flag.store(true, Ordering::Release);
+                if let Some(handle) = thread.take() {
+                    let _ = handle.join();
+                }
+            }
+            #[cfg(test)]
+            ActiveCapture::External(rx) => {
+                self.active_capture = ActiveCapture::External(rx);
+            }
+        }
+        self.pending_dictation.clear();
+        self.last_dictation_at = None;
+        self.native_wake_prefix_consumed = false;
+    }
+
+    fn start_capture(&mut self) {
+        if !self.capture_enabled || !matches!(self.active_capture, ActiveCapture::None) {
+            return;
+        }
+        let native_eligible = !self.native_failed
+            && crate::os_control::microphone_permission_status() == "granted"
+            && crate::os_control::speech_recognition_permission_status() == "granted"
+            && crate::macos_speech::supports_on_device_en();
+
+        if native_eligible {
+            let standby = self.state.phase() == DaemonPhase::Standby;
+            let (locale, require_on_device) = if standby {
+                ("en-US", true)
+            } else {
+                self.active_dictation_target()
+            };
+            if let Ok((session, rx)) = NativeSpeechSession::start(locale, require_on_device, true) {
+                self.active_capture = ActiveCapture::Native {
+                    session,
+                    rx,
+                    standby,
+                };
+                return;
+            }
+            self.native_failed = true;
+        }
+
+        let Some(cmd_tx) = self.cmd_tx.clone() else {
+            return;
+        };
+        let (audio_tx, audio_rx) = mpsc::channel::<AudioChunk>(64);
+        let stop_flag = Arc::new(AtomicBool::new(false));
+        match spawn_capture_thread(
+            audio_tx,
+            cmd_tx.clone(),
+            Arc::clone(&stop_flag),
+            Arc::clone(&self.shutdown_flag),
+        ) {
+            Ok(handle) => {
+                self.active_capture = ActiveCapture::Cpal {
+                    stop_flag,
+                    thread: Some(handle),
+                    rx: audio_rx,
+                };
+            }
+            Err(err) => {
+                let _ = cmd_tx.send(DaemonCmd::CaptureError(err));
+            }
+        }
+    }
+
+    fn reconcile_capture(&mut self) {
+        if !self.capture_enabled {
+            return;
+        }
+        if !self.should_capture() {
+            if !matches!(self.active_capture, ActiveCapture::None) {
+                self.stop_capture();
+            }
+        } else if matches!(self.active_capture, ActiveCapture::None) {
+            self.start_capture();
+        }
+    }
+
+    fn switch_native_mode(&mut self, standby: bool) {
+        let (locale, require_on_device) = if standby {
+            ("en-US", true)
+        } else {
+            self.active_dictation_target()
+        };
+        if let ActiveCapture::Native {
+            ref session,
+            standby: ref mut current_standby,
+            ..
+        } = self.active_capture
+        {
+            *current_standby = standby;
+            session.switch_mode(locale, require_on_device);
+        }
+    }
+
     async fn run(
         mut self,
         mut cmd_rx: mpsc::UnboundedReceiver<DaemonCmd>,
-        mut audio_rx: mpsc::Receiver<AudioChunk>,
         initial_effects: Vec<StateEffect>,
     ) {
         let mut ws_writer: Option<WsWriter> = None;
@@ -1638,6 +2078,12 @@ impl DaemonRuntime {
             if self.config.start_armed {
                 self.ensure_ws_connected(&mut ws_writer, &mut ws_reader).await;
             }
+        }
+        self.reconcile_capture();
+
+        enum CaptureMsg {
+            Native(Option<NativeSpeechEvent>),
+            Cpal(Option<AudioChunk>),
         }
 
         loop {
@@ -1656,9 +2102,28 @@ impl DaemonRuntime {
                         }
                     }
                 }
-                chunk = audio_rx.recv() => {
-                    if let Some(chunk) = chunk {
-                        self.handle_audio_chunk(chunk, &mut ws_writer, &mut ws_reader).await;
+                capture_ev = async {
+                    match &mut self.active_capture {
+                        ActiveCapture::Native { rx, .. } => CaptureMsg::Native(rx.recv().await),
+                        ActiveCapture::Cpal { rx, .. } => CaptureMsg::Cpal(rx.recv().await),
+                        #[cfg(test)]
+                        ActiveCapture::External(rx) => CaptureMsg::Cpal(rx.recv().await),
+                        ActiveCapture::None => std::future::pending().await,
+                    }
+                } => {
+                    match capture_ev {
+                        CaptureMsg::Native(Some(ev)) => {
+                            self.handle_native_event(ev, &mut ws_writer, &mut ws_reader).await;
+                        }
+                        CaptureMsg::Native(None) => {
+                            if matches!(self.active_capture, ActiveCapture::Native { .. }) {
+                                self.stop_capture();
+                            }
+                        }
+                        CaptureMsg::Cpal(Some(chunk)) => {
+                            self.handle_audio_chunk(chunk, &mut ws_writer, &mut ws_reader).await;
+                        }
+                        CaptureMsg::Cpal(None) => {}
                     }
                 }
                 ws_msg = async {
@@ -1702,6 +2167,7 @@ impl DaemonRuntime {
             }
         }
 
+        self.stop_capture();
         self.disconnect_ws(&mut ws_writer, &mut ws_reader).await;
         let muted_on_exit = !self.config.auto_stop_on_standby && self.state.is_muted();
         if let Ok(mut guard) = self.shared.lock() {
@@ -1714,6 +2180,9 @@ impl DaemonRuntime {
             DaemonPhase::Off.as_str(),
             muted_on_exit,
         ));
+        if let Some(done_tx) = self.runtime_done_tx.take() {
+            let _ = done_tx.send(());
+        }
     }
 
     async fn handle_command(
@@ -1728,26 +2197,58 @@ impl DaemonRuntime {
                 self.muted_until = None;
                 self.in_utterance = false;
                 self.pending_ws_audio.clear();
+                self.pending_dictation.clear();
+                self.last_dictation_at = None;
+                self.native_wake_prefix_consumed = false;
                 self.last_standby_activity = now;
                 let effects = self.state.on_arm_now(now);
                 self.apply_effects(effects, ws_writer).await;
+                self.reconcile_capture();
                 self.ensure_ws_connected(ws_writer, ws_reader).await;
             }
-            DaemonCmd::StopOrBargeIn => {
+            DaemonCmd::StopOrBargeIn | DaemonCmd::BargeIn => {
                 self.in_utterance = false;
                 self.last_rms = 0.0;
                 self.pending_ws_audio.clear();
                 self.ring_buffer.clear();
-                let effects = self.state.on_barge_in(false, now);
+                self.pending_dictation.clear();
+                self.last_dictation_at = None;
+                self.native_wake_prefix_consumed = false;
+                let effects = self.state.on_barge_in(true, now);
                 self.apply_effects(effects, ws_writer).await;
+                self.reconcile_capture();
             }
             DaemonCmd::DismissHud => {
                 self.in_utterance = false;
                 self.last_rms = 0.0;
                 self.pending_ws_audio.clear();
                 self.ring_buffer.clear();
+                self.pending_dictation.clear();
+                self.last_dictation_at = None;
+                self.native_wake_prefix_consumed = false;
                 let effects = self.state.on_barge_in(false, now);
                 self.apply_effects(effects, ws_writer).await;
+            }
+            DaemonCmd::ApprovalReply { decision } => {
+                if let Some(request_id) = self.state.take_pending_approval_id() {
+                    self.emit_hud(now);
+                    self.ensure_ws_connected(ws_writer, ws_reader).await;
+                    if let Some(writer) = ws_writer.as_mut() {
+                        let msg = json!({
+                            "type": "approval_reply",
+                            "turnId": self.state.active_turn_id(),
+                            "requestId": request_id,
+                            "decision": decision,
+                        });
+                        if writer
+                            .send(Message::Text(msg.to_string().into()))
+                            .await
+                            .is_err()
+                        {
+                            self.disconnect_ws(ws_writer, ws_reader).await;
+                        }
+                    }
+                }
             }
             DaemonCmd::SetMutedUntil(until) => {
                 self.muted_until = until;
@@ -1757,9 +2258,13 @@ impl DaemonRuntime {
                     self.last_rms = 0.0;
                     self.pending_ws_audio.clear();
                     self.ring_buffer.clear();
+                    self.pending_dictation.clear();
+                    self.last_dictation_at = None;
+                    self.native_wake_prefix_consumed = false;
                 }
                 let effects = self.state.set_muted(is_muted);
                 self.apply_effects(effects, ws_writer).await;
+                self.reconcile_capture();
             }
             DaemonCmd::UpdatePreferences {
                 background_reaction,
@@ -1771,10 +2276,198 @@ impl DaemonRuntime {
             DaemonCmd::CaptureError(message) => {
                 let effects = self.state.set_error(Some(message));
                 self.apply_effects(effects, ws_writer).await;
+                self.reconcile_capture();
             }
             DaemonCmd::Shutdown => return true,
         }
         false
+    }
+
+    async fn commit_native_text(
+        &mut self,
+        text: String,
+        ws_writer: &mut Option<WsWriter>,
+        ws_reader: &mut Option<WsReader>,
+    ) {
+        let trimmed = text.trim().to_string();
+        if trimmed.is_empty() {
+            return;
+        }
+        self.state.set_user_subtitle(trimmed.clone());
+        let (turn_id, require_wake_word, effects) = self.state.on_utterance_committed();
+        self.apply_effects(effects, ws_writer).await;
+        self.ensure_ws_connected(ws_writer, ws_reader).await;
+        if let Some(writer) = ws_writer.as_mut() {
+            let msg = json!({
+                "type": "utterance_text",
+                "text": trimmed,
+                "turnId": turn_id,
+                "requireWakeWord": require_wake_word,
+                "source": "native_speech",
+            });
+            if writer.send(Message::Text(msg.to_string().into())).await.is_err() {
+                self.disconnect_ws(ws_writer, ws_reader).await;
+            }
+        }
+    }
+
+    async fn handle_native_event(
+        &mut self,
+        event: NativeSpeechEvent,
+        ws_writer: &mut Option<WsWriter>,
+        ws_reader: &mut Option<WsReader>,
+    ) {
+        let now = Instant::now();
+        if let Some(until) = self.muted_until {
+            if now < until {
+                return;
+            }
+            self.muted_until = None;
+            let effects = self.state.set_muted(false);
+            self.apply_effects(effects, ws_writer).await;
+        }
+        if !self.should_capture() {
+            return;
+        }
+
+        match event {
+            NativeSpeechEvent::Rms(rms) => {
+                if self.state.phase() != DaemonPhase::Speaking {
+                    self.last_rms = perceptual_rms(rms);
+                    if matches!(
+                        self.state.phase(),
+                        DaemonPhase::Armed | DaemonPhase::Capturing | DaemonPhase::FollowUp
+                    ) && now.duration_since(self.last_hud_emit_at).as_millis() as u64
+                        >= HUD_RMS_THROTTLE_MS
+                    {
+                        self.emit_hud(now);
+                    }
+                }
+            }
+            NativeSpeechEvent::Partial(ref raw_text) | NativeSpeechEvent::Final(ref raw_text) => {
+                let is_final = matches!(event, NativeSpeechEvent::Final(_));
+                match self.state.phase() {
+                    DaemonPhase::Standby => {
+                        if self.is_audio_ducked(now) {
+                            return;
+                        }
+                        if let Some((_matched, remainder)) = contains_orbis_wake(raw_text) {
+                            self.last_standby_activity = now;
+                            let trimmed_rem = remainder.trim().to_string();
+                            if trimmed_rem.is_empty() {
+                                self.native_wake_prefix_consumed = false;
+                                self.pending_dictation.clear();
+                                self.last_dictation_at = None;
+                                let effects = self.state.on_native_wake_matched(now);
+                                self.apply_effects(effects, ws_writer).await;
+                                self.ensure_ws_connected(ws_writer, ws_reader).await;
+                            } else {
+                                self.native_wake_prefix_consumed = !is_final;
+                                let effects = self.state.on_native_wake_matched(now);
+                                self.apply_effects(effects, ws_writer).await;
+                                self.ensure_ws_connected(ws_writer, ws_reader).await;
+                                if is_final {
+                                    self.commit_native_text(trimmed_rem, ws_writer, ws_reader)
+                                        .await;
+                                    self.switch_native_mode(false);
+                                } else {
+                                    let start_effects = self.state.on_speech_started();
+                                    self.apply_effects(start_effects, ws_writer).await;
+                                    self.pending_dictation = trimmed_rem.clone();
+                                    self.last_dictation_at = Some(now);
+                                    let sub_effects = self.state.set_interim_subtitle(trimmed_rem);
+                                    self.apply_effects(sub_effects, ws_writer).await;
+                                }
+                            }
+                        }
+                    }
+                    DaemonPhase::Speaking => {
+                        if is_voice_barge_in_transcript(raw_text) {
+                            self.pending_dictation.clear();
+                            self.last_dictation_at = None;
+                            self.native_wake_prefix_consumed = false;
+                            let effects = self.state.on_barge_in(true, now);
+                            self.apply_effects(effects, ws_writer).await;
+                        }
+                    }
+                    DaemonPhase::Armed | DaemonPhase::Capturing | DaemonPhase::FollowUp => {
+                        if self.is_audio_ducked(now) {
+                            return;
+                        }
+                        self.last_standby_activity = now;
+                        let command_text = if self.native_wake_prefix_consumed {
+                            if let Some((_, rem)) = contains_orbis_wake(raw_text) {
+                                rem.trim().to_string()
+                            } else {
+                                raw_text.trim().to_string()
+                            }
+                        } else {
+                            raw_text.trim().to_string()
+                        };
+
+                        if is_final {
+                            let to_commit = if !command_text.is_empty() {
+                                command_text
+                            } else {
+                                std::mem::take(&mut self.pending_dictation)
+                            };
+                            let was_wake_task = self.native_wake_prefix_consumed;
+                            self.native_wake_prefix_consumed = false;
+                            self.pending_dictation.clear();
+                            self.last_dictation_at = None;
+                            if !to_commit.is_empty() {
+                                self.commit_native_text(to_commit, ws_writer, ws_reader).await;
+                            }
+                            if was_wake_task {
+                                self.switch_native_mode(false);
+                            }
+                        } else if !command_text.is_empty() {
+                            let start_effects = self.state.on_speech_started();
+                            self.apply_effects(start_effects, ws_writer).await;
+                            self.pending_dictation = command_text.clone();
+                            self.last_dictation_at = Some(now);
+                            let sub_effects = self.state.set_interim_subtitle(command_text);
+                            self.apply_effects(sub_effects, ws_writer).await;
+                        }
+                    }
+                    DaemonPhase::Thinking
+                    | DaemonPhase::Muted
+                    | DaemonPhase::Off
+                    | DaemonPhase::Error => {}
+                }
+            }
+            NativeSpeechEvent::TaskEnded => {
+                if self.state.phase() == DaemonPhase::Capturing
+                    && !self.pending_dictation.is_empty()
+                {
+                    let pending = std::mem::take(&mut self.pending_dictation);
+                    self.last_dictation_at = None;
+                    self.native_wake_prefix_consumed = false;
+                    self.commit_native_text(pending, ws_writer, ws_reader).await;
+                } else {
+                    self.native_wake_prefix_consumed = false;
+                    self.last_dictation_at = None;
+                }
+                if self.should_capture() {
+                    let standby = self.state.phase() == DaemonPhase::Standby;
+                    self.switch_native_mode(standby);
+                }
+            }
+            NativeSpeechEvent::Error(err_msg) => {
+                if self.state.phase() == DaemonPhase::Standby {
+                    eprintln!(
+                        "[orbis-voice] Native speech error in standby ({err_msg}); falling back to cpal."
+                    );
+                    self.native_failed = true;
+                    self.stop_capture();
+                    self.reconcile_capture();
+                } else if self.should_capture() {
+                    eprintln!("[orbis-voice] Native speech error ({err_msg}); rotating task.");
+                    let standby = self.state.phase() == DaemonPhase::Standby;
+                    self.switch_native_mode(standby);
+                }
+            }
+        }
     }
 
     fn is_audio_ducked(&self, now: Instant) -> bool {
@@ -1809,7 +2502,7 @@ impl DaemonRuntime {
 
         if self.state.is_muted()
             || matches!(self.state.phase(), DaemonPhase::Off | DaemonPhase::Error)
-            || (self.config.is_screen_locked)()
+            || self.cached_screen_locked
             || self.is_audio_ducked(now)
         {
             self.last_rms = 0.0;
@@ -1866,13 +2559,16 @@ impl DaemonRuntime {
                     self.apply_effects(effects, ws_writer).await;
 
                     if let Some(writer) = ws_writer.as_mut() {
-                        let commit_msg = json!({
+                        let mut commit_msg = json!({
                             "type": "audio_commit",
                             "turnId": turn_id,
                             "sampleRate": TARGET_SAMPLE_RATE,
                             "mimeType": "audio/pcm",
                             "requireWakeWord": require_wake_word,
                         });
+                        if require_wake_word {
+                            commit_msg["localOnly"] = json!(true);
+                        }
                         if writer.send(Message::Text(commit_msg.to_string().into())).await.is_err() {
                             self.disconnect_ws(ws_writer, ws_reader).await;
                         }
@@ -1960,16 +2656,27 @@ impl DaemonRuntime {
                     .unwrap_or(0) as u32;
 
                 let effects = match event_type {
-                    "ready" => match value.get("sttAvailable").and_then(Value::as_bool) {
-                        Some(false) => self.state.set_error(Some(STT_UNAVAILABLE_ERROR.to_string())),
-                        Some(true)
-                            if self.state.error_message().as_deref()
-                                == Some(STT_UNAVAILABLE_ERROR) =>
+                    "ready" => {
+                        if value
+                            .get("greeting")
+                            .and_then(Value::as_str)
+                            .is_some_and(|g| g.contains("siap"))
                         {
-                            self.state.set_error(None)
+                            self.server_lang_is_id = true;
                         }
-                        _ => Vec::new(),
-                    },
+                        match value.get("sttAvailable").and_then(Value::as_bool) {
+                            Some(false) if !self.is_using_native_speech() => {
+                                self.state.set_error(Some(STT_UNAVAILABLE_ERROR.to_string()))
+                            }
+                            Some(true)
+                                if self.state.error_message().as_deref()
+                                    == Some(STT_UNAVAILABLE_ERROR) =>
+                            {
+                                self.state.set_error(None)
+                            }
+                            _ => Vec::new(),
+                        }
+                    }
                     "state" => Vec::new(),
                     "wake_miss" => self.state.on_wake_miss(turn_id),
                     "wake_ack" => {
@@ -2009,6 +2716,46 @@ impl DaemonRuntime {
                             .and_then(Value::as_bool)
                             .unwrap_or(false);
                         self.state.on_assistant_delta(turn_id, delta, is_final)
+                    }
+                    "approval_prompt" => {
+                        self.last_standby_activity = now;
+                        let request_id = value
+                            .get("requestId")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string();
+                        let summary = value
+                            .get("summary")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string();
+                        let risk = value
+                            .get("risk")
+                            .and_then(Value::as_str)
+                            .unwrap_or("medium")
+                            .to_string();
+                        let playing = self.is_playing.load(Ordering::Acquire);
+                        self.state
+                            .on_approval_prompt(turn_id, request_id, summary, risk, playing, now)
+                    }
+                    "agent_thread" => {
+                        let project_id = value
+                            .get("projectId")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string();
+                        let thread_id = value
+                            .get("threadId")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string();
+                        let project_title = value
+                            .get("projectTitle")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string();
+                        self.state
+                            .on_agent_thread(turn_id, project_id, thread_id, project_title)
                     }
                     "audio_meta" => Vec::new(),
                     "follow_up_window" => {
@@ -2054,12 +2801,38 @@ impl DaemonRuntime {
         ws_reader: &mut Option<WsReader>,
     ) {
         let now = Instant::now();
+        if now.duration_since(self.last_screen_lock_check).as_millis() as u64 >= SCREEN_LOCK_CACHE_MS {
+            self.last_screen_lock_check = now;
+            self.cached_screen_locked = (self.config.is_screen_locked)();
+            self.reconcile_capture();
+        }
+
         if let Some(until) = self.muted_until
             && now >= until
         {
             self.muted_until = None;
             let effects = self.state.set_muted(false);
             self.apply_effects(effects, ws_writer).await;
+            self.reconcile_capture();
+        }
+
+        if !self.pending_dictation.is_empty()
+            && matches!(
+                self.state.phase(),
+                DaemonPhase::Armed | DaemonPhase::Capturing | DaemonPhase::FollowUp
+            )
+            && self
+                .last_dictation_at
+                .is_some_and(|t| now.duration_since(t).as_millis() as u64 >= NATIVE_STABILITY_COMMIT_MS)
+        {
+            let to_commit = std::mem::take(&mut self.pending_dictation);
+            self.last_dictation_at = None;
+            let was_wake_task = self.native_wake_prefix_consumed;
+            self.native_wake_prefix_consumed = false;
+            self.commit_native_text(to_commit, ws_writer, ws_reader).await;
+            if was_wake_task {
+                self.switch_native_mode(false);
+            }
         }
 
         let effects = self.state.tick(now);
@@ -2113,6 +2886,11 @@ impl DaemonRuntime {
                 }
                 StateEffect::ResetVad => {
                     self.vad.reset();
+                }
+                StateEffect::SwitchSpeechMode { standby } => {
+                    if standby || !self.native_wake_prefix_consumed {
+                        self.switch_native_mode(standby);
+                    }
                 }
                 StateEffect::NotifyStateChanged => {
                     notify_state = true;
@@ -2634,6 +3412,7 @@ mod tests {
         let mut runtime = DaemonRuntime {
             config: VoiceDaemonConfig {
                 backend: BackendManager::disabled(),
+                state_dir: None,
                 background_reaction: "hud-pill".to_string(),
                 follow_up_seconds: 6,
                 start_armed: false,
@@ -2659,6 +3438,17 @@ mod tests {
             playback_finished_notify: Arc::new(Notify::new()),
             shared,
             shutdown_flag: Arc::new(AtomicBool::new(false)),
+            cmd_tx: None,
+            active_capture: ActiveCapture::None,
+            capture_enabled: false,
+            native_failed: false,
+            native_wake_prefix_consumed: false,
+            pending_dictation: String::new(),
+            last_dictation_at: None,
+            server_lang_is_id: false,
+            cached_screen_locked: false,
+            last_screen_lock_check: Instant::now(),
+            runtime_done_tx: None,
         };
 
         let mut ws_writer = None;
@@ -2730,6 +3520,7 @@ mod tests {
         let runtime = DaemonRuntime {
             config: VoiceDaemonConfig {
                 backend: BackendManager::disabled(),
+                state_dir: None,
                 background_reaction: "hud-pill".to_string(),
                 follow_up_seconds: 6,
                 start_armed: true,
@@ -2759,9 +3550,20 @@ mod tests {
             playback_finished_notify: Arc::new(Notify::new()),
             shared: Arc::clone(&shared),
             shutdown_flag: Arc::clone(&shutdown_flag),
+            cmd_tx: Some(cmd_tx.clone()),
+            active_capture: ActiveCapture::External(audio_rx),
+            capture_enabled: false,
+            native_failed: false,
+            native_wake_prefix_consumed: false,
+            pending_dictation: String::new(),
+            last_dictation_at: None,
+            server_lang_is_id: false,
+            cached_screen_locked: false,
+            last_screen_lock_check: now,
+            runtime_done_tx: None,
         };
 
-        let task = tokio::spawn(runtime.run(cmd_rx, audio_rx, initial_effects));
+        let task = tokio::spawn(runtime.run(cmd_rx, initial_effects));
         let _ = cmd_tx.send(DaemonCmd::DismissHud);
         task.await.expect("runtime task should finish");
 
@@ -2780,5 +3582,209 @@ mod tests {
         let playback_cmds: Vec<PlaybackCmd> = playback_rx.try_iter().collect();
         assert!(playback_cmds.iter().any(|c| matches!(c, PlaybackCmd::PlayChime)));
         assert!(playback_cmds.iter().any(|c| matches!(c, PlaybackCmd::Shutdown)));
+    }
+
+    #[test]
+    fn state_machine_fixes_playback_finished_mid_run_user_transcript_and_approval_prompt() {
+        let t0 = Instant::now();
+        let mut sm = DaemonStateMachine::new("hud-pill".to_string(), 6);
+
+        // Bug 4a: on_playback_finished when !turn_done_received must transition Speaking -> Thinking
+        let (turn1, _, _) = sm.on_utterance_committed();
+        sm.on_user_transcript(turn1, "run tests".to_string());
+        assert!(!sm.next_utterance_require_wake_word());
+        let (accepted, _) = sm.on_audio_frame(turn1);
+        assert!(accepted);
+        assert_eq!(sm.phase(), DaemonPhase::Speaking);
+
+        let finished_effects = sm.on_playback_finished(t0);
+        assert_eq!(sm.phase(), DaemonPhase::Thinking);
+        assert!(finished_effects.contains(&StateEffect::NotifyStateChanged));
+        assert!(finished_effects.contains(&StateEffect::NotifyHudChanged));
+
+        // Bug 4b: on_user_transcript from Standby clears next_utterance_require_wake_word
+        let mut sm2 = DaemonStateMachine::new("hud-pill".to_string(), 6);
+        let (turn2, req2, _) = sm2.on_utterance_committed();
+        assert!(req2);
+        assert!(sm2.next_utterance_require_wake_word());
+        sm2.on_user_transcript(turn2, "deploy app".to_string());
+        assert!(!sm2.next_utterance_require_wake_word());
+
+        // approval_prompt & agent_thread populate HUD snapshot and enter FollowUp when not speaking
+        let thread_effects = sm2.on_agent_thread(
+            turn2,
+            "proj_1".to_string(),
+            "thread_1".to_string(),
+            "Orbis".to_string(),
+        );
+        assert!(thread_effects.contains(&StateEffect::NotifyHudChanged));
+        assert_eq!(
+            sm2.snapshot(0.0).active_thread,
+            Some(HudActiveThread {
+                project_id: "proj_1".to_string(),
+                thread_id: "thread_1".to_string(),
+                project_title: "Orbis".to_string(),
+            })
+        );
+
+        let approval_effects = sm2.on_approval_prompt(
+            turn2,
+            "req_9".to_string(),
+            "Run rm -rf build?".to_string(),
+            "high".to_string(),
+            false,
+            t0,
+        );
+        assert!(approval_effects.contains(&StateEffect::NotifyStateChanged));
+        assert_eq!(sm2.phase(), DaemonPhase::FollowUp);
+        assert!(!sm2.next_utterance_require_wake_word());
+        assert_eq!(
+            sm2.snapshot(0.0).pending_approval,
+            Some(HudApprovalPrompt {
+                request_id: "req_9".to_string(),
+                summary: "Run rm -rf build?".to_string(),
+                risk: "high".to_string(),
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn stop_or_barge_in_and_barge_in_commands_rearm_immediately() {
+        let now = Instant::now();
+        let mut state = DaemonStateMachine::new("hud-pill".to_string(), 6);
+        let (turn1, _, _) = state.on_utterance_committed();
+        state.on_user_transcript(turn1, "explain rust".to_string());
+        state.on_audio_frame(turn1);
+        assert_eq!(state.phase(), DaemonPhase::Speaking);
+
+        let shared = Arc::new(Mutex::new(SharedStatus {
+            phase: state.phase(),
+            error: None,
+            hud: state.snapshot(0.0),
+        }));
+        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        let (_audio_tx, audio_rx) = mpsc::channel(4);
+        let (playback_tx, _playback_rx) = std::sync::mpsc::channel();
+        let shutdown_flag = Arc::new(AtomicBool::new(false));
+
+        let runtime = DaemonRuntime {
+            config: VoiceDaemonConfig {
+                backend: BackendManager::disabled(),
+                state_dir: None,
+                background_reaction: "hud-pill".to_string(),
+                follow_up_seconds: 6,
+                start_armed: false,
+                auto_stop_on_standby: false,
+                on_hud_update: Arc::new(|_| {}),
+                on_open_orb: Arc::new(|_| {}),
+                on_state_change: Arc::new(|_, _| {}),
+                is_screen_locked: Arc::new(|| false),
+            },
+            state,
+            vad: AdaptiveVad::default(),
+            ring_buffer: AudioRingBuffer::new(RING_BUFFER_CAPACITY),
+            pending_ws_audio: Vec::new(),
+            in_utterance: false,
+            muted_until: None,
+            last_rms: 0.0,
+            last_hud_emit_at: now,
+            last_standby_activity: now,
+            playback_tx,
+            is_playing: Arc::new(AtomicBool::new(false)),
+            playback_rms_bits: Arc::new(AtomicU32::new(0.0f32.to_bits())),
+            playback_ended_at: Arc::new(Mutex::new(None)),
+            playback_finished_notify: Arc::new(Notify::new()),
+            shared: Arc::clone(&shared),
+            shutdown_flag: Arc::clone(&shutdown_flag),
+            cmd_tx: Some(cmd_tx.clone()),
+            active_capture: ActiveCapture::External(audio_rx),
+            capture_enabled: false,
+            native_failed: false,
+            native_wake_prefix_consumed: false,
+            pending_dictation: String::new(),
+            last_dictation_at: None,
+            server_lang_is_id: false,
+            cached_screen_locked: false,
+            last_screen_lock_check: now,
+            runtime_done_tx: None,
+        };
+
+        let task = tokio::spawn(runtime.run(cmd_rx, Vec::new()));
+        let _ = cmd_tx.send(DaemonCmd::StopOrBargeIn);
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        assert_eq!(shared.lock().expect("lock shared").phase, DaemonPhase::Armed);
+
+        let _ = cmd_tx.send(DaemonCmd::BargeIn);
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        assert_eq!(shared.lock().expect("lock shared").phase, DaemonPhase::Armed);
+
+        let _ = cmd_tx.send(DaemonCmd::Shutdown);
+        task.await.expect("runtime task should finish");
+    }
+
+    #[test]
+    fn contains_orbis_wake_matches_fuzzy_variants_and_prefix_rules() {
+        assert_eq!(
+            contains_orbis_wake("Orbis"),
+            Some(("Orbis".to_string(), "".to_string()))
+        );
+        assert_eq!(
+            contains_orbis_wake("Hey Orbis, check my calendar!"),
+            Some(("Hey Orbis".to_string(), "check my calendar!".to_string()))
+        );
+        assert_eq!(
+            contains_orbis_wake("halo orvis buka catatan"),
+            Some(("halo orvis".to_string(), "buka catatan".to_string()))
+        );
+        assert_eq!(
+            contains_orbis_wake("ok orbiz"),
+            Some(("ok orbiz".to_string(), "".to_string()))
+        );
+        assert_eq!(
+            contains_orbis_wake("oke orbes, run tests"),
+            Some(("oke orbes".to_string(), "run tests".to_string()))
+        );
+        assert_eq!(
+            contains_orbis_wake("orbies"),
+            Some(("orbies".to_string(), "".to_string()))
+        );
+        assert_eq!(
+            contains_orbis_wake("arbis check mail"),
+            Some(("arbis".to_string(), "check mail".to_string()))
+        );
+
+        // Prefixed-only phonetic matches
+        assert_eq!(
+            contains_orbis_wake("hai or base, open terminal"),
+            Some(("hai or base".to_string(), "open terminal".to_string()))
+        );
+        assert_eq!(
+            contains_orbis_wake("hey or this check status"),
+            Some(("hey or this".to_string(), "check status".to_string()))
+        );
+        assert_eq!(
+            contains_orbis_wake("hi for this!"),
+            Some(("hi for this".to_string(), "".to_string()))
+        );
+
+        // Unprefixed ambiguous phrases & substrings must NOT match
+        assert_eq!(contains_orbis_wake("for this reason"), None);
+        assert_eq!(contains_orbis_wake("or this option"), None);
+        assert_eq!(contains_orbis_wake("or base model"), None);
+        assert_eq!(contains_orbis_wake("absorbed in work"), None);
+        assert_eq!(contains_orbis_wake("orbiting earth"), None);
+    }
+
+    #[test]
+    fn voice_barge_in_transcript_detects_stop_cues_and_multiword_speech() {
+        assert!(is_voice_barge_in_transcript("stop"));
+        assert!(is_voice_barge_in_transcript("Berhenti!"));
+        assert!(is_voice_barge_in_transcript("tunggu"));
+        assert!(is_voice_barge_in_transcript("wait"));
+        assert!(is_voice_barge_in_transcript("Orbis"));
+        assert!(is_voice_barge_in_transcript("cancel please"));
+        assert!(is_voice_barge_in_transcript("hold on"));
+        assert!(!is_voice_barge_in_transcript(""));
+        assert!(!is_voice_barge_in_transcript("um"));
     }
 }

@@ -15,7 +15,7 @@ import {
   ShieldAlertIcon,
   ShieldCheckIcon,
 } from "lucide-react";
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useEffectEvent, useState } from "react";
 
 import { m } from "~/i18n/messages";
 import { formatBytes } from "~/lib/formatBytes";
@@ -48,6 +48,20 @@ import { toastManager } from "./ui/toast";
 
 const MAX_SNOOZE_TIMEOUT_MS = 2_147_483_647;
 const DEFAULT_SNOOZE_HOURS = 24;
+const OPEN_DESKTOP_UPDATE_MODAL_EVENT = "orbis:open-desktop-update-modal";
+
+export interface OpenDesktopUpdateModalOptions {
+  readonly checkIfIdle?: boolean;
+}
+
+export function openDesktopUpdateModal(options?: OpenDesktopUpdateModalOptions): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(
+    new CustomEvent<OpenDesktopUpdateModalOptions>(OPEN_DESKTOP_UPDATE_MODAL_EVENT, {
+      detail: options ?? {},
+    }),
+  );
+}
 
 type DesktopUpdateBridge = Pick<
   DesktopBridge,
@@ -513,13 +527,54 @@ export function DesktopUpdateModal() {
   const state =
     overrideState && overrideState.fromBridge === bridgeState ? overrideState.state : bridgeState;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Subscribes to native menu/tray "open update modal" events on mount.
+  const applyNextState = (nextState: DesktopUpdateState | null) => {
+    if (!nextState) return;
+    setOverrideState({ fromBridge: bridgeState, state: nextState });
+    setNowMs(Date.now());
+  };
+
+  const handleOpenModalEvent = useEffectEvent((options?: OpenDesktopUpdateModalOptions) => {
+    setModalOpen(true);
+    if (!options?.checkIfIdle) return;
+    const status = state?.status;
+    if (status !== "idle" && status !== "up-to-date" && status !== "error") return;
+    const currentBridge = getDesktopUpdateBridge();
+    if (typeof currentBridge?.checkForUpdate !== "function" || actionBusy) return;
+    setActionBusy(true);
+    void currentBridge.checkForUpdate().then(
+      (result) => {
+        setActionBusy(false);
+        applyNextState(result.state);
+      },
+      (error: unknown) => {
+        setActionBusy(false);
+        toastManager.add({
+          type: "error",
+          title: m(msg("Could not check for updates")),
+          description: error instanceof Error ? error.message : m(msg("Update check failed.")),
+        });
+      },
+    );
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Subscribes to native and renderer "open update modal" events on mount.
   useEffect(() => {
-    const bridge = getDesktopUpdateBridge();
-    if (typeof bridge?.onOpenUpdateModal !== "function") return;
-    return bridge.onOpenUpdateModal(() => {
-      setModalOpen(true);
-    });
+    const onCustomEvent = (event: Event) => {
+      const detail = (event as CustomEvent<OpenDesktopUpdateModalOptions | undefined>).detail;
+      handleOpenModalEvent(detail);
+    };
+    window.addEventListener(OPEN_DESKTOP_UPDATE_MODAL_EVENT, onCustomEvent);
+    const currentBridge = getDesktopUpdateBridge();
+    const unsubscribeBridge =
+      typeof currentBridge?.onOpenUpdateModal === "function"
+        ? currentBridge.onOpenUpdateModal(() => {
+            handleOpenModalEvent();
+          })
+        : undefined;
+    return () => {
+      window.removeEventListener(OPEN_DESKTOP_UPDATE_MODAL_EVENT, onCustomEvent);
+      unsubscribeBridge?.();
+    };
   }, []);
 
   const snoozedUntil = state?.snoozedUntil?.trim() ?? null;
@@ -546,12 +601,6 @@ export function DesktopUpdateModal() {
   const isDownloading = state?.status === "downloading";
   const isDownloaded = state?.status === "downloaded";
   const showBanner = !modalOpen && shouldShowFloatingUpdateBanner(state, nowMs);
-
-  const applyNextState = (nextState: DesktopUpdateState | null) => {
-    if (!nextState) return;
-    setOverrideState({ fromBridge: bridgeState, state: nextState });
-    setNowMs(Date.now());
-  };
 
   const handleUpdateAndRestart = () => {
     if (!bridge || !state || actionBusy || isDownloading) return;

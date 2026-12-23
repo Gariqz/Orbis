@@ -52,7 +52,12 @@ it.effect.each(["openai", "xai"] as const)("sends only to %s using its own saved
     yield* service.setKey(provider === "openai" ? "xai" : "openai", Redacted.make("other"));
     expect((yield* Effect.flip(transcribe()))._tag).toBe("CloudSpeechError");
     yield* service.setKey(provider, Redacted.make("chosen"));
-    expect(yield* service.configured).toEqual({ openai: true, xai: true, openrouter: false });
+    expect(yield* service.configured).toEqual({
+      openai: true,
+      xai: true,
+      openrouter: false,
+      groq: false,
+    });
     yield* Effect.flip(transcribe(new Uint8Array(3)));
     expect(upstream).not.toHaveBeenCalled();
     expect(yield* transcribe()).toBe("hello");
@@ -203,5 +208,86 @@ it.effect("removing a key while a catalog read is pending prevents the upload", 
     const exit = yield* Fiber.await(job);
     expect(uploads).toEqual([]);
     expect(exit._tag).toBe("Failure");
+  }),
+);
+
+it.effect("uploads to Groq Whisper v3 Turbo as OpenAI-compatible multipart/form-data WAV", () =>
+  Effect.gen(function* () {
+    const upstream = vi.fn<typeof fetch>(async () => Response.json({ text: "catat kopi 25rb" }));
+    const service = yield* CloudSpeech.CloudSpeech.pipe(
+      Effect.provide(
+        CloudSpeech.layer.pipe(
+          Layer.provide(FetchHttpClient.layer),
+          Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
+          Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
+        ),
+      ),
+    );
+    const pcm = new Uint8Array(new Float32Array([0, 0.5]).buffer);
+    const words = Array.from({ length: 120 }, (_, index) => `vocabularyTerm${index}`);
+    const transcribe = (options = DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS) =>
+      service
+        .transcribe("groq", pcm, options)
+        .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
+
+    expect(yield* Effect.flip(transcribe())).toMatchObject({
+      provider: "groq",
+      reason: "missing-key",
+    });
+
+    yield* service.setKey("groq", Redacted.make("gsk-test-key"));
+    expect(yield* service.configured).toEqual({
+      openai: false,
+      xai: false,
+      openrouter: false,
+      groq: true,
+    });
+
+    expect(
+      yield* transcribe({
+        ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        speechLanguage: "id",
+        speechHints: ["Orbis"],
+        speechCustomWords: words.map((term) => ({ term, aliases: [] })),
+      }),
+    ).toBe("catat kopi 25rb");
+
+    const [url, init] = upstream.mock.calls[0]!;
+    expect(String(url)).toBe("https://api.groq.com/openai/v1/audio/transcriptions");
+    expect(init?.redirect).toBe("error");
+    expect(new Headers(init?.headers).get("authorization")).toBe("Bearer gsk-test-key");
+    const form = init?.body as FormData;
+    expect(form.get("model")).toBe("whisper-large-v3-turbo");
+    expect(form.get("language")).toBe("id");
+    expect(form.get("response_format")).toBe("json");
+    const prompt = form.get("prompt");
+    expect(typeof prompt).toBe("string");
+    expect(String(prompt)).toContain("Orbis");
+    expect(String(prompt).length).toBeLessThanOrEqual(800);
+    expect(String(prompt).endsWith(",")).toBe(false);
+    const file = form.get("file") as File;
+    expect(file.name).toBe("dictation.wav");
+    const wav = new DataView(yield* Effect.promise(() => file.arrayBuffer()));
+    expect(wav.getUint32(24, true)).toBe(16_000);
+    expect(wav.getInt16(46, true)).toBe(16384);
+
+    // Auto language omits explicit language and empty vocabulary omits prompt.
+    expect(yield* transcribe(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)).toBe("catat kopi 25rb");
+    const autoForm = upstream.mock.calls[1]?.[1]?.body as FormData;
+    expect(autoForm.get("language")).toBeNull();
+    expect(autoForm.get("prompt")).toBeNull();
+    expect(autoForm.get("response_format")).toBe("json");
+
+    upstream.mockResolvedValueOnce(new Response("unauthorized", { status: 401 }));
+    expect(yield* Effect.flip(transcribe())).toMatchObject({
+      provider: "groq",
+      reason: "rejected-key",
+    });
+
+    upstream.mockResolvedValueOnce(new Response("rate limited", { status: 429 }));
+    expect(yield* Effect.flip(transcribe())).toMatchObject({
+      provider: "groq",
+      reason: "rate-limit",
+    });
   }),
 );

@@ -23,10 +23,10 @@ use crate::preview::{
 };
 use crate::settings::{
     extract_macos_backdrop_style, normalize_server_exposure_mode, normalize_tailscale_serve_port,
-    normalize_tray_sleep_mode, read_client_settings, read_connection_catalog,
-    read_desktop_settings, read_host_environment_id, read_local_environment_enabled,
-    update_desktop_settings, write_client_settings, write_connection_catalog,
-    write_local_environment_enabled, WindowBounds,
+    normalize_tray_sleep_mode, normalize_voice_hands_free_mode, normalize_voice_hotkey,
+    read_client_settings, read_connection_catalog, read_desktop_settings, read_host_environment_id,
+    read_local_environment_enabled, update_desktop_settings, write_client_settings,
+    write_connection_catalog, write_local_environment_enabled, WindowBounds,
 };
 use crate::updater::{
     check_github_release_update, download_release_asset, install_downloaded_asset,
@@ -520,6 +520,9 @@ pub async fn request_quit(app: AppHandle, state: State<'_, AppState>) -> Result<
     state
         .explicit_quit
         .store(true, std::sync::atomic::Ordering::Release);
+    if let Some(voice) = app.try_state::<crate::voice::VoiceController>() {
+        voice.stop_kws();
+    }
     state.backend.shutdown().await;
     app.exit(0);
     Ok(())
@@ -1093,6 +1096,9 @@ pub async fn install_update(
         state
             .explicit_quit
             .store(true, std::sync::atomic::Ordering::Release);
+        if let Some(voice) = app.try_state::<crate::voice::VoiceController>() {
+            voice.stop_kws();
+        }
         state.backend.shutdown().await;
     }
 
@@ -1874,6 +1880,50 @@ pub fn set_tray_automation_summary(
         item.set_text(next_text).map_err(|err| err.to_string())?;
     }
     Ok(())
+}
+
+#[tauri::command]
+pub fn get_voice_settings(
+    voice: State<'_, crate::voice::VoiceController>,
+) -> crate::voice::VoiceSettingsStatus {
+    voice.status()
+}
+
+#[tauri::command]
+pub async fn set_voice_settings(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    mode: Option<String>,
+    hotkey: Option<String>,
+) -> Result<crate::voice::VoiceSettingsStatus, String> {
+    let updated = update_desktop_settings(&state.paths, |doc| {
+        if let Some(next_mode) = mode.as_deref() {
+            doc.voice_hands_free_mode = normalize_voice_hands_free_mode(next_mode).to_string();
+        }
+        if let Some(next_hotkey) = hotkey.as_deref() {
+            doc.voice_hotkey = normalize_voice_hotkey(next_hotkey);
+        }
+    })?;
+
+    let next_mode = updated.voice_hands_free_mode;
+    let next_hotkey = updated.voice_hotkey;
+    let app_handle = app.clone();
+    tokio::task::spawn_blocking(move || {
+        let controller = app_handle.state::<crate::voice::VoiceController>();
+        controller.apply_settings(&app_handle, &next_mode, &next_hotkey)
+    })
+    .await
+    .map_err(|err| format!("Failed to update voice settings: {err}"))
+}
+
+#[tauri::command]
+pub fn trigger_voice_capture(app: AppHandle, source: Option<String>) {
+    let resolved_source = source
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("manual");
+    crate::voice::trigger_capture(&app, resolved_source);
 }
 
 #[cfg(test)]

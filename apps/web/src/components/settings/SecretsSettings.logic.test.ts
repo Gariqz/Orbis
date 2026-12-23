@@ -40,7 +40,7 @@ const settings = Schema.decodeSync(ServerSettings)({
       agentToken: personal("op://simlock"),
     },
   ],
-  cloudSpeechCredentials: { openai: personal("op://voice"), xai: "" },
+  cloudSpeechCredentials: { openai: personal("op://voice"), xai: "", groq: "" },
 });
 
 it.each([

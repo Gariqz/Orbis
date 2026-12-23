@@ -9,6 +9,7 @@ pub mod preview;
 mod settings;
 pub mod updater;
 mod vibrancy;
+mod voice;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -391,6 +392,9 @@ fn perform_explicit_quit(app: &AppHandle) {
     if let Some(state) = app.try_state::<AppState>() {
         state.explicit_quit.store(true, Ordering::Release);
     }
+    if let Some(voice) = app.try_state::<voice::VoiceController>() {
+        voice.stop_kws();
+    }
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         if let Some(state) = handle.try_state::<AppState>() {
@@ -686,6 +690,9 @@ fn handle_menu_event(app_handle: &AppHandle, id: &str) {
         "tray-show" => {
             reveal_main_window(app_handle);
         }
+        menu::TRAY_QUICK_VOICE_CAPTURE_ID => {
+            voice::trigger_capture(app_handle, "tray");
+        }
         "tray-hide" => {
             if let Some(window) = app_handle.get_webview_window("main") {
                 capture_and_save_window_bounds(app_handle, &window);
@@ -828,6 +835,7 @@ fn install_system_tray(
 ) -> tauri::Result<(MenuItem<Wry>, MenuItem<Wry>)> {
     let show_item = MenuItemBuilder::with_id("tray-show", "Show Orbis").build(app)?;
     let hide_item = MenuItemBuilder::with_id("tray-hide", "Hide to Tray").build(app)?;
+    let quick_voice_item = menu::build_quick_voice_capture_tray_item(app)?;
     let next_automation_item =
         MenuItemBuilder::with_id("tray-next-automation", "Next: No scheduled runs")
             .enabled(false)
@@ -846,6 +854,8 @@ fn install_system_tray(
     let tray_menu = MenuBuilder::new(app)
         .item(&show_item)
         .item(&hide_item)
+        .separator()
+        .item(&quick_voice_item)
         .separator()
         .item(&next_automation_item)
         .item(&open_automations_item)
@@ -887,6 +897,7 @@ fn install_system_tray(
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let paths = T3Paths::resolve().map_err(std::io::Error::other)?;
@@ -942,6 +953,25 @@ pub fn run() {
             let (next_automation_item, pause_automations_item) =
                 install_system_tray(app.handle(), desktop_settings.automations_paused)?;
 
+            let state_dir = paths
+                .desktop_settings_path
+                .parent()
+                .map(std::path::Path::to_path_buf)
+                .unwrap_or_else(|| paths.base_dir.join("userdata"));
+            let voice_controller = voice::VoiceController::new(
+                &state_dir,
+                &desktop_settings.voice_hands_free_mode,
+                &desktop_settings.voice_hotkey,
+            );
+            app.manage(voice_controller);
+
+            let handle_for_voice = app.handle().clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                if let Some(voice) = handle_for_voice.try_state::<voice::VoiceController>() {
+                    voice.initialize(&handle_for_voice);
+                }
+            });
+
             app.manage(AppState {
                 paths,
                 resource_dir,
@@ -977,6 +1007,9 @@ pub fn run() {
                     {
                         if let Some(state) = handle_for_signal.try_state::<AppState>() {
                             state.explicit_quit.store(true, Ordering::Release);
+                        }
+                        if let Some(voice) = handle_for_signal.try_state::<voice::VoiceController>() {
+                            voice.stop_kws();
                         }
                         backend_for_signal.shutdown().await;
                         handle_for_signal.exit(0);
@@ -1059,6 +1092,9 @@ pub fn run() {
             commands::set_tray_sleep_mode,
             commands::set_launch_at_login,
             commands::set_tray_automation_summary,
+            commands::get_voice_settings,
+            commands::set_voice_settings,
+            commands::trigger_voice_capture,
         ])
         .build(tauri::generate_context!())
         .expect("Failed to build Orbis Tauri application");
@@ -1075,10 +1111,16 @@ pub fn run() {
                     api.prevent_exit();
                     return;
                 }
+                if let Some(voice) = app_handle.try_state::<voice::VoiceController>() {
+                    voice.stop_kws();
+                }
                 tauri::async_runtime::block_on(state.backend.shutdown());
             }
         }
         RunEvent::Exit => {
+            if let Some(voice) = app_handle.try_state::<voice::VoiceController>() {
+                voice.stop_kws();
+            }
             if let Some(state) = app_handle.try_state::<AppState>() {
                 tauri::async_runtime::block_on(state.backend.shutdown());
             }

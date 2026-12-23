@@ -16498,6 +16498,15 @@
     },
     ". O ditado fica desativado até você escolher outro modelo."
   ],
+  "8eadb522fafffd0b": [
+    "Usa o modelo rápido gratuito da Groq ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "whisper-large-v3-turbo"
+    },
+    " com suporte a indonésio e inglês."
+  ],
   "abc5b1602a61a94e": [
     "Conecte-se a ",
     {
@@ -17437,6 +17446,143 @@
   "ea08337bcadd35b4": "Nenhuma fonte encontrada.",
   "5d811833eb4dfd33": ["Apply ", ["title"], " preset"],
   "d77375988707a2e9": "Autopilot presets",
+  "a82741a1507ad700": "URL base de captura inválida.",
+  "e6b1bccbcaeb01b3": "Não foi possível atualizar as configurações de voz da área de trabalho.",
+  "9ab20cc5b2403e11": "Não foi possível acionar a captura de voz na área de trabalho.",
+  "d75090d7b0627ce2": "Pressionar para falar (0% CPU ociosa)",
+  "f63bc5046e51da3a": "Palavra de ativação (KWS local opcional)",
+  "30ecd91d640f72a6": "Mãos livres e atalhos",
+  "1e6f13a43890b46b": "Modo de ativação no desktop",
+  "a2b4251fc9adf67b": "Pressionar para falar usa 0% de CPU ociosa. Palavra de ativação executa um detector local opcional.",
+  "26d784e393b82ec6": "Atalho global e palavra de ativação",
+  "54deb9f1c607d154": "Pressione o atalho global em qualquer lugar para abrir a captura de voz mãos livres do Orbis.",
+  "d88e08737935f6a0": "Atalho global",
+  "dd262c5be8183201": "Configuração mãos livres no celular",
+  "d31abcd67f31e26c": "Gatilhos sem compilação para iOS Siri, Botão de Ação, AirPods, CarPlay e tecla lateral ou Configurações Rápidas do Android.",
+  "0bc0da96a51b4d8b": "Cole o token para preencher os trechos",
+  "327135e4e9340e47": "Plataforma do celular",
+  "a323d2c278bb43ab": "Modo de captura do atalho",
+  "7c0da91a34bb7294": "Pressionar para falar",
+  "586d203b84416d8d": "0% CPU ociosa, acionado pelo seu atalho global",
+  "429b3a93c7d5e8da": "Palavra de ativação",
+  "c355ed24ffba3cf4": "Detector local opcional de palavra-chave",
+  "8e73b883d41d4102": "Desativado",
+  "1b7494da22e37c28": "Status indisponível",
+  "fb40b26c1fb5f2f8": "Atalho registrado",
+  "56a1a5a01d1cebea": "Atalho não registrado",
+  "0bfbeac2f932e968": "KWS em execução",
+  "1679ede0b1986f8b": "Binário KWS pronto",
+  "34af4d4058901f0a": "Binário KWS ausente",
+  "a62519ce18490905": "Verificando status…",
+  "e321d312eb7386a8": "Aplicar",
+  "5f7ed27b303660fe": "Testar gatilho",
+  "8593acd743c1b0ef": [
+    "Caminho do auxiliar de palavra de ativação:",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
+  "6914750b0192c8be": "URL do servidor de captura",
+  "170e3cb04c1415f2": "Use sua URL HTTPS do Tailscale ou T3 Connect para captura remota pelo celular.",
+  "94868fabdcf0fb0a": "Mantido apenas na memória local e nunca salvo em disco ou configurações.",
+  "40d78881ba7c504f": "iPhone / iPad (iOS)",
+  "ecb614f56ed54200": "Android",
+  "2c262f39450ed42a": "Ditar texto",
+  "fa6275035daaa47a": "Gravar áudio",
+  "68ec364d92176e39": "Frases da Siri:",
+  "62e5d3be3c022a53": "Copiar endpoint",
+  "f717762471c0bb1b": "Copiar cabeçalhos",
+  "5c4a5594f8008120": "Copiar cURL",
+  "8f8048437dda737a": [
+    "Endpoint:",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
+  "eac20e542a7197e1": [
+    "Corpo:",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "· Campo de resposta falada:",
+    " ",
+    {
+      "t": "code",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    }
+  ],
+  "d5ef5e8a7b041f86": [
+    "Importe no app Android ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "HTTP Shortcuts"
+    },
+    " para captura instantânea."
+  ],
+  "47c24a5d13a3024e": "Baixar JSON do HTTP Shortcuts",
+  "ac412f882fb14e29": "Copy JSON",
+  "c0b3a6eb87e498b9": [
+    "Instale o ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "HTTP Shortcuts"
+    },
+    " e importe o arquivo JSON baixado para adicionar o atalho Orbis ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " Capture."
+  ],
+  "79b98f880f0dc367": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Tecla lateral:"
+    },
+    " Abra Configurações do Android → Recursos avançados → Botão lateral → Pressionamento duplo → escolha HTTP Shortcuts ou Orbis."
+  ],
+  "4a20153415d1d608": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Bloco de Configurações Rápidas:"
+    },
+    " Deslize duas vezes a partir da barra de status → Editar blocos → adicione o bloco Orbis Voice ou HTTP Shortcuts."
+  ],
+  "4c43b3ee330f639b": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Rotinas:"
+    },
+    " Acione o atalho em Modos e Rotinas ou Rotinas do Google Assistente por comandos de voz, fone Bluetooth ou ao dirigir."
+  ],
   "8e99d4b3e7b4ff09": "Clipboard API is unavailable while copying harness pack.",
   "66eef2f5c0227f42": "Failed to copy harness pack to the clipboard.",
   "6ef703c4dcdae796": "Harness packs",
@@ -17492,7 +17638,6 @@
   ],
   "fa7abddc6635a0c7": "Pré-visualização",
   "650ac9f79e85658a": "Apply pack",
-  "ac412f882fb14e29": "Copy JSON",
   "1bb39b27878a7d42": "Download .orbis-pack.json",
   "20ec28f9947282bf": "Pack name",
   "ffab8ed47d1f054e": "Upload .orbis-pack.json",
@@ -18578,7 +18723,6 @@
     },
     " deste projeto prepara as threads em worktree com comandos próprios. Eles são executados na máquina deste ambiente com as suas permissões e somente como aprovados aqui: um comando cujo texto muda precisa de aprovação de novo."
   ],
-  "8e73b883d41d4102": "Desativado",
   "f6a91589456cca50": "Aprovado",
   "c92657bb7f2293ff": "Precisa de aprovação",
   "fcb5f3c4d4753326": "Esta conexão não pode aprovar comandos. Use um cliente que possa usar o terminal.",
@@ -21571,6 +21715,7 @@
     ["label"],
     " não consegue transcrever áudio localmente. Escolha outro destino."
   ],
+  "2037eff73fbf783b": "whisper-large-v3-turbo rápido e gratuito com suporte a indonésio e inglês.",
   "74f386d545336418": "Onde sua fala é convertida em texto.",
   "2852779774344558": "Ambiente escolhido (indisponível)",
   "53e6bb4bce806746": "ambiente indisponível",

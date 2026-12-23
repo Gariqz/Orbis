@@ -16543,6 +16543,15 @@
     },
     ". La dictée reste désactivée jusqu’à ce que vous choisissiez un autre modèle."
   ],
+  "8eadb522fafffd0b": [
+    "Utilise le modèle gratuit et rapide de Groq ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "whisper-large-v3-turbo"
+    },
+    " prenant en charge l’indonésien et l’anglais."
+  ],
   "abc5b1602a61a94e": [
     "Connectez-vous à ",
     {
@@ -17490,6 +17499,143 @@
   "ea08337bcadd35b4": "Aucune police trouvée.",
   "5d811833eb4dfd33": ["Apply ", ["title"], " preset"],
   "d77375988707a2e9": "Autopilot presets",
+  "a82741a1507ad700": "URL de base de capture invalide.",
+  "e6b1bccbcaeb01b3": "Impossible de mettre à jour les paramètres vocaux du bureau.",
+  "9ab20cc5b2403e11": "Impossible de déclencher la capture vocale du bureau.",
+  "d75090d7b0627ce2": "Appuyer pour parler (0 % CPU au repos)",
+  "f63bc5046e51da3a": "Mot d’activation (KWS local en option)",
+  "30ecd91d640f72a6": "Mains libres et raccourcis",
+  "1e6f13a43890b46b": "Mode de déclenchement sur ordinateur",
+  "a2b4251fc9adf67b": "Appuyer pour parler consomme 0 % de CPU au repos. Mot d’activation exécute un détecteur local en option.",
+  "26d784e393b82ec6": "Raccourci global et mot d’activation",
+  "54deb9f1c607d154": "Appuyez sur le raccourci global n’importe où pour ouvrir la capture vocale mains libres Orbis.",
+  "d88e08737935f6a0": "Raccourci global",
+  "dd262c5be8183201": "Configuration mains libres sur téléphone",
+  "d31abcd67f31e26c": "Déclencheurs prêts à l’emploi pour Siri iOS, bouton Action, AirPods, CarPlay, bouton latéral Android ou Paramètres rapides.",
+  "0bc0da96a51b4d8b": "Collez un jeton pour préremplir les extraits",
+  "327135e4e9340e47": "Plateforme du téléphone",
+  "a323d2c278bb43ab": "Mode de capture du raccourci",
+  "7c0da91a34bb7294": "Appuyer pour parler",
+  "586d203b84416d8d": "0 % CPU au repos, déclenché par votre raccourci global",
+  "429b3a93c7d5e8da": "Mot d’activation",
+  "c355ed24ffba3cf4": "Détecteur local de mot-clé en option",
+  "8e73b883d41d4102": "Désactivé",
+  "1b7494da22e37c28": "État indisponible",
+  "fb40b26c1fb5f2f8": "Raccourci enregistré",
+  "56a1a5a01d1cebea": "Raccourci non enregistré",
+  "0bfbeac2f932e968": "KWS actif",
+  "1679ede0b1986f8b": "Binaire KWS prêt",
+  "34af4d4058901f0a": "Binaire KWS manquant",
+  "a62519ce18490905": "Vérification de l’état…",
+  "e321d312eb7386a8": "Appliquer",
+  "5f7ed27b303660fe": "Tester le déclencheur",
+  "8593acd743c1b0ef": [
+    "Chemin de l’assistant de mot d’activation :",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
+  "6914750b0192c8be": "URL du serveur de capture",
+  "170e3cb04c1415f2": "Utilisez votre URL HTTPS Tailscale ou T3 Connect pour la capture à distance depuis un téléphone.",
+  "94868fabdcf0fb0a": "Conservé uniquement en mémoire locale et jamais enregistré sur le disque ou dans les paramètres.",
+  "40d78881ba7c504f": "iPhone / iPad (iOS)",
+  "ecb614f56ed54200": "Android",
+  "2c262f39450ed42a": "Dicter du texte",
+  "fa6275035daaa47a": "Enregistrer l’audio",
+  "68ec364d92176e39": "Phrases Siri :",
+  "62e5d3be3c022a53": "Copier le point de terminaison",
+  "f717762471c0bb1b": "Copier les en-têtes",
+  "5c4a5594f8008120": "Copier cURL",
+  "8f8048437dda737a": [
+    "Point de terminaison :",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
+  "eac20e542a7197e1": [
+    "Corps :",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "· Champ de réponse vocale :",
+    " ",
+    {
+      "t": "code",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    }
+  ],
+  "d5ef5e8a7b041f86": [
+    "Importez dans l’application Android ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "HTTP Shortcuts"
+    },
+    " pour une capture instantanée."
+  ],
+  "47c24a5d13a3024e": "Télécharger le JSON HTTP Shortcuts",
+  "ac412f882fb14e29": "Copy JSON",
+  "c0b3a6eb87e498b9": [
+    "Installez ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "HTTP Shortcuts"
+    },
+    " et importez le fichier JSON téléchargé pour ajouter le raccourci Orbis ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " Capture."
+  ],
+  "79b98f880f0dc367": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Touche latérale :"
+    },
+    " Ouvrez Paramètres Android → Fonctions avancées → Bouton latéral → Double pression → choisissez HTTP Shortcuts ou Orbis."
+  ],
+  "4a20153415d1d608": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Vignette Paramètres rapides :"
+    },
+    " Balayez deux fois vers le bas depuis la barre d’état → Modifier les vignettes → ajoutez la vignette Orbis Voice ou HTTP Shortcuts."
+  ],
+  "4c43b3ee330f639b": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Routines :"
+    },
+    " Déclenchez le raccourci depuis Modes et routines ou Routines Google Assistant par commande vocale, casque Bluetooth ou en voiture."
+  ],
   "8e99d4b3e7b4ff09": "Clipboard API is unavailable while copying harness pack.",
   "66eef2f5c0227f42": "Failed to copy harness pack to the clipboard.",
   "6ef703c4dcdae796": "Harness packs",
@@ -17545,7 +17691,6 @@
   ],
   "fa7abddc6635a0c7": "Aperçu",
   "650ac9f79e85658a": "Apply pack",
-  "ac412f882fb14e29": "Copy JSON",
   "1bb39b27878a7d42": "Download .orbis-pack.json",
   "20ec28f9947282bf": "Pack name",
   "ffab8ed47d1f054e": "Upload .orbis-pack.json",
@@ -18634,7 +18779,6 @@
     },
     " de ce projet prépare les fils en worktree avec ses propres commandes. Elles s’exécutent sur la machine de cet environnement avec vos autorisations, et uniquement telles qu’approuvées ici : une commande dont le texte change doit être approuvée de nouveau."
   ],
-  "8e73b883d41d4102": "Désactivé",
   "f6a91589456cca50": "Approuvée",
   "c92657bb7f2293ff": "Approbation requise",
   "fcb5f3c4d4753326": "Cette connexion ne peut pas approuver de commandes. Utilisez un client qui peut utiliser le terminal.",
@@ -21669,6 +21813,7 @@
     ["label"],
     " ne peut pas transcrire l’audio localement. Choisissez une autre destination."
   ],
+  "2037eff73fbf783b": "whisper-large-v3-turbo rapide et gratuit avec prise en charge de l’indonésien et de l’anglais.",
   "74f386d545336418": "Où votre parole est convertie en texte.",
   "2852779774344558": "Environnement choisi (indisponible)",
   "53e6bb4bce806746": "environnement indisponible",

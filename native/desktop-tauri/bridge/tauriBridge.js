@@ -296,6 +296,20 @@
       } catch {}
     },
     onMenuAction: (listener) => listenEvent("t3:menu-action", listener),
+    getVoiceSettings: () => invoke("get_voice_settings"),
+    setVoiceSettings: (input) =>
+      invoke("set_voice_settings", {
+        mode: input?.mode ?? null,
+        hotkey: input?.hotkey ?? null,
+      }),
+    triggerVoiceCapture: (source) =>
+      invoke("trigger_voice_capture", {
+        source: typeof source === "string" && source.trim() ? source.trim() : null,
+      }),
+    onVoiceCaptureTrigger: (listener) =>
+      typeof listener === "function"
+        ? listenEvent("orbis:voice-capture-trigger", listener)
+        : noopUnsubscribe(),
     onSnapShotEvent: noopUnsubscribe,
     onQuitShortcut: (listener) => listenEvent("t3:quit-shortcut", listener),
     requestQuit: () => invoke("request_quit"),

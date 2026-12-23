@@ -5401,6 +5401,7 @@ describe("ChannelGatewayService", () => {
             openai: "sk-openai-speech-test-key",
             xai: "",
             openrouter: "",
+            groq: "",
           },
           messagingGateways: {
             enabled: true,

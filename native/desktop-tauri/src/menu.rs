@@ -1,7 +1,12 @@
-use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder};
-use tauri::AppHandle;
+use tauri::menu::{MenuBuilder, MenuItem, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder};
+use tauri::{AppHandle, Wry};
 
 pub const MENU_ACTION_EVENT: &str = "t3:menu-action";
+pub const TRAY_QUICK_VOICE_CAPTURE_ID: &str = "tray-quick-voice-capture";
+
+pub fn build_quick_voice_capture_tray_item(app: &AppHandle) -> tauri::Result<MenuItem<Wry>> {
+    MenuItemBuilder::with_id(TRAY_QUICK_VOICE_CAPTURE_ID, "Quick Voice Capture").build(app)
+}
 
 pub fn install_app_menu(app: &AppHandle) -> tauri::Result<()> {
     let settings_item = MenuItemBuilder::with_id("open-settings", "Settings…")

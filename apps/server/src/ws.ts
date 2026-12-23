@@ -1,6 +1,7 @@
 import {
   AgentToolsListError,
   CalendarError,
+  ClipboardHandoffError,
   GitCommandError,
   OrchestrationDispatchCommandError,
   PrivacyFirewallError,
@@ -16,6 +17,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import { listAgentTools } from "./mcp/resolveAgentTools.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
+import * as EphemeralClipboardService from "./peer/EphemeralClipboardService.ts";
 import * as PeerFileService from "./peer/PeerFileService.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
@@ -232,6 +234,7 @@ import * as EventHookService from "./scheduledTasks/EventHookService.ts";
 import * as CalendarService from "./calendar/CalendarService.ts";
 import * as LifeCaptureService from "./life/LifeCaptureService.ts";
 import * as ProactivePredictionService from "./life/ProactivePredictionService.ts";
+import * as TimeTravelRecallService from "./life/TimeTravelRecallService.ts";
 import * as PrivacyFirewallService from "./privacy/PrivacyFirewallService.ts";
 import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtocol.ts";
 import { withSocketHeartbeat } from "./socketHeartbeat.ts";
@@ -1664,6 +1667,12 @@ export const layerWsRpc = (
       const proactivePredictionsOpt = yield* Effect.serviceOption(
         ProactivePredictionService.ProactivePredictionService,
       );
+      const timeTravelRecallOpt = yield* Effect.serviceOption(
+        TimeTravelRecallService.TimeTravelRecallService,
+      );
+      const ephemeralClipboardOpt = yield* Effect.serviceOption(
+        EphemeralClipboardService.EphemeralClipboardService,
+      );
       const peerFilesOpt = yield* Effect.serviceOption(PeerFileService.PeerFileService);
       const costBudgetGuard = yield* Effect.serviceOption(CostBudgetGuard.CostBudgetGuard);
       const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
@@ -3054,6 +3063,46 @@ export const layerWsRpc = (
               ),
             onSome: (service) => service.move(input),
           }),
+        [WS_METHODS.serverLifeRecall]: (input) =>
+          Effect.fromOption(timeTravelRecallOpt).pipe(
+            Effect.mapError(
+              () =>
+                new LifeCaptureError({
+                  message: "Time-travel recall service is unavailable.",
+                }),
+            ),
+            Effect.flatMap((service) => service.recall(input)),
+          ),
+        [WS_METHODS.serverDailyBrief]: (input) =>
+          Effect.fromOption(timeTravelRecallOpt).pipe(
+            Effect.mapError(
+              () =>
+                new LifeCaptureError({
+                  message: "Time-travel recall service is unavailable.",
+                }),
+            ),
+            Effect.flatMap((service) => service.buildDailyBrief(input)),
+          ),
+        [WS_METHODS.serverClipboardPush]: (input) =>
+          Effect.fromOption(ephemeralClipboardOpt).pipe(
+            Effect.mapError(
+              () =>
+                new ClipboardHandoffError({
+                  message: "Ephemeral clipboard service is unavailable.",
+                }),
+            ),
+            Effect.flatMap((service) => service.push(input)),
+          ),
+        [WS_METHODS.serverClipboardLatest]: (input) =>
+          Effect.fromOption(ephemeralClipboardOpt).pipe(
+            Effect.mapError(
+              () =>
+                new ClipboardHandoffError({
+                  message: "Ephemeral clipboard service is unavailable.",
+                }),
+            ),
+            Effect.flatMap((service) => service.latest(input)),
+          ),
         [WS_METHODS.serverPrivacyAuditList]: (input) =>
           Effect.fromOption(privacyFirewallOpt).pipe(
             Effect.mapError(
@@ -3111,6 +3160,16 @@ export const layerWsRpc = (
                 }),
             ),
             Effect.flatMap((service) => service.dismiss(input)),
+          ),
+        [WS_METHODS.serverPredictionsMarkPaid]: (input) =>
+          Effect.fromOption(proactivePredictionsOpt).pipe(
+            Effect.mapError(
+              () =>
+                new ProactivePredictionError({
+                  message: "Proactive prediction service is unavailable.",
+                }),
+            ),
+            Effect.flatMap((service) => service.markBillPaid(input)),
           ),
         [WS_METHODS.serverPeerFilesList]: (input) =>
           Option.match(peerFilesOpt, {

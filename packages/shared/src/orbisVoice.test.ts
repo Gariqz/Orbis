@@ -152,6 +152,39 @@ describe("classifyOrbisFastIntent", () => {
     expect(classifyOrbisFastIntent("Terima gaji 10jt").kind).toBe("life_capture");
   });
 
+  it("routes daily_brief and recall intents before generic capture/recap", () => {
+    expect(classifyOrbisFastIntent("brief pagi hari ini").kind).toBe("daily_brief");
+    expect(classifyOrbisFastIntent("Give me the morning brief").kind).toBe("daily_brief");
+    expect(classifyOrbisFastIntent("ringkasan hari ini dong").kind).toBe("daily_brief");
+    expect(classifyOrbisFastIntent("daily brief").kind).toBe("daily_brief");
+    expect(classifyOrbisFastIntent("mulai briefing").kind).toBe("daily_brief");
+
+    expect(classifyOrbisFastIntent("ingat wifi kantor")).toEqual({
+      kind: "recall",
+      arg: "wifi kantor",
+    });
+    expect(classifyOrbisFastIntent("cari catatan server prod")).toEqual({
+      kind: "recall",
+      arg: "server prod",
+    });
+    expect(classifyOrbisFastIntent("recall docker compose port")).toEqual({
+      kind: "recall",
+      arg: "docker compose port",
+    });
+    expect(classifyOrbisFastIntent("remember when we deployed v2")).toEqual({
+      kind: "recall",
+      arg: "we deployed v2",
+    });
+    expect(classifyOrbisFastIntent("kapan terakhir bayar listrik")).toEqual({
+      kind: "recall",
+      arg: "bayar listrik",
+    });
+    // "ingatkan" is a reminder/life_capture cue, not recall.
+    expect(classifyOrbisFastIntent("ingatkan besok jam 10 meeting").kind).toBe("calendar");
+    expect(classifyOrbisFastIntent("ingatkan bayar tagihan").kind).toBe("predictions");
+    expect(classifyOrbisFastIntent("ingatkan beli susu").kind).toBe("life_capture");
+  });
+
   it("falls back to chat for general queries and empty text", () => {
     expect(classifyOrbisFastIntent("Jelaskan arsitektur WebSocket")).toEqual({
       kind: "chat",

@@ -12961,6 +12961,8 @@
   "e6a26e148e451b3e": "Decision",
   "502aad62ba59ac24": "Journal",
   "1ff03d557c26c9d4": "Sin clasificar",
+  "6dd10ee53918b772": "Vida",
+  "52cea0eedb5ce3e6": "Trabajo",
   "6a445e25fa7ed9d8": "Captura de vida no disponible",
   "4493ba2cff11aa6d": "Conecta un entorno para registrar gastos, ingresos, citas y notas en tu bóveda de Obsidian.",
   "d68d08816778589e": "No se pudo cargar el resumen.",
@@ -12999,6 +13001,48 @@
   "35b255865cd42c4b": ["Deshacer captura: ", ["title"]],
   "c8f49372c92bcd34": ["Categoría para ", ["title"]],
   "56c3043afa17512e": "p. ej., comida, transporte, trabajo",
+  "571d9058a1ab9eff": "No se pudo buscar en el recuerdo temporal.",
+  "450ea16ec9bfbac4": "Recuerdo temporal",
+  "dfb9f09a28ec0178": "Buscar en Obsidian, capturas de vida, trabajo, calendario e hilos",
+  "fa42d29331a9da2c": "Buscar notas pasadas, gastos, contexto laboral, calendario, hilos…",
+  "6461d54d22a969f7": "No se pudieron cargar las facturas recurrentes.",
+  "005107b0d91d507a": "No se pudo generar el resumen diario.",
+  "c9ac62a3436606e0": "Factura marcada como pagada.",
+  "dfbfe3520b19dad3": "No se pudo marcar la factura como pagada.",
+  "94868e6ffe241dcb": "Recordatorio de factura recurrente descartado.",
+  "24aae792aa754c26": "No se pudo descartar la factura recurrente.",
+  "6160b3ee0c42506b": "Resumen diario de 30 s y facturas recurrentes",
+  "5f40d172b7e7dedf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " evento próximo"],
+        "other": [["count"], " eventos próximos"]
+      }
+    ]
+  ],
+  "25430d06b27270c6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " alerta activa"],
+        "other": [["count"], " alertas activas"]
+      }
+    ]
+  ],
+  "0d0e0cedb47b0c9f": "Descartar aviso de factura",
+  "dd40607b4ef8db5f": ["Descartar factura recurrente: ", ["title"]],
+  "b9de5d0962831efe": "No se pudieron cargar los elementos del portapapeles.",
+  "60124e8f1d4a7a7a": "No se pudo enviar el elemento al portapapeles.",
+  "8540c4dcea4d5c63": "El acceso al portapapeles no está disponible en este navegador.",
+  "40c2e708aeeb9162": "No se pudo copiar al portapapeles.",
+  "83de3a13c2c29bfb": "Transferencia de portapapeles entre dispositivos",
+  "74491eb4f6ba14fa": "Texto del portapapeles para transferir",
+  "c0798caddeb54834": "Pega texto, enlaces o comandos para compartir entre dispositivos…",
+  "0aa87c225bf97638": "Descartar aviso de limpieza",
+  "79ce5e2ed4a848e9": ["Copiar elemento del portapapeles de ", ["device"]],
   "9ebaff6cfe65c28a": "Capturando…",
   "fa3866fd143c0958": "Capturar",
   "fb28704fdaecf6c0": "Se requiere permiso de operación para añadir, deshacer o reclasificar entradas del vault.",
@@ -13027,6 +13071,61 @@
   "eb2762ced90b31fa": "Deshecho",
   "d9da39b1e9b26f71": "Categoría",
   "fb947954dc85a332": "Deshaciendo…",
+  "03180c75c662470e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ms"
+  ],
+  "87cdf1594c1d940e": "Buscando…",
+  "d05f56d2129e990b": "Buscar",
+  "27152e04b5f42b87": "Se requiere permiso de lectura para buscar en el recuerdo temporal.",
+  "800e40abb11f17d6": "Error de recuerdo",
+  "c4679586b51965f1": [
+    "No se encontraron registros que coincidan con “",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "”."
+  ],
+  "b3e90b094d5f8cb4": "Genera un breve resumen hablado de 24 horas o inicia Orbis Live para el modo de voz manos libres.",
+  "1faae21610fd7618": "Generando…",
+  "43a8da1d3faa89b2": "Generar resumen",
+  "b6b36bea4cda2f67": "Abrir Orbis Live",
+  "7c89b65df5e51cef": "Se requiere permiso de lectura para generar el resumen diario.",
+  "5e62aae2b1d2b483": "Error de resumen",
+  "fcc0297d70f0382e": "Facturas recurrentes",
+  "256004a4fb163568": "Se requiere permiso de lectura para ver las facturas recurrentes.",
+  "84b892d30b078e7e": "Cargando facturas recurrentes…",
+  "e366dd8b9b72dba3": "No hay recordatorios de facturas recurrentes en este momento.",
+  "fef7e7c86010af84": "Vence pronto",
+  "8ed235127333e40e": "Marcar pagada",
+  "553e2a146f15bed0": "Solo en RAM con TTL de 15 minutos. Limpia automáticamente OTP, contraseñas y claves de API antes de transferir.",
+  "4f9748d7ea60106b": "Enviando…",
+  "e997516a93d245d7": "Enviar",
+  "54e80feadcedad95": "Se requiere permiso de operación para enviar elementos al portapapeles.",
+  "b4569f37fc07c8ca": "Datos sensibles limpiados antes de la transferencia",
+  "fa55ee1d54d137af": "Error del portapapeles",
+  "ad453fb3f925f54c": "Se requiere permiso de lectura para ver los elementos compartidos del portapapeles.",
+  "8db066f2b9ff16f4": "Cargando elementos del portapapeles…",
+  "f56207e75ea44a4a": "No hay elementos activos en el portapapeles en este momento.",
+  "993460f5f3cb4960": [
+    "Limpiado: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "5827fc8628c435a6": [
+    "Caduca ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "ffd3cdd328e21c9d": "Copiar",
   "d10b9053652c352a": "App",
   "e97ae06dbdd1bb66": "Acceso",
   "11940688ec3a7047": "Conectar",
@@ -15709,7 +15808,6 @@
   "3f7cc599f76d9a2b": "Comprobando el acceso a los archivos…",
   "1dba319be363366f": "No se encontraron resultados.",
   "c1e21a2592faaa88": "Escribe para buscar en tu proyecto.",
-  "87cdf1594c1d940e": "Buscando…",
   "131f2af2717d2232": "Expresión regular no válida",
   "c9da72a875e4c67b": "La API del portapapeles no está disponible al copiar la versión.",
   "739ae9d3715dd287": "No se pudo copiar la versión al portapapeles.",
@@ -19737,7 +19835,6 @@
   "a7f525695195f5b3": "Cambiar nombre…",
   "579a261154e2db62": "Copiar URL de MCP",
   "4a1e6124e121d54f": "Copiar ID de traza",
-  "ffd3cdd328e21c9d": "Copiar",
   "8693499e957364d1": "Obtener más túneles",
   "903d91cbbe864b52": "No hay entornos remotos guardados",
   "b7ea7dfbb8ca647c": "Do",
@@ -23696,13 +23793,6 @@
   "050d3f17bdc875ca": "Atención",
   "6e1cf7870eb5af9c": "En pausa",
   "b3de1dfa9357c168": "Orbis Live",
-  "03180c75c662470e": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ms"
-  ],
   "96877b1b16720775": "Toca el orbe para interrumpir",
   "5da480822c8215a5": "Escuchando… toca el orbe para pausar",
   "2b37c5410a47ae21": "Conectando con Orbis Live…",

@@ -10377,16 +10377,79 @@
   "e6a26e148e451b3e": "Decision",
   "502aad62ba59ac24": "Journal",
   "1ff03d557c26c9d4": "Nieposegregowane",
+  "9a7160012020a576": "Memory",
+  "c7066998cafc55ef": "Życie",
+  "53f9c8e2d790a3a5": "Praca",
+  "d4891938718928e2": "Kalendarz",
+  "cdb305d7c5065a39": "Wątek",
   "d68d08816778589e": "Nie udało się wczytać podsumowania.",
   "fbcd2487b9067831": "Nie udało się wczytać wpisów.",
+  "b9de5d0962831efe": "Nie udało się wczytać elementów schowka.",
   "d86914b027aea58f": "Nie udało się zapisać wpisu.",
   "99e04682c7fc8dc3": "Cofnięto zapis.",
   "f8225ffd726c0386": "Nie udało się cofnąć zapisu.",
+  "12b00731b9d5c97c": "Nie udało się przeszukać pamięci Orbis.",
+  "005107b0d91d507a": "Nie udało się wygenerować podsumowania dnia.",
+  "1dfc521b9ec650c4": "Wysłano do schowka między urządzeniami z ukryciem sekretów.",
+  "be204f246ab69515": "Wysłano do schowka między urządzeniami.",
+  "60124e8f1d4a7a7a": "Nie udało się wysłać elementu schowka.",
+  "6326c19da7389b5d": "Nie udało się skopiować elementu schowka.",
   "eed8e69b1c758a29": "Odśwież podsumowanie",
   "0ea5ea26cef058fb": "beli kopi 35rb, besok jam 10 meeting...",
   "4dd0468c99b636d9": "Szybki zapis życia",
   "c58dc0d668e5f98a": "Zapisywanie…",
   "7c09fd9472121686": "Zapisz",
+  "47b8ab46603155e0": "Szukaj dawnych notatek, wydarzeń lub decyzji…",
+  "8ba6c159ab2864ce": "Zapytanie Time-Travel Recall",
+  "d81427910fb29d83": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " dopasowanie"],
+        "few": [["count"], " dopasowania"],
+        "many": [["count"], " dopasowań"],
+        "other": [["count"], " dopasowania"]
+      }
+    ],
+    " · ",
+    ["elapsedMs"],
+    " ms"
+  ],
+  "7ade373ee3ceba28": "Przygotowywanie podsumowania…",
+  "ed1354c39652b547": "Podsumowanie dnia",
+  "9c24dcc59cee8d76": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " wydarzenie"],
+        "few": [["count"], " wydarzenia"],
+        "many": [["count"], " wydarzeń"],
+        "other": [["count"], " wydarzenia"]
+      }
+    ]
+  ],
+  "7bb136e2d7112faf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " alert"],
+        "few": [["count"], " alerty"],
+        "many": [["count"], " alertów"],
+        "other": [["count"], " alertu"]
+      }
+    ]
+  ],
+  "eb0e73f85816efcf": "Wklej lub wpisz tekst do wysłania na inne urządzenie…",
+  "e6b52102a0b7ab20": "Tekst schowka między urządzeniami",
+  "e9341742b524995d": "Wysyłanie…",
+  "eb4b4bdfec9dbb03": "Wyślij",
+  "56d3f4a265db57b9": "Odświeżanie…",
+  "91d4bb5c268624f3": "Odśwież",
+  "79ce5e2ed4a848e9": ["Kopiuj element schowka z urządzenia ", ["device"]],
+  "097102ec2b3781db": "Kopiuje ten fragment do schowka urządzenia",
   "023e15e42057458e": "Permission required",
   "4a9fd2e41138e5a6": "To połączenie nie może odczytywać wpisów życia w tym środowisku.",
   "449d7c48b8113f6a": "Dziś",
@@ -10411,6 +10474,26 @@
   "cf1355316c5983e9": "Szybki zapis",
   "dd0d9c702c2bad2c": "Zapisuj wydatki, przychody, terminy lub notatki bezpośrednio do skarbca Obsidian.",
   "23884d1356dc29be": "Do zapisywania lub cofania wpisów w tym środowisku wymagane jest uprawnienie operacyjne.",
+  "862d5d87080cc0bc": "Time-Travel Recall",
+  "b2653dfc40abd103": "Przeszukuj wspomnienia Orbis, wpisy Vault, wydarzenia z kalendarza i wątki.",
+  "cd75832498e934ce": "Do przeszukiwania pamięci Orbis wymagane jest uprawnienie odczytu.",
+  "c4679586b51965f1": [
+    "Nie znaleziono pasujących wpisów dla „",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "”."
+  ],
+  "42feb63cfa523ec1": "30-sek. podsumowanie dnia",
+  "8cf91223fd5489ee": "Wygeneruj krótkie głosowe podsumowanie Orbis na najbliższe 24 godziny.",
+  "cfad3adc58e338b1": "Do wygenerowania podsumowania dnia wymagane jest uprawnienie odczytu.",
+  "a7307c241634b798": "Schowek między urządzeniami",
+  "14d03dc3474793cf": "Przekazuj fragmenty między urządzeniami Orbis. Sekrety są ukrywane automatycznie.",
+  "54e80feadcedad95": "Do wysyłania elementów schowka wymagane jest uprawnienie operacyjne.",
+  "3bf3e83088e4ff38": "Brak jeszcze elementów w schowku między urządzeniami.",
+  "ebc5e4a142c95607": "Dotknij, aby skopiować",
+  "ff9c69cdf96d102b": "Ukryto:",
   "e4671cae8e82f056": "Sumy według waluty",
   "4e58f0526c6cc287": "Brak wpisów finansowych w tym okresie.",
   "b5329c90a05288f5": "Przychód",
@@ -11007,7 +11090,6 @@
   "4d15f46c70066ddd": "Digest",
   "add61d1394f2447b": "Backlog",
   "ba9f4dde57daa8a5": "Security",
-  "9a7160012020a576": "Memory",
   "3cbac41eddac50a5": "Monitor",
   "857561e89a3bffab": "CI",
   "de4f6a5c0dfb7511": "Event hook",
@@ -11074,7 +11156,6 @@
   "73c678900f43eb97": "Uruchomienia współdzielą jeden wątek, każde w świeżej sesji bez kontekstu wcześniejszych uruchomień. Pierwsze uruchomienie rozpoczyna wątek. Jego usunięcie usuwa też to zadanie.",
   "5e40373706a2f8cd": "Uruchomienia współdzielą jeden wątek, każde w świeżej sesji bez kontekstu wcześniejszych uruchomień. Usunięcie go usuwa też to zadanie.",
   "77a5ed2fca169850": "Uruchomienia trafiają do",
-  "cdb305d7c5065a39": "Wątek",
   "9d1b5fc49478c312": "Rozpoczęty przez pierwsze uruchomienie",
   "d4b2f7ee5a355f8b": "Obszar roboczy",
   "a7b5526677a20ae6": "Uruchom w",
@@ -12101,7 +12182,6 @@
   "08ace06c89b1257e": "Dokończ logowanie",
   "8aecbd38f1facf71": "Zatwierdź dostęp w przeglądarce. Następnie otworzy się strona, która może się nie wczytać: skopiuj adres tej strony i wklej go tutaj.",
   "84b2622c626d0b01": "Praca subagenta",
-  "91d4bb5c268624f3": "Odśwież",
   "4740c38b2edd194d": "Tylko do odczytu. Te subagenty nie mogą odbierać wiadomości.",
   "5a0125dd9241cdec": "Ładowanie…",
   "292cccd1075abd6e": "Dostawca nie ma zapisu, które subagenty uruchomiło to wywołanie.",
@@ -13557,10 +13637,10 @@
   "c43ff42b3f7fabea": "Ukrywa kontrolki dyktowania",
   "6cd19936ba9f9f89": "Ponów dyktowanie",
   "8509455296203716": "Nie udało się połączyć z Orbis Live w tym środowisku.",
-  "b85745c2f918bf4c": "Nagrane audio było puste lub przekroczyło limit rozmiaru.",
   "fd46c9e6a29505d5": "Nie udało się wysłać nagranego audio.",
-  "09317b56bd82f55d": "Zezwól na dostęp do mikrofonu w Ustawieniach, aby rozmawiać z Orbis.",
+  "b85745c2f918bf4c": "Nagrane audio było puste lub przekroczyło limit rozmiaru.",
   "767d3d11bf728ba2": "Nie udało się rozpocząć nagrywania mikrofonem.",
+  "09317b56bd82f55d": "Zezwól na dostęp do mikrofonu w Ustawieniach, aby rozmawiać z Orbis.",
   "e3d47e6f9ade5d03": "Brak sparowanego środowiska",
   "dfbb301a7642e809": "Środowisko rozłączone",
   "727fa7d7bb23a75d": "Nagrywanie… dotknij mikrofonu, aby wysłać",

@@ -9451,16 +9451,73 @@
   "e6a26e148e451b3e": "Decision",
   "502aad62ba59ac24": "Journal",
   "1ff03d557c26c9d4": "Non classé",
+  "9a7160012020a576": "Memory",
+  "c7066998cafc55ef": "Vie",
+  "53f9c8e2d790a3a5": "Travail",
+  "d4891938718928e2": "Calendrier",
+  "cdb305d7c5065a39": "Fil",
   "d68d08816778589e": "Impossible de charger le récapitulatif.",
   "fbcd2487b9067831": "Impossible de charger les entrées.",
+  "b9de5d0962831efe": "Impossible de charger les éléments du presse-papiers.",
   "d86914b027aea58f": "Impossible d'enregistrer l'entrée.",
   "99e04682c7fc8dc3": "Capture annulée.",
   "f8225ffd726c0386": "Impossible d'annuler la capture.",
+  "12b00731b9d5c97c": "Impossible de rechercher dans la mémoire Orbis.",
+  "005107b0d91d507a": "Impossible de générer le briefing quotidien.",
+  "1dfc521b9ec650c4": "Envoyé au presse-papiers inter-appareils avec masquage des secrets.",
+  "be204f246ab69515": "Envoyé au presse-papiers inter-appareils.",
+  "60124e8f1d4a7a7a": "Impossible d’envoyer l’élément du presse-papiers.",
+  "6326c19da7389b5d": "Impossible de copier l’élément du presse-papiers.",
   "eed8e69b1c758a29": "Actualiser le récapitulatif",
   "0ea5ea26cef058fb": "beli kopi 35rb, besok jam 10 meeting...",
   "4dd0468c99b636d9": "Capture rapide de vie",
   "c58dc0d668e5f98a": "Capture…",
   "7c09fd9472121686": "Capturer",
+  "47b8ab46603155e0": "Rechercher d’anciennes notes, événements ou décisions…",
+  "8ba6c159ab2864ce": "Requête Time-Travel Recall",
+  "d81427910fb29d83": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " résultat"],
+        "other": [["count"], " résultats"]
+      }
+    ],
+    " · ",
+    ["elapsedMs"],
+    " ms"
+  ],
+  "7ade373ee3ceba28": "Préparation du briefing…",
+  "ed1354c39652b547": "Briefing quotidien",
+  "9c24dcc59cee8d76": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " événement"],
+        "other": [["count"], " événements"]
+      }
+    ]
+  ],
+  "7bb136e2d7112faf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " alerte"],
+        "other": [["count"], " alertes"]
+      }
+    ]
+  ],
+  "eb0e73f85816efcf": "Collez ou saisissez du texte à envoyer vers un autre appareil…",
+  "e6b52102a0b7ab20": "Texte du presse-papiers inter-appareils",
+  "e9341742b524995d": "Envoi…",
+  "eb4b4bdfec9dbb03": "Envoyer",
+  "56d3f4a265db57b9": "Actualisation…",
+  "91d4bb5c268624f3": "Actualiser",
+  "79ce5e2ed4a848e9": ["Copier l’élément du presse-papiers depuis ", ["device"]],
+  "097102ec2b3781db": "Copie cet extrait dans le presse-papiers de votre appareil",
   "023e15e42057458e": "Permission required",
   "4a9fd2e41138e5a6": "Cette connexion ne peut pas lire les entrées de vie sur cet environnement.",
   "449d7c48b8113f6a": "Aujourd'hui",
@@ -9483,6 +9540,26 @@
   "cf1355316c5983e9": "Capture rapide",
   "dd0d9c702c2bad2c": "Enregistrez dépenses, revenus, rendez-vous ou notes directement dans votre coffre Obsidian.",
   "23884d1356dc29be": "L'autorisation d'opération est requise pour capturer ou annuler des entrées sur cet environnement.",
+  "862d5d87080cc0bc": "Time-Travel Recall",
+  "b2653dfc40abd103": "Recherchez dans les souvenirs Orbis, entrées du vault, événements et fils.",
+  "cd75832498e934ce": "L’autorisation de lecture est requise pour rechercher dans Orbis.",
+  "c4679586b51965f1": [
+    "Aucun enregistrement correspondant trouvé pour « ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " »."
+  ],
+  "42feb63cfa523ec1": "Briefing quotidien 30 s",
+  "8cf91223fd5489ee": "Générez un rapide briefing vocal Orbis pour les prochaines 24 heures.",
+  "cfad3adc58e338b1": "L’autorisation de lecture est requise pour générer un briefing quotidien.",
+  "a7307c241634b798": "Presse-papiers inter-appareils",
+  "14d03dc3474793cf": "Transférez des extraits entre appareils Orbis. Les secrets sont masqués automatiquement.",
+  "54e80feadcedad95": "L’autorisation d’opération est requise pour envoyer des éléments au presse-papiers.",
+  "3bf3e83088e4ff38": "Aucun élément dans le presse-papiers inter-appareils pour le moment.",
+  "ebc5e4a142c95607": "Toucher pour copier",
+  "ff9c69cdf96d102b": "Masqué :",
   "e4671cae8e82f056": "Totaux par devise",
   "4e58f0526c6cc287": "Aucune entrée financière enregistrée sur cette période.",
   "b5329c90a05288f5": "Revenus",
@@ -10081,7 +10158,6 @@
   "4d15f46c70066ddd": "Digest",
   "add61d1394f2447b": "Backlog",
   "ba9f4dde57daa8a5": "Security",
-  "9a7160012020a576": "Memory",
   "3cbac41eddac50a5": "Monitor",
   "857561e89a3bffab": "CI",
   "de4f6a5c0dfb7511": "Event hook",
@@ -10152,7 +10228,6 @@
   "73c678900f43eb97": "Les exécutions partagent un même fil, chacune dans une nouvelle session sans le contexte des exécutions précédentes. La première exécution démarre le fil. Supprimer le fil supprime aussi cette tâche.",
   "5e40373706a2f8cd": "Les exécutions partagent un même fil, chacune dans une nouvelle session sans le contexte des exécutions précédentes. Supprimer le fil supprime aussi cette tâche.",
   "77a5ed2fca169850": "Les exécutions vont dans",
-  "cdb305d7c5065a39": "Fil",
   "9d1b5fc49478c312": "Démarré par la première exécution",
   "d4b2f7ee5a355f8b": "Espace de travail",
   "a7b5526677a20ae6": "Exécuter dans",
@@ -11169,7 +11244,6 @@
   "08ace06c89b1257e": "Terminer la connexion",
   "8aecbd38f1facf71": "Autorisez l’accès dans votre navigateur. Il ouvre ensuite une page qui peut ne pas se charger : copiez l’adresse de cette page et collez-la ici.",
   "84b2622c626d0b01": "Travail des sous-agents",
-  "91d4bb5c268624f3": "Actualiser",
   "4740c38b2edd194d": "Lecture seule. Ces sous-agents ne peuvent pas recevoir de messages.",
   "5a0125dd9241cdec": "Chargement…",
   "292cccd1075abd6e": "Le fournisseur n’a aucune trace des sous-agents lancés par cet appel.",
@@ -12572,10 +12646,10 @@
   "c43ff42b3f7fabea": "Masque les contrôles de dictée",
   "6cd19936ba9f9f89": "Relancer la dictée",
   "8509455296203716": "Impossible de se connecter à Orbis Live sur cet environnement.",
-  "b85745c2f918bf4c": "L’audio enregistré était vide ou dépassait la limite de taille.",
   "fd46c9e6a29505d5": "Impossible d’envoyer l’audio enregistré.",
-  "09317b56bd82f55d": "Autorisez l’accès au microphone dans Réglages pour parler à Orbis.",
+  "b85745c2f918bf4c": "L’audio enregistré était vide ou dépassait la limite de taille.",
   "767d3d11bf728ba2": "Impossible de démarrer l’enregistrement du microphone.",
+  "09317b56bd82f55d": "Autorisez l’accès au microphone dans Réglages pour parler à Orbis.",
   "e3d47e6f9ade5d03": "Aucun environnement jumelé",
   "dfbb301a7642e809": "Environnement déconnecté",
   "727fa7d7bb23a75d": "Enregistrement… touchez le micro pour envoyer",

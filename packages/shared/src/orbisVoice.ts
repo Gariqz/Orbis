@@ -3,6 +3,8 @@ import { parseMoneyAmount } from "./lifeCaptureParser.ts";
 
 export type OrbisFastIntentKind =
   | "stop"
+  | "daily_brief"
+  | "recall"
   | "calendar"
   | "predictions"
   | "life_recap"
@@ -26,6 +28,10 @@ export interface StripOrbisWakeWordResult {
 
 const DEFAULT_MAX_SPEECH_CLAUSE_CHARS = 140;
 
+const DAILY_BRIEF_INTENT_PATTERN =
+  /\b(?:brief\s+pagi|morning\s+brief|ringkasan\s+hari\s+ini|daily\s+brief|briefing)\b/i;
+const RECALL_INTENT_PATTERN =
+  /\b(?:cari\s+catatan\s+|kapan\s+terakhir\s+|recall\s+|ingat\s+|remember\s+when(?:\s+|$))([\s\S]*)$/i;
 const CALENDAR_INTENT_PATTERN =
   /\b(?:jadwal|agenda|meeting|rapat|calendar|kalender|acara|schedule)\b/i;
 const PREDICTIONS_INTENT_PATTERN =
@@ -227,6 +233,16 @@ export function classifyOrbisFastIntent(text: string): OrbisFastIntent {
 
   if (isVoiceStopPhrase(trimmed)) {
     return { kind: "stop", arg: trimmed };
+  }
+
+  if (DAILY_BRIEF_INTENT_PATTERN.test(trimmed)) {
+    return { kind: "daily_brief", arg: trimmed };
+  }
+
+  const recallMatch = RECALL_INTENT_PATTERN.exec(trimmed);
+  if (recallMatch !== null) {
+    const query = (recallMatch[1] ?? "").replace(/^[:,-]\s*/, "").trim();
+    return { kind: "recall", arg: query };
   }
 
   if (CALENDAR_INTENT_PATTERN.test(trimmed)) {

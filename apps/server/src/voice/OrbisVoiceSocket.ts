@@ -11,6 +11,7 @@ import {
   type OrbisVoiceMode,
   OrbisVoiceServerEvent,
   type SpeechTranscriptionOptions,
+  TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import {
   classifyOrbisFastIntent,
@@ -38,6 +39,7 @@ import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as CalendarService from "../calendar/CalendarService.ts";
 import * as LifeCaptureService from "../life/LifeCaptureService.ts";
 import * as ProactivePredictionService from "../life/ProactivePredictionService.ts";
+import * as TimeTravelRecallService from "../life/TimeTravelRecallService.ts";
 import * as OsControlService from "../osControl/OsControlService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CloudSpeech from "../speech/CloudSpeech.ts";
@@ -177,6 +179,9 @@ export interface OrbisVoiceSocketDeps {
   readonly lifeCapture?:
     | Pick<LifeCaptureService.LifeCaptureService["Service"], "capture" | "recap">
     | undefined;
+  readonly timeTravelRecall?:
+    | Pick<TimeTravelRecallService.TimeTravelRecallService["Service"], "recall" | "buildDailyBrief">
+    | undefined;
 }
 
 function concatChunks(chunks: ReadonlyArray<Uint8Array>, totalBytes: number): Uint8Array {
@@ -291,6 +296,11 @@ export const runOrbisVoiceSocket = Effect.fn("orbisVoice.runSocket")(function* (
   const lifeCapture =
     deps?.lifeCapture ??
     Option.getOrUndefined(yield* Effect.serviceOption(LifeCaptureService.LifeCaptureService));
+  const timeTravelRecall =
+    deps?.timeTravelRecall ??
+    Option.getOrUndefined(
+      yield* Effect.serviceOption(TimeTravelRecallService.TimeTravelRecallService),
+    );
 
   const activeTurnIdRef = yield* Ref.make(0);
   const activeFiberRef = yield* Ref.make<Fiber.Fiber<void, never> | null>(null);
@@ -479,6 +489,115 @@ export const runOrbisVoiceSocket = Effect.fn("orbisVoice.runSocket")(function* (
         yield* sendEvent({ type: "tool_pill", turnId, label: "Emergency Stop", status: "done" });
         reply =
           replyLang === "id" ? "Siap, semua aksi dihentikan." : "Stopped all active OS actions.";
+        break;
+      }
+      case "daily_brief": {
+        if (timeTravelRecall) {
+          const result = yield* timeTravelRecall
+            .buildDailyBrief({ hoursAhead: 24, language: replyLang })
+            .pipe(Effect.result);
+          if (!(yield* isCurrentTurn())) return;
+          if (Result.isSuccess(result)) {
+            yield* sendEvent({
+              type: "tool_pill",
+              turnId,
+              label: "Daily Brief",
+              status: "done",
+            });
+            reply = result.success.spokenText;
+          } else {
+            yield* sendEvent({
+              type: "tool_pill",
+              turnId,
+              label: "Daily Brief",
+              status: "error",
+            });
+            reply =
+              replyLang === "id"
+                ? "Gagal menyusun ringkasan harian."
+                : "Unable to build daily brief right now.";
+          }
+        } else {
+          yield* sendEvent({
+            type: "tool_pill",
+            turnId,
+            label: "Daily Brief",
+            status: "done",
+          });
+          reply =
+            replyLang === "id"
+              ? "Layanan ringkasan harian belum aktif."
+              : "Daily brief service is unavailable.";
+        }
+        break;
+      }
+      case "recall": {
+        const queryRaw = (intent.arg || scrubbed).trim().slice(0, 200);
+        if (queryRaw.length === 0) {
+          yield* sendEvent({
+            type: "tool_pill",
+            turnId,
+            label: "Time-Travel Recall",
+            status: "done",
+          });
+          reply =
+            replyLang === "id"
+              ? "Sebutkan kata kunci yang ingin dicari."
+              : "Tell me what you want to recall.";
+          break;
+        }
+        if (timeTravelRecall) {
+          const result = yield* timeTravelRecall
+            .recall({ query: TrimmedNonEmptyString.make(queryRaw), limit: 3 })
+            .pipe(Effect.result);
+          if (!(yield* isCurrentTurn())) return;
+          if (Result.isSuccess(result)) {
+            yield* sendEvent({
+              type: "tool_pill",
+              turnId,
+              label: "Time-Travel Recall",
+              status: "done",
+            });
+            const hits = result.success.hits;
+            if (hits.length === 0) {
+              reply =
+                replyLang === "id"
+                  ? `Tidak ditemukan catatan untuk ${queryRaw}.`
+                  : `No matching notes found for ${queryRaw}.`;
+            } else {
+              const summary = hits
+                .slice(0, 3)
+                .map((hit) => `${hit.title}: ${hit.snippet}`)
+                .join(". ");
+              reply =
+                replyLang === "id"
+                  ? `Ditemukan ${hits.length} hasil untuk ${queryRaw}. ${summary}.`
+                  : `Found ${hits.length} match${hits.length === 1 ? "" : "es"} for ${queryRaw}. ${summary}.`;
+            }
+          } else {
+            yield* sendEvent({
+              type: "tool_pill",
+              turnId,
+              label: "Time-Travel Recall",
+              status: "error",
+            });
+            reply =
+              replyLang === "id"
+                ? "Gagal mencari riwayat catatan."
+                : "Unable to search memory right now.";
+          }
+        } else {
+          yield* sendEvent({
+            type: "tool_pill",
+            turnId,
+            label: "Time-Travel Recall",
+            status: "done",
+          });
+          reply =
+            replyLang === "id"
+              ? "Layanan pencarian memori belum aktif."
+              : "Time-travel recall service is unavailable.";
+        }
         break;
       }
       case "calendar": {
@@ -881,6 +1000,9 @@ export const orbisVoiceRouteLayer = Layer.unwrap(
     const lifeCapture = Option.getOrUndefined(
       yield* Effect.serviceOption(LifeCaptureService.LifeCaptureService),
     );
+    const timeTravelRecall = Option.getOrUndefined(
+      yield* Effect.serviceOption(TimeTravelRecallService.TimeTravelRecallService),
+    );
 
     const deps: OrbisVoiceSocketDeps = {
       serverSettings,
@@ -891,6 +1013,7 @@ export const orbisVoiceRouteLayer = Layer.unwrap(
       calendar,
       predictions,
       lifeCapture,
+      timeTravelRecall,
     };
 
     return HttpRouter.add(

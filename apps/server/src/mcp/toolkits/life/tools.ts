@@ -13,6 +13,8 @@ import {
   ProactivePredictionError,
   ProactivePredictionsListInput,
   ProactivePredictionsListResult,
+  TimeTravelRecallInput,
+  TimeTravelRecallResult,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
@@ -106,10 +108,26 @@ const LifePredictionsTool = Tool.make("t3_life_predictions", {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
+const LifeRecallTool = Tool.make("t3_life_recall", {
+  description: "Fast 0-LLM search across Obsidian memory, captures, work notes, calendar, threads.",
+  parameters: TimeTravelRecallInput,
+  success: TimeTravelRecallResult,
+  failure: LifeToolFailure,
+  failureMode: "return",
+  dependencies: contextOnlyDependencies,
+})
+  .annotate(Tool.Title, "Time-travel recall")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
 export const LifeToolkit = Toolkit.make(
   LifeCaptureTool,
   LifeRecapTool,
   LifeUndoTool,
   CalendarUpcomingTool,
   LifePredictionsTool,
+  LifeRecallTool,
 );

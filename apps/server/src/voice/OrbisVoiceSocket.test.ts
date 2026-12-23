@@ -3,10 +3,13 @@ import {
   LifeCaptureId,
   ORBIS_VOICE_MAX_AUDIO_BYTES,
   OrbisVoiceServerEvent,
+  type DailyBriefInput,
   type LifeCaptureAddInput,
   type LifeCaptureAddResult,
   type LifeCaptureRecapInput,
   type LifeCaptureRecapResult,
+  type TimeTravelRecallInput,
+  TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import { decodeTurnAudioFrame, float32ToPcm16 } from "@t3tools/shared/orbisVoice";
 import { it } from "@effect/vitest";
@@ -138,6 +141,8 @@ it.effect("routes fast-paths: stop, calendar, predictions, life_capture, and lif
     let predictionCalls = 0;
     const captureInputs: Array<LifeCaptureAddInput> = [];
     const recapInputs: Array<LifeCaptureRecapInput> = [];
+    const recallInputs: Array<TimeTravelRecallInput> = [];
+    const dailyBriefInputs: Array<DailyBriefInput> = [];
 
     const sampleAddResult: LifeCaptureAddResult = {
       entry: {
@@ -225,6 +230,38 @@ it.effect("routes fast-paths: stop, calendar, predictions, life_capture, and lif
           Effect.sync(() => {
             recapInputs.push(input);
             return sampleRecapResult;
+          }),
+      },
+      timeTravelRecall: {
+        recall: (input) =>
+          Effect.sync(() => {
+            recallInputs.push(input);
+            return {
+              query: input.query,
+              hits: [
+                {
+                  id: TrimmedNonEmptyString.make("lc_1"),
+                  source: "life_capture",
+                  title: "Kopi Kenangan",
+                  snippet: "Beli kopi 35rb",
+                  timestamp: "2026-12-23T02:00:00.000Z",
+                  reference: "Finance/2026-12.md",
+                  score: 0.95,
+                },
+              ],
+              elapsedMs: 4,
+            };
+          }),
+        buildDailyBrief: (input) =>
+          Effect.sync(() => {
+            dailyBriefInputs.push(input);
+            return {
+              spokenText: "Morning brief: one standup at ten and one internet bill due tomorrow.",
+              markdownSummary: "## Daily Brief\n- Standup at 10:00",
+              upcomingEventCount: 1,
+              activeAlertCount: 1,
+              generatedAt: "2026-12-23T05:00:00.000Z",
+            };
           }),
       },
     };
@@ -320,6 +357,62 @@ it.effect("routes fast-paths: stop, calendar, predictions, life_capture, and lif
     expect(recapDelta?.event.type === "assistant_delta" && recapDelta.event.text).toContain(
       "500000",
     );
+
+    // 6. recall
+    yield* harness.sendJson({
+      type: "utterance_text",
+      turnId: 6,
+      text: "recall kopi",
+    });
+    const recallFrames = yield* harness.collectUntil(
+      (f) => f.kind === "text" && f.event.type === "state" && f.event.phase === "listening",
+    );
+    expect(recallInputs).toEqual([{ query: "kopi", limit: 3 }]);
+    expect(recallFrames).toContainEqual({
+      kind: "text",
+      event: {
+        type: "tool_pill",
+        turnId: 6,
+        label: "Time-Travel Recall",
+        status: "done",
+      },
+    });
+    const recallDelta = recallFrames.find(
+      (f): f is Extract<RecordedFrame, { kind: "text" }> =>
+        f.kind === "text" && f.event.type === "assistant_delta",
+    );
+    expect(recallDelta?.event.type === "assistant_delta" && recallDelta.event.text).toContain(
+      "Kopi Kenangan",
+    );
+
+    // 7. daily_brief
+    yield* harness.sendJson({
+      type: "utterance_text",
+      turnId: 7,
+      text: "daily brief",
+    });
+    const briefFrames = yield* harness.collectUntil(
+      (f) => f.kind === "text" && f.event.type === "state" && f.event.phase === "listening",
+    );
+    expect(dailyBriefInputs).toEqual([{ hoursAhead: 24, language: "en" }]);
+    expect(briefFrames).toContainEqual({
+      kind: "text",
+      event: {
+        type: "tool_pill",
+        turnId: 7,
+        label: "Daily Brief",
+        status: "done",
+      },
+    });
+    expect(briefFrames).toContainEqual({
+      kind: "text",
+      event: {
+        type: "assistant_delta",
+        turnId: 7,
+        text: "Morning brief: one standup at ten and one internet bill due tomorrow.",
+        final: true,
+      },
+    });
   }),
 );
 

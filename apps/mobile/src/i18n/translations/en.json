@@ -9254,16 +9254,73 @@
   "e6a26e148e451b3e": "Decision",
   "502aad62ba59ac24": "Journal",
   "1ff03d557c26c9d4": "Unsorted",
+  "9a7160012020a576": "Memory",
+  "c7066998cafc55ef": "Life",
+  "53f9c8e2d790a3a5": "Work",
+  "d4891938718928e2": "Calendar",
+  "cdb305d7c5065a39": "Thread",
   "d68d08816778589e": "Failed to load life recap.",
   "fbcd2487b9067831": "Failed to load life entries.",
+  "b9de5d0962831efe": "Failed to load clipboard items.",
   "d86914b027aea58f": "Failed to capture entry.",
   "99e04682c7fc8dc3": "Capture undone.",
   "f8225ffd726c0386": "Failed to undo capture.",
+  "12b00731b9d5c97c": "Failed to search Orbis recall.",
+  "005107b0d91d507a": "Failed to generate daily brief.",
+  "1dfc521b9ec650c4": "Pushed to cross-device clipboard with secret redaction.",
+  "be204f246ab69515": "Pushed to cross-device clipboard.",
+  "60124e8f1d4a7a7a": "Failed to push clipboard item.",
+  "6326c19da7389b5d": "Failed to copy clipboard item.",
   "eed8e69b1c758a29": "Refresh life recap",
   "0ea5ea26cef058fb": "beli kopi 35rb, besok jam 10 meeting...",
   "4dd0468c99b636d9": "Quick life capture",
   "c58dc0d668e5f98a": "Capturing…",
   "7c09fd9472121686": "Capture",
+  "47b8ab46603155e0": "Search past notes, events, or decisions…",
+  "8ba6c159ab2864ce": "Time-Travel Recall query",
+  "d81427910fb29d83": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " match"],
+        "other": [["count"], " matches"]
+      }
+    ],
+    " · ",
+    ["elapsedMs"],
+    " ms"
+  ],
+  "7ade373ee3ceba28": "Preparing brief…",
+  "ed1354c39652b547": "Daily brief",
+  "9c24dcc59cee8d76": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " event"],
+        "other": [["count"], " events"]
+      }
+    ]
+  ],
+  "7bb136e2d7112faf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " alert"],
+        "other": [["count"], " alerts"]
+      }
+    ]
+  ],
+  "eb0e73f85816efcf": "Paste or type text to send to another device…",
+  "e6b52102a0b7ab20": "Cross-device clipboard text",
+  "e9341742b524995d": "Pushing…",
+  "eb4b4bdfec9dbb03": "Push",
+  "56d3f4a265db57b9": "Refreshing…",
+  "91d4bb5c268624f3": "Refresh",
+  "79ce5e2ed4a848e9": ["Copy clipboard item from ", ["device"]],
+  "097102ec2b3781db": "Copies this snippet to your device clipboard",
   "023e15e42057458e": "Permission required",
   "4a9fd2e41138e5a6": "This connection cannot read life capture entries on this environment.",
   "449d7c48b8113f6a": "Today",
@@ -9286,6 +9343,26 @@
   "cf1355316c5983e9": "Quick capture",
   "dd0d9c702c2bad2c": "Log expenses, income, schedules, or notes directly to your Obsidian vault.",
   "23884d1356dc29be": "Operate permission is required to capture or undo entries on this environment.",
+  "862d5d87080cc0bc": "Time-Travel Recall",
+  "b2653dfc40abd103": "Search across Orbis memories, vault entries, calendar events, and threads.",
+  "cd75832498e934ce": "Read permission is required to search Orbis recall.",
+  "c4679586b51965f1": [
+    "No matching records found for “",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "”."
+  ],
+  "42feb63cfa523ec1": "30s Daily Brief",
+  "8cf91223fd5489ee": "Generate a quick Orbis spoken briefing for the next 24 hours.",
+  "cfad3adc58e338b1": "Read permission is required to generate a daily brief.",
+  "a7307c241634b798": "Cross-Device Clipboard",
+  "14d03dc3474793cf": "Hand off snippets between Orbis devices. Secrets are scrubbed automatically.",
+  "54e80feadcedad95": "Operate permission is required to push clipboard items.",
+  "3bf3e83088e4ff38": "No cross-device clipboard items yet.",
+  "ebc5e4a142c95607": "Tap to copy",
+  "ff9c69cdf96d102b": "Redacted:",
   "e4671cae8e82f056": "Totals by currency",
   "4e58f0526c6cc287": "No financial entries recorded in this period.",
   "b5329c90a05288f5": "Income",
@@ -9866,7 +9943,6 @@
   "4d15f46c70066ddd": "Digest",
   "add61d1394f2447b": "Backlog",
   "ba9f4dde57daa8a5": "Security",
-  "9a7160012020a576": "Memory",
   "3cbac41eddac50a5": "Monitor",
   "857561e89a3bffab": "CI",
   "de4f6a5c0dfb7511": "Event hook",
@@ -9933,7 +10009,6 @@
   "73c678900f43eb97": "Runs share one thread, each in a fresh session without earlier runs' context. The first run starts the thread. Deleting it also deletes this task.",
   "5e40373706a2f8cd": "Runs share one thread, each in a fresh session without earlier runs' context. Deleting it also deletes this task.",
   "77a5ed2fca169850": "Runs go to",
-  "cdb305d7c5065a39": "Thread",
   "9d1b5fc49478c312": "Started by the first run",
   "d4b2f7ee5a355f8b": "Workspace",
   "a7b5526677a20ae6": "Run in",
@@ -10937,7 +11012,6 @@
   "08ace06c89b1257e": "Finish sign-in",
   "8aecbd38f1facf71": "Approve access in your browser. It then opens a page that may not load: copy that page's address and paste it here.",
   "84b2622c626d0b01": "Subagent work",
-  "91d4bb5c268624f3": "Refresh",
   "4740c38b2edd194d": "Read only. These subagents cannot take messages.",
   "5a0125dd9241cdec": "Loading…",
   "292cccd1075abd6e": "The provider has no record of which subagents this call started.",
@@ -12328,10 +12402,10 @@
   "c43ff42b3f7fabea": "Hides dictation controls",
   "6cd19936ba9f9f89": "Retry dictation",
   "8509455296203716": "Could not connect to Orbis Live on this environment.",
-  "b85745c2f918bf4c": "Recorded audio was empty or exceeded the size limit.",
   "fd46c9e6a29505d5": "Could not send recorded audio.",
-  "09317b56bd82f55d": "Allow microphone access in Settings to speak with Orbis.",
+  "b85745c2f918bf4c": "Recorded audio was empty or exceeded the size limit.",
   "767d3d11bf728ba2": "Could not start microphone recording.",
+  "09317b56bd82f55d": "Allow microphone access in Settings to speak with Orbis.",
   "e3d47e6f9ade5d03": "No environment paired",
   "dfbb301a7642e809": "Environment disconnected",
   "727fa7d7bb23a75d": "Recording… tap mic to send",

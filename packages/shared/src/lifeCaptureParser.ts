@@ -981,3 +981,415 @@ export function formatObsidianDailyBullet(entry: ObsidianLifeCaptureEntry): stri
   const fields = buildDataviewFields(entry);
   return `${prefix}[kind:: ${entry.kind}] ${title} ${fields} <!-- orbis-life:${entry.id} -->`;
 }
+
+export interface DetectedCommitment {
+  readonly text: string;
+  readonly dueAtIso: string | null;
+  readonly confidence: number;
+}
+
+export interface ParsedReceiptSnap {
+  readonly merchant: string | null;
+  readonly amount: number | null;
+  readonly currency: string | null;
+  readonly category: string | null;
+  readonly isReceipt: boolean;
+  readonly isWhiteboard: boolean;
+}
+
+const COMMITMENT_PATTERNS: ReadonlyArray<{
+  readonly pattern: RegExp;
+  readonly confidence: number;
+}> = [
+  {
+    pattern:
+      /\b(?:nanti|ntar|entar)\s+(?:gua|gw|gue|aku|saya|ku)\s+(?:kirim|bayar|transfer|tf|kabarin|kabar|telepon|telpon|call|balas|reply|cek|kerjain|selesain|selesaikan|submit|upload|update|buat|bikin|siapin|share|kasih|follow\s*up)\b[\s\S]*$/i,
+    confidence: 0.88,
+  },
+  {
+    pattern:
+      /\b(?:besok|lusa|hari\s+ini|minggu\s+depan)\s+(?:gua|gw|gue|aku|saya|ku)\s+(?:kirim|bayar|transfer|tf|kabarin|kabar|telepon|telpon|call|balas|reply|cek|kerjain|selesain|selesaikan|submit|upload|update|buat|bikin|siapin|share|kasih|follow\s*up)\b[\s\S]*$/i,
+    confidence: 0.9,
+  },
+  {
+    pattern:
+      /\b(?:(?:gua|gw|gue|aku|saya)\s+)?(?:janji|berjanji)\s+(?:akan\s+|bakal\s+|mau\s+)?(?:kirim|bayar|transfer|tf|kabarin|kabar|telepon|telpon|call|balas|reply|cek|kerjain|selesain|selesaikan|submit|upload|update|buat|bikin|siapin|share|kasih|datang|hadir|follow\s*up)\b[\s\S]*$/i,
+    confidence: 0.9,
+  },
+  {
+    pattern: /\b(?:jangan|jgn)\s+lupa\s+\S[\s\S]*$/i,
+    confidence: 0.86,
+  },
+  {
+    pattern:
+      /\b(?:harus|wajib|mesti)\s+(?:selesai|selesain|kelar|kirim|bayar|transfer|submit|cek|balas|reply|follow\s*up)\b[\s\S]*$/i,
+    confidence: 0.8,
+  },
+  {
+    pattern: /\bdeadline\s+\S[\s\S]*$/i,
+    confidence: 0.85,
+  },
+  {
+    pattern:
+      /\b(?:i'll|i\s+will)\s+(?:send|call|pay|transfer|reply|follow\s*up|check|finish|submit|upload|update|share|deliver|prepare|email|message|text|ping|fix|review)\b[\s\S]*$/i,
+    confidence: 0.88,
+  },
+  {
+    pattern: /\bremind\s+me\s+to\s+\S[\s\S]*$/i,
+    confidence: 0.9,
+  },
+  {
+    pattern: /\b(?:don't|dont|do\s+not)\s+forget\s+to\s+\S[\s\S]*$/i,
+    confidence: 0.88,
+  },
+  {
+    pattern: /\bi\s+promise\s+to\s+\S[\s\S]*$/i,
+    confidence: 0.9,
+  },
+];
+
+export function extractCommitments(
+  text: string,
+  nowMs: number,
+  timeZone?: string,
+): ReadonlyArray<DetectedCommitment> {
+  const trimmed = text.trim();
+  if (trimmed.length === 0 || /^\s*\//.test(trimmed)) {
+    return [];
+  }
+
+  const lines = trimmed
+    .split(/\n+/u)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !line.startsWith("/"));
+
+  const seen = new Set<string>();
+  const results: Array<DetectedCommitment> = [];
+
+  for (const line of lines) {
+    const sentences = line
+      .split(/(?<=[.?!;])\s+/u)
+      .map((part) => part.trim())
+      .filter((part) => part.length > 0);
+
+    for (const sentence of sentences) {
+      for (const entry of COMMITMENT_PATTERNS) {
+        const match = entry.pattern.exec(sentence);
+        if (match === null) continue;
+
+        const commitmentText = match[0]!.replace(/[.?!;]+$/u, "").trim();
+        if (commitmentText.length === 0) break;
+
+        const key = commitmentText.toLowerCase();
+        if (seen.has(key)) break;
+        seen.add(key);
+
+        const dueAtIso =
+          parseIndonesianAndEnglishDateTime(commitmentText, nowMs, timeZone) ??
+          parseIndonesianAndEnglishDateTime(sentence, nowMs, timeZone);
+        const confidence =
+          dueAtIso !== null ? Math.min(0.95, entry.confidence + 0.04) : entry.confidence;
+        results.push({
+          text: commitmentText,
+          dueAtIso,
+          confidence,
+        });
+        break;
+      }
+    }
+  }
+
+  return results;
+}
+
+const RECEIPT_CUE_PATTERN =
+  /\b(?:struk|nota|receipt|invoice|total\s+bayar|grand\s+total|subtotal|kuitansi|kwitansi)\b/i;
+const WHITEBOARD_CUE_PATTERN = /\b(?:whiteboard|papan\s+tulis)\b/i;
+const EXPLICIT_MERCHANT_LINE_PATTERN =
+  /^\s*(?:merchant|store|toko|vendor|dari|from)\s*[:-]\s*(.+)$/im;
+const PRIORITY_TOTAL_LINE_PATTERN =
+  /\b(?:grand\s+total|total\s+bayar|total\s+tagihan|amount\s+due|total\s+due)\b/i;
+const GENERIC_TOTAL_LINE_PATTERN = /\btotal\b/i;
+const SUBTOTAL_LINE_PATTERN = /\bsubtotal\b/i;
+const GENERIC_RECEIPT_HEADER_PATTERN =
+  /^(?:struk(?:\s+belanja)?|nota(?:\s+belanja)?|receipt|invoice(?:\s*#?\s*[\w-]+)?|kuitansi|kwitansi|total(?:\s+bayar)?|grand\s+total|subtotal|kasir|cashier|tanggal|date|waktu|time|no\.?|ref\.?|order|table|whiteboard|papan\s+tulis)\s*$/i;
+
+function extractReceiptTotalAmount(
+  text: string,
+  lines: ReadonlyArray<string>,
+  defaultCurrency: string,
+): ParsedMoneyAmount | null {
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const line = lines[i]!;
+    if (PRIORITY_TOTAL_LINE_PATTERN.test(line) && !SUBTOTAL_LINE_PATTERN.test(line)) {
+      const parsed = parseMoneyAmount(line, defaultCurrency);
+      if (parsed !== null) return parsed;
+    }
+  }
+
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const line = lines[i]!;
+    if (GENERIC_TOTAL_LINE_PATTERN.test(line) && !SUBTOTAL_LINE_PATTERN.test(line)) {
+      const parsed = parseMoneyAmount(line, defaultCurrency);
+      if (parsed !== null) return parsed;
+    }
+  }
+
+  const inlineTotalMatches = [
+    ...text.matchAll(/\b(?:grand\s+total|total\s+bayar|total)\b/gi),
+  ].filter((m) => {
+    const before = text.slice(Math.max(0, (m.index ?? 0) - 3), m.index ?? 0).toLowerCase();
+    return before !== "sub";
+  });
+  for (let i = inlineTotalMatches.length - 1; i >= 0; i -= 1) {
+    const m = inlineTotalMatches[i]!;
+    const slice = text.slice(m.index ?? 0);
+    const parsed = parseMoneyAmount(slice, defaultCurrency);
+    if (parsed !== null) return parsed;
+  }
+
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const line = lines[i]!;
+    if (SUBTOTAL_LINE_PATTERN.test(line)) {
+      const parsed = parseMoneyAmount(line, defaultCurrency);
+      if (parsed !== null) return parsed;
+    }
+  }
+
+  return parseMoneyAmount(text, defaultCurrency);
+}
+
+function extractReceiptMerchant(
+  text: string,
+  lines: ReadonlyArray<string>,
+  isReceipt: boolean,
+  defaultCurrency: string,
+): string | null {
+  const labeled = EXPLICIT_MERCHANT_LINE_PATTERN.exec(text);
+  if (labeled !== null) {
+    const candidate = labeled[1]!.trim();
+    if (candidate.length > 0) return candidate;
+  }
+
+  if (!isReceipt) {
+    return null;
+  }
+
+  if (lines.length > 1) {
+    for (const line of lines) {
+      if (line.length < 2) continue;
+      if (GENERIC_RECEIPT_HEADER_PATTERN.test(line)) continue;
+      if (/^[\d\s.,:/-]+$/.test(line)) continue;
+      if (parseMoneyAmount(line, defaultCurrency) !== null) continue;
+      return line;
+    }
+  }
+
+  const singleCue = /\b(?:struk|nota|receipt|invoice)\b\s+([^\n]+)/i.exec(text);
+  if (singleCue !== null) {
+    const cleaned = singleCue[1]!
+      .replace(/\b(?:grand\s+total|total\s+bayar|subtotal|total)\b[\s\S]*$/i, "")
+      .replace(/\b(?:rp|idr|usd|eur|sgd)\b[\s\S]*$/i, "")
+      .replace(/(?:S\$|US\$|\$|€)\s*\d[\s\S]*$/i, "")
+      .replace(/\b\d+(?:[.,]\d+)*\s*(?:juta|ribu|jt|rb|k)\b[\s\S]*$/i, "")
+      .replace(/[:#-]+$/g, "")
+      .trim();
+    if (cleaned.length >= 2 && !GENERIC_RECEIPT_HEADER_PATTERN.test(cleaned)) {
+      return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+    }
+  }
+
+  return null;
+}
+
+export function extractReceiptSnap(
+  text: string,
+  defaultCurrency = "IDR",
+): ParsedReceiptSnap | null {
+  const trimmed = text.trim();
+  if (trimmed.length === 0) return null;
+
+  const isReceipt = RECEIPT_CUE_PATTERN.test(trimmed);
+  const isWhiteboard = WHITEBOARD_CUE_PATTERN.test(trimmed);
+  if (!isReceipt && !isWhiteboard) {
+    return null;
+  }
+
+  const lines = trimmed
+    .split(/\n+/u)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+
+  const money = extractReceiptTotalAmount(trimmed, lines, defaultCurrency);
+  const merchant = extractReceiptMerchant(trimmed, lines, isReceipt, defaultCurrency);
+  const category = isReceipt || money !== null ? inferExpenseCategory(trimmed) : null;
+
+  return {
+    merchant,
+    amount: money?.amount ?? null,
+    currency: money?.currency ?? null,
+    category,
+    isReceipt,
+    isWhiteboard,
+  };
+}
+
+const MAX_SPOKEN_BRIEF_CHARS = 360;
+const INDONESIAN_BRIEF_CUE_PATTERN =
+  /\b(?:hari\s+ini|besok|lusa|rapat|jadwal|tagihan|pengeluaran|pemasukan|minggu\s+ini|bulan\s+ini|listrik|catatan|peringatan|rp\s*\d)\b/i;
+
+function resolveBriefLanguage(
+  language: "auto" | "id" | "en" | undefined,
+  sampleText: string,
+): "id" | "en" {
+  if (language === "id" || language === "en") return language;
+  return INDONESIAN_BRIEF_CUE_PATTERN.test(sampleText) ? "id" : "en";
+}
+
+function extractBriefClockTime(startAt: string): string {
+  const match = /T(\d{2}:\d{2})/.exec(startAt);
+  return match ? match[1]! : "";
+}
+
+function sanitizeSpokenSegment(value: string): string {
+  return value
+    .replace(/[*_`#[\]()]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function truncateToMaxChars(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  const slice = text.slice(0, maxChars - 3);
+  const lastSpace = slice.lastIndexOf(" ");
+  const cut = lastSpace > Math.floor(maxChars * 0.6) ? slice.slice(0, lastSpace) : slice;
+  return `${cut.replace(/[,:;.\s]+$/u, "")}...`;
+}
+
+export function buildSpokenDailyBrief(input: {
+  readonly upcomingEvents: ReadonlyArray<{
+    readonly title: string;
+    readonly startAt: string;
+    readonly matchedProject?: string | null;
+  }>;
+  readonly recapSummary?: string | null;
+  readonly alerts: ReadonlyArray<{ readonly title: string }>;
+  readonly language?: "auto" | "id" | "en";
+}): { readonly spokenText: string; readonly markdownSummary: string } {
+  const recapClean = input.recapSummary ? sanitizeSpokenSegment(input.recapSummary) : "";
+  const combinedSample = [
+    ...input.upcomingEvents.map((event) => event.title),
+    ...input.alerts.map((alert) => alert.title),
+    recapClean,
+  ].join(" ");
+  const lang = resolveBriefLanguage(input.language, combinedSample);
+
+  const eventCount = input.upcomingEvents.length;
+  const alertCount = input.alerts.length;
+
+  const formatSpokenEvent = (event: {
+    readonly title: string;
+    readonly startAt: string;
+    readonly matchedProject?: string | null;
+  }): string => {
+    const title = sanitizeSpokenSegment(event.title);
+    const time = extractBriefClockTime(event.startAt);
+    return time ? `${title} (${time})` : title;
+  };
+
+  const parts: Array<string> = [];
+  if (lang === "id") {
+    if (eventCount === 0) {
+      parts.push("Orbis brief: tidak ada agenda mendesak.");
+    } else if (eventCount === 1) {
+      parts.push(`Orbis brief: 1 agenda, ${formatSpokenEvent(input.upcomingEvents[0]!)}.`);
+    } else {
+      const first = formatSpokenEvent(input.upcomingEvents[0]!);
+      const second = formatSpokenEvent(input.upcomingEvents[1]!);
+      parts.push(`Orbis brief: ${eventCount} agenda, dimulai dengan ${first} lalu ${second}.`);
+    }
+    if (alertCount > 0) {
+      const topAlert = sanitizeSpokenSegment(input.alerts[0]!.title);
+      parts.push(
+        alertCount === 1
+          ? `1 peringatan: ${topAlert}.`
+          : `${alertCount} peringatan, termasuk ${topAlert}.`,
+      );
+    }
+  } else {
+    if (eventCount === 0) {
+      parts.push("Orbis brief: no upcoming events on your schedule.");
+    } else if (eventCount === 1) {
+      parts.push(`Orbis brief: 1 upcoming event, ${formatSpokenEvent(input.upcomingEvents[0]!)}.`);
+    } else {
+      const first = formatSpokenEvent(input.upcomingEvents[0]!);
+      const second = formatSpokenEvent(input.upcomingEvents[1]!);
+      parts.push(
+        `Orbis brief: ${eventCount} upcoming events, starting with ${first} and ${second}.`,
+      );
+    }
+    if (alertCount > 0) {
+      const topAlert = sanitizeSpokenSegment(input.alerts[0]!.title);
+      parts.push(
+        alertCount === 1
+          ? `1 active alert: ${topAlert}.`
+          : `${alertCount} active alerts, led by ${topAlert}.`,
+      );
+    }
+  }
+
+  let spokenText = parts.join(" ");
+  if (recapClean.length > 0) {
+    const withRecap = `${spokenText} ${recapClean.endsWith(".") ? recapClean : `${recapClean}.`}`;
+    if (withRecap.length <= MAX_SPOKEN_BRIEF_CHARS) {
+      spokenText = withRecap;
+    } else if (spokenText.length < MAX_SPOKEN_BRIEF_CHARS - 24) {
+      spokenText = truncateToMaxChars(withRecap, MAX_SPOKEN_BRIEF_CHARS);
+    }
+  }
+  spokenText = truncateToMaxChars(spokenText, MAX_SPOKEN_BRIEF_CHARS);
+
+  const copy =
+    lang === "id"
+      ? {
+          heading: "### Ringkasan Harian Orbis",
+          eventsLabel: `**Agenda (${eventCount}):**`,
+          noEvents: "**Agenda:** Tidak ada jadwal mendesak.",
+          alertsLabel: `**Peringatan (${alertCount}):**`,
+          recapLabel: "**Rekap:**",
+        }
+      : {
+          heading: "### Orbis Daily Brief",
+          eventsLabel: `**Upcoming Events (${eventCount}):**`,
+          noEvents: "**Upcoming Events:** None scheduled.",
+          alertsLabel: `**Active Alerts (${alertCount}):**`,
+          recapLabel: "**Recap:**",
+        };
+
+  const mdLines: Array<string> = [copy.heading];
+  if (eventCount > 0) {
+    mdLines.push("", copy.eventsLabel);
+    for (const event of input.upcomingEvents.slice(0, 5)) {
+      const time = extractBriefClockTime(event.startAt);
+      const timeLabel = time ? `${time}: ` : "";
+      const projLabel = event.matchedProject ? ` [${event.matchedProject}]` : "";
+      mdLines.push(`- ${timeLabel}${event.title}${projLabel}`);
+    }
+  } else {
+    mdLines.push("", copy.noEvents);
+  }
+  if (alertCount > 0) {
+    mdLines.push("", copy.alertsLabel);
+    for (const alert of input.alerts.slice(0, 5)) {
+      mdLines.push(`- ${alert.title}`);
+    }
+  }
+  if (recapClean.length > 0) {
+    mdLines.push("", `${copy.recapLabel} ${recapClean}`);
+  }
+
+  return {
+    spokenText,
+    markdownSummary: mdLines.join("\n"),
+  };
+}

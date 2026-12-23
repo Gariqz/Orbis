@@ -9408,16 +9408,73 @@
   "e6a26e148e451b3e": "Decision",
   "502aad62ba59ac24": "Journal",
   "1ff03d557c26c9d4": "Sem categoria",
+  "9a7160012020a576": "Memory",
+  "c7066998cafc55ef": "Vida",
+  "53f9c8e2d790a3a5": "Trabalho",
+  "d4891938718928e2": "Calendário",
+  "cdb305d7c5065a39": "Thread",
   "d68d08816778589e": "Falha ao carregar o resumo.",
   "fbcd2487b9067831": "Falha ao carregar as entradas.",
+  "b9de5d0962831efe": "Falha ao carregar itens da área de transferência.",
   "d86914b027aea58f": "Falha ao registrar entrada.",
   "99e04682c7fc8dc3": "Captura desfeita.",
   "f8225ffd726c0386": "Falha ao desfazer captura.",
+  "12b00731b9d5c97c": "Falha ao pesquisar a memória do Orbis.",
+  "005107b0d91d507a": "Falha ao gerar o resumo diário.",
+  "1dfc521b9ec650c4": "Enviado para a área de transferência entre dispositivos com ocultação de segredos.",
+  "be204f246ab69515": "Enviado para a área de transferência entre dispositivos.",
+  "60124e8f1d4a7a7a": "Falha ao enviar item para a área de transferência.",
+  "6326c19da7389b5d": "Falha ao copiar item da área de transferência.",
   "eed8e69b1c758a29": "Atualizar resumo",
   "0ea5ea26cef058fb": "beli kopi 35rb, besok jam 10 meeting...",
   "4dd0468c99b636d9": "Captura rápida de vida",
   "c58dc0d668e5f98a": "Capturando…",
   "7c09fd9472121686": "Capturar",
+  "47b8ab46603155e0": "Pesquisar notas, eventos ou decisões anteriores…",
+  "8ba6c159ab2864ce": "Consulta do Time-Travel Recall",
+  "d81427910fb29d83": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " resultado"],
+        "other": [["count"], " resultados"]
+      }
+    ],
+    " · ",
+    ["elapsedMs"],
+    " ms"
+  ],
+  "7ade373ee3ceba28": "Preparando resumo…",
+  "ed1354c39652b547": "Resumo diário",
+  "9c24dcc59cee8d76": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " evento"],
+        "other": [["count"], " eventos"]
+      }
+    ]
+  ],
+  "7bb136e2d7112faf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " alerta"],
+        "other": [["count"], " alertas"]
+      }
+    ]
+  ],
+  "eb0e73f85816efcf": "Cole ou digite um texto para enviar a outro dispositivo…",
+  "e6b52102a0b7ab20": "Texto da área de transferência entre dispositivos",
+  "e9341742b524995d": "Enviando…",
+  "eb4b4bdfec9dbb03": "Enviar",
+  "56d3f4a265db57b9": "Atualizando…",
+  "91d4bb5c268624f3": "Atualizar",
+  "79ce5e2ed4a848e9": ["Copiar item da área de transferência de ", ["device"]],
+  "097102ec2b3781db": "Copia este trecho para a área de transferência do seu dispositivo",
   "023e15e42057458e": "Permission required",
   "4a9fd2e41138e5a6": "Esta conexão não pode ler entradas de vida neste ambiente.",
   "449d7c48b8113f6a": "Hoje",
@@ -9440,6 +9497,26 @@
   "cf1355316c5983e9": "Captura rápida",
   "dd0d9c702c2bad2c": "Registre despesas, receitas, compromissos ou notas diretamente no seu cofre Obsidian.",
   "23884d1356dc29be": "É necessária permissão de operação para capturar ou desfazer entradas neste ambiente.",
+  "862d5d87080cc0bc": "Time-Travel Recall",
+  "b2653dfc40abd103": "Pesquise memórias do Orbis, entradas do Vault, eventos de calendário e threads.",
+  "cd75832498e934ce": "É necessária permissão de leitura para pesquisar na memória do Orbis.",
+  "c4679586b51965f1": [
+    "Nenhum registro correspondente encontrado para “",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "”."
+  ],
+  "42feb63cfa523ec1": "Resumo diário de 30s",
+  "8cf91223fd5489ee": "Gere um rápido resumo falado do Orbis para as próximas 24 horas.",
+  "cfad3adc58e338b1": "É necessária permissão de leitura para gerar um resumo diário.",
+  "a7307c241634b798": "Área de transferência entre dispositivos",
+  "14d03dc3474793cf": "Transfira trechos entre dispositivos Orbis. Segredos são ocultados automaticamente.",
+  "54e80feadcedad95": "É necessária permissão de operação para enviar itens à área de transferência.",
+  "3bf3e83088e4ff38": "Ainda não há itens na área de transferência entre dispositivos.",
+  "ebc5e4a142c95607": "Toque para copiar",
+  "ff9c69cdf96d102b": "Ocultado:",
   "e4671cae8e82f056": "Totais por moeda",
   "4e58f0526c6cc287": "Nenhum lançamento financeiro registrado neste período.",
   "b5329c90a05288f5": "Receita",
@@ -10034,7 +10111,6 @@
   "4d15f46c70066ddd": "Digest",
   "add61d1394f2447b": "Backlog",
   "ba9f4dde57daa8a5": "Security",
-  "9a7160012020a576": "Memory",
   "3cbac41eddac50a5": "Monitor",
   "857561e89a3bffab": "CI",
   "de4f6a5c0dfb7511": "Event hook",
@@ -10101,7 +10177,6 @@
   "73c678900f43eb97": "As execuções compartilham uma thread, cada uma em uma sessão nova sem o contexto das execuções anteriores. A primeira execução inicia a thread. Excluí-la também exclui esta tarefa.",
   "5e40373706a2f8cd": "As execuções compartilham uma thread, cada uma em uma sessão nova sem o contexto das execuções anteriores. Excluí-la também exclui esta tarefa.",
   "77a5ed2fca169850": "As execuções vão para",
-  "cdb305d7c5065a39": "Thread",
   "9d1b5fc49478c312": "Iniciada pela primeira execução",
   "d4b2f7ee5a355f8b": "Workspace",
   "a7b5526677a20ae6": "Executar em",
@@ -11115,7 +11190,6 @@
   "08ace06c89b1257e": "Concluir login",
   "8aecbd38f1facf71": "Aprove o acesso no navegador. Depois ele abre uma página que pode não carregar: copie o endereço dessa página e cole aqui.",
   "84b2622c626d0b01": "Trabalho de subagentes",
-  "91d4bb5c268624f3": "Atualizar",
   "4740c38b2edd194d": "Somente leitura. Estes subagentes não aceitam mensagens.",
   "5a0125dd9241cdec": "Carregando…",
   "292cccd1075abd6e": "O provedor não tem registro de quais subagentes esta chamada iniciou.",
@@ -12527,10 +12601,10 @@
   "c43ff42b3f7fabea": "Oculta os controles de ditado",
   "6cd19936ba9f9f89": "Tentar o ditado novamente",
   "8509455296203716": "Não foi possível conectar ao Orbis Live neste ambiente.",
-  "b85745c2f918bf4c": "O áudio gravado estava vazio ou excedeu o limite de tamanho.",
   "fd46c9e6a29505d5": "Não foi possível enviar o áudio gravado.",
-  "09317b56bd82f55d": "Permita o acesso ao microfone nos Ajustes para falar com o Orbis.",
+  "b85745c2f918bf4c": "O áudio gravado estava vazio ou excedeu o limite de tamanho.",
   "767d3d11bf728ba2": "Não foi possível iniciar a gravação do microfone.",
+  "09317b56bd82f55d": "Permita o acesso ao microfone nos Ajustes para falar com o Orbis.",
   "e3d47e6f9ade5d03": "Nenhum ambiente pareado",
   "dfbb301a7642e809": "Ambiente desconectado",
   "727fa7d7bb23a75d": "Gravando… toque no microfone para enviar",

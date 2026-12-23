@@ -13100,6 +13100,8 @@
   "e6a26e148e451b3e": "Decision",
   "502aad62ba59ac24": "Journal",
   "1ff03d557c26c9d4": "Unsortiert",
+  "6dd10ee53918b772": "Leben",
+  "52cea0eedb5ce3e6": "Arbeit",
   "6a445e25fa7ed9d8": "Lebenserfassung nicht verfügbar",
   "4493ba2cff11aa6d": "Verbinden Sie eine Umgebung, um Ausgaben, Einnahmen, Termine und Notizen in Ihrem Obsidian-Vault zu erfassen.",
   "d68d08816778589e": "Zusammenfassung konnte nicht geladen werden.",
@@ -13138,6 +13140,48 @@
   "35b255865cd42c4b": ["Erfassung rückgängig machen: ", ["title"]],
   "c8f49372c92bcd34": ["Kategorie für ", ["title"]],
   "56c3043afa17512e": "z. B. Essen, Transport, Arbeit",
+  "571d9058a1ab9eff": "Zeitreihen-Suche fehlgeschlagen.",
+  "450ea16ec9bfbac4": "Zeitreihen-Abruf",
+  "dfb9f09a28ec0178": "Obsidian, Lebenserfassungen, Arbeit, Kalender und Threads durchsuchen",
+  "fa42d29331a9da2c": "Frühere Notizen, Ausgaben, Arbeitskontext, Kalender, Threads durchsuchen…",
+  "6461d54d22a969f7": "Wiederkehrende Rechnungen konnten nicht geladen werden.",
+  "005107b0d91d507a": "Tagesbriefing konnte nicht erstellt werden.",
+  "c9ac62a3436606e0": "Rechnung als bezahlt markiert.",
+  "dfbfe3520b19dad3": "Rechnung konnte nicht als bezahlt markiert werden.",
+  "94868e6ffe241dcb": "Erinnerung für wiederkehrende Rechnung verworfen.",
+  "24aae792aa754c26": "Wiederkehrende Rechnung konnte nicht verworfen werden.",
+  "6160b3ee0c42506b": "30-Sekunden-Tagesbriefing & wiederkehrende Rechnungen",
+  "5f40d172b7e7dedf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " bevorstehendes Ereignis"],
+        "other": [["count"], " bevorstehende Ereignisse"]
+      }
+    ]
+  ],
+  "25430d06b27270c6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " aktive Warnung"],
+        "other": [["count"], " aktive Warnungen"]
+      }
+    ]
+  ],
+  "0d0e0cedb47b0c9f": "Rechnungshinweis verwerfen",
+  "dd40607b4ef8db5f": ["Wiederkehrende Rechnung verwerfen: ", ["title"]],
+  "b9de5d0962831efe": "Zwischenablage-Einträge konnten nicht geladen werden.",
+  "60124e8f1d4a7a7a": "Zwischenablage-Eintrag konnte nicht gesendet werden.",
+  "8540c4dcea4d5c63": "Zugriff auf die Zwischenablage ist in diesem Browser nicht verfügbar.",
+  "40c2e708aeeb9162": "Kopieren in die Zwischenablage fehlgeschlagen.",
+  "83de3a13c2c29bfb": "Geräteübergreifende Zwischenablage",
+  "74491eb4f6ba14fa": "Zwischenablage-Text zum Übergeben",
+  "c0798caddeb54834": "Text, Links oder Befehle zum Teilen über Geräte hinweg einfügen…",
+  "0aa87c225bf97638": "Bereinigungshinweis verwerfen",
+  "79ce5e2ed4a848e9": ["Zwischenablage-Eintrag kopieren von ", ["device"]],
   "9ebaff6cfe65c28a": "Wird erfasst…",
   "fa3866fd143c0958": "Erfassen",
   "fb28704fdaecf6c0": "Zum Hinzufügen, Rückgängigmachen oder Neuklassifizieren von Vault-Einträgen ist die Bedienberechtigung erforderlich.",
@@ -13166,6 +13210,61 @@
   "eb2762ced90b31fa": "Rückgängig gemacht",
   "d9da39b1e9b26f71": "Kategorie",
   "fb947954dc85a332": "Wird rückgängig gemacht…",
+  "03180c75c662470e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ms"
+  ],
+  "87cdf1594c1d940e": "Wird gesucht…",
+  "d05f56d2129e990b": "Suchen",
+  "27152e04b5f42b87": "Zum Durchsuchen des Zeitreihen-Abrufs ist Leseberechtigung erforderlich.",
+  "800e40abb11f17d6": "Abruffehler",
+  "c4679586b51965f1": [
+    "Keine passenden Einträge für „",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "“ gefunden."
+  ],
+  "b3e90b094d5f8cb4": "Erstelle ein kurzes 24-Stunden-Sprachbriefing oder starte Orbis Live für den Freihand-Sprachmodus.",
+  "1faae21610fd7618": "Wird erstellt…",
+  "43a8da1d3faa89b2": "Briefing erstellen",
+  "b6b36bea4cda2f67": "Orbis Live öffnen",
+  "7c89b65df5e51cef": "Zum Erstellen des Tagesbriefings ist Leseberechtigung erforderlich.",
+  "5e62aae2b1d2b483": "Briefing-Fehler",
+  "fcc0297d70f0382e": "Wiederkehrende Rechnungen",
+  "256004a4fb163568": "Zum Anzeigen wiederkehrender Rechnungen ist Leseberechtigung erforderlich.",
+  "84b892d30b078e7e": "Wiederkehrende Rechnungen werden geladen…",
+  "e366dd8b9b72dba3": "Aktuell keine Erinnerungen für wiederkehrende Rechnungen.",
+  "fef7e7c86010af84": "Bald fällig",
+  "8ed235127333e40e": "Als bezahlt markieren",
+  "553e2a146f15bed0": "Nur im RAM, 15 Minuten TTL. Bereinigt OTPs, Passwörter und API-Schlüssel automatisch vor der Übergabe.",
+  "4f9748d7ea60106b": "Wird gesendet…",
+  "e997516a93d245d7": "Senden",
+  "54e80feadcedad95": "Zum Senden von Zwischenablage-Einträgen ist Bedienberechtigung erforderlich.",
+  "b4569f37fc07c8ca": "Sensible Daten vor der Übergabe bereinigt",
+  "fa55ee1d54d137af": "Zwischenablage-Fehler",
+  "ad453fb3f925f54c": "Zum Anzeigen geteilter Zwischenablage-Einträge ist Leseberechtigung erforderlich.",
+  "8db066f2b9ff16f4": "Zwischenablage-Einträge werden geladen…",
+  "f56207e75ea44a4a": "Aktuell keine aktiven Zwischenablage-Einträge.",
+  "993460f5f3cb4960": [
+    "Bereinigt: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "5827fc8628c435a6": [
+    "Läuft ab ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "ffd3cdd328e21c9d": "Kopieren",
   "d10b9053652c352a": "App",
   "e97ae06dbdd1bb66": "Zugriff",
   "11940688ec3a7047": "Verbinden",
@@ -15769,7 +15868,6 @@
   "3f7cc599f76d9a2b": "Dateizugriff wird geprüft…",
   "1dba319be363366f": "Keine Ergebnisse gefunden.",
   "c1e21a2592faaa88": "Tippe, um dein Projekt zu durchsuchen.",
-  "87cdf1594c1d940e": "Wird gesucht…",
   "131f2af2717d2232": "Ungültiger regulärer Ausdruck",
   "c9da72a875e4c67b": "Die Zwischenablage-API ist beim Kopieren der Version nicht verfügbar.",
   "739ae9d3715dd287": "Die Version konnte nicht in die Zwischenablage kopiert werden.",
@@ -19789,7 +19887,6 @@
   "a7f525695195f5b3": "Umbenennen…",
   "579a261154e2db62": "MCP-URL kopieren",
   "4a1e6124e121d54f": "Trace-ID kopieren",
-  "ffd3cdd328e21c9d": "Kopieren",
   "8693499e957364d1": "Mehr Tunnel erhalten",
   "903d91cbbe864b52": "Keine gespeicherten Remote-Umgebungen",
   "b7ea7dfbb8ca647c": "So",
@@ -23766,13 +23863,6 @@
   "050d3f17bdc875ca": "Hinweis",
   "6e1cf7870eb5af9c": "Pausiert",
   "b3de1dfa9357c168": "Orbis Live",
-  "03180c75c662470e": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ms"
-  ],
   "96877b1b16720775": "Orb antippen zum Unterbrechen",
   "5da480822c8215a5": "Hört zu… Orb antippen zum Pausieren",
   "2b37c5410a47ae21": "Verbindung zu Orbis Live wird hergestellt…",

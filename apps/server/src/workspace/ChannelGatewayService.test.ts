@@ -47,7 +47,10 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as SpeechService from "../speech/SpeechService.ts";
 import * as TtsService from "../speech/TtsService.ts";
 import * as LifeCaptureService from "../life/LifeCaptureService.ts";
+import * as ProactivePredictionService from "../life/ProactivePredictionService.ts";
+import * as TimeTravelRecallService from "../life/TimeTravelRecallService.ts";
 import * as OsControlService from "../osControl/OsControlService.ts";
+import * as EphemeralClipboardService from "../peer/EphemeralClipboardService.ts";
 import * as PrivacyFirewallService from "../privacy/PrivacyFirewallService.ts";
 import * as ChannelGatewayService from "./ChannelGatewayService.ts";
 
@@ -6549,9 +6552,14 @@ describe("ChannelGatewayService", () => {
     const lifeCaptureLayer = LifeCaptureService.makeLayerForTest().pipe(
       Layer.provideMerge(sharedDeps),
     );
+    const lifeAndPeerLayer = Layer.mergeAll(
+      TimeTravelRecallService.makeLayerForTest(),
+      EphemeralClipboardService.makeLayerForTest(),
+      ProactivePredictionService.makeLayerForTest(),
+    ).pipe(Layer.provideMerge(lifeCaptureLayer));
     const baseWithLife = options.ttsLayer
-      ? Layer.mergeAll(lifeCaptureLayer, options.ttsLayer)
-      : lifeCaptureLayer;
+      ? Layer.mergeAll(lifeAndPeerLayer, options.ttsLayer)
+      : lifeAndPeerLayer;
     return ChannelGatewayService.makeLayerForTest(options.testOptions).pipe(
       Layer.provideMerge(baseWithLife),
     );
@@ -7412,6 +7420,300 @@ describe("ChannelGatewayService", () => {
             expect(prompt).not.toContain("482910");
             expect(prompt).not.toContain("MySecretPass123");
             expect(prompt).not.toContain("4111-1111-1111-1111");
+          }),
+        ).pipe(Effect.provide(layer));
+      }),
+  );
+
+  it.effect(
+    "handles /recall, /brief (markdown + voice note), /clip (push + redaction + latest), and /bills",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-12-23T02:00:00.000Z"));
+        const fs = yield* FileSystem.FileSystem.pipe(Effect.provide(NodeServices.layer));
+        const vaultDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-gw-wave-e3-" });
+        let mockSock!: ObservingBaileysSocket;
+        const launchedPrompts = yield* Queue.unbounded<string>();
+        const waOutText = yield* Queue.unbounded<string>();
+        const waOutMedia = yield* Queue.unbounded<ChannelGatewayService.BaileysOutboundContent>();
+
+        const mockTtsLayer = Layer.mock(TtsService.TtsService)({
+          synthesize: (input) =>
+            Effect.succeed({
+              bytes: new Uint8Array([0x4f, 0x67, 0x67, 0x53]),
+              mimeType: "audio/ogg; codecs=opus",
+              fileName: "brief.ogg",
+              isOpus: true,
+              engine: "edge" as const,
+              language: input.language === "id" ? ("id" as const) : ("en" as const),
+              voiceId: "en-US-AndrewNeural",
+            }),
+        });
+
+        const layer = buildLifeChannelGatewayLayer({
+          vaultDir,
+          lifeCaptureOverrides: {
+            enabled: true,
+            gatewayFastPath: true,
+            defaultCurrency: "IDR",
+            timeZone: "Asia/Jakarta",
+            confidenceThreshold: 0.7,
+          },
+          gatewayOverrides: {
+            voiceReplyMode: "mirror",
+            whatsapp: { enabled: false, selfChatOnly: true, allowedPhoneNumbers: [] },
+          },
+          ttsLayer: mockTtsLayer,
+          testOptions: {
+            whatsappDriverInstalled: true,
+            whatsappLoader: async () => {
+              mockSock = new ObservingBaileysSocket(
+                (entry) => Queue.offerUnsafe(waOutText, entry.text),
+                (entry) => Queue.offerUnsafe(waOutMedia, entry.content),
+              );
+              return {
+                makeWASocket: () => mockSock,
+                useMultiFileAuthState: async () => ({ state: {}, saveCreds: async () => {} }),
+                DisconnectReason: { loggedOut: 401 },
+              };
+            },
+            bridge: makeTestBridge({
+              launchThread: (input) =>
+                Queue.offer(launchedPrompts, input.text).pipe(
+                  Effect.as({ threadId: input.threadId }),
+                ),
+            }),
+          },
+        });
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const gateway = yield* ChannelGatewayService.ChannelGatewayService;
+            const lifeCapture = yield* LifeCaptureService.LifeCaptureService;
+            const sql = yield* SqlClient.SqlClient;
+            yield* gateway.startRuntime;
+
+            yield* gateway.performAction({ channel: "whatsapp", action: "connect" });
+            mockSock.emit("connection.update", { connection: "open" });
+            yield* Effect.yieldNow;
+            yield* Effect.yieldNow;
+
+            yield* lifeCapture.capture({
+              text: "Beli kopi arabika 35rb",
+              source: "whatsapp",
+            });
+
+            yield* sql`
+              INSERT INTO proactive_predictions (
+                id, dedupe_key, kind, title, detail, severity, suggested_action, dismissed_at, created_at
+              ) VALUES (
+                'pred_bill_1',
+                'recurring_bill:internet_fiber:2026-12',
+                'recurring_bill',
+                'Recurring bill check: Internet Fiber',
+                'Usually around 350000 IDR',
+                'warn',
+                NULL,
+                NULL,
+                '2026-12-23T01:00:00.000Z'
+              ), (
+                'pred_other_1',
+                'spending_spike:orbis:2026-12',
+                'spending_spike',
+                'Spending spike',
+                'Higher than usual',
+                'info',
+                NULL,
+                NULL,
+                '2026-12-23T01:00:00.000Z'
+              )
+            `;
+
+            // 1. /recall
+            mockSock.emit("messages.upsert", {
+              type: "notify",
+              messages: [
+                {
+                  key: {
+                    id: "wa-e3-recall-1",
+                    remoteJid: "15551234567@s.whatsapp.net",
+                    fromMe: true,
+                  },
+                  message: { conversation: "/recall arabika" },
+                },
+              ],
+            });
+            const recallReply = yield* Queue.take(waOutText);
+            expect(recallReply).toContain('Recall for "arabika"');
+            expect(recallReply).toContain("ms):");
+            expect(recallReply).toContain("arabika");
+
+            // 2. /brief -> markdown text + spoken Ogg/Opus voice brief
+            mockSock.emit("messages.upsert", {
+              type: "notify",
+              messages: [
+                {
+                  key: {
+                    id: "wa-e3-brief-1",
+                    remoteJid: "15551234567@s.whatsapp.net",
+                    fromMe: true,
+                  },
+                  message: { conversation: "/brief" },
+                },
+              ],
+            });
+            const briefText = yield* Queue.take(waOutText);
+            const briefVoice = yield* Queue.take(waOutMedia);
+            expect(briefText).toContain("Daily Brief");
+            expect(briefVoice).toMatchObject({
+              mimetype: "audio/ogg; codecs=opus",
+              ptt: true,
+            });
+
+            // 3. /clip push with secret redaction, then /clip latest
+            mockSock.emit("messages.upsert", {
+              type: "notify",
+              messages: [
+                {
+                  key: {
+                    id: "wa-e3-clip-1",
+                    remoteJid: "15551234567@s.whatsapp.net",
+                    fromMe: true,
+                  },
+                  message: { conversation: "/clip deploy key OTP 482910 ready" },
+                },
+              ],
+            });
+            const clipPushReply = yield* Queue.take(waOutText);
+            expect(clipPushReply).toContain("Clipped (clip_");
+            expect(clipPushReply).toContain("Redacted: OTP");
+
+            mockSock.emit("messages.upsert", {
+              type: "notify",
+              messages: [
+                {
+                  key: {
+                    id: "wa-e3-clip-2",
+                    remoteJid: "15551234567@s.whatsapp.net",
+                    fromMe: true,
+                  },
+                  message: { conversation: "/clip" },
+                },
+              ],
+            });
+            const clipLatestReply = yield* Queue.take(waOutText);
+            expect(clipLatestReply).toContain("Latest clip (clip_");
+            expect(clipLatestReply).toContain("[REDACTED:OTP]");
+            expect(clipLatestReply).not.toContain("482910");
+
+            // 4. /bills -> lists only active recurring_bill items
+            mockSock.emit("messages.upsert", {
+              type: "notify",
+              messages: [
+                {
+                  key: {
+                    id: "wa-e3-bills-1",
+                    remoteJid: "15551234567@s.whatsapp.net",
+                    fromMe: true,
+                  },
+                  message: { conversation: "/bills" },
+                },
+              ],
+            });
+            const billsReply = yield* Queue.take(waOutText);
+            expect(billsReply).toContain("Active recurring bills (1):");
+            expect(billsReply).toContain("Internet Fiber (pred_bill_1)");
+            expect(billsReply).not.toContain("Spending spike");
+            expect((yield* Queue.poll(launchedPrompts))._tag).toBe("None");
+          }),
+        ).pipe(Effect.provide(layer));
+      }),
+  );
+
+  it.effect(
+    "routes inbound image with receipt or whiteboard caption through LifeCaptureService fast-path",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-12-23T02:00:00.000Z"));
+        const fs = yield* FileSystem.FileSystem.pipe(Effect.provide(NodeServices.layer));
+        const vaultDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-gw-receipt-snap-" });
+        let mockSock!: ObservingBaileysSocket;
+        const launchedPrompts = yield* Queue.unbounded<string>();
+        const waOutText = yield* Queue.unbounded<string>();
+
+        const layer = buildLifeChannelGatewayLayer({
+          vaultDir,
+          lifeCaptureOverrides: {
+            enabled: true,
+            gatewayFastPath: true,
+            defaultCurrency: "IDR",
+            timeZone: "Asia/Jakarta",
+            confidenceThreshold: 0.7,
+          },
+          gatewayOverrides: {
+            voiceReplyMode: "text-only",
+            whatsapp: { enabled: false, selfChatOnly: true, allowedPhoneNumbers: [] },
+          },
+          testOptions: {
+            whatsappDriverInstalled: true,
+            whatsappLoader: async () => {
+              mockSock = new ObservingBaileysSocket((entry) =>
+                Queue.offerUnsafe(waOutText, entry.text),
+              );
+              return {
+                makeWASocket: () => mockSock,
+                useMultiFileAuthState: async () => ({ state: {}, saveCreds: async () => {} }),
+                downloadMediaMessage: async () => new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
+                DisconnectReason: { loggedOut: 401 },
+              };
+            },
+            bridge: makeTestBridge({
+              launchThread: (input) =>
+                Queue.offer(launchedPrompts, input.text).pipe(
+                  Effect.as({ threadId: input.threadId }),
+                ),
+            }),
+          },
+        });
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const gateway = yield* ChannelGatewayService.ChannelGatewayService;
+            const lifeCapture = yield* LifeCaptureService.LifeCaptureService;
+            yield* gateway.startRuntime;
+
+            yield* gateway.performAction({ channel: "whatsapp", action: "connect" });
+            mockSock.emit("connection.update", { connection: "open" });
+            yield* Effect.yieldNow;
+            yield* Effect.yieldNow;
+
+            mockSock.emit("messages.upsert", {
+              type: "notify",
+              messages: [
+                {
+                  key: {
+                    id: "wa-receipt-1",
+                    remoteJid: "15551234567@s.whatsapp.net",
+                    fromMe: true,
+                  },
+                  message: {
+                    imageMessage: {
+                      url: "https://example.invalid/receipt.png",
+                      mimetype: "image/png",
+                      caption: "Struk Kopi Kenangan\nSubtotal Rp 30.000\nTotal Bayar Rp 45.000",
+                    },
+                  },
+                },
+              ],
+            });
+
+            const receiptReply = yield* Queue.take(waOutText);
+            expect(receiptReply).toContain("[expense]");
+            expect(receiptReply).toContain("45000 IDR");
+            expect((yield* Queue.poll(launchedPrompts))._tag).toBe("None");
+            const entries = (yield* lifeCapture.list({})).entries;
+            expect(entries).toHaveLength(1);
+            expect(entries[0]?.amount).toBe(45_000);
           }),
         ).pipe(Effect.provide(layer));
       }),

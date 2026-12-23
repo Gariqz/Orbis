@@ -26,6 +26,8 @@ import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { isResolvedPathInsideRoot } from "../../../../packages/shared/src/autonomyPolicy.ts";
 import {
   classifyLifeCaptureHeuristically,
+  extractCommitments,
+  extractReceiptSnap,
   formatObsidianDailyBullet,
   formatObsidianLedgerRow,
   matchKnownProject,
@@ -985,23 +987,60 @@ const makeLayer = (options?: LifeCaptureServiceTestOptions) =>
         }
         resolvedProjectName = yield* assertSafeProjectName(resolvedProjectName);
 
-        const amount = classified.amount;
+        let resolvedKind = classified.kind;
+        let resolvedTitle = classified.title;
+        let resolvedAmount = classified.amount;
+        let resolvedCurrency = classified.currency;
+        let resolvedCategory = classified.category;
+        let resolvedDueAt = classified.dueAt;
+        let resolvedConfidence = classified.confidence;
+
+        const receiptSnap = extractReceiptSnap(scrubbedText, defaultCurrency);
+        if (receiptSnap !== null) {
+          if (receiptSnap.isReceipt && receiptSnap.amount !== null) {
+            resolvedKind = "expense";
+            resolvedAmount = receiptSnap.amount;
+            if (!(currencyOverride && currencyOverride.length > 0)) {
+              resolvedCurrency = receiptSnap.currency ?? resolvedCurrency;
+            }
+            resolvedCategory = receiptSnap.category ?? resolvedCategory;
+            if (receiptSnap.merchant !== null) {
+              resolvedTitle = receiptSnap.merchant;
+            }
+            resolvedConfidence = Math.max(resolvedConfidence, 0.88);
+          } else if (receiptSnap.isWhiteboard && resolvedKind === "unsorted") {
+            resolvedKind = resolvedProjectName !== null ? "job_update" : "idea";
+            resolvedConfidence = Math.max(resolvedConfidence, 0.78);
+          }
+        }
+
+        const commitments = extractCommitments(scrubbedText, nowMs, timeZone);
+        const commitmentWithDue = commitments.find((item) => item.dueAtIso !== null);
+        if (resolvedDueAt === null && commitmentWithDue?.dueAtIso !== undefined) {
+          resolvedDueAt = commitmentWithDue.dueAtIso;
+        }
+        if (resolvedKind === "unsorted" && commitmentWithDue !== undefined) {
+          resolvedKind = "schedule";
+          resolvedConfidence = Math.max(resolvedConfidence, commitmentWithDue.confidence);
+        }
+
+        const amount = resolvedAmount;
         const currency =
           amount !== null
             ? currencyOverride && currencyOverride.length > 0
               ? currencyOverride
-              : (classified.currency ?? defaultCurrency)
+              : (resolvedCurrency ?? defaultCurrency)
             : null;
 
         let dueAtIso: string | null = null;
         let dueEpochMs: number | null = null;
-        if (classified.dueAt !== null) {
-          const parsedDue = DateTime.make(classified.dueAt);
+        if (resolvedDueAt !== null) {
+          const parsedDue = DateTime.make(resolvedDueAt);
           if (Option.isSome(parsedDue)) {
             dueEpochMs = DateTime.toEpochMillis(parsedDue.value);
             dueAtIso = epochMsToUtcIso(dueEpochMs);
           } else {
-            dueAtIso = classified.dueAt;
+            dueAtIso = resolvedDueAt;
           }
         }
 
@@ -1018,7 +1057,7 @@ const makeLayer = (options?: LifeCaptureServiceTestOptions) =>
         const scheduleLocal =
           dueEpochMs !== null ? localDateStrings(dueEpochMs, timeZone) : nowLocal;
         const routing = destinationPathsForCapture({
-          kind: classified.kind,
+          kind: resolvedKind,
           projectName: resolvedProjectName,
           ledgerYearMonth: nowLocal.yearMonth,
           scheduleYearMonth: scheduleLocal.yearMonth,
@@ -1029,11 +1068,11 @@ const makeLayer = (options?: LifeCaptureServiceTestOptions) =>
         if (vaultRoot !== null) {
           const obsidianEntry = {
             id,
-            kind: classified.kind,
-            title: classified.title,
+            kind: resolvedKind,
+            title: resolvedTitle,
             amount,
             currency,
-            category: classified.category,
+            category: resolvedCategory,
             projectName: resolvedProjectName,
             dueAt: dueAtIso,
             createdAt: `${nowLocal.date}T00:00:00Z`,
@@ -1054,7 +1093,7 @@ const makeLayer = (options?: LifeCaptureServiceTestOptions) =>
 
         let createdReminderId: string | null = null;
         if (
-          classified.kind === "schedule" &&
+          (resolvedKind === "schedule" || commitmentWithDue !== undefined) &&
           settings.lifeCapture.autoCreateReminders &&
           dueAtIso !== null &&
           dueEpochMs !== null &&
@@ -1068,9 +1107,9 @@ const makeLayer = (options?: LifeCaptureServiceTestOptions) =>
           if (scheduledTasks !== undefined && projectId !== null) {
             const reminderResult = yield* scheduledTasks
               .upsert({
-                title: TrimmedNonEmptyString.make(classified.title.slice(0, 120)),
+                title: TrimmedNonEmptyString.make(resolvedTitle.slice(0, 120)),
                 prompt: TrimmedNonEmptyString.make(
-                  `Reminder: ${classified.title}${resolvedProjectName ? ` (${resolvedProjectName})` : ""}`,
+                  `Reminder: ${resolvedTitle}${resolvedProjectName ? ` (${resolvedProjectName})` : ""}`,
                 ),
                 enabled: true,
                 schedule: {
@@ -1120,16 +1159,16 @@ const makeLayer = (options?: LifeCaptureServiceTestOptions) =>
           )
           VALUES (
             ${id},
-            ${classified.kind},
-            ${classified.title},
+            ${resolvedKind},
+            ${resolvedTitle},
             ${scrubbedText},
             ${amount},
             ${currency},
-            ${classified.category},
+            ${resolvedCategory},
             ${resolvedProjectName},
             ${dueAtIso},
             ${obsidianPath},
-            ${classified.confidence},
+            ${resolvedConfidence},
             ${source},
             ${createdReminderId},
             ${null},
@@ -1141,16 +1180,16 @@ const makeLayer = (options?: LifeCaptureServiceTestOptions) =>
 
         const entry: LifeCaptureEntry = {
           id,
-          kind: classified.kind,
-          title: classified.title,
+          kind: resolvedKind,
+          title: resolvedTitle,
           rawText: scrubbedText,
           amount,
           currency,
-          category: classified.category,
+          category: resolvedCategory,
           projectName: resolvedProjectName,
           dueAt: dueAtIso,
           obsidianPath,
-          confidence: classified.confidence,
+          confidence: resolvedConfidence,
           source,
           scheduledTaskId: createdReminderId,
           undoneAt: null,
@@ -1162,15 +1201,15 @@ const makeLayer = (options?: LifeCaptureServiceTestOptions) =>
           createdReminderId,
           summary: formatCaptureSummary({
             id,
-            kind: classified.kind,
-            title: classified.title,
+            kind: resolvedKind,
+            title: resolvedTitle,
             amount,
             currency,
             dueAt: dueAtIso,
             obsidianPath,
             createdReminderId,
           }),
-          needsConfirmation: classified.confidence < settings.lifeCapture.confidenceThreshold,
+          needsConfirmation: resolvedConfidence < settings.lifeCapture.confidenceThreshold,
         };
       });
 

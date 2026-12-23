@@ -9329,16 +9329,73 @@
   "e6a26e148e451b3e": "Decision",
   "502aad62ba59ac24": "Journal",
   "1ff03d557c26c9d4": "Osorterat",
+  "9a7160012020a576": "Memory",
+  "c7066998cafc55ef": "Liv",
+  "53f9c8e2d790a3a5": "Arbete",
+  "d4891938718928e2": "Kalender",
+  "cdb305d7c5065a39": "Tråd",
   "d68d08816778589e": "Kunde inte läsa in sammanfattningen.",
   "fbcd2487b9067831": "Kunde inte läsa in poster.",
+  "b9de5d0962831efe": "Det gick inte att läsa in urklippsobjekt.",
   "d86914b027aea58f": "Kunde inte registrera posten.",
   "99e04682c7fc8dc3": "Registreringen ångrades.",
   "f8225ffd726c0386": "Kunde inte ångra registreringen.",
+  "12b00731b9d5c97c": "Det gick inte att söka i Orbis-minnet.",
+  "005107b0d91d507a": "Det gick inte att skapa daglig sammanfattning.",
+  "1dfc521b9ec650c4": "Skickat till urklipp mellan enheter med maskerade hemligheter.",
+  "be204f246ab69515": "Skickat till urklipp mellan enheter.",
+  "60124e8f1d4a7a7a": "Det gick inte att skicka urklippsobjekt.",
+  "6326c19da7389b5d": "Det gick inte att kopiera urklippsobjekt.",
   "eed8e69b1c758a29": "Uppdatera sammanfattning",
   "0ea5ea26cef058fb": "beli kopi 35rb, besok jam 10 meeting...",
   "4dd0468c99b636d9": "Snabb livsregistrering",
   "c58dc0d668e5f98a": "Registrerar…",
   "7c09fd9472121686": "Registrera",
+  "47b8ab46603155e0": "Sök tidigare anteckningar, händelser eller beslut…",
+  "8ba6c159ab2864ce": "Time-Travel Recall-fråga",
+  "d81427910fb29d83": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " träff"],
+        "other": [["count"], " träffar"]
+      }
+    ],
+    " · ",
+    ["elapsedMs"],
+    " ms"
+  ],
+  "7ade373ee3ceba28": "Förbereder sammanfattning…",
+  "ed1354c39652b547": "Daglig sammanfattning",
+  "9c24dcc59cee8d76": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " händelse"],
+        "other": [["count"], " händelser"]
+      }
+    ]
+  ],
+  "7bb136e2d7112faf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " varning"],
+        "other": [["count"], " varningar"]
+      }
+    ]
+  ],
+  "eb0e73f85816efcf": "Klistra in eller skriv text att skicka till en annan enhet…",
+  "e6b52102a0b7ab20": "Text för urklipp mellan enheter",
+  "e9341742b524995d": "Skickar…",
+  "eb4b4bdfec9dbb03": "Skicka",
+  "56d3f4a265db57b9": "Uppdaterar…",
+  "91d4bb5c268624f3": "Uppdatera",
+  "79ce5e2ed4a848e9": ["Kopiera urklippsobjekt från ", ["device"]],
+  "097102ec2b3781db": "Kopierar detta utdrag till enhetens urklipp",
   "023e15e42057458e": "Permission required",
   "4a9fd2e41138e5a6": "Denna anslutning kan inte läsa livsposter i denna miljö.",
   "449d7c48b8113f6a": "Idag",
@@ -9361,6 +9418,26 @@
   "cf1355316c5983e9": "Snabbregistrering",
   "dd0d9c702c2bad2c": "Logga utgifter, inkomster, scheman eller anteckningar direkt till ditt Obsidian-valv.",
   "23884d1356dc29be": "Åtgärdsbehörighet krävs för att registrera eller ångra poster i denna miljö.",
+  "862d5d87080cc0bc": "Time-Travel Recall",
+  "b2653dfc40abd103": "Sök bland Orbis-minnen, Vault-poster, kalenderhändelser och trådar.",
+  "cd75832498e934ce": "Läsbehörighet krävs för att söka i Orbis-minnet.",
+  "c4679586b51965f1": [
+    "Inga matchande poster hittades för ”",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "”."
+  ],
+  "42feb63cfa523ec1": "30 s daglig sammanfattning",
+  "8cf91223fd5489ee": "Skapa en snabb talad Orbis-sammanfattning för de kommande 24 timmarna.",
+  "cfad3adc58e338b1": "Läsbehörighet krävs för att skapa en daglig sammanfattning.",
+  "a7307c241634b798": "Urklipp mellan enheter",
+  "14d03dc3474793cf": "Skicka textutdrag mellan Orbis-enheter. Hemligheter maskeras automatiskt.",
+  "54e80feadcedad95": "Åtgärdsbehörighet krävs för att skicka urklippsobjekt.",
+  "3bf3e83088e4ff38": "Inga urklippsobjekt mellan enheter ännu.",
+  "ebc5e4a142c95607": "Tryck för att kopiera",
+  "ff9c69cdf96d102b": "Maskerat:",
   "e4671cae8e82f056": "Summor per valuta",
   "4e58f0526c6cc287": "Inga ekonomiska poster registrerade under denna period.",
   "b5329c90a05288f5": "Inkomst",
@@ -9955,7 +10032,6 @@
   "4d15f46c70066ddd": "Digest",
   "add61d1394f2447b": "Backlog",
   "ba9f4dde57daa8a5": "Security",
-  "9a7160012020a576": "Memory",
   "3cbac41eddac50a5": "Monitor",
   "857561e89a3bffab": "CI",
   "de4f6a5c0dfb7511": "Event hook",
@@ -10022,7 +10098,6 @@
   "73c678900f43eb97": "Körningar delar en tråd, var och en i en ny session utan kontext från tidigare körningar. Den första körningen startar tråden. Om den tas bort tas även den här uppgiften bort.",
   "5e40373706a2f8cd": "Körningar delar en tråd, var och en i en ny session utan kontext från tidigare körningar. Om den tas bort tas även den här uppgiften bort.",
   "77a5ed2fca169850": "Körningar hamnar i",
-  "cdb305d7c5065a39": "Tråd",
   "9d1b5fc49478c312": "Startas av den första körningen",
   "d4b2f7ee5a355f8b": "Arbetsyta",
   "a7b5526677a20ae6": "Kör i",
@@ -11031,7 +11106,6 @@
   "08ace06c89b1257e": "Slutför inloggningen",
   "8aecbd38f1facf71": "Godkänn åtkomsten i webbläsaren. Den öppnar sedan en sida som kanske inte laddas: kopiera sidans adress och klistra in den här.",
   "84b2622c626d0b01": "Subagentarbete",
-  "91d4bb5c268624f3": "Uppdatera",
   "4740c38b2edd194d": "Endast läsning. De här subagenterna kan inte ta emot meddelanden.",
   "5a0125dd9241cdec": "Läser in…",
   "292cccd1075abd6e": "Leverantören har ingen uppgift om vilka subagenter det här anropet startade.",
@@ -12401,10 +12475,10 @@
   "c43ff42b3f7fabea": "Döljer dikteringskontroller",
   "6cd19936ba9f9f89": "Försök diktera igen",
   "8509455296203716": "Kunde inte ansluta till Orbis Live i den här miljön.",
-  "b85745c2f918bf4c": "Det inspelade ljudet var tomt eller överskred storleksgränsen.",
   "fd46c9e6a29505d5": "Kunde inte skicka inspelat ljud.",
-  "09317b56bd82f55d": "Tillåt mikrofonåtkomst i Inställningar för att prata med Orbis.",
+  "b85745c2f918bf4c": "Det inspelade ljudet var tomt eller överskred storleksgränsen.",
   "767d3d11bf728ba2": "Kunde inte starta mikrofoninspelning.",
+  "09317b56bd82f55d": "Tillåt mikrofonåtkomst i Inställningar för att prata med Orbis.",
   "e3d47e6f9ade5d03": "Ingen miljö parkopplad",
   "dfbb301a7642e809": "Miljö frånkopplad",
   "727fa7d7bb23a75d": "Spelar in… tryck på mikrofonen för att skicka",

@@ -1734,6 +1734,47 @@ export function createServerEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) => `${environmentId}:${input.id}`,
       },
     }),
+    lifeRecall: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:life-recall",
+      tag: WS_METHODS.serverLifeRecall,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => `${environmentId}:${input.query}:${input.limit ?? ""}`,
+      },
+    }),
+    dailyBrief: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:daily-brief",
+      tag: WS_METHODS.serverDailyBrief,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) =>
+          `${environmentId}:${input.language ?? ""}:${input.hoursAhead ?? ""}`,
+      },
+    }),
+    clipboardPush: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:clipboard-push",
+      tag: WS_METHODS.serverClipboardPush,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId }) => environmentId,
+      },
+    }),
+    clipboardLatest: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:clipboard-latest",
+      tag: WS_METHODS.serverClipboardLatest,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => `${environmentId}:${input.limit ?? ""}`,
+      },
+    }),
+    predictionsMarkPaid: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:predictions-mark-paid",
+      tag: WS_METHODS.serverPredictionsMarkPaid,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => `${environmentId}:${input.predictionId}`,
+      },
+    }),
     gatewaysStatus: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:gateways-status",
       tag: WS_METHODS.serverGatewaysStatus,

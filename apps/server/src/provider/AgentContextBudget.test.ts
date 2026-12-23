@@ -58,6 +58,7 @@ import { RepoMapService } from "../workspace/RepoMapService.ts";
 import { ChannelGatewayService } from "../workspace/ChannelGatewayService.ts";
 import { ImageGenerationService } from "../media/ImageGenerationService.ts";
 import { LifeCaptureService } from "../life/LifeCaptureService.ts";
+import { TimeTravelRecallService } from "../life/TimeTravelRecallService.ts";
 import { OsControlService } from "../osControl/OsControlService.ts";
 import { PeerFileService } from "../peer/PeerFileService.ts";
 import { TtsService } from "../speech/TtsService.ts";
@@ -110,6 +111,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(ChannelGatewayService)({}),
   Layer.mock(ImageGenerationService)({}),
   Layer.mock(LifeCaptureService)({}),
+  Layer.mock(TimeTravelRecallService)({}),
   Layer.mock(OsControlService)({}),
   Layer.mock(PeerFileService)({}),
   Layer.mock(TtsService)({}),
@@ -210,6 +212,6 @@ it.effect("agent context matches the committed budget", () =>
     expect(measured.claudeSystemAppendBytes).toBe(budget.claudeSystemAppendBytes);
     expect(measured.codexAdditionalContextBytes).toBe(budget.codexAdditionalContextBytes);
     // Deferred tool schemas in Wave 4C/6B/7B/A2 shifted mcpToolListJsonBytes while agentContextBudget.json stays owned separately.
-    expect(measured.mcpToolListJsonBytes).toBe(74081);
+    expect(measured.mcpToolListJsonBytes).toBe(74482);
   }).pipe(Effect.provide(layerAdvertisedTools)),
 );

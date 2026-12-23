@@ -9,6 +9,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as LifeCaptureService from "./LifeCaptureService.ts";
 import * as ProactivePredictionService from "./ProactivePredictionService.ts";
 
 function buildTestLayer(options?: {
@@ -146,6 +147,67 @@ describe("ProactivePredictionService", () => {
           const withDismissed = yield* svc.list({ includeDismissed: true });
           expect(withDismissed.items).toHaveLength(4);
           expect(withDismissed.items.find((i) => i.id === spike!.id)?.dismissedAt).not.toBeNull();
+        }).pipe(Effect.provide(testLayer));
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "marks a recurring bill prediction paid, records expense via LifeCaptureService, and handles missing or already-dismissed predictions",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-12-23T09:00:00.000Z"));
+        const baseLayer = Layer.mergeAll(
+          SqlitePersistence.layerMemory,
+          ServerSettings.ServerSettingsService.layerTest({
+            projectMemory: { obsidianVaultPath: "" },
+            lifeCapture: { timeZone: "UTC", defaultCurrency: "IDR" },
+          }),
+          NodeServices.layer,
+          NodeCrypto.layer,
+        );
+        const testLayer = Layer.mergeAll(
+          ProactivePredictionService.makeLayerForTest(),
+          LifeCaptureService.makeLayerForTest(),
+        ).pipe(Layer.provideMerge(baseLayer));
+
+        yield* Effect.gen(function* () {
+          const svc = yield* ProactivePredictionService.ProactivePredictionService;
+          const lifeCapture = yield* LifeCaptureService.LifeCaptureService;
+          const sql = yield* SqlClient.SqlClient;
+
+          yield* sql`
+            INSERT INTO proactive_predictions (
+              id, dedupe_key, kind, title, detail, severity, suggested_action, dismissed_at, created_at
+            )
+            VALUES (
+              'prd_bill_1', 'recurring_bill:cat:bills:2026-12', 'recurring_bill',
+              'Recurring bill check: Internet Biznet', 'Monthly internet bill', 'info',
+              'Log Internet Biznet expense if paid', ${null}, '2026-12-23T08:00:00.000Z'
+            )
+          `;
+
+          const missingError = yield* svc
+            .markBillPaid({ predictionId: "prd_does_not_exist", amount: 100_000 })
+            .pipe(Effect.flip);
+          expect(missingError._tag).toBe("ProactivePredictionError");
+
+          const paid = yield* svc.markBillPaid({
+            predictionId: "prd_bill_1",
+            amount: 350_000,
+            currency: "IDR",
+          });
+          expect(paid.dismissed).toBe(true);
+          expect(paid.captureId).not.toBeNull();
+          expect(paid.message).toContain("Internet Biznet");
+
+          const captures = yield* lifeCapture.list({ kind: "expense" });
+          expect(captures.entries).toHaveLength(1);
+          expect(captures.entries[0]?.id).toBe(paid.captureId);
+          expect(captures.entries[0]?.amount).toBe(350_000);
+
+          const repeat = yield* svc.markBillPaid({ predictionId: "prd_bill_1", amount: 350_000 });
+          expect(repeat.dismissed).toBe(false);
+          expect(repeat.captureId).toBeNull();
         }).pipe(Effect.provide(testLayer));
       }).pipe(Effect.provide(NodeServices.layer)),
   );

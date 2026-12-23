@@ -1,28 +1,18 @@
 import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
 
 import { ThreadRouteView } from "../components/ThreadRouteView";
-import { DesktopUpdateModal } from "../components/DesktopUpdateModal";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
 import { OrbisVoiceOrbOverlay } from "../components/voice/OrbisVoiceOrbOverlay";
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
 import { SidebarInset } from "../components/ui/sidebar";
-import { isTauri } from "../env";
 import { resolveThreadRouteTarget } from "../threadRoutes";
 import { retainThreadFindForRoute } from "../components/chat/threadFindStore";
 import { ThreadLinkPrompt } from "../components/promptLinks/ThreadLinkPrompt";
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
 
-function shouldMountDesktopUpdateModal(): boolean {
-  return (
-    isTauri ||
-    (typeof window !== "undefined" && typeof window.desktopBridge?.onOpenUpdateModal === "function")
-  );
-}
-
 function ChatRouteLayout() {
   // Render both routes here so draft promotion keeps the same ChatView mounted.
   const { shownTarget, modalOpen } = useShownThreadRouteTarget();
-  const showDesktopUpdateModal = shouldMountDesktopUpdateModal();
   return (
     <>
       {shownTarget?.kind === "server" && !modalOpen ? (
@@ -38,7 +28,6 @@ function ChatRouteLayout() {
       {modalOpen ? <Outlet /> : null}
       <GlobalVoiceInputIndicator hidden={modalOpen} />
       <OrbisVoiceOrbOverlay />
-      {showDesktopUpdateModal ? <DesktopUpdateModal /> : null}
     </>
   );
 }

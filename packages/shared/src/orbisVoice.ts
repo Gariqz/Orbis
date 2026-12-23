@@ -507,6 +507,56 @@ export function float32ToPcm16(samples: Float32Array): Uint8Array {
   return out;
 }
 
+export const ORBIS_VOICE_MAX_HISTORY_TURNS = 10;
+
+export interface OrbisVoiceHistoryEntry {
+  readonly role: "user" | "assistant";
+  readonly text: string;
+}
+
+const INDONESIAN_LANGUAGE_CUE_PATTERN =
+  /\b(?:apa|yang|dan|di|ke|dari|ini|itu|saya|aku|gua|gue|kamu|lo|bisa|mau|tolong|cek|catat|catet|jadwal|tagihan|pengeluaran|pemasukan|rekap|ringkasan|dong|aja|nih|sih|yah|ya|iya|nggak|gak|ga|belum|sudah|udah|hari|besok|sekarang|nanti|kalau|kalo|dengan|untuk|buat|bikin|buka|tutup|kirim|cari|ingat|lanjut|batal|berhenti|terima|kasih|makasih|selamat|pagi|siang|sore|malam|berapa|gimana|bagaimana|kenapa|kapan|mana)\b/iu;
+
+const ENGLISH_LANGUAGE_CUE_PATTERN =
+  /\b(?:the|and|for|with|this|that|what|where|when|why|how|can|could|would|should|please|check|show|list|open|close|run|build|fix|debug|create|edit|delete|send|search|find|recall|today|tomorrow|schedule|meeting|calendar|summary|spend|spent|expense|income|bill|bills|alert|alerts|yes|no|stop|cancel|continue|thanks|thank|hello|hey|good|morning|evening|my|your|me|you|we|is|are|was|were|have|has|do|does|did|about|from|into|over)\b/iu;
+
+export function detectMixedOrIndonesianLanguage(text: string): "id" | "en" | "mixed" {
+  const trimmed = text.trim();
+  if (trimmed.length === 0) return "en";
+  const idMatches =
+    trimmed.match(new RegExp(INDONESIAN_LANGUAGE_CUE_PATTERN.source, "giu"))?.length ?? 0;
+  const enMatches =
+    trimmed.match(new RegExp(ENGLISH_LANGUAGE_CUE_PATTERN.source, "giu"))?.length ?? 0;
+  if (idMatches > 0 && enMatches > 0) return "mixed";
+  if (idMatches > 0) return "id";
+  return "en";
+}
+
+export function buildOrbisConversationPrompt(
+  history: ReadonlyArray<OrbisVoiceHistoryEntry>,
+  userText: string,
+): string {
+  const maxEntries = ORBIS_VOICE_MAX_HISTORY_TURNS * 2;
+  const recent = history
+    .slice(-maxEntries)
+    .map((entry) => ({ role: entry.role, text: entry.text.trim() }))
+    .filter((entry) => entry.text.length > 0);
+
+  const historyBlock =
+    recent.length > 0
+      ? `\n<conversation_history>\n${recent
+          .map((entry) => `${entry.role === "user" ? "User" : "Orbis"}: ${entry.text}`)
+          .join("\n")}\n</conversation_history>\n`
+      : "";
+
+  return `You are Orbis, a concise bilingual (Indonesian & English) voice assistant. Reply directly to the user's message in 1-2 short natural spoken sentences matching the user's language. No markdown, no bullet lists, no code blocks.${historyBlock}
+<user_message>
+${userText}
+</user_message>
+
+Return only a JSON object with a single "transcription" string containing your spoken reply. Do not include Markdown fences or commentary.`;
+}
+
 export function pcm16ToFloat32(pcm16Bytes: Uint8Array): Float32Array {
   const sampleCount = Math.floor(pcm16Bytes.byteLength / 2);
   const out = new Float32Array(sampleCount);

@@ -34,6 +34,7 @@ export const OsControlPermissionPane = Schema.Literals([
   "accessibility",
   "screen-recording",
   "microphone",
+  "speech-recognition",
   "automation",
 ]);
 export type OsControlPermissionPane = typeof OsControlPermissionPane.Type;

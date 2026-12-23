@@ -76,6 +76,7 @@ pub struct AppState {
     pub tray_pause_automations: Mutex<Option<tauri::menu::MenuItem<tauri::Wry>>>,
     pub tray_voice_toggle: Mutex<Option<tauri::menu::MenuItem<tauri::Wry>>>,
     pub tray_voice_mute: Mutex<Option<tauri::menu::MenuItem<tauri::Wry>>>,
+    pub last_focus_update_check_epoch_secs: AtomicU64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -960,6 +961,10 @@ pub async fn run_background_update_check(app: &AppHandle) {
     if state.explicit_quit.load(std::sync::atomic::Ordering::Acquire) {
         return;
     }
+    state.last_focus_update_check_epoch_secs.store(
+        crate::os_control::current_epoch_secs(),
+        std::sync::atomic::Ordering::Release,
+    );
 
     let (current_version, arch, cached_etag) = {
         let Ok(guard) = state.updater.lock() else {
@@ -2206,6 +2211,15 @@ pub async fn request_microphone_permission() -> Result<String, String> {
     tokio::task::spawn_blocking(|| crate::os_control::request_microphone_permission().to_string())
         .await
         .map_err(|err| format!("Failed to request microphone permission: {err}"))
+}
+
+#[tauri::command]
+pub async fn request_speech_recognition_permission() -> Result<String, String> {
+    tokio::task::spawn_blocking(|| {
+        crate::os_control::request_speech_recognition_permission().to_string()
+    })
+    .await
+    .map_err(|err| format!("Failed to request speech recognition permission: {err}"))
 }
 
 #[tauri::command]

@@ -222,11 +222,13 @@ function createOrbisAudioPlayback() {
   let cancelledTurnId = -1;
   let mimeType = "audio/mpeg";
   let seq = 0;
+  let stopGeneration = 0;
   let playing = false;
   let queue: Array<QueuedAudioChunk> = [];
   let player: AudioPlayer | null = null;
   let playerSub: { remove(): void } | null = null;
   let currentFile: File | null = null;
+  let onDrainIdle: (() => void) | null = null;
 
   const cleanupCurrentFile = () => {
     const file = currentFile;
@@ -240,6 +242,7 @@ function createOrbisAudioPlayback() {
   };
 
   const stopImmediate = () => {
+    stopGeneration += 1;
     queue = [];
     playing = false;
     if (player) {
@@ -254,7 +257,9 @@ function createOrbisAudioPlayback() {
 
   const drain = async () => {
     if (disposed || playing || muted) return;
+    const drainGeneration = stopGeneration;
     while (queue.length > 0) {
+      if (disposed || muted || drainGeneration !== stopGeneration) return;
       const next = queue.shift();
       if (!next) break;
       if (next.turnId <= cancelledTurnId || next.turnId < activeTurnId) {
@@ -269,12 +274,19 @@ function createOrbisAudioPlayback() {
         const file = new File(Paths.cache, "orbis-voice", `chunk-${next.turnId}-${next.seq}${ext}`);
         file.create({ intermediates: true, overwrite: true });
         await file.write(bytes);
-        if (disposed || muted || next.turnId <= cancelledTurnId || next.turnId < activeTurnId) {
+        if (
+          disposed ||
+          muted ||
+          drainGeneration !== stopGeneration ||
+          next.turnId <= cancelledTurnId ||
+          next.turnId < activeTurnId
+        ) {
           try {
             file.delete();
           } catch {
             // Ignore cleanup failure.
           }
+          if (drainGeneration !== stopGeneration) return;
           playing = false;
           continue;
         }
@@ -299,6 +311,15 @@ function createOrbisAudioPlayback() {
         cleanupCurrentFile();
       }
     }
+    if (
+      !disposed &&
+      !muted &&
+      drainGeneration === stopGeneration &&
+      !playing &&
+      queue.length === 0
+    ) {
+      onDrainIdle?.();
+    }
   };
 
   return {
@@ -315,6 +336,12 @@ function createOrbisAudioPlayback() {
     setMimeType(nextMimeType: string) {
       mimeType = nextMimeType;
     },
+    setOnDrainIdle(listener: (() => void) | null) {
+      onDrainIdle = listener;
+    },
+    isIdle() {
+      return !playing && queue.length === 0;
+    },
     enqueue(turnId: number, bytes: Uint8Array) {
       if (disposed || muted || bytes.byteLength === 0) return;
       if (turnId <= cancelledTurnId || turnId < activeTurnId) return;
@@ -325,6 +352,7 @@ function createOrbisAudioPlayback() {
     stopImmediate,
     dispose() {
       disposed = true;
+      onDrainIdle = null;
       stopImmediate();
       playerSub?.remove();
       playerSub = null;
@@ -389,15 +417,105 @@ function OrbisVoiceOrbModalContent(props: {
   const assistantTurnIdRef = useRef(-1);
   const cancelledTurnIdRef = useRef(-1);
   const mutedRef = useRef(muted);
+  const sttAvailableRef = useRef(sttAvailable);
+  const recordingRef = useRef(recording);
+  const recordingStartInFlightRef = useRef(false);
+  const manuallyDismissedRef = useRef(false);
+  const unmountedRef = useRef(false);
+  const pendingFollowUpMsRef = useRef(0);
+  const deferredListeningTurnIdRef = useRef<number | null>(null);
   const recorderRef = useRef<InstanceType<typeof AudioModule.AudioRecorder> | null>(null);
   const reconnectRef = useRef<(() => void) | null>(null);
+
+  const startListeningRecording = async () => {
+    if (
+      unmountedRef.current ||
+      manuallyDismissedRef.current ||
+      recordingRef.current ||
+      recorderRef.current ||
+      recordingStartInFlightRef.current
+    ) {
+      return;
+    }
+    const ws = socketRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+
+    recordingStartInFlightRef.current = true;
+    const started = await startRecordedAudio().catch((error: unknown) => {
+      if (!unmountedRef.current && !manuallyDismissedRef.current) {
+        setErrorMessage(
+          error instanceof Error ? error.message : gt`Could not start microphone recording.`,
+        );
+      }
+      return null;
+    });
+    recordingStartInFlightRef.current = false;
+    if (!started) {
+      recorderRef.current = null;
+      recordingRef.current = false;
+      if (!unmountedRef.current) {
+        setRecording(false);
+      }
+      return;
+    }
+    if (!started.ok) {
+      if (!unmountedRef.current && !manuallyDismissedRef.current) {
+        setErrorMessage(gt`Allow microphone access in Settings to speak with Orbis.`);
+      }
+      return;
+    }
+    if (unmountedRef.current || manuallyDismissedRef.current) {
+      void started.recorder.stop().catch(() => {});
+      return;
+    }
+    recorderRef.current = started.recorder;
+    recordingRef.current = true;
+    setRecording(true);
+    setPhase("listening");
+  };
+
+  const handlePlaybackDrainIdle = useEffectEvent(() => {
+    if (unmountedRef.current) return;
+    if (deferredListeningTurnIdRef.current !== null) {
+      deferredListeningTurnIdRef.current = null;
+      setPhase((current) => (current === "speaking" ? "listening" : current));
+    }
+    if (
+      pendingFollowUpMsRef.current > 0 &&
+      !manuallyDismissedRef.current &&
+      !mutedRef.current &&
+      !recordingRef.current &&
+      !recorderRef.current &&
+      !recordingStartInFlightRef.current &&
+      socketRef.current?.readyState === WebSocket.OPEN &&
+      (sttAvailableRef.current || typeof nativeVoiceModule?.decodeRecording === "function")
+    ) {
+      pendingFollowUpMsRef.current = 0;
+      void Haptics.selectionAsync().catch(() => {});
+      void startListeningRecording();
+    }
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to playback drain events for deferred listening and hands-free follow-up
+  useEffect(() => {
+    playback.setOnDrainIdle(() => {
+      handlePlaybackDrainIdle();
+    });
+    return () => {
+      playback.setOnDrainIdle(null);
+    };
+  }, [playback]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- disposes audio player and recorder resources when the modal closes
   useEffect(() => {
     return () => {
+      unmountedRef.current = true;
+      pendingFollowUpMsRef.current = 0;
+      deferredListeningTurnIdRef.current = null;
       playback.dispose();
       const activeRecorder = recorderRef.current;
       recorderRef.current = null;
+      recordingRef.current = false;
       if (activeRecorder) {
         void activeRecorder.stop().catch(() => {});
       }
@@ -409,6 +527,11 @@ function OrbisVoiceOrbModalContent(props: {
     mutedRef.current = muted;
     playback.setMuted(muted);
   }, [muted, playback]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps STT availability synced for async playback drain callbacks
+  useEffect(() => {
+    sttAvailableRef.current = sttAvailable;
+  }, [sttAvailable]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- acquires and releases the shared duplex audio session while the modal is open
   useEffect(() => {
@@ -506,6 +629,7 @@ function OrbisVoiceOrbModalContent(props: {
                 case "ready":
                   setResolvedMode(msgEvent.resolvedMode);
                   setSttAvailable(msgEvent.sttAvailable);
+                  sttAvailableRef.current = msgEvent.sttAvailable;
                   setPhase("listening");
                   if (msgEvent.greeting.trim().length > 0) {
                     setAssistantText(msgEvent.greeting);
@@ -515,7 +639,12 @@ function OrbisVoiceOrbModalContent(props: {
                   if (msgEvent.turnId >= cancelledTurnIdRef.current) {
                     activeTurnIdRef.current = Math.max(activeTurnIdRef.current, msgEvent.turnId);
                     playback.setActiveTurnId(activeTurnIdRef.current);
-                    setPhase(msgEvent.phase);
+                    if (msgEvent.phase === "listening" && !playback.isIdle()) {
+                      deferredListeningTurnIdRef.current = msgEvent.turnId;
+                    } else {
+                      deferredListeningTurnIdRef.current = null;
+                      setPhase(msgEvent.phase);
+                    }
                   }
                   break;
                 case "user_transcript":
@@ -566,6 +695,25 @@ function OrbisVoiceOrbModalContent(props: {
                     setLatencyMs(msgEvent.latencyMs);
                   }
                   break;
+                case "follow_up_window":
+                  if (
+                    msgEvent.turnId > cancelledTurnIdRef.current &&
+                    msgEvent.turnId >= activeTurnIdRef.current
+                  ) {
+                    if (
+                      msgEvent.durationMs > 0 &&
+                      !mutedRef.current &&
+                      !manuallyDismissedRef.current
+                    ) {
+                      pendingFollowUpMsRef.current = msgEvent.durationMs;
+                      if (playback.isIdle()) {
+                        handlePlaybackDrainIdle();
+                      }
+                    } else {
+                      pendingFollowUpMsRef.current = 0;
+                    }
+                  }
+                  break;
                 case "agent_thread":
                   if (msgEvent.turnId > cancelledTurnIdRef.current) {
                     setAgentThread({
@@ -586,6 +734,8 @@ function OrbisVoiceOrbModalContent(props: {
                   }
                   break;
                 case "error":
+                  pendingFollowUpMsRef.current = 0;
+                  deferredListeningTurnIdRef.current = null;
                   setErrorMessage(msgEvent.message);
                   setPhase("error");
                   break;
@@ -608,6 +758,8 @@ function OrbisVoiceOrbModalContent(props: {
           ws.addEventListener("close", () => {
             if (disposed || socketRef.current !== ws) return;
             socketRef.current = null;
+            pendingFollowUpMsRef.current = 0;
+            deferredListeningTurnIdRef.current = null;
             setSocketOpen(false);
             setPhase((current) => (current === "error" ? "error" : "idle"));
           });
@@ -825,6 +977,8 @@ function OrbisVoiceOrbModalContent(props: {
   }));
 
   const triggerBargeIn = () => {
+    pendingFollowUpMsRef.current = 0;
+    deferredListeningTurnIdRef.current = null;
     const turnId = activeTurnIdRef.current;
     cancelledTurnIdRef.current = Math.max(cancelledTurnIdRef.current, turnId);
     playback.setCancelledTurnId(turnId);
@@ -839,10 +993,70 @@ function OrbisVoiceOrbModalContent(props: {
     void Haptics.selectionAsync().catch(() => {});
   };
 
+  const stopAndSubmitRecording = async () => {
+    pendingFollowUpMsRef.current = 0;
+    const activeRecorder = recorderRef.current;
+    recorderRef.current = null;
+    recordingRef.current = false;
+    setRecording(false);
+    if (!activeRecorder) return;
+
+    const recorded = await stopAndReadRecordedAudio(activeRecorder).catch((error: unknown) => {
+      if (!unmountedRef.current && !manuallyDismissedRef.current) {
+        setErrorMessage(
+          error instanceof Error ? error.message : gt`Could not send recorded audio.`,
+        );
+      }
+      return undefined;
+    });
+    if (!recorded || unmountedRef.current || manuallyDismissedRef.current) return;
+
+    const ws = socketRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+
+    if (
+      recorded.payload.byteLength === 0 ||
+      recorded.payload.byteLength > ORBIS_VOICE_MAX_AUDIO_BYTES
+    ) {
+      setErrorMessage(gt`Recorded audio was empty or exceeded the size limit.`);
+      return;
+    }
+
+    playback.stopImmediate();
+    const nextTurnId = activeTurnIdRef.current + 1;
+    activeTurnIdRef.current = nextTurnId;
+    playback.setActiveTurnId(nextTurnId);
+    assistantTurnIdRef.current = -1;
+    setAssistantText("");
+    setToolPills([]);
+    setApprovalPrompt(null);
+    setErrorMessage(null);
+    setPhase("thinking");
+
+    ws.send(recorded.payload);
+    ws.send(
+      JSON.stringify({
+        type: "audio_commit",
+        turnId: nextTurnId,
+        sampleRate: recorded.sampleRate,
+        mimeType: recorded.mimeType,
+      }),
+    );
+  };
+
   const handleOrbPress = () => {
     if (!targetEnvironment || !isEnvironmentConnected) return;
     if (!effectiveSocketOpen && displayPhase !== "connecting") {
       reconnectRef.current?.();
+      return;
+    }
+    if (recordingRef.current) {
+      void stopAndSubmitRecording();
+      return;
+    }
+    if (displayPhase === "speaking") {
+      triggerBargeIn();
+      void startListeningRecording();
       return;
     }
     triggerBargeIn();
@@ -853,6 +1067,8 @@ function OrbisVoiceOrbModalContent(props: {
     const ws = socketRef.current;
     if (trimmed.length === 0 || !ws || ws.readyState !== WebSocket.OPEN) return false;
 
+    pendingFollowUpMsRef.current = 0;
+    deferredListeningTurnIdRef.current = null;
     playback.stopImmediate();
     const nextTurnId = activeTurnIdRef.current + 1;
     activeTurnIdRef.current = nextTurnId;
@@ -881,18 +1097,33 @@ function OrbisVoiceOrbModalContent(props: {
     }
   };
 
-  const handleApprovalDecision = (decision: "yes" | "cancel") => {
-    void Haptics.selectionAsync().catch(() => {});
-    if (!sendTextUtterance(decision)) {
-      setApprovalPrompt(null);
-    }
+  const handleApprovalDecision = (decision: "approve" | "deny") => {
+    const approval = approvalPrompt;
+    setApprovalPrompt(null);
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    const ws = socketRef.current;
+    if (!approval || !ws || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(
+      JSON.stringify({
+        type: "approval_reply",
+        turnId: approval.turnId,
+        requestId: approval.requestId,
+        decision,
+      }),
+    );
   };
 
   const handleToggleMute = () => {
     const nextMuted = !muted;
+    mutedRef.current = nextMuted;
     setMuted(nextMuted);
     if (nextMuted) {
+      pendingFollowUpMsRef.current = 0;
       playback.stopImmediate();
+      if (deferredListeningTurnIdRef.current !== null) {
+        deferredListeningTurnIdRef.current = null;
+        setPhase((current) => (current === "speaking" ? "listening" : current));
+      }
     }
     const ws = socketRef.current;
     if (ws && ws.readyState === WebSocket.OPEN) {
@@ -908,51 +1139,8 @@ function OrbisVoiceOrbModalContent(props: {
   };
 
   const handleToggleRecording = async () => {
-    if (recording) {
-      const activeRecorder = recorderRef.current;
-      recorderRef.current = null;
-      setRecording(false);
-      if (!activeRecorder) return;
-
-      const recorded = await stopAndReadRecordedAudio(activeRecorder).catch((error: unknown) => {
-        setErrorMessage(
-          error instanceof Error ? error.message : gt`Could not send recorded audio.`,
-        );
-        return undefined;
-      });
-      if (!recorded) return;
-
-      const ws = socketRef.current;
-      if (!ws || ws.readyState !== WebSocket.OPEN) return;
-
-      if (
-        recorded.payload.byteLength === 0 ||
-        recorded.payload.byteLength > ORBIS_VOICE_MAX_AUDIO_BYTES
-      ) {
-        setErrorMessage(gt`Recorded audio was empty or exceeded the size limit.`);
-        return;
-      }
-
-      playback.stopImmediate();
-      const nextTurnId = activeTurnIdRef.current + 1;
-      activeTurnIdRef.current = nextTurnId;
-      playback.setActiveTurnId(nextTurnId);
-      assistantTurnIdRef.current = -1;
-      setAssistantText("");
-      setToolPills([]);
-      setApprovalPrompt(null);
-      setErrorMessage(null);
-      setPhase("thinking");
-
-      ws.send(recorded.payload);
-      ws.send(
-        JSON.stringify({
-          type: "audio_commit",
-          turnId: nextTurnId,
-          sampleRate: recorded.sampleRate,
-          mimeType: recorded.mimeType,
-        }),
-      );
+    if (recordingRef.current) {
+      await stopAndSubmitRecording();
       return;
     }
 
@@ -960,35 +1148,38 @@ function OrbisVoiceOrbModalContent(props: {
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
 
     triggerBargeIn();
-    const started = await startRecordedAudio().catch((error: unknown) => {
-      setErrorMessage(
-        error instanceof Error ? error.message : gt`Could not start microphone recording.`,
-      );
-      return null;
-    });
-    if (!started) {
-      recorderRef.current = null;
-      setRecording(false);
-      return;
+    await startListeningRecording();
+    if (recordingRef.current) {
+      void Haptics.selectionAsync().catch(() => {});
     }
-    if (!started.ok) {
-      setErrorMessage(gt`Allow microphone access in Settings to speak with Orbis.`);
-      return;
-    }
-    recorderRef.current = started.recorder;
-    setRecording(true);
-    setPhase("listening");
-    void Haptics.selectionAsync().catch(() => {});
   };
 
   const handleClose = () => {
+    manuallyDismissedRef.current = true;
+    pendingFollowUpMsRef.current = 0;
+    deferredListeningTurnIdRef.current = null;
     playback.stopImmediate();
+    const activeRecorder = recorderRef.current;
+    recorderRef.current = null;
+    recordingRef.current = false;
+    setRecording(false);
+    if (activeRecorder) {
+      void activeRecorder.stop().catch(() => {});
+    }
     const ws = socketRef.current;
-    if (ws && ws.readyState === WebSocket.OPEN) {
+    socketRef.current = null;
+    if (ws) {
+      if (ws.readyState === WebSocket.OPEN) {
+        try {
+          ws.send(JSON.stringify({ type: "stop" }));
+        } catch {
+          // Ignore close-time send error.
+        }
+      }
       try {
-        ws.send(JSON.stringify({ type: "stop" }));
+        ws.close(1000, "closed");
       } catch {
-        // Ignore close-time send error.
+        // Ignore close error.
       }
     }
     props.onClose();
@@ -1351,7 +1542,7 @@ function OrbisVoiceOrbModalContent(props: {
                       accessibilityRole="button"
                       accessibilityLabel={gt`Cancel action`}
                       disabled={!effectiveSocketOpen}
-                      onPress={() => handleApprovalDecision("cancel")}
+                      onPress={() => handleApprovalDecision("deny")}
                       className="min-h-9 items-center justify-center rounded-full border border-border bg-card px-3.5 active:opacity-75"
                     >
                       <Text textRole="footnote" className="font-t3-medium text-foreground">
@@ -1362,7 +1553,7 @@ function OrbisVoiceOrbModalContent(props: {
                       accessibilityRole="button"
                       accessibilityLabel={gt`Approve action`}
                       disabled={!effectiveSocketOpen}
-                      onPress={() => handleApprovalDecision("yes")}
+                      onPress={() => handleApprovalDecision("approve")}
                       className={cn(
                         "min-h-9 items-center justify-center rounded-full px-4 active:opacity-75",
                         approvalPrompt.risk === "high" ? "bg-danger-foreground" : "bg-primary",

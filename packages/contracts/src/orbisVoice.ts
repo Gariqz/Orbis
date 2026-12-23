@@ -65,6 +65,8 @@ export const OrbisVoiceClientMessage = Schema.Union([
     type: Schema.Literal("utterance_text"),
     text: TrimmedNonEmptyString,
     turnId: NonNegativeInt,
+    requireWakeWord: Schema.optional(Schema.Boolean),
+    source: Schema.optional(Schema.Literals(["native_speech", "browser_speech", "text"])),
   }),
   Schema.Struct({
     type: Schema.Literal("audio_commit"),
@@ -72,6 +74,13 @@ export const OrbisVoiceClientMessage = Schema.Union([
     sampleRate: Schema.optional(Schema.Int),
     mimeType: Schema.optional(Schema.String),
     requireWakeWord: Schema.optional(Schema.Boolean),
+    localOnly: Schema.optional(Schema.Boolean),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("approval_reply"),
+    turnId: NonNegativeInt,
+    requestId: TrimmedNonEmptyString,
+    decision: Schema.Literals(["approve", "deny"]),
   }),
   Schema.Struct({
     type: Schema.Literal("barge_in"),

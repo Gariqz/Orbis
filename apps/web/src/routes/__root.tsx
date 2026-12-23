@@ -18,6 +18,7 @@ import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { CommandPalette } from "../components/CommandPalette";
 import { CustomSnoozeDialogHost } from "../components/CustomSnoozeDialog";
+import { DesktopUpdateModal } from "../components/DesktopUpdateModal";
 import { GuestShareDialogHost } from "../components/chat/GuestShareControls";
 import { ThreadWorkspaceDialogHost } from "../components/chat/ThreadWorkspaceDialog";
 import { ThreadHandoffDialogHost } from "../components/chat/ThreadHandoffDialog";
@@ -201,6 +202,13 @@ function RootRouteBranch() {
     return <Outlet />;
   }
 
+  const showDesktopUpdateModal =
+    isTauri ||
+    isElectron ||
+    (typeof window !== "undefined" &&
+      (typeof window.desktopBridge?.onOpenUpdateModal === "function" ||
+        typeof window.desktopBridge?.checkForUpdate === "function"));
+
   // Settings can reopen /welcome mid-session, so it mounts everything the app does except the
   // first-run gate and the event router, whose first navigation would leave the page.
   const appHosts = (
@@ -212,6 +220,7 @@ function RootRouteBranch() {
         </>
       ) : null}
       {isElectron ? <RunningThreadKeepAlive /> : null}
+      {showDesktopUpdateModal ? <DesktopUpdateModal /> : null}
       <RelayClientInstallDialog />
       <ConnectOnboardingDialog />
       <SshPasswordPromptDialog />

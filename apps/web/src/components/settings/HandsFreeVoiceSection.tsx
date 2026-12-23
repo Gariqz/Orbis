@@ -22,6 +22,7 @@ import { msg, T, useGT, Var } from "gt-react";
 import {
   AudioLinesIcon,
   CheckIcon,
+  ChevronRightIcon,
   CopyIcon,
   DownloadIcon,
   MicIcon,
@@ -322,6 +323,9 @@ export function HandsFreeVoiceSection() {
   const gt = useGT();
   const hasDesktopVoiceBridge =
     typeof window !== "undefined" && typeof window.desktopBridge?.getVoiceSettings === "function";
+  const hasSpeechRecognitionBridge =
+    typeof window !== "undefined" &&
+    typeof window.desktopBridge?.requestSpeechRecognitionPermission === "function";
 
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { environments } = useEnvironments();
@@ -345,6 +349,7 @@ export function HandsFreeVoiceSection() {
   const [desktopBusy, setDesktopBusy] = useState(false);
   const [desktopActionError, setDesktopActionError] = useState("");
   const [hotkeyDraft, setHotkeyDraft] = useState<string | null>(null);
+  const [relayUrlDraft, setRelayUrlDraft] = useState<string | null>(null);
   const [wakeEngineState, setWakeEngineState] = useState<WakeEngineState>({ status: "idle" });
 
   const [platformTab, setPlatformTab] = useState<PhonePlatformTab>("ios");
@@ -360,6 +365,7 @@ export function HandsFreeVoiceSection() {
   const activeCopied = isCopied ? copiedTarget : null;
 
   const hotkeyInputId = useId();
+  const relayUrlInputId = useId();
   const baseUrlInputId = useId();
   const tokenInputId = useId();
   const iosTabId = useId();
@@ -419,7 +425,7 @@ export function HandsFreeVoiceSection() {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs wake-word engine readiness when Always-On mode is active or downloading
   useEffect(() => {
-    if (!prepared || currentMode !== "wake-word") return;
+    if (!prepared || currentMode !== "wake-word" || desktopStatus?.nativeSpeechAvailable) return;
     let cancelled = false;
     let timer: number | undefined;
 
@@ -441,7 +447,7 @@ export function HandsFreeVoiceSection() {
       cancelled = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [prepared, currentMode, preferredWakeModelId, gt]);
+  }, [prepared, currentMode, desktopStatus?.nativeSpeechAvailable, preferredWakeModelId, gt]);
 
   const applyDesktopSettings = async (patch: {
     readonly mode?: DesktopVoiceMode;
@@ -490,6 +496,30 @@ export function HandsFreeVoiceSection() {
     await bridge.openOsPermissionPane("microphone");
   };
 
+  const handleRequestSpeechPermission = async () => {
+    const bridge = window.desktopBridge;
+    if (!bridge?.requestSpeechRecognitionPermission || desktopBusy) return;
+    setDesktopBusy(true);
+    setDesktopActionError("");
+    try {
+      await bridge.requestSpeechRecognitionPermission();
+      await refreshDesktopVoiceStatus();
+    } catch (error) {
+      setDesktopActionError(
+        error instanceof Error
+          ? error.message
+          : gt`Could not request speech recognition permission.`,
+      );
+    }
+    setDesktopBusy(false);
+  };
+
+  const handleOpenSpeechSettings = async () => {
+    const bridge = window.desktopBridge;
+    if (!bridge?.openOsPermissionPane) return;
+    await bridge.openOsPermissionPane("speech-recognition");
+  };
+
   const enableAlwaysOnOrbis = async () => {
     const bridge = window.desktopBridge;
     if (!bridge?.setVoiceSettings || desktopBusy) return;
@@ -498,7 +528,7 @@ export function HandsFreeVoiceSection() {
 
     let micPermission: DesktopVoiceMicrophonePermission | undefined =
       desktopStatus?.microphonePermission;
-    if (micPermission === "not_determined" && bridge.requestMicrophonePermission) {
+    if (micPermission !== "granted" && bridge.requestMicrophonePermission) {
       try {
         micPermission = await bridge.requestMicrophonePermission();
       } catch {
@@ -506,7 +536,17 @@ export function HandsFreeVoiceSection() {
       }
     }
 
-    if (prepared) {
+    let speechPermission: DesktopVoiceMicrophonePermission | undefined =
+      desktopStatus?.speechRecognitionPermission;
+    if (speechPermission !== "granted" && bridge.requestSpeechRecognitionPermission) {
+      try {
+        speechPermission = await bridge.requestSpeechRecognitionPermission();
+      } catch {
+        speechPermission = undefined;
+      }
+    }
+
+    if (prepared && !desktopStatus?.nativeSpeechAvailable) {
       setWakeEngineState({ status: "bootstrapping", modelId: preferredWakeModelId });
       const next = await resolveWakeEngineState(
         prepared,
@@ -521,6 +561,9 @@ export function HandsFreeVoiceSection() {
       setDesktopStatus({
         ...next,
         ...(micPermission !== undefined ? { microphonePermission: micPermission } : {}),
+        ...(speechPermission !== undefined
+          ? { speechRecognitionPermission: speechPermission }
+          : {}),
       });
     } catch (error) {
       setDesktopActionError(
@@ -598,6 +641,23 @@ export function HandsFreeVoiceSection() {
   };
 
   const micPermission = desktopStatus?.microphonePermission;
+  const speechPermission = desktopStatus?.speechRecognitionPermission;
+  const nativeSpeechAvailable = Boolean(desktopStatus?.nativeSpeechAvailable);
+  const trimmedRelayUrl = orbisVoice.relaySttUrl?.trim() ?? "";
+  const currentRelayUrl = relayUrlDraft ?? orbisVoice.relaySttUrl ?? "";
+  const relayUrlDirty = currentRelayUrl.trim() !== trimmedRelayUrl;
+
+  const saveRelayUrl = () => {
+    const trimmed = currentRelayUrl.trim();
+    const { relaySttUrl: _previousRelayUrl, ...orbisVoiceWithoutRelay } = orbisVoice;
+    updateTargetSettings({
+      orbisVoice: trimmed
+        ? { ...orbisVoiceWithoutRelay, relaySttUrl: trimmed }
+        : orbisVoiceWithoutRelay,
+    });
+    setRelayUrlDraft(null);
+  };
+
   const daemonState = desktopStatus?.daemonState;
   const isDaemonMuted = daemonState === "muted" || Boolean(desktopStatus?.mutedUntil);
 
@@ -667,6 +727,13 @@ export function HandsFreeVoiceSection() {
   };
 
   const renderVoiceEngineBadge = () => {
+    if (nativeSpeechAvailable) {
+      return (
+        <Badge variant="success" size="sm">
+          <T>macOS Native Speech (0 MB)</T>
+        </Badge>
+      );
+    }
     switch (wakeEngineState.status) {
       case "cloud":
         return (
@@ -698,7 +765,11 @@ export function HandsFreeVoiceSection() {
           </Badge>
         );
       case "idle":
-        return null;
+        return trimmedRelayUrl ? (
+          <Badge variant="success" size="sm">
+            <T>Voice Relay</T>
+          </Badge>
+        ) : null;
     }
   };
 
@@ -999,8 +1070,110 @@ export function HandsFreeVoiceSection() {
               </div>
             }
           />
+          {hasSpeechRecognitionBridge ? (
+            <SettingsRow
+              title={gt`Speech recognition`}
+              description={gt`On-device macOS speech recognition for zero-download wake-word and voice capture.`}
+              status={
+                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                  {speechPermission === "granted" ? (
+                    <Badge variant="success" size="sm">
+                      <T>Speech Allowed</T>
+                    </Badge>
+                  ) : speechPermission === "denied" ? (
+                    <Badge variant="error" size="sm">
+                      <T>Speech Blocked in OS</T>
+                    </Badge>
+                  ) : speechPermission === "not_determined" ? (
+                    <Badge variant="warning" size="sm">
+                      <T>Speech Permission Needed</T>
+                    </Badge>
+                  ) : (
+                    <Badge variant="outline" size="sm">
+                      <T>Unknown</T>
+                    </Badge>
+                  )}
+                </div>
+              }
+              control={
+                speechPermission === "granted" ? null : (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {speechPermission === "denied" &&
+                    typeof window.desktopBridge?.openOsPermissionPane === "function" ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={desktopBusy}
+                        aria-label={gt`Open speech recognition settings`}
+                        onClick={() => void handleOpenSpeechSettings()}
+                      >
+                        <Settings2Icon aria-hidden />
+                        <T>Open Settings</T>
+                      </Button>
+                    ) : null}
+                    {speechPermission !== "denied" ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={desktopBusy}
+                        aria-label={gt`Allow speech recognition`}
+                        onClick={() => void handleRequestSpeechPermission()}
+                      >
+                        <MicIcon aria-hidden />
+                        <T>Allow</T>
+                      </Button>
+                    ) : null}
+                  </div>
+                )
+              }
+            />
+          ) : null}
         </>
       ) : null}
+
+      <details className="group px-3 py-2.5 sm:px-4">
+        <summary className="flex min-h-9 cursor-pointer list-none items-center gap-2 rounded-md text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+          <T>Advanced</T>
+          <ChevronRightIcon
+            aria-hidden
+            className="size-3 text-muted-foreground transition-transform group-open:rotate-90"
+          />
+        </summary>
+        <div className="mt-2 space-y-2 pb-1">
+          <div className="grid gap-1.5">
+            <Label htmlFor={relayUrlInputId}>
+              <T>Voice Relay URL (optional)</T>
+            </Label>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Input
+                id={relayUrlInputId}
+                size="sm"
+                font="mono"
+                type="url"
+                className="min-w-0 flex-1"
+                value={currentRelayUrl}
+                placeholder="https://orbis-voice-relay.your-account.workers.dev"
+                autoComplete="off"
+                spellCheck={false}
+                onChange={(event) => setRelayUrlDraft(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter") return;
+                  event.preventDefault();
+                  saveRelayUrl();
+                }}
+              />
+              <Button size="sm" variant="outline" disabled={!relayUrlDirty} onClick={saveRelayUrl}>
+                <T>Save</T>
+              </Button>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              <T>
+                Optional self-hosted Cloudflare Workers AI relay URL for cloud speech transcription.
+              </T>
+            </p>
+          </div>
+        </div>
+      </details>
 
       <SettingsRow
         title={gt`Phone hands-free setup`}

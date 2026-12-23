@@ -1312,6 +1312,7 @@ export interface DesktopBridge {
   triggerVoiceHud?: (source?: string) => Promise<boolean>;
   onVoiceCaptureTrigger?: (listener: (payload: { readonly source: string }) => void) => () => void;
   requestMicrophonePermission?: () => Promise<DesktopVoiceMicrophonePermission>;
+  requestSpeechRecognitionPermission?: () => Promise<DesktopVoiceMicrophonePermission>;
   getVoiceHudState?: () => Promise<DesktopVoiceHudState | null>;
   sendVoiceHudAction?: (action: DesktopVoiceHudAction) => Promise<void>;
   onVoiceHudState?: (listener: (state: DesktopVoiceHudState) => void) => () => void;
@@ -1364,12 +1365,39 @@ export interface DesktopOsControlStatus {
 
 export type DesktopVoiceMicrophonePermission = "granted" | "not_determined" | "denied" | "unknown";
 
-export type DesktopVoiceHudAction = "stop" | "expand" | "mute" | "dismiss";
+export type DesktopVoiceHudAction =
+  | "stop"
+  | "barge_in"
+  | "expand"
+  | "mute"
+  | "dismiss"
+  | "approve"
+  | "deny"
+  | "open_thread";
 
 export interface DesktopVoiceHudToolPill {
   readonly label: string;
   readonly status: "running" | "done" | "error";
 }
+
+export const DesktopVoiceHudApprovalSchema = Schema.Struct({
+  requestId: Schema.String,
+  summary: Schema.String,
+  risk: Schema.Literals(["low", "medium", "high"]),
+});
+export type DesktopVoiceHudApproval = typeof DesktopVoiceHudApprovalSchema.Type;
+
+export const DesktopVoiceHudThreadSchema = Schema.Struct({
+  projectId: Schema.String,
+  threadId: Schema.String,
+  projectTitle: Schema.String,
+});
+export type DesktopVoiceHudThread = typeof DesktopVoiceHudThreadSchema.Type;
+
+export const DesktopVoiceHudToolPillSchema = Schema.Struct({
+  label: Schema.String,
+  status: Schema.Literals(["running", "done", "error"]),
+});
 
 export interface DesktopVoiceHudState {
   readonly visible: boolean;
@@ -1385,12 +1413,40 @@ export interface DesktopVoiceHudState {
     | "error";
   readonly rmsLevel: number;
   readonly userSubtitle: string;
+  readonly interimSubtitle?: string;
   readonly assistantSubtitle: string;
   readonly toolPills: ReadonlyArray<DesktopVoiceHudToolPill>;
   readonly followUpRemainingMs: number;
   readonly muted: boolean;
   readonly errorMessage: string | null;
+  readonly pendingApproval?: DesktopVoiceHudApproval | null;
+  readonly activeThread?: DesktopVoiceHudThread | null;
 }
+
+export const DesktopVoiceHudStateSchema = Schema.Struct({
+  visible: Schema.Boolean,
+  phase: Schema.Literals([
+    "off",
+    "standby",
+    "armed",
+    "capturing",
+    "thinking",
+    "speaking",
+    "follow_up",
+    "muted",
+    "error",
+  ]),
+  rmsLevel: Schema.Number,
+  userSubtitle: Schema.String,
+  interimSubtitle: Schema.optionalKey(Schema.String),
+  assistantSubtitle: Schema.String,
+  toolPills: Schema.Array(DesktopVoiceHudToolPillSchema),
+  followUpRemainingMs: Schema.Number,
+  muted: Schema.Boolean,
+  errorMessage: Schema.NullOr(Schema.String),
+  pendingApproval: Schema.optionalKey(Schema.NullOr(DesktopVoiceHudApprovalSchema)),
+  activeThread: Schema.optionalKey(Schema.NullOr(DesktopVoiceHudThreadSchema)),
+});
 
 export interface DesktopVoiceSettingsStatus {
   readonly mode: "ptt" | "wake-word" | "off";
@@ -1415,6 +1471,8 @@ export interface DesktopVoiceSettingsStatus {
   readonly daemonError?: string | null;
   readonly mutedUntil?: string | null;
   readonly microphonePermission?: DesktopVoiceMicrophonePermission;
+  readonly speechRecognitionPermission?: DesktopVoiceMicrophonePermission;
+  readonly nativeSpeechAvailable?: boolean;
   readonly engineKind?: "builtin-daemon" | "external-kws" | "none";
 }
 

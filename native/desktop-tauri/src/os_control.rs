@@ -963,6 +963,9 @@ pub fn resolve_permission_pane_url(pane: &str) -> Option<&'static str> {
             "microphone" => {
                 Some("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")
             }
+            "speech-recognition" | "speech_recognition" | "speechrecognition" => {
+                Some("x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition")
+            }
             "automation" => {
                 Some("x-apple.systempreferences:com.apple.preference.security?Privacy_Automation")
             }
@@ -2203,6 +2206,7 @@ fn macos_screen_recording_granted() -> bool {
     unsafe { CGPreflightScreenCaptureAccess() }
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn map_av_authorization_status(raw: &str) -> &'static str {
     match raw.trim() {
         "3" => "granted",
@@ -2214,53 +2218,22 @@ fn map_av_authorization_status(raw: &str) -> &'static str {
 
 #[allow(dead_code)]
 pub fn microphone_permission_status() -> &'static str {
-    #[cfg(target_os = "macos")]
-    {
-        let mut cmd = std::process::Command::new("osascript");
-        cmd.args([
-            "-l",
-            "JavaScript",
-            "-e",
-            r#"ObjC.import("Foundation"); ObjC.import("AVFoundation"); var c = $.NSClassFromString("AVCaptureDevice"); c ? String(c.authorizationStatusForMediaType("soun")) : "unknown""#,
-        ]);
-        let Ok(output) = run_command_with_timeout(cmd, Duration::from_secs(3)) else {
-            return "unknown";
-        };
-        if !output.status.success() {
-            return "unknown";
-        }
-        map_av_authorization_status(&String::from_utf8_lossy(&output.stdout))
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        "granted"
-    }
+    crate::macos_speech::mic_permission_status()
 }
 
 #[allow(dead_code)]
 pub fn request_microphone_permission() -> &'static str {
-    #[cfg(target_os = "macos")]
-    {
-        let current = microphone_permission_status();
-        if current == "granted" || current == "denied" {
-            return current;
-        }
-        if current == "not_determined" {
-            let mut cmd = std::process::Command::new("osascript");
-            cmd.args([
-                "-l",
-                "JavaScript",
-                "-e",
-                r#"ObjC.import("Foundation"); ObjC.import("AVFoundation"); ObjC.import("dispatch"); var c = $.NSClassFromString("AVCaptureDevice"); if (c) { var sem = $.dispatch_semaphore_create(0); c.requestAccessForMediaTypeCompletionHandler("soun", function(_granted) { $.dispatch_semaphore_signal(sem); }); $.dispatch_semaphore_wait(sem, $.dispatch_time(0, 14000000000)); }"#,
-            ]);
-            let _ = run_command_with_timeout(cmd, Duration::from_secs(15));
-        }
-        microphone_permission_status()
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        microphone_permission_status()
-    }
+    crate::macos_speech::request_mic_permission()
+}
+
+#[allow(dead_code)]
+pub fn speech_recognition_permission_status() -> &'static str {
+    crate::macos_speech::speech_permission_status()
+}
+
+#[allow(dead_code)]
+pub fn request_speech_recognition_permission() -> &'static str {
+    crate::macos_speech::request_speech_permission()
 }
 
 #[cfg(target_os = "macos")]
@@ -2270,21 +2243,7 @@ fn macos_microphone_granted() -> bool {
 
 #[cfg(target_os = "macos")]
 fn macos_is_screen_locked() -> bool {
-    let mut cmd = std::process::Command::new("ioreg");
-    cmd.args(["-n", "Root", "-d1"]);
-    let Ok(output) = run_command_with_timeout(cmd, Duration::from_secs(3)) else {
-        return false;
-    };
-    if !output.status.success() {
-        return false;
-    }
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let normalized: String = stdout
-        .chars()
-        .filter(|c| !c.is_whitespace() && *c != '"')
-        .collect();
-    normalized.contains("CGSSessionScreenIsLocked=Yes")
-        || normalized.contains("CGSSessionScreenIsLocked=true")
+    crate::macos_speech::is_screen_locked()
 }
 
 #[cfg(target_os = "macos")]

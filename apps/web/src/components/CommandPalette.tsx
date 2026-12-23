@@ -86,6 +86,7 @@ import {
   PaletteIcon,
   PlusIcon,
   QrCodeIcon,
+  RefreshCwIcon,
   RotateCcwIcon,
   SettingsIcon,
   ShieldAlertIcon,
@@ -295,6 +296,7 @@ import { openLinkPullRequestDialog } from "./pullRequest/LinkPullRequestDialog";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
 import { openUseInAnotherApp } from "./mcp/UseInAnotherAppDialog";
+import { openDesktopUpdateModal } from "./DesktopUpdateModal";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { resolveShortcutCommand, threadJumpIndexFromCommand } from "../keybindings";
@@ -2186,6 +2188,19 @@ function OpenCommandPaletteDialog(props: {
       await navigate({ to: "/usage" });
     },
   });
+
+  if (typeof window !== "undefined" && typeof window.desktopBridge?.checkForUpdate === "function") {
+    actionItems.push({
+      kind: "action",
+      value: "action:check-for-updates",
+      searchTerms: ["check for updates", "update", "version", "release", "changelog", "upgrade"],
+      title: gt`Check for Updates`,
+      icon: <RefreshCwIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        openDesktopUpdateModal({ checkIfIdle: true });
+      },
+    });
+  }
 
   for (const direction of [1, -1] as const) {
     const title =

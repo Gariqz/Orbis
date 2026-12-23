@@ -1,0 +1,6 @@
+name = "orbis-voice-relay"
+main = "src/index.ts"
+compatibility_date = "2025-05-01"
+
+[ai]
+binding = "AI"

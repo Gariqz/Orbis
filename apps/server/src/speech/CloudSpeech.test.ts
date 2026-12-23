@@ -576,3 +576,157 @@ it.effect(
       );
     }),
 );
+
+it.effect(
+  "transcribeWithRelay posts raw audio to <relayUrl>/v1/transcribe, strips trailing slashes, validates URLs, and handles 429/5xx gracefully",
+  () =>
+    Effect.gen(function* () {
+      const upstream = vi.fn<typeof fetch>(async () => Response.json({ text: "  halo orbis  " }));
+      const audioBytes = new Uint8Array([1, 2, 3, 4]);
+
+      const runRelay = (
+        relayUrl: string,
+        options = DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        mimeType = "audio/wav",
+      ) =>
+        CloudSpeech.transcribeWithRelay(relayUrl, audioBytes, options, mimeType).pipe(
+          Effect.provide(FetchHttpClient.layer),
+          Effect.provideService(FetchHttpClient.Fetch, upstream),
+        );
+
+      const text = yield* runRelay(
+        "https://orbis-relay.example.workers.dev///",
+        { ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, speechLanguage: "id" },
+        "audio/wav",
+      );
+
+      expect(text).toBe("halo orbis");
+      const [url, init] = upstream.mock.calls[0]!;
+      expect(String(url)).toBe("https://orbis-relay.example.workers.dev/v1/transcribe");
+      expect(init?.method).toBe("POST");
+      expect(init?.redirect).toBe("error");
+      const headers = new Headers(init?.headers);
+      expect(headers.get("content-type")).toBe("audio/wav");
+      expect(headers.get("x-orbis-language")).toBe("id");
+
+      // Localhost http:// is allowed for local testing
+      yield* runRelay("http://127.0.0.1:8787/");
+      expect(String(upstream.mock.calls[1]![0])).toBe("http://127.0.0.1:8787/v1/transcribe");
+      expect(new Headers(upstream.mock.calls[1]![1]?.headers).get("x-orbis-language")).toBeNull();
+
+      // 429 rate-limit -> graceful CloudSpeechError
+      upstream.mockResolvedValueOnce(new Response("too many requests", { status: 429 }));
+      const rateLimitRes = yield* Effect.result(
+        runRelay("https://orbis-relay.example.workers.dev"),
+      );
+      expect(rateLimitRes._tag).toBe("Failure");
+      if (rateLimitRes._tag === "Failure") {
+        expect(rateLimitRes.failure._tag).toBe("CloudSpeechError");
+        expect(rateLimitRes.failure.reason).toBe("rate-limit");
+      }
+
+      // 5xx & network error -> graceful CloudSpeechError
+      upstream.mockResolvedValueOnce(new Response("server error", { status: 502 }));
+      const serverRes = yield* Effect.result(runRelay("https://orbis-relay.example.workers.dev"));
+      expect(serverRes._tag).toBe("Failure");
+      if (serverRes._tag === "Failure") {
+        expect(serverRes.failure._tag).toBe("CloudSpeechError");
+        expect(serverRes.failure.reason).toBe("unavailable");
+      }
+
+      upstream.mockRejectedValueOnce(new Error("socket reset"));
+      const netRes = yield* Effect.result(runRelay("https://orbis-relay.example.workers.dev"));
+      expect(netRes._tag).toBe("Failure");
+      if (netRes._tag === "Failure") {
+        expect(netRes.failure._tag).toBe("CloudSpeechError");
+        expect(netRes.failure.reason).toBe("unavailable");
+      }
+
+      // Reject insecure remote http://, embedded credentials, and control chars without calling fetch
+      const prevCalls = upstream.mock.calls.length;
+      for (const badUrl of [
+        "http://insecure-relay.example.com",
+        "https://user:pass@orbis-relay.example.workers.dev",
+        "https://orbis-relay.example.workers.dev/\n",
+        "ftp://orbis-relay.example.workers.dev",
+      ]) {
+        const badRes = yield* Effect.result(runRelay(badUrl));
+        expect(badRes._tag).toBe("Failure");
+        if (badRes._tag === "Failure") {
+          expect(badRes.failure._tag).toBe("CloudSpeechError");
+          expect(badRes.failure.reason).toBe("unavailable");
+        }
+      }
+      expect(upstream.mock.calls.length).toBe(prevCalls);
+    }),
+);
+
+it.effect(
+  "hasAvailableStt and transcribeBestAvailable prioritize BYO keys over relay and fall back to relay",
+  () =>
+    Effect.gen(function* () {
+      const upstream = vi.fn<typeof fetch>(async (input) => {
+        const url = String(input);
+        if (url.includes("api.groq.com")) {
+          return Response.json({ text: "from groq" });
+        }
+        if (url.includes("localhost:8787")) {
+          return Response.json({ text: "from relay" });
+        }
+        return new Response("unexpected", { status: 500 });
+      });
+
+      // Relay-only settings
+      const relayOnlyService = yield* buildBestAvailableService({
+        orbisVoice: {
+          relaySttUrl: "http://localhost:8787/",
+        } as ServerSettingsContract["orbisVoice"],
+      });
+      expect(yield* relayOnlyService.bestAvailableProvider()).toBe("relay");
+      const relayRes = yield* relayOnlyService
+        .transcribeBestAvailable(samplePcm, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)
+        .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
+      expect(relayRes).toEqual({ text: "from relay", provider: "relay" });
+
+      // Both BYO Groq and relay configured -> BYO Groq wins without calling relay
+      const byoAndRelayService = yield* buildBestAvailableService({
+        cloudSpeechCredentials: { groq: "gsk-byo-priority" },
+        orbisVoice: {
+          relaySttUrl: "http://localhost:8787",
+        } as ServerSettingsContract["orbisVoice"],
+      });
+      expect(yield* byoAndRelayService.bestAvailableProvider()).toBe("groq");
+      const callsBeforeByo = upstream.mock.calls.length;
+      const byoRes = yield* byoAndRelayService
+        .transcribeBestAvailable(samplePcm, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)
+        .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
+      expect(byoRes).toEqual({ text: "from groq", provider: "groq" });
+      expect(upstream.mock.calls.length).toBe(callsBeforeByo + 1);
+      expect(String(upstream.mock.calls[callsBeforeByo]![0])).toContain("api.groq.com");
+
+      // hasAvailableStt helper checks BYO and valid relay URLs
+      const baseSettings = yield* ServerSettings.ServerSettingsService.pipe(
+        Effect.flatMap((s) => s.getSettings),
+        Effect.provide(ServerSettings.ServerSettingsService.layerTest()),
+      );
+      expect(CloudSpeech.hasAvailableStt(baseSettings)).toBe(false);
+      expect(
+        CloudSpeech.hasAvailableStt({
+          ...baseSettings,
+          cloudSpeechCredentials: { ...baseSettings.cloudSpeechCredentials, groq: "gsk-123" },
+        }),
+      ).toBe(true);
+      expect(
+        CloudSpeech.hasAvailableStt({
+          ...baseSettings,
+          orbisVoice: { ...baseSettings.orbisVoice, relaySttUrl: "https://relay.orbis.dev" },
+        }),
+      ).toBe(true);
+      expect(
+        CloudSpeech.hasAvailableStt({
+          ...baseSettings,
+          orbisVoice: { ...baseSettings.orbisVoice, relaySttUrl: "http://insecure.orbis.dev" },
+        }),
+      ).toBe(false);
+    }),
+);

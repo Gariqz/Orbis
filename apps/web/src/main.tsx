@@ -52,3 +52,16 @@ export const startup = Promise.all([
     if (chunkLoadState.reloadScheduled) return;
     throw error;
   });
+
+if (
+  !isElectron &&
+  !isTauri &&
+  import.meta.env.PROD &&
+  typeof window !== "undefined" &&
+  typeof navigator !== "undefined" &&
+  "serviceWorker" in navigator
+) {
+  window.addEventListener("load", () => {
+    void navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+  });
+}

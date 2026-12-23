@@ -183,6 +183,77 @@ export function findWindowsBinaries(dir) {
   return results;
 }
 
+export function parseMinimumSystemVersion(plistXml) {
+  if (typeof plistXml !== "string") return null;
+  const match = plistXml.match(
+    /<key>\s*LSMinimumSystemVersion\s*<\/key>\s*<string>\s*([^<\s]+)\s*<\/string>/,
+  );
+  return match ? decodeXmlEntities(match[1].trim()) : null;
+}
+
+export function compareDottedVersions(a, b) {
+  const partsA = String(a)
+    .split(".")
+    .map((part) => Number.parseInt(part, 10));
+  const partsB = String(b)
+    .split(".")
+    .map((part) => Number.parseInt(part, 10));
+  const len = Math.max(partsA.length, partsB.length);
+  for (let i = 0; i < len; i += 1) {
+    const numA = Number.isFinite(partsA[i]) ? partsA[i] : 0;
+    const numB = Number.isFinite(partsB[i]) ? partsB[i] : 0;
+    if (numA !== numB) return numA - numB;
+  }
+  return 0;
+}
+
+export function ensureBundledExecutablePermissions(appBundlePath) {
+  const serverDir = NodePath.join(appBundlePath, "Contents", "Resources", "server");
+  for (const name of ["node", "t3-resource-monitor"]) {
+    const targetPath = NodePath.join(serverDir, name);
+    if (!NodeFS.existsSync(targetPath)) continue;
+    NodeFS.chmodSync(targetPath, 0o755);
+    const mode = NodeFS.statSync(targetPath).mode & 0o777;
+    if ((mode & 0o755) !== 0o755) {
+      throw new Error(
+        `Failed to ensure 0o755 permissions on bundled executable ${targetPath} (got 0o${mode.toString(8)})`,
+      );
+    }
+  }
+}
+
+export function verifyMacOsMinimumSystemVersion(appBundlePath, minRequired = "13.5") {
+  const infoPlistPath = NodePath.join(appBundlePath, "Contents", "Info.plist");
+  if (!NodeFS.existsSync(infoPlistPath)) {
+    throw new Error(`Missing bundle Info.plist: ${infoPlistPath}`);
+  }
+  const plistXml = NodeFS.readFileSync(infoPlistPath, "utf8");
+  let actual = parseMinimumSystemVersion(plistXml);
+  // oxlint-disable-next-line t3code/no-global-process-runtime -- standalone build script outside Effect runtime
+  if (!actual && process.platform === "darwin" && NodeFS.existsSync("/usr/libexec/PlistBuddy")) {
+    try {
+      actual = NodeChildProcess.execFileSync(
+        "/usr/libexec/PlistBuddy",
+        ["-c", "Print :LSMinimumSystemVersion", infoPlistPath],
+        { encoding: "utf8" },
+      ).trim();
+    } catch {
+      actual = null;
+    }
+  }
+  if (!actual) {
+    throw new Error(
+      `Missing LSMinimumSystemVersion in ${infoPlistPath} (expected >= ${minRequired})`,
+    );
+  }
+  if (compareDottedVersions(actual, minRequired) < 0) {
+    throw new Error(
+      `Bundle LSMinimumSystemVersion (${actual}) in ${infoPlistPath} is below required ${minRequired}`,
+    );
+  }
+  return actual;
+}
+
 function sleepSync(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
@@ -423,6 +494,9 @@ export function main() {
         `Unexpected Windows PE binaries found inside macOS server bundle:\n${windowsBinaries.join("\n")}`,
       );
     }
+
+    ensureBundledExecutablePermissions(stagedApp);
+    verifyMacOsMinimumSystemVersion(stagedApp, "13.5");
 
     signBundleInsideOut(stagedApp, { identity, entitlementsPath, bundleId });
 

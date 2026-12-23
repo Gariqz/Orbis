@@ -25,6 +25,8 @@ const native = vi.hoisted(() => ({
   supportsLongForm: false,
   supportsTranslation: true,
   supportsVocabulary: false,
+  supportsInitialPrompt: false,
+  acceptsWhisper: false,
   languages: ["en", "fr"] as readonly string[],
   begin: vi.fn(async (_options?: unknown, _filterSilence?: boolean, _vadPath?: string) => {}),
   feed: vi.fn(async (_pcm: Float32Array) => ({
@@ -124,6 +126,8 @@ beforeEach(() => {
   native.finish.mockReset();
   native.backend = "Vulkan0";
   native.supportsVocabulary = false;
+  native.supportsInitialPrompt = false;
+  native.acceptsWhisper = false;
   native.supportsStreaming = true;
   native.languages = ["en", "fr"];
   readyModels.clear();
@@ -577,6 +581,61 @@ it.effect("uses vocabulary only for supported transcription and always applies a
       }
     }
   }),
+);
+
+it.effect(
+  "passes Whisper family initialPrompt instead of vocabulary when vocabulary is unsupported",
+  () =>
+    Effect.gen(function* () {
+      const options = {
+        ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        speechLanguage: "en" as const,
+        speechCustomWords: [
+          { term: "GitHub", aliases: [] },
+          { term: "T3 Code", aliases: [] },
+        ],
+        speechHints: ["Orbis"],
+      };
+      const expectedPrompt = "Orbis, GitHub, T3 Code";
+
+      native.supportsVocabulary = false;
+      native.supportsInitialPrompt = true;
+      native.acceptsWhisper = true;
+
+      const speech = yield* SpeechService.SpeechService;
+      expect(yield* speech.transcribe(pcm(), options)).toBe("hello");
+      const transcribeOptions = native.transcribe.mock.lastCall?.[1];
+      expect(transcribeOptions).toEqual({
+        timestamps: "none",
+        language: "en",
+        family: { kind: "whisper", initialPrompt: expectedPrompt },
+      });
+      expect(transcribeOptions).not.toHaveProperty("vocabulary");
+
+      native.supportsStreaming = false;
+      yield* Effect.gen(function* () {
+        const stream = yield* speech.startStream(options);
+        expect(yield* stream.finish).toBe("hello");
+      }).pipe(Effect.scoped);
+      const beginOptions = native.begin.mock.lastCall?.[0];
+      expect(beginOptions).toEqual({
+        timestamps: "none",
+        language: "en",
+        family: { kind: "whisper", initialPrompt: expectedPrompt },
+      });
+      expect(beginOptions).not.toHaveProperty("vocabulary");
+
+      // Never pass both vocabulary and family.initialPrompt when vocabulary is supported.
+      native.supportsVocabulary = true;
+      expect(yield* speech.transcribe(pcm(), options)).toBe("hello");
+      const vocabOptions = native.transcribe.mock.lastCall?.[1];
+      expect(vocabOptions).toEqual({
+        timestamps: "none",
+        language: "en",
+        vocabulary: ["Orbis", "GitHub", "T3 Code"],
+      });
+      expect(vocabOptions).not.toHaveProperty("family");
+    }).pipe(Effect.provide(layer)),
 );
 
 it.effect("unloads after the chosen idle period and reloads on the next recording", () =>

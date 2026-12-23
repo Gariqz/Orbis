@@ -26,6 +26,24 @@ export type OrbisVoicePhase = typeof OrbisVoicePhase.Type;
 export const OrbisVoiceLanguage = Schema.Literals(["auto", "id", "en"]);
 export type OrbisVoiceLanguage = typeof OrbisVoiceLanguage.Type;
 
+export const OrbisVoiceBackgroundReaction = Schema.Literals(["hud-pill", "open-orb"]);
+export type OrbisVoiceBackgroundReaction = typeof OrbisVoiceBackgroundReaction.Type;
+
+export const OrbisVoiceDaemonState = Schema.Literals([
+  "off",
+  "standby",
+  "armed",
+  "capturing",
+  "thinking",
+  "speaking",
+  "follow_up",
+  "muted",
+  "error",
+]);
+export type OrbisVoiceDaemonState = typeof OrbisVoiceDaemonState.Type;
+
+export const DEFAULT_ORBIS_WAKE_LOCAL_MODEL_ID = "handy-computer/Qwen3-ASR-0.6B-gguf";
+
 export const OrbisVoiceClientMessage = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("start"),
@@ -33,6 +51,15 @@ export const OrbisVoiceClientMessage = Schema.Union([
     mode: Schema.optional(OrbisVoiceMode),
     voiceReply: Schema.optional(Schema.Boolean),
     wakeWord: Schema.optional(Schema.String),
+    requireWakeWord: Schema.optional(Schema.Boolean),
+    backgroundClient: Schema.optional(Schema.Boolean),
+    activeProjectId: Schema.optional(Schema.String),
+    activeThreadId: Schema.optional(Schema.String),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("context_update"),
+    activeProjectId: Schema.optional(Schema.NullOr(Schema.String)),
+    activeThreadId: Schema.optional(Schema.NullOr(Schema.String)),
   }),
   Schema.Struct({
     type: Schema.Literal("utterance_text"),
@@ -44,6 +71,7 @@ export const OrbisVoiceClientMessage = Schema.Union([
     turnId: NonNegativeInt,
     sampleRate: Schema.optional(Schema.Int),
     mimeType: Schema.optional(Schema.String),
+    requireWakeWord: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     type: Schema.Literal("barge_in"),
@@ -98,6 +126,35 @@ export const OrbisVoiceServerEvent = Schema.Union([
     turnId: NonNegativeInt,
     latencyMs: NonNegativeInt,
     fastPath: Schema.Boolean,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("wake_ack"),
+    turnId: NonNegativeInt,
+    matchedPhrase: Schema.String,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("wake_miss"),
+    turnId: NonNegativeInt,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("follow_up_window"),
+    turnId: NonNegativeInt,
+    durationMs: NonNegativeInt,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("agent_thread"),
+    turnId: NonNegativeInt,
+    projectId: Schema.String,
+    threadId: Schema.String,
+    projectTitle: Schema.String,
+    runId: Schema.optional(Schema.String),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("approval_prompt"),
+    turnId: NonNegativeInt,
+    requestId: Schema.String,
+    summary: Schema.String,
+    risk: Schema.Literals(["low", "medium", "high"]),
   }),
   Schema.Struct({
     type: Schema.Literal("error"),

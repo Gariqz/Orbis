@@ -6,7 +6,11 @@ import {
   type OrbisVoicePhase,
   OrbisVoiceServerEvent,
 } from "@t3tools/contracts";
-import { decodeTurnAudioFrame, float32ToPcm16 } from "@t3tools/shared/orbisVoice";
+import {
+  decodeTurnAudioFrame,
+  float32ToPcm16,
+  matchOrbisWakeWord,
+} from "@t3tools/shared/orbisVoice";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
@@ -30,7 +34,20 @@ export interface OrbisVoiceUiState {
   readonly resolvedMode: "fast_free" | "gemini_live" | "openai_realtime" | null;
   readonly ttsEngine: string | null;
   readonly sttAvailable: boolean;
+  readonly standbyWakeWord: boolean;
+  readonly followUpRemainingMs: number;
   readonly errorMessage: string | null;
+  readonly activeThread: {
+    readonly projectId: string;
+    readonly threadId: string;
+    readonly projectTitle: string;
+    readonly runId?: string;
+  } | null;
+  readonly pendingApproval: {
+    readonly requestId: string;
+    readonly summary: string;
+    readonly risk: "low" | "medium" | "high";
+  } | null;
 }
 
 export interface OrbisVoiceAudioFrameDecision {
@@ -44,7 +61,10 @@ export interface OrbisVoiceControllerOptions {
   readonly mode?: OrbisVoiceMode;
   readonly voiceReply?: boolean;
   readonly wakeWord?: string;
+  readonly requireWakeWord?: boolean;
   readonly bargeInEnabled?: boolean;
+  readonly activeProjectId?: string | null;
+  readonly activeThreadId?: string | null;
   readonly onStateChange: (state: OrbisVoiceUiState) => void;
   readonly onLevel?: (level: number) => void;
 }
@@ -55,6 +75,11 @@ export interface OrbisVoiceController {
   sendText: (text: string) => void;
   bargeIn: () => void;
   setMuted: (muted: boolean) => void;
+  setRequireWakeWord: (enabled: boolean) => void;
+  updateContext?: (context: {
+    readonly activeProjectId?: string | null;
+    readonly activeThreadId?: string | null;
+  }) => void;
   unlockAudio: () => void;
   dispose: () => void;
 }
@@ -118,6 +143,7 @@ const TARGET_PCM_SAMPLE_RATE = 16_000;
 const VAD_SPEECH_RMS_THRESHOLD = 0.015;
 const VAD_SILENCE_COMMIT_MS = 900;
 const VAD_PRE_ROLL_CHUNKS = 2;
+const WAKE_ARM_WINDOW_MS = 8_000;
 
 const decodeServerEvent = Schema.decodeUnknownOption(Schema.fromJsonString(OrbisVoiceServerEvent));
 
@@ -230,7 +256,11 @@ export function createInitialOrbisVoiceUiState(): OrbisVoiceUiState {
     resolvedMode: null,
     ttsEngine: null,
     sttAvailable: false,
+    standbyWakeWord: false,
+    followUpRemainingMs: 0,
     errorMessage: null,
+    activeThread: null,
+    pendingApproval: null,
   };
 }
 
@@ -287,6 +317,9 @@ export function reduceOrbisVoiceEvent(
               latencyMs: null,
             }
           : {}),
+        ...(event.phase === "thinking" || event.phase === "speaking" || event.phase === "error"
+          ? { followUpRemainingMs: 0 }
+          : {}),
         errorMessage: event.phase === "error" ? state.errorMessage : null,
       };
     }
@@ -299,11 +332,14 @@ export function reduceOrbisVoiceEvent(
         ...state,
         activeTurnId: event.turnId,
         userSubtitle: event.text,
+        standbyWakeWord: false,
+        pendingApproval: null,
         ...(isNewTurn
           ? {
               assistantSubtitle: "",
               toolPills: [],
               latencyMs: null,
+              followUpRemainingMs: 0,
               errorMessage: null,
             }
           : {}),
@@ -369,6 +405,71 @@ export function reduceOrbisVoiceEvent(
         ...state,
         activeTurnId: event.turnId,
         latencyMs: event.latencyMs,
+        pendingApproval: null,
+      };
+    }
+    case "wake_ack": {
+      if (event.turnId < state.activeTurnId) {
+        return state;
+      }
+      return {
+        ...state,
+        phase: "listening",
+        activeTurnId: event.turnId,
+        standbyWakeWord: false,
+        followUpRemainingMs: 0,
+        errorMessage: null,
+      };
+    }
+    case "wake_miss": {
+      if (event.turnId < state.activeTurnId) {
+        return state;
+      }
+      return {
+        ...state,
+        phase: "listening",
+        activeTurnId: event.turnId,
+        errorMessage: null,
+      };
+    }
+    case "follow_up_window": {
+      if (event.turnId < state.activeTurnId) {
+        return state;
+      }
+      return {
+        ...state,
+        activeTurnId: event.turnId,
+        standbyWakeWord: event.durationMs > 0 ? false : state.standbyWakeWord,
+        followUpRemainingMs: event.durationMs,
+      };
+    }
+    case "agent_thread": {
+      if (event.turnId < state.activeTurnId) {
+        return state;
+      }
+      return {
+        ...state,
+        activeTurnId: event.turnId,
+        activeThread: {
+          projectId: event.projectId,
+          threadId: event.threadId,
+          projectTitle: event.projectTitle,
+          ...(event.runId !== undefined ? { runId: event.runId } : {}),
+        },
+      };
+    }
+    case "approval_prompt": {
+      if (event.turnId < state.activeTurnId) {
+        return state;
+      }
+      return {
+        ...state,
+        activeTurnId: event.turnId,
+        pendingApproval: {
+          requestId: event.requestId,
+          summary: event.summary,
+          risk: event.risk,
+        },
       };
     }
     case "error": {
@@ -379,6 +480,7 @@ export function reduceOrbisVoiceEvent(
         ...state,
         phase: "error",
         activeTurnId: event.turnId,
+        followUpRemainingMs: 0,
         errorMessage: event.message,
       };
     }
@@ -392,7 +494,17 @@ export function createOrbisVoiceController(
   const mode: OrbisVoiceMode = options.mode ?? "auto";
   const bargeInEnabled = options.bargeInEnabled ?? true;
 
-  let state = createInitialOrbisVoiceUiState();
+  let requireWakeWordEnabled = Boolean(options.requireWakeWord);
+  let currentActiveProjectId = options.activeProjectId?.trim() || null;
+  let currentActiveThreadId = options.activeThreadId?.trim() || null;
+  let serverSessionRequiresWakeWord = false;
+  let armedUntilMs = 0;
+  let armedExpiryTimer: ReturnType<typeof setTimeout> | null = null;
+
+  let state: OrbisVoiceUiState = {
+    ...createInitialOrbisVoiceUiState(),
+    standbyWakeWord: requireWakeWordEnabled,
+  };
   let disposed = false;
   let socket: WebSocket | null = null;
   let socketReady = false;
@@ -635,6 +747,33 @@ export function createOrbisVoiceController(
 
   const nextTurnId = (): number => state.activeTurnId + 1;
 
+  const clearWakeArmTimer = () => {
+    if (armedExpiryTimer) {
+      clearTimeout(armedExpiryTimer);
+      armedExpiryTimer = null;
+    }
+  };
+
+  const armWakeWindow = (durationMs: number) => {
+    clearWakeArmTimer();
+    if (durationMs <= 0) {
+      armedUntilMs = 0;
+      return;
+    }
+    armedUntilMs = Date.now() + durationMs;
+    armedExpiryTimer = setTimeout(() => {
+      armedExpiryTimer = null;
+      if (disposed) return;
+      if (Date.now() >= armedUntilMs) {
+        emitState({
+          ...state,
+          followUpRemainingMs: 0,
+          standbyWakeWord: requireWakeWordEnabled,
+        });
+      }
+    }, durationMs);
+  };
+
   const commitTextUtterance = (rawText: string) => {
     const trimmed = rawText.trim();
     if (!trimmed || disposed) return;
@@ -650,12 +789,19 @@ export function createOrbisVoiceController(
       assistantSubtitle: "",
       toolPills: [],
       latencyMs: null,
+      standbyWakeWord: false,
+      followUpRemainingMs: 0,
       errorMessage: null,
+      pendingApproval: null,
     });
+    const wireText =
+      serverSessionRequiresWakeWord && !matchOrbisWakeWord(trimmed, options.wakeWord).matched
+        ? `${options.wakeWord?.trim() || "Orbis"} ${trimmed}`
+        : trimmed;
     sendMessage({
       type: "utterance_text",
       turnId,
-      text: trimmed,
+      text: wireText,
     });
   };
 
@@ -673,6 +819,12 @@ export function createOrbisVoiceController(
     vadHasSentAudio = false;
     vadPreRoll = [];
     const turnId = nextTurnId();
+    const pcmRequireWakeWord = requireWakeWordEnabled
+      ? Date.now() >= armedUntilMs
+      : serverSessionRequiresWakeWord
+        ? false
+        : undefined;
+    armedUntilMs = 0;
     emitState({
       ...state,
       phase: "thinking",
@@ -680,13 +832,16 @@ export function createOrbisVoiceController(
       assistantSubtitle: "",
       toolPills: [],
       latencyMs: null,
+      followUpRemainingMs: 0,
       errorMessage: null,
+      pendingApproval: null,
     });
     sendMessage({
       type: "audio_commit",
       turnId,
       sampleRate: TARGET_PCM_SAMPLE_RATE,
       mimeType: "audio/pcm",
+      ...(pcmRequireWakeWord !== undefined ? { requireWakeWord: pcmRequireWakeWord } : {}),
     });
   };
 
@@ -890,15 +1045,41 @@ export function createOrbisVoiceController(
 
       const trimmedInterim = interimChunk.trim();
       const trimmedFinal = finalChunk.trim();
+      const isStandbyGated = requireWakeWordEnabled && Date.now() >= armedUntilMs;
       if (trimmedInterim) {
-        emitLevel(0.55);
-        emitState({
-          ...state,
-          userSubtitle: trimmedInterim,
-        });
+        if (!isStandbyGated || matchOrbisWakeWord(trimmedInterim, options.wakeWord).matched) {
+          emitLevel(0.55);
+          emitState({
+            ...state,
+            userSubtitle: trimmedInterim,
+          });
+        }
       }
       if (trimmedFinal) {
         recognitionErrorCount = 0;
+        if (isStandbyGated) {
+          const match = matchOrbisWakeWord(trimmedFinal, options.wakeWord);
+          if (!match.matched) {
+            return;
+          }
+          if (match.isStandaloneWake) {
+            armWakeWindow(WAKE_ARM_WINDOW_MS);
+            emitLevel(0.25);
+            emitState({
+              ...state,
+              phase: "listening",
+              userSubtitle: "",
+              standbyWakeWord: false,
+              errorMessage: null,
+            });
+            return;
+          }
+          emitLevel(0.15);
+          commitTextUtterance(match.remainder);
+          return;
+        }
+        armedUntilMs = 0;
+        clearWakeArmTimer();
         emitLevel(0.15);
         commitTextUtterance(trimmedFinal);
       }
@@ -1013,12 +1194,16 @@ export function createOrbisVoiceController(
           return;
         }
         socketReady = true;
+        serverSessionRequiresWakeWord = requireWakeWordEnabled;
         sendMessage({
           type: "start",
           language,
           mode,
           voiceReply: !muted,
           ...(options.wakeWord ? { wakeWord: options.wakeWord } : {}),
+          ...(requireWakeWordEnabled ? { requireWakeWord: true } : {}),
+          ...(currentActiveProjectId ? { activeProjectId: currentActiveProjectId } : {}),
+          ...(currentActiveThreadId ? { activeThreadId: currentActiveThreadId } : {}),
         });
         if (!settled) {
           settled = true;
@@ -1034,7 +1219,24 @@ export function createOrbisVoiceController(
             if (parsed.value.type === "audio_meta") {
               lastAudioMimeType = parsed.value.mimeType;
             }
-            emitState(reduceOrbisVoiceEvent(state, parsed.value));
+            if (parsed.value.type === "wake_ack") {
+              armWakeWindow(WAKE_ARM_WINDOW_MS);
+            } else if (parsed.value.type === "follow_up_window") {
+              armWakeWindow(parsed.value.durationMs);
+            }
+            const reduced = reduceOrbisVoiceEvent(state, parsed.value);
+            if (
+              parsed.value.type === "state" &&
+              parsed.value.phase === "listening" &&
+              requireWakeWordEnabled
+            ) {
+              emitState({
+                ...reduced,
+                standbyWakeWord: Date.now() >= armedUntilMs,
+              });
+            } else {
+              emitState(reduced);
+            }
           }
           return;
         }
@@ -1095,6 +1297,7 @@ export function createOrbisVoiceController(
       phase: listeningActive ? "listening" : "idle",
       activeTurnId: bumpedTurnId,
       errorMessage: null,
+      pendingApproval: null,
     });
     sendMessage({
       type: "barge_in",
@@ -1153,10 +1356,43 @@ export function createOrbisVoiceController(
         stopPlayback();
       }
     },
+    setRequireWakeWord: (enabled: boolean) => {
+      requireWakeWordEnabled = enabled;
+      armedUntilMs = 0;
+      clearWakeArmTimer();
+      emitState({
+        ...state,
+        followUpRemainingMs: 0,
+        standbyWakeWord: enabled && state.phase !== "thinking" && state.phase !== "speaking",
+      });
+    },
+    updateContext: (context) => {
+      const nextProjectId =
+        context.activeProjectId !== undefined
+          ? context.activeProjectId?.trim() || null
+          : currentActiveProjectId;
+      const nextThreadId =
+        context.activeThreadId !== undefined
+          ? context.activeThreadId?.trim() || null
+          : currentActiveThreadId;
+      if (nextProjectId === currentActiveProjectId && nextThreadId === currentActiveThreadId) {
+        return;
+      }
+      currentActiveProjectId = nextProjectId;
+      currentActiveThreadId = nextThreadId;
+      if (socket && socket.readyState === WebSocket.OPEN) {
+        sendMessage({
+          type: "context_update",
+          activeProjectId: currentActiveProjectId,
+          activeThreadId: currentActiveThreadId,
+        });
+      }
+    },
     unlockAudio,
     dispose: () => {
       disposed = true;
       listeningActive = false;
+      clearWakeArmTimer();
       stopPlayback();
       stopSpeechRecognition();
       stopPcmCapture();

@@ -1,25 +1,50 @@
-import type { DesktopVoiceSettingsStatus } from "@t3tools/contracts";
+import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import { ManagedRelay } from "@t3tools/client-runtime/relay";
+import { getCloudSpeechKeys } from "@t3tools/client-runtime/voice-input";
+import {
+  DEFAULT_ORBIS_WAKE_LOCAL_MODEL_ID,
+  DEFAULT_SERVER_SETTINGS,
+  type DesktopVoiceMicrophonePermission,
+  type DesktopVoiceSettingsStatus,
+  type OrbisVoiceBackgroundReaction,
+} from "@t3tools/contracts";
 import {
   buildAndroidHttpShortcutsImportJson,
   buildIosShortcutConfig,
   type HandsFreeCaptureMode,
   type IosShortcutConfig,
 } from "@t3tools/shared/handsFreeShortcuts";
+import { useAtomValue } from "@effect/atom-react";
+import { AtomRegistry } from "effect/reactivity";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { msg, T, useGT, Var } from "gt-react";
 import {
   AudioLinesIcon,
   CheckIcon,
   CopyIcon,
   DownloadIcon,
+  MicIcon,
+  PauseIcon,
   PlayIcon,
   RadioIcon,
+  Settings2Icon,
   SmartphoneIcon,
+  VolumeXIcon,
 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
-import { m } from "~/i18n/messages";
+import { connectionAtomRuntime } from "~/connection/runtime";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
+import { useMergedSettings, useUpdateEnvironmentSettings } from "~/hooks/useSettings";
+import { useStableCallback } from "~/hooks/useStableCallback";
+import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { runEnvironmentSpeech } from "~/speech/runEnvironmentSpeech";
+import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
+import { primaryServerSettingsAtom, serverEnvironment } from "~/state/server";
+import { usePreparedConnection } from "~/state/session";
 import { openOrbisVoiceOrb } from "../voice/OrbisVoiceOrbOverlay";
 import { Alert, AlertDescription } from "../ui/alert";
 import { Badge } from "../ui/badge";
@@ -27,14 +52,197 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Switch } from "../ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
 type PhonePlatformTab = "ios" | "android";
 type CopyTarget = "endpoint" | "headers" | "curl" | "json";
 type DesktopVoiceMode = DesktopVoiceSettingsStatus["mode"];
+type FollowUpWindowOption = "0" | "6" | "10";
+
+export type WakeEngineState =
+  | { readonly status: "idle" }
+  | { readonly status: "bootstrapping"; readonly modelId: string | null }
+  | { readonly status: "cloud"; readonly cloudProviderLabel: string | null }
+  | { readonly status: "local_ready"; readonly modelId: string | null }
+  | { readonly status: "downloading"; readonly modelId: string | null }
+  | { readonly status: "error"; readonly message: string };
+
+export const LIGHTWEIGHT_ORBIS_WAKE_LOCAL_MODEL_ID = "handy-computer/whisper-small-gguf";
+
+export function formatWakeModelLabel(modelId: string | null | undefined): string {
+  if (!modelId || modelId === DEFAULT_ORBIS_WAKE_LOCAL_MODEL_ID) {
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- model catalog name stays in English
+    return "Qwen3-ASR 0.6B (ID+EN)";
+  }
+  if (modelId === LIGHTWEIGHT_ORBIS_WAKE_LOCAL_MODEL_ID) {
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- model catalog name stays in English
+    return "Whisper Small";
+  }
+  if (modelId === "handy-computer/whisper-base-gguf") {
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- model catalog name stays in English
+    return "Whisper Base";
+  }
+  return modelId;
+}
+
+interface BootstrapWakeModelResponse {
+  readonly ready: boolean;
+  readonly provider: "cloud" | "local" | "none";
+  readonly downloading: boolean;
+  readonly modelId: string | null;
+  readonly reason?: string;
+}
 
 const DEFAULT_GLOBAL_HOTKEY = "CmdOrCtrl+Shift+O";
+
+function buildBootstrapWakeModelUrl(httpBaseUrl: string): string {
+  const url = new URL(httpBaseUrl);
+  const trimmedPath = url.pathname.replace(/\/+$/u, "");
+  url.pathname = `${trimmedPath}/api/voice/bootstrap-wake-model`;
+  return url.toString();
+}
+
+async function resolveBootstrapRequestAuth(
+  prepared: PreparedConnection,
+  url: string,
+): Promise<
+  | {
+      readonly ok: true;
+      readonly headers: Record<string, string>;
+      readonly credentials: RequestCredentials;
+    }
+  | { readonly ok: false; readonly message: string }
+> {
+  const auth = prepared.httpAuthorization;
+  if (auth === null) {
+    return { ok: true, headers: {}, credentials: "include" };
+  }
+  if (auth._tag === "Bearer") {
+    return {
+      ok: true,
+      headers: { Authorization: `Bearer ${auth.token}` },
+      credentials: "omit",
+    };
+  }
+  try {
+    const proof = await Effect.runPromise(
+      AtomRegistry.getResult(appAtomRegistry, connectionAtomRuntime).pipe(
+        Effect.flatMap((context) =>
+          Effect.provide(
+            Effect.flatMap(Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner), (signer) => {
+              if (Option.isNone(signer)) {
+                return Effect.succeed<string | null>(null);
+              }
+              return signer.value
+                .createProof({
+                  method: "POST",
+                  url,
+                  accessToken: auth.accessToken,
+                })
+                .pipe(Effect.map((value): string | null => value));
+            }),
+            context,
+          ),
+        ),
+      ),
+    );
+    if (proof === null) {
+      return {
+        ok: false,
+        message: m(msg("Could not authorize the voice engine request.")),
+      };
+    }
+    return {
+      ok: true,
+      headers: {
+        Authorization: `DPoP ${auth.accessToken}`,
+        DPoP: proof,
+      },
+      credentials: "omit",
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      message:
+        error instanceof Error
+          ? error.message
+          : m(msg("Could not authorize the voice engine request.")),
+    };
+  }
+}
+
+async function bootstrapWakeModelRequest(
+  prepared: PreparedConnection,
+  modelId: string = DEFAULT_ORBIS_WAKE_LOCAL_MODEL_ID,
+): Promise<
+  | { readonly ok: true; readonly data: BootstrapWakeModelResponse }
+  | { readonly ok: false; readonly message: string }
+> {
+  const url = buildBootstrapWakeModelUrl(prepared.httpBaseUrl);
+  const auth = await resolveBootstrapRequestAuth(prepared, url);
+  if (!auth.ok) {
+    return auth;
+  }
+  try {
+    const response = await fetch(url, {
+      method: "POST",
+      credentials: auth.credentials,
+      headers: {
+        ...auth.headers,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ modelId }),
+    });
+    if (!response.ok) {
+      return {
+        ok: false,
+        message: `HTTP ${response.status}`,
+      };
+    }
+    const data = (await response.json()) as BootstrapWakeModelResponse;
+    return { ok: true, data };
+  } catch (error) {
+    return {
+      ok: false,
+      message:
+        error instanceof Error ? error.message : m(msg("Could not prepare the wake-word engine.")),
+    };
+  }
+}
+
+export async function resolveWakeEngineState(
+  prepared: PreparedConnection,
+  modelId: string,
+  unavailableLabel: string,
+): Promise<WakeEngineState> {
+  const res = await bootstrapWakeModelRequest(prepared, modelId);
+  if (!res.ok) {
+    return { status: "error", message: res.message };
+  }
+  if (res.data.provider === "cloud" && res.data.ready) {
+    let cloudProviderLabel: string | null = null;
+    try {
+      const keys = await runEnvironmentSpeech(getCloudSpeechKeys(prepared));
+      if (keys.groq) cloudProviderLabel = "Groq Whisper v3 Turbo";
+      else if (keys.openai) cloudProviderLabel = "OpenAI Cloud Voice";
+    } catch {
+      cloudProviderLabel = null;
+    }
+    return { status: "cloud", cloudProviderLabel };
+  }
+  if (res.data.downloading) {
+    return { status: "downloading", modelId: res.data.modelId ?? modelId };
+  }
+  if (res.data.ready) {
+    return { status: "local_ready", modelId: res.data.modelId ?? modelId };
+  }
+  return {
+    status: "error",
+    message: res.data.reason || unavailableLabel,
+  };
+}
 
 function readDefaultBaseUrl(): string {
   if (typeof window !== "undefined" && window.location?.origin) {
@@ -99,16 +307,40 @@ function downloadJsonFile(filename: string, contents: string): void {
   URL.revokeObjectURL(url);
 }
 
+function resolveFollowUpWindowOption(seconds: number | undefined): FollowUpWindowOption {
+  if (seconds === 0) return "0";
+  if (seconds === 10) return "10";
+  return "6";
+}
+
 export function HandsFreeVoiceSection() {
   const gt = useGT();
   const hasDesktopVoiceBridge =
     typeof window !== "undefined" && typeof window.desktopBridge?.getVoiceSettings === "function";
+
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const { environments } = useEnvironments();
+  const targetEnvironmentId = primaryEnvironmentId ?? environments[0]?.environmentId ?? null;
+  const prepared = Option.getOrNull(usePreparedConnection(targetEnvironmentId));
+  const targetServerSettings = useAtomValue(
+    targetEnvironmentId === null
+      ? primaryServerSettingsAtom
+      : serverEnvironment.settingsValueAtom(targetEnvironmentId),
+  );
+  const orbisVoice = useMergedSettings(
+    targetServerSettings ?? DEFAULT_SERVER_SETTINGS,
+    (settings) => settings.orbisVoice,
+  );
+  const updateTargetSettings = useUpdateEnvironmentSettings(targetEnvironmentId);
+  const preferredWakeModelId =
+    orbisVoice.preferredLocalWakeModelId || DEFAULT_ORBIS_WAKE_LOCAL_MODEL_ID;
 
   const [desktopStatus, setDesktopStatus] = useState<DesktopVoiceSettingsStatus | null>(null);
   const [desktopLoadFailed, setDesktopLoadFailed] = useState(false);
   const [desktopBusy, setDesktopBusy] = useState(false);
   const [desktopActionError, setDesktopActionError] = useState("");
   const [hotkeyDraft, setHotkeyDraft] = useState<string | null>(null);
+  const [wakeEngineState, setWakeEngineState] = useState<WakeEngineState>({ status: "idle" });
 
   const [platformTab, setPlatformTab] = useState<PhonePlatformTab>("ios");
   const [captureMode, setCaptureMode] = useState<HandsFreeCaptureMode>("text");
@@ -132,12 +364,26 @@ export function HandsFreeVoiceSection() {
   const iosTabRef = useRef<HTMLButtonElement>(null);
   const androidTabRef = useRef<HTMLButtonElement>(null);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads desktop Tauri hands-free hotkey and KWS status from desktopBridge
-  useEffect(() => {
+  const refreshDesktopVoiceStatus = useStableCallback(async () => {
     const getVoiceSettings = window.desktopBridge?.getVoiceSettings;
-    if (!getVoiceSettings) return;
+    if (!getVoiceSettings) return null;
+    try {
+      const status = await getVoiceSettings();
+      setDesktopStatus(status);
+      setDesktopLoadFailed(false);
+      return status;
+    } catch {
+      setDesktopLoadFailed(true);
+      return null;
+    }
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads desktop Tauri hands-free status and subscribes to HUD daemon phase transitions
+  useEffect(() => {
+    const bridge = window.desktopBridge;
+    if (!bridge?.getVoiceSettings) return;
     let cancelled = false;
-    void getVoiceSettings().then(
+    void bridge.getVoiceSettings().then(
       (status) => {
         if (!cancelled) {
           setDesktopStatus(status);
@@ -148,10 +394,16 @@ export function HandsFreeVoiceSection() {
         if (!cancelled) setDesktopLoadFailed(true);
       },
     );
+    const unsubscribeHud = bridge.onVoiceHudState?.(() => {
+      if (!cancelled) {
+        void refreshDesktopVoiceStatus();
+      }
+    });
     return () => {
       cancelled = true;
+      unsubscribeHud?.();
     };
-  }, []);
+  }, [refreshDesktopVoiceStatus]);
 
   const currentMode: DesktopVoiceMode = desktopStatus?.mode ?? "ptt";
   const currentHotkey = hotkeyDraft ?? desktopStatus?.hotkey ?? DEFAULT_GLOBAL_HOTKEY;
@@ -160,9 +412,38 @@ export function HandsFreeVoiceSection() {
     currentHotkey.trim().length > 0 &&
     currentHotkey.trim() !== desktopStatus.hotkey;
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs wake-word engine readiness when Always-On mode is active or downloading
+  useEffect(() => {
+    if (!prepared || currentMode !== "wake-word") return;
+    let cancelled = false;
+    let timer: number | undefined;
+
+    const checkEngine = async () => {
+      const next = await resolveWakeEngineState(
+        prepared,
+        preferredWakeModelId,
+        gt`Speech engine unavailable.`,
+      );
+      if (cancelled) return;
+      setWakeEngineState(next);
+      if (next.status === "downloading") {
+        timer = window.setTimeout(() => void checkEngine(), 2_500);
+      }
+    };
+
+    void checkEngine();
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [prepared, currentMode, preferredWakeModelId, gt]);
+
   const applyDesktopSettings = async (patch: {
     readonly mode?: DesktopVoiceMode;
     readonly hotkey?: string;
+    readonly backgroundReaction?: OrbisVoiceBackgroundReaction;
+    readonly followUpWindowSeconds?: number;
+    readonly muteMinutes?: number | null;
   }) => {
     const bridge = window.desktopBridge;
     if (!bridge?.setVoiceSettings || desktopBusy) return;
@@ -177,6 +458,68 @@ export function HandsFreeVoiceSection() {
     } catch (error) {
       setDesktopActionError(
         error instanceof Error ? error.message : gt`Could not update desktop voice settings.`,
+      );
+    }
+    setDesktopBusy(false);
+  };
+
+  const handleRequestMicrophonePermission = async () => {
+    const bridge = window.desktopBridge;
+    if (!bridge?.requestMicrophonePermission || desktopBusy) return;
+    setDesktopBusy(true);
+    setDesktopActionError("");
+    try {
+      await bridge.requestMicrophonePermission();
+      await refreshDesktopVoiceStatus();
+    } catch (error) {
+      setDesktopActionError(
+        error instanceof Error ? error.message : gt`Could not request microphone permission.`,
+      );
+    }
+    setDesktopBusy(false);
+  };
+
+  const handleOpenMicSettings = async () => {
+    const bridge = window.desktopBridge;
+    if (!bridge?.openOsPermissionPane) return;
+    await bridge.openOsPermissionPane("microphone");
+  };
+
+  const enableAlwaysOnOrbis = async () => {
+    const bridge = window.desktopBridge;
+    if (!bridge?.setVoiceSettings || desktopBusy) return;
+    setDesktopBusy(true);
+    setDesktopActionError("");
+
+    let micPermission: DesktopVoiceMicrophonePermission | undefined =
+      desktopStatus?.microphonePermission;
+    if (micPermission === "not_determined" && bridge.requestMicrophonePermission) {
+      try {
+        micPermission = await bridge.requestMicrophonePermission();
+      } catch {
+        micPermission = undefined;
+      }
+    }
+
+    if (prepared) {
+      setWakeEngineState({ status: "bootstrapping", modelId: preferredWakeModelId });
+      const next = await resolveWakeEngineState(
+        prepared,
+        preferredWakeModelId,
+        gt`Speech engine unavailable.`,
+      );
+      setWakeEngineState(next);
+    }
+
+    try {
+      const next = await bridge.setVoiceSettings({ mode: "wake-word" });
+      setDesktopStatus({
+        ...next,
+        ...(micPermission !== undefined ? { microphonePermission: micPermission } : {}),
+      });
+    } catch (error) {
+      setDesktopActionError(
+        error instanceof Error ? error.message : gt`Could not enable Always-On 'Orbis'.`,
       );
     }
     setDesktopBusy(false);
@@ -231,8 +574,127 @@ export function HandsFreeVoiceSection() {
 
   const modeLabels: Record<DesktopVoiceMode, string> = {
     ptt: gt`Push-to-Talk (0% idle CPU)`,
-    "wake-word": gt`Wake word (Opt-in local KWS)`,
+    "wake-word": gt`Always-On 'Orbis' (Background)`,
     off: gt`Off`,
+  };
+
+  const backgroundReaction: OrbisVoiceBackgroundReaction =
+    desktopStatus?.backgroundReaction ?? "hud-pill";
+  const backgroundReactionLabels: Record<OrbisVoiceBackgroundReaction, string> = {
+    "hud-pill": gt`Floating Pill HUD (Seamless)`,
+    "open-orb": gt`Open Full Orbis Orb`,
+  };
+
+  const followUpOption = resolveFollowUpWindowOption(desktopStatus?.followUpWindowSeconds);
+  const followUpLabels: Record<FollowUpWindowOption, string> = {
+    "0": gt`Off (0s)`,
+    "6": gt`6 seconds (Recommended)`,
+    "10": gt`10 seconds`,
+  };
+
+  const micPermission = desktopStatus?.microphonePermission;
+  const daemonState = desktopStatus?.daemonState;
+  const isDaemonMuted = daemonState === "muted" || Boolean(desktopStatus?.mutedUntil);
+
+  const renderDaemonBadge = () => {
+    if (!desktopStatus) return null;
+    if (daemonState === "standby") {
+      return (
+        <Badge variant="success" size="sm">
+          <T>Listening for 'Orbis'</T>
+        </Badge>
+      );
+    }
+    if (
+      daemonState === "armed" ||
+      daemonState === "capturing" ||
+      daemonState === "thinking" ||
+      daemonState === "speaking" ||
+      daemonState === "follow_up"
+    ) {
+      return (
+        <Badge variant="info" size="sm">
+          <T>Active</T>
+        </Badge>
+      );
+    }
+    if (daemonState === "muted") {
+      return (
+        <Badge variant="secondary" size="sm">
+          <T>Muted</T>
+        </Badge>
+      );
+    }
+    if (daemonState === "error") {
+      return (
+        <Badge variant="warning" size="sm">
+          {desktopStatus.daemonError || gt`Daemon error`}
+        </Badge>
+      );
+    }
+    if (daemonState === "off") {
+      return (
+        <Badge variant="outline" size="sm">
+          <T>Paused</T>
+        </Badge>
+      );
+    }
+    return (
+      <Badge
+        variant={
+          desktopStatus.kwsRunning
+            ? "success"
+            : desktopStatus.kwsBinaryInstalled
+              ? "secondary"
+              : "outline"
+        }
+        size="sm"
+      >
+        {desktopStatus.kwsRunning ? (
+          <T>Listening for 'Orbis'</T>
+        ) : desktopStatus.kwsBinaryInstalled ? (
+          <T>Engine ready</T>
+        ) : (
+          <T>Paused</T>
+        )}
+      </Badge>
+    );
+  };
+
+  const renderVoiceEngineBadge = () => {
+    switch (wakeEngineState.status) {
+      case "cloud":
+        return (
+          <Badge variant="success" size="sm">
+            {wakeEngineState.cloudProviderLabel ?? gt`Cloud AI Voice`}
+          </Badge>
+        );
+      case "local_ready":
+        return (
+          <Badge variant="success" size="sm">
+            <T>
+              <Var>{formatWakeModelLabel(wakeEngineState.modelId)}</Var> Ready
+            </T>
+          </Badge>
+        );
+      case "downloading":
+      case "bootstrapping":
+        return (
+          <Badge variant="info" size="sm">
+            <T>
+              Preparing <Var>{formatWakeModelLabel(wakeEngineState.modelId)}</Var>…
+            </T>
+          </Badge>
+        );
+      case "error":
+        return (
+          <Badge variant="warning" size="sm">
+            {wakeEngineState.message}
+          </Badge>
+        );
+      case "idle":
+        return null;
+    }
   };
 
   return (
@@ -247,51 +709,29 @@ export function HandsFreeVoiceSection() {
           </Button>
         }
       />
+      <SettingsRow
+        title={gt`Auto-use my AI provider keys for voice`}
+        description={gt`Orbis reuses your existing Groq, OpenAI, or Gemini key for instant voice accuracy without re-entering keys.`}
+        control={
+          <Switch
+            checked={orbisVoice.reuseProviderCredentials}
+            onCheckedChange={(checked) =>
+              updateTargetSettings({
+                orbisVoice: {
+                  ...orbisVoice,
+                  reuseProviderCredentials: Boolean(checked),
+                },
+              })
+            }
+            aria-label={gt`Auto-use my AI provider keys for voice`}
+          />
+        }
+      />
       {hasDesktopVoiceBridge ? (
         <>
           <SettingsRow
-            title={gt`Desktop trigger mode`}
-            description={gt`Push-to-Talk uses 0% idle CPU. Wake-word runs an opt-in local keyword spotter.`}
-            control={
-              <Select
-                value={currentMode}
-                disabled={desktopBusy || !desktopStatus}
-                onValueChange={(value) => {
-                  if (value === "ptt" || value === "wake-word" || value === "off") {
-                    void applyDesktopSettings({ mode: value });
-                  }
-                }}
-              >
-                <SelectTrigger size="sm" aria-label={gt`Desktop trigger mode`}>
-                  <SelectValue>{modeLabels[currentMode]}</SelectValue>
-                </SelectTrigger>
-                <SelectPopup align="end" alignItemWithTrigger={false}>
-                  <SelectItem value="ptt">
-                    <span className="flex flex-col">
-                      <T>Push-to-Talk</T>
-                      <span className="text-xs text-muted-foreground">
-                        <T>0% idle CPU, triggered by your global hotkey</T>
-                      </span>
-                    </span>
-                  </SelectItem>
-                  <SelectItem value="wake-word">
-                    <span className="flex flex-col">
-                      <T>Wake word</T>
-                      <span className="text-xs text-muted-foreground">
-                        <T>Opt-in local keyword spotter</T>
-                      </span>
-                    </span>
-                  </SelectItem>
-                  <SelectItem value="off">
-                    <T>Off</T>
-                  </SelectItem>
-                </SelectPopup>
-              </Select>
-            }
-          />
-          <SettingsRow
-            title={gt`Global hotkey & wake word`}
-            description={gt`Press the global shortcut anywhere to open Orbis hands-free voice capture.`}
+            title={gt`Always-On 'Orbis' (Background)`}
+            description={gt`Say "Orbis" anytime without opening the window. After a 1-time Allow on macOS (or immediately on Windows), mic access stays automatic with zero popups and works while minimized to tray (Auto-unload).`}
             status={
               <div className="flex flex-wrap items-center gap-1.5 pt-1">
                 {desktopLoadFailed ? (
@@ -300,45 +740,196 @@ export function HandsFreeVoiceSection() {
                   </Badge>
                 ) : desktopStatus ? (
                   <>
-                    <Badge
-                      variant={desktopStatus.hotkeyRegistered ? "success" : "warning"}
-                      size="sm"
-                    >
-                      {desktopStatus.hotkeyRegistered ? (
-                        <T>Hotkey registered</T>
-                      ) : (
-                        <T>Hotkey not registered</T>
-                      )}
-                    </Badge>
-                    <Badge
-                      variant={
-                        desktopStatus.kwsRunning
-                          ? "success"
-                          : desktopStatus.kwsBinaryInstalled
-                            ? "secondary"
-                            : "outline"
-                      }
-                      size="sm"
-                    >
-                      {desktopStatus.kwsRunning ? (
-                        <T>KWS running</T>
-                      ) : desktopStatus.kwsBinaryInstalled ? (
-                        <T>KWS binary ready</T>
-                      ) : (
-                        <T>KWS binary missing</T>
-                      )}
-                    </Badge>
+                    {micPermission === "granted" ? (
+                      <Badge variant="success" size="sm">
+                        <T>Mic Allowed</T>
+                      </Badge>
+                    ) : micPermission === "not_determined" ? (
+                      <Badge variant="warning" size="sm">
+                        <T>Mic Permission Needed</T>
+                      </Badge>
+                    ) : micPermission === "denied" ? (
+                      <Badge variant="error" size="sm">
+                        <T>Mic Blocked in OS</T>
+                      </Badge>
+                    ) : null}
+                    {renderDaemonBadge()}
+                    {renderVoiceEngineBadge()}
                   </>
                 ) : (
                   <Badge variant="outline" size="sm">
                     <T>Checking status…</T>
                   </Badge>
                 )}
-                {desktopStatus?.hotkeyError ? (
-                  <span className="text-xs text-destructive">{desktopStatus.hotkeyError}</span>
-                ) : null}
                 {desktopActionError ? (
                   <span className="text-xs text-destructive">{desktopActionError}</span>
+                ) : null}
+              </div>
+            }
+            control={
+              <div className="flex flex-wrap items-center gap-1.5 @min-[32rem]/settings-row:justify-end">
+                {micPermission === "not_determined" &&
+                typeof window.desktopBridge?.requestMicrophonePermission === "function" ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={desktopBusy}
+                    onClick={() => void handleRequestMicrophonePermission()}
+                  >
+                    <MicIcon aria-hidden />
+                    <T>Allow Microphone</T>
+                  </Button>
+                ) : null}
+                {micPermission === "denied" &&
+                typeof window.desktopBridge?.openOsPermissionPane === "function" ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={desktopBusy}
+                    onClick={() => void handleOpenMicSettings()}
+                  >
+                    <Settings2Icon aria-hidden />
+                    <T>Open Mic Settings</T>
+                  </Button>
+                ) : null}
+                {currentMode === "wake-word" ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={desktopBusy || !desktopStatus}
+                    onClick={() =>
+                      void applyDesktopSettings({
+                        muteMinutes: isDaemonMuted ? 0 : 15,
+                      })
+                    }
+                  >
+                    {isDaemonMuted ? <PlayIcon aria-hidden /> : <VolumeXIcon aria-hidden />}
+                    {isDaemonMuted ? <T>Resume</T> : <T>Mute 15m</T>}
+                  </Button>
+                ) : (
+                  <Button
+                    size="sm"
+                    disabled={desktopBusy || !desktopStatus}
+                    onClick={() => void enableAlwaysOnOrbis()}
+                  >
+                    <MicIcon aria-hidden />
+                    <T>Enable Always-On 'Orbis'</T>
+                  </Button>
+                )}
+                <Select
+                  value={currentMode}
+                  disabled={desktopBusy || !desktopStatus}
+                  onValueChange={(value) => {
+                    if (value === "wake-word") {
+                      void enableAlwaysOnOrbis();
+                      return;
+                    }
+                    if (value === "ptt" || value === "off") {
+                      void applyDesktopSettings({ mode: value });
+                    }
+                  }}
+                >
+                  <SelectTrigger size="sm" aria-label={gt`Desktop trigger mode`}>
+                    <SelectValue>{modeLabels[currentMode]}</SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup align="end" alignItemWithTrigger={false}>
+                    <SelectItem value="ptt">
+                      <span className="flex flex-col">
+                        <T>Push-to-Talk</T>
+                        <span className="text-xs text-muted-foreground">
+                          <T>0% idle CPU, triggered by your global hotkey</T>
+                        </span>
+                      </span>
+                    </SelectItem>
+                    <SelectItem value="wake-word">
+                      <span className="flex flex-col">
+                        <T>Always-On 'Orbis' (Background)</T>
+                        <span className="text-xs text-muted-foreground">
+                          <T>Built-in background wake-word &amp; auto model setup</T>
+                        </span>
+                      </span>
+                    </SelectItem>
+                    <SelectItem value="off">
+                      <T>Off</T>
+                    </SelectItem>
+                  </SelectPopup>
+                </Select>
+              </div>
+            }
+          />
+          <SettingsRow
+            title={gt`Background reaction`}
+            description={gt`Choose how Orbis appears when you speak "Orbis" while working in other apps.`}
+            control={
+              <Select
+                value={backgroundReaction}
+                disabled={desktopBusy || !desktopStatus}
+                onValueChange={(value) => {
+                  if (value === "hud-pill" || value === "open-orb") {
+                    void applyDesktopSettings({ backgroundReaction: value });
+                  }
+                }}
+              >
+                <SelectTrigger size="sm" aria-label={gt`Background reaction`}>
+                  <SelectValue>{backgroundReactionLabels[backgroundReaction]}</SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  <SelectItem value="hud-pill">
+                    <T>Floating Pill HUD (Seamless)</T>
+                  </SelectItem>
+                  <SelectItem value="open-orb">
+                    <T>Open Full Orbis Orb</T>
+                  </SelectItem>
+                </SelectPopup>
+              </Select>
+            }
+          />
+          <SettingsRow
+            title={gt`Follow-up window`}
+            description={gt`Keep listening briefly after each reply so you can follow up without saying "Orbis" again.`}
+            control={
+              <Select
+                value={followUpOption}
+                disabled={desktopBusy || !desktopStatus}
+                onValueChange={(value) => {
+                  if (value === "0" || value === "6" || value === "10") {
+                    void applyDesktopSettings({ followUpWindowSeconds: Number(value) });
+                  }
+                }}
+              >
+                <SelectTrigger size="sm" aria-label={gt`Follow-up window`}>
+                  <SelectValue>{followUpLabels[followUpOption]}</SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  <SelectItem value="0">
+                    <T>Off (0s)</T>
+                  </SelectItem>
+                  <SelectItem value="6">
+                    <T>6 seconds (Recommended)</T>
+                  </SelectItem>
+                  <SelectItem value="10">
+                    <T>10 seconds</T>
+                  </SelectItem>
+                </SelectPopup>
+              </Select>
+            }
+          />
+          <SettingsRow
+            title={gt`Global hotkey`}
+            description={gt`Press the global shortcut anywhere to open Orbis hands-free voice capture.`}
+            status={
+              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                {desktopStatus ? (
+                  <Badge variant={desktopStatus.hotkeyRegistered ? "success" : "warning"} size="sm">
+                    {desktopStatus.hotkeyRegistered ? (
+                      <T>Hotkey registered</T>
+                    ) : (
+                      <T>Hotkey not registered</T>
+                    )}
+                  </Badge>
+                ) : null}
+                {desktopStatus?.hotkeyError ? (
+                  <span className="text-xs text-destructive">{desktopStatus.hotkeyError}</span>
                 ) : null}
               </div>
             }
@@ -384,23 +975,25 @@ export function HandsFreeVoiceSection() {
                   }
                   onClick={() => void triggerDesktopTest()}
                 >
-                  <PlayIcon />
+                  <PlayIcon aria-hidden />
                   <T>Test trigger</T>
                 </Button>
+                {currentMode === "wake-word" &&
+                desktopStatus &&
+                desktopStatus.engineKind === "builtin-daemon" ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={desktopBusy}
+                    onClick={() => void applyDesktopSettings({ mode: "ptt" })}
+                  >
+                    <PauseIcon aria-hidden />
+                    <T>Pause daemon</T>
+                  </Button>
+                ) : null}
               </div>
             }
-          >
-            {desktopStatus && !desktopStatus.kwsBinaryInstalled ? (
-              <p className="pb-2 text-xs text-muted-foreground">
-                <T>
-                  Wake-word helper path:{" "}
-                  <code>
-                    <Var>{desktopStatus.kwsBinaryPath}</Var>
-                  </code>
-                </T>
-              </p>
-            ) : null}
-          </SettingsRow>
+          />
         </>
       ) : null}
 

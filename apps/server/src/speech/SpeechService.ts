@@ -127,6 +127,22 @@ const isSpeechError = Schema.is(
 type LoadedModel = Awaited<ReturnType<typeof loadNativeSpeechModel>>;
 type SpeechModels = { readonly models: ReadonlyArray<EnvironmentSpeechModel> };
 
+function recognitionPromptOptions(
+  inference: Pick<LoadedModel, "supportsVocabulary" | "supportsInitialPrompt" | "acceptsWhisper">,
+  recognitionWords: readonly string[],
+  translateToEnglish: boolean,
+) {
+  if (recognitionWords.length === 0) return {};
+  // The vocabulary capability guarantees plain transcription, not translation.
+  if (inference.supportsVocabulary) {
+    return translateToEnglish ? {} : { vocabulary: recognitionWords };
+  }
+  if (inference.supportsInitialPrompt && inference.acceptsWhisper) {
+    return { family: { kind: "whisper" as const, initialPrompt: recognitionWords.join(", ") } };
+  }
+  return {};
+}
+
 export type SpeechStream = {
   readonly feed: (
     pcm: Uint8Array,
@@ -631,15 +647,17 @@ const make = Effect.gen(function* () {
             const dictionary = normalizeSpeechCustomWords(options.speechCustomWords);
             const customWords = dictionary.map(({ term }) => term);
             const recognitionWords = speechRecognitionWords(options.speechHints, customWords);
-            // The vocabulary capability guarantees plain transcription, not translation.
-            const vocabularyFor = (inference: LoadedModel) =>
-              inference.supportsVocabulary && !translateToEnglish ? recognitionWords : [];
             const transcribeWith = (inference: LoadedModel) =>
               Effect.tryPromise({
                 try: (signal) => {
                   // Interruption kills the isolated process; the next request reloads the model.
                   signal.addEventListener("abort", () => dropModel(inference), { once: true });
                   const hint = nativeSpeechLanguage(inference.languages, language);
+                  const promptOptions = recognitionPromptOptions(
+                    inference,
+                    recognitionWords,
+                    translateToEnglish,
+                  );
                   return inference.transcribe(
                     pcm,
                     {
@@ -648,9 +666,7 @@ const make = Effect.gen(function* () {
                       ...(translateToEnglish
                         ? { task: "translate" as const, targetLanguage: "en" as const }
                         : {}),
-                      ...(vocabularyFor(inference).length > 0
-                        ? { vocabulary: recognitionWords }
-                        : {}),
+                      ...promptOptions,
                     },
                     options.speechSilenceFiltering,
                     vadPath,
@@ -683,10 +699,10 @@ const make = Effect.gen(function* () {
                 );
               }),
             );
-            const correct = makeSpeechTextCorrector(
-              vocabularyFor(inference).length > 0 ? [] : customWords,
-              dictionary,
-            );
+            const usedVocabulary =
+              "vocabulary" in
+              recognitionPromptOptions(inference, recognitionWords, translateToEnglish);
+            const correct = makeSpeechTextCorrector(usedVocabulary ? [] : customWords, dictionary);
             return finalizeTranscript(
               correct(result.text),
               options,
@@ -775,22 +791,26 @@ const make = Effect.gen(function* () {
         !streamModel.supportsStreaming &&
         streamModel.supportsTranslation &&
         language !== "en";
-      const vocabulary =
-        streamModel.supportsVocabulary && !translateToEnglish && recognitionWords.length
-          ? recognitionWords
-          : undefined;
+      const promptOptions = recognitionPromptOptions(
+        streamModel,
+        recognitionWords,
+        translateToEnglish,
+      );
       const hint = nativeSpeechLanguage(streamModel.languages, language);
       await streamModel.begin(
         {
           timestamps: "none",
           ...(hint ? { language: hint } : {}),
           ...(translateToEnglish ? { task: "translate", targetLanguage: "en" } : {}),
-          ...(vocabulary ? { vocabulary } : {}),
+          ...promptOptions,
         },
         options.speechSilenceFiltering,
         vadPath,
       );
-      correct = makeSpeechTextCorrector(vocabulary ? [] : customWords, dictionary);
+      correct = makeSpeechTextCorrector(
+        "vocabulary" in promptOptions ? [] : customWords,
+        dictionary,
+      );
       started = true;
     };
     // Audio already fed is kept so a CPU restart can replay it; the limit caps it at one recording.

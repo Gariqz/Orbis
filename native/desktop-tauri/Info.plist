@@ -13,6 +13,8 @@
 	<key>NSNetworkVolumesUsageDescription</key>
 	<string>Orbis needs access to network volumes so you can browse and open projects stored on shared drives.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Orbis uses your microphone for push-to-talk and voice capture into your workspace and Obsidian vault.</string>
+	<string>Orbis uses your microphone for hands-free &quot;Orbis&quot; wake-word listening and voice capture into your workspace and Obsidian vault.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Orbis uses speech recognition for hands-free voice commands and voice capture.</string>
 </dict>
 </plist>

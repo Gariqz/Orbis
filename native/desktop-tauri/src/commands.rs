@@ -23,7 +23,8 @@ use crate::preview::{
 };
 use crate::settings::{
     extract_macos_backdrop_style, normalize_server_exposure_mode, normalize_tailscale_serve_port,
-    normalize_tray_sleep_mode, normalize_voice_hands_free_mode, normalize_voice_hotkey,
+    normalize_tray_sleep_mode, normalize_voice_background_reaction,
+    normalize_voice_follow_up_seconds, normalize_voice_hands_free_mode, normalize_voice_hotkey,
     read_client_settings, read_connection_catalog, read_desktop_settings, read_host_environment_id,
     read_local_environment_enabled, update_desktop_settings, write_client_settings,
     write_connection_catalog, write_local_environment_enabled, WindowBounds,
@@ -73,6 +74,8 @@ pub struct AppState {
     pub quit_shortcut: Mutex<QuitShortcutTracker>,
     pub tray_next_automation: Mutex<Option<tauri::menu::MenuItem<tauri::Wry>>>,
     pub tray_pause_automations: Mutex<Option<tauri::menu::MenuItem<tauri::Wry>>>,
+    pub tray_voice_toggle: Mutex<Option<tauri::menu::MenuItem<tauri::Wry>>>,
+    pub tray_voice_mute: Mutex<Option<tauri::menu::MenuItem<tauri::Wry>>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -106,6 +109,11 @@ pub async fn get_local_environment_bearer_token(state: State<'_, AppState>) -> R
 #[tauri::command]
 pub fn get_local_environment_bootstraps(state: State<'_, AppState>) -> Vec<LocalBootstrapEntry> {
     state.backend.bootstraps()
+}
+
+#[tauri::command]
+pub fn get_local_backend_diagnostics(state: State<'_, AppState>) -> Value {
+    state.backend.diagnostics()
 }
 
 #[tauri::command]
@@ -553,7 +561,7 @@ pub async fn request_quit(app: AppHandle, state: State<'_, AppState>) -> Result<
         .explicit_quit
         .store(true, std::sync::atomic::Ordering::Release);
     if let Some(voice) = app.try_state::<crate::voice::VoiceController>() {
-        voice.stop_kws();
+        voice.stop_all();
     }
     state.backend.shutdown().await;
     app.exit(0);
@@ -1236,7 +1244,7 @@ async fn install_update_inner(
             .explicit_quit
             .store(true, std::sync::atomic::Ordering::Release);
         if let Some(voice) = app.try_state::<crate::voice::VoiceController>() {
-            voice.stop_kws();
+            voice.stop_all();
         }
         state.backend.shutdown().await;
     }
@@ -2122,6 +2130,9 @@ pub async fn set_voice_settings(
     state: State<'_, AppState>,
     mode: Option<String>,
     hotkey: Option<String>,
+    background_reaction: Option<String>,
+    follow_up_window_seconds: Option<u32>,
+    mute_minutes: Option<u64>,
 ) -> Result<crate::voice::VoiceSettingsStatus, String> {
     let updated = update_desktop_settings(&state.paths, |doc| {
         if let Some(next_mode) = mode.as_deref() {
@@ -2130,14 +2141,35 @@ pub async fn set_voice_settings(
         if let Some(next_hotkey) = hotkey.as_deref() {
             doc.voice_hotkey = normalize_voice_hotkey(next_hotkey);
         }
+        if let Some(next_reaction) = background_reaction.as_deref() {
+            doc.voice_background_reaction =
+                normalize_voice_background_reaction(next_reaction).to_string();
+        }
+        if let Some(next_follow_up) = follow_up_window_seconds {
+            doc.voice_follow_up_seconds = normalize_voice_follow_up_seconds(next_follow_up);
+        }
     })?;
 
     let next_mode = updated.voice_hands_free_mode;
     let next_hotkey = updated.voice_hotkey;
+    let next_reaction = updated.voice_background_reaction;
+    let next_follow_up = updated.voice_follow_up_seconds;
     let app_handle = app.clone();
     tokio::task::spawn_blocking(move || {
         let controller = app_handle.state::<crate::voice::VoiceController>();
-        let status = controller.apply_settings(&app_handle, &next_mode, &next_hotkey);
+        let mut status = controller.apply_settings(
+            &app_handle,
+            &next_mode,
+            &next_hotkey,
+            &next_reaction,
+            next_follow_up,
+        );
+        if let Some(minutes) = mute_minutes {
+            status = controller.set_mute_minutes(
+                &app_handle,
+                if minutes == 0 { None } else { Some(minutes) },
+            );
+        }
         crate::os_control::register_kill_switch(&app_handle);
         status
     })
@@ -2153,6 +2185,29 @@ pub fn trigger_voice_capture(app: AppHandle, source: Option<String>) {
         .filter(|s| !s.is_empty())
         .unwrap_or("manual");
     crate::voice::trigger_capture(&app, resolved_source);
+}
+
+#[tauri::command]
+pub async fn request_microphone_permission() -> Result<String, String> {
+    tokio::task::spawn_blocking(|| crate::os_control::request_microphone_permission().to_string())
+        .await
+        .map_err(|err| format!("Failed to request microphone permission: {err}"))
+}
+
+#[tauri::command]
+pub fn get_voice_hud_state(
+    voice: State<'_, crate::voice::VoiceController>,
+) -> crate::voice_daemon::VoiceHudSnapshot {
+    voice.hud_snapshot()
+}
+
+#[tauri::command]
+pub fn send_voice_hud_action(
+    app: AppHandle,
+    voice: State<'_, crate::voice::VoiceController>,
+    action: String,
+) {
+    voice.handle_hud_action(&app, &action);
 }
 
 #[tauri::command]

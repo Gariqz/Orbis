@@ -28,7 +28,7 @@ import {
   ThreadId,
   withProviderUsageAccess,
 } from "@t3tools/contracts";
-import { Link, useBlocker } from "@tanstack/react-router";
+import { Link, useBlocker, useLocation } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import {
   CheckIcon,
@@ -46,7 +46,10 @@ import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { MOBILE_APP_URL } from "../../branding";
 import { isElectron } from "../../env";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
-import { usePersistEnvironmentProviderInstanceMutation } from "../../hooks/useSettings";
+import {
+  usePersistEnvironmentProviderInstanceMutation,
+  useUpdateEnvironmentSettings,
+} from "../../hooks/useSettings";
 import { useCloudLinkState } from "../../cloud/cloudLinkState";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig";
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
@@ -115,34 +118,93 @@ import { ScrollArea } from "../ui/scroll-area";
 import { SidebarInset } from "../ui/sidebar";
 import { toastManager } from "../ui/toast";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { WizardSteps } from "../ui/wizard";
 import { cn } from "../../lib/utils";
 import { formatRelativeTime } from "../../timestampFormat";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import {
+  applyCapabilitiesSelection,
+  createDefaultCapabilities,
+  useOnboardingServerSettings,
+  WelcomeStepCapabilities,
+  type CapabilitiesSelection,
+} from "./WelcomeStepCapabilities";
+import { WelcomeStepPhone } from "./WelcomeStepPhone";
+import { WelcomeStepVoice } from "./WelcomeStepVoice";
 
 const AGENT_ONBOARDING_THREAD_ID = ThreadId.make("onboarding-agent-setup");
 const SCAN_LIMIT_MESSAGE = msg(
   "Scan limit reached. Some projects or conversations may be missing.",
 );
 
+export type WelcomeWizardStep = 1 | 2 | 3 | 4;
+
 /**
- * First-run page for one computer: its agents, the projects found in agent history, and the
- * phone app. Every part is optional except one ready agent to start chatting.
+ * First-run page for one computer: its capabilities, agents, projects found in agent history,
+ * voice setup, and phone pairing. Every part is optional so setup stays calm and reversible.
  */
 export function WelcomePage({
   environmentId,
   onDone,
   reviewProjects = false,
+  guidedWizard,
+  initialStep,
 }: {
   readonly environmentId: EnvironmentId;
   readonly onDone: (projectRef?: ScopedProjectRef) => void | Promise<void>;
   readonly reviewProjects?: boolean;
+  readonly guidedWizard?: boolean;
+  readonly initialStep?: WelcomeWizardStep;
+}) {
+  const locationPathname = useLocation({ select: (location) => location.pathname });
+  const locationHash = useLocation({ select: (location) => location.hash });
+  const isWizardMode =
+    guidedWizard ?? (initialStep !== undefined || locationPathname === "/welcome");
+  const windowHash = typeof window !== "undefined" ? window.location.hash : "";
+  const startsOnStep2 =
+    reviewProjects ||
+    locationHash.startsWith("projects:") ||
+    locationHash.startsWith("agents:") ||
+    windowHash.startsWith("#projects:") ||
+    windowHash.startsWith("#agents:");
+  const resolvedInitialStep = initialStep ?? (startsOnStep2 ? 2 : 1);
+
+  if (isWizardMode) {
+    return (
+      <WelcomeWizardView
+        environmentId={environmentId}
+        onDone={onDone}
+        reviewProjects={reviewProjects}
+        initialStep={resolvedInitialStep}
+      />
+    );
+  }
+
+  return (
+    <WelcomeClassicView
+      environmentId={environmentId}
+      onDone={onDone}
+      reviewProjects={reviewProjects}
+    />
+  );
+}
+
+function useWelcomeSetup({
+  environmentId,
+  onDone,
+  reviewProjects,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly onDone: (projectRef?: ScopedProjectRef) => void | Promise<void>;
+  readonly reviewProjects: boolean;
 }) {
   const { environments } = useEnvironments();
   const gt = useGT();
   const label =
     environments.find((environment) => environment.environmentId === environmentId)?.label ??
     gt`this computer`;
-  const agentReady = useWelcomeAgents(environmentId).readyCount > 0;
+  const welcomeAgents = useWelcomeAgents(environmentId);
+  const agentReady = welcomeAgents.readyCount > 0;
   // The phone and `t3` on PATH belong to the primary computer, so only it offers them.
   const isPrimary = usePrimaryEnvironmentId() === environmentId;
   // The same access Settings → Sharing & access checks.
@@ -278,6 +340,261 @@ export function WelcomePage({
     projectImport.setSelectedKeys(new Set(selected.map((candidate) => candidate.key)));
     void projectImport.runImport(selected);
   };
+
+  return {
+    label,
+    welcomeAgents,
+    agentReady,
+    isPrimary,
+    showPhone,
+    scanRequested,
+    setScanRequested,
+    scans,
+    isImporting,
+    finish,
+    projectImport,
+    selected,
+    newCount,
+    start,
+  };
+}
+
+function WelcomeWizardView({
+  environmentId,
+  onDone,
+  reviewProjects,
+  initialStep,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly onDone: (projectRef?: ScopedProjectRef) => void | Promise<void>;
+  readonly reviewProjects: boolean;
+  readonly initialStep: WelcomeWizardStep;
+}) {
+  const gt = useGT();
+  const [step, setStep] = useState<WelcomeWizardStep>(initialStep);
+  const [savingStep, setSavingStep] = useState(false);
+  const onboardingServerSettings = useOnboardingServerSettings(environmentId);
+  const updateEnvironmentSettings = useUpdateEnvironmentSettings(environmentId);
+  const [capabilitiesDraft, setCapabilitiesDraft] = useState<CapabilitiesSelection | null>(null);
+  const capabilities = capabilitiesDraft ?? createDefaultCapabilities(onboardingServerSettings);
+  const {
+    label,
+    welcomeAgents,
+    isPrimary,
+    showPhone,
+    scanRequested,
+    setScanRequested,
+    scans,
+    isImporting,
+    finish,
+    projectImport,
+    selected,
+    newCount,
+    start,
+  } = useWelcomeSetup({ environmentId, onDone, reviewProjects });
+
+  const goToStep = async (nextStep: WelcomeWizardStep) => {
+    if (isImporting || savingStep) return;
+    if (step === 1 && nextStep !== 1) {
+      setSavingStep(true);
+      await applyCapabilitiesSelection({
+        selection: capabilities,
+        currentSettings: onboardingServerSettings,
+        updateSettings: updateEnvironmentSettings,
+      });
+      setSavingStep(false);
+    }
+    setStep(nextStep);
+  };
+
+  const stepLabels = [gt`Preferences`, gt`AI & Projects`, gt`Voice`, gt`Phone`] as const;
+  return (
+    <SidebarInset
+      {...workspaceAreaProps("home", 1, gt`Welcome`)}
+      role="main"
+      className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
+    >
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+        {/* The desktop window only moves where CSS opts in, so keep a titlebar strip. */}
+        {isElectron ? <WorkspacePageHeader electron /> : null}
+        <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
+          <div className="mx-auto flex min-h-full w-full max-w-2xl flex-col px-6 pt-10 pb-8 sm:pt-14">
+            <WizardSteps
+              steps={stepLabels}
+              currentStep={step - 1}
+              isStepDisabled={() => isImporting || savingStep}
+              onStepChange={(index) => void goToStep((index + 1) as WelcomeWizardStep)}
+            />
+
+            <header className="mt-8">
+              <h1 className="font-display text-2xl font-semibold tracking-tight text-foreground">
+                {step === 1 ? (
+                  <T>What should Orbis help you with?</T>
+                ) : step === 2 ? (
+                  <T>Your AI &amp; Projects</T>
+                ) : step === 3 ? (
+                  <T>Set up your voice in 1 click</T>
+                ) : (
+                  <T>Use Orbis on your phone (Optional)</T>
+                )}
+              </h1>
+              <p className="mt-1.5 text-sm text-muted-foreground">
+                {step === 1 ? (
+                  <T>Pick what feels useful now. You can change any of these later in Settings.</T>
+                ) : step === 2 ? (
+                  <T>
+                    Connect an AI assistant and optionally bring in folders on <Var>{label}</Var>.
+                  </T>
+                ) : step === 3 ? (
+                  <T>
+                    Allow your microphone once and pick a voice engine, or try speaking right now.
+                  </T>
+                ) : (
+                  <T>
+                    Scan a QR code to open Orbis from your phone in 10 seconds, or skip for later.
+                  </T>
+                )}
+              </p>
+            </header>
+
+            <div className="mt-6 flex-1">
+              {step === 1 ? (
+                <WelcomeStepCapabilities
+                  environmentId={environmentId}
+                  selection={capabilities}
+                  disabled={savingStep}
+                  onChange={setCapabilitiesDraft}
+                />
+              ) : step === 2 ? (
+                <div className="border-t border-border/60">
+                  <AgentsSection
+                    environmentId={environmentId}
+                    label={label}
+                    isPrimary={isPrimary}
+                    onImportSourceEnabled={() => scans[0]?.refresh()}
+                  />
+                  <div id={`projects:${environmentId}`}>
+                    {scanRequested ? (
+                      <ProjectsSection
+                        environmentId={environmentId}
+                        scan={scans[0]}
+                        projectImport={projectImport}
+                        isImporting={isImporting}
+                        initiallyReviewing={reviewProjects}
+                      />
+                    ) : (
+                      <FindProjectsSection
+                        environmentId={environmentId}
+                        disabled={isImporting}
+                        onFind={() => setScanRequested(true)}
+                      />
+                    )}
+                  </div>
+                </div>
+              ) : step === 3 ? (
+                <WelcomeStepVoice environmentId={environmentId} />
+              ) : (
+                <WelcomeStepPhone
+                  environmentId={environmentId}
+                  serverConfig={welcomeAgents.serverConfig}
+                  showCloudPhoneConnect={showPhone}
+                  cloudPhoneNode={
+                    showPhone ? <PhoneConnectLink environmentId={environmentId} /> : null
+                  }
+                />
+              )}
+            </div>
+
+            <div className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-border/50 pt-5">
+              <div className="flex items-center gap-2">
+                {step > 1 ? (
+                  <Button
+                    variant="outline"
+                    disabled={isImporting || savingStep}
+                    onClick={() => void goToStep((step - 1) as WelcomeWizardStep)}
+                  >
+                    <T>Back</T>
+                  </Button>
+                ) : null}
+                <Button
+                  variant="ghost-muted"
+                  disabled={isImporting || savingStep}
+                  onClick={() => void finish()}
+                >
+                  <T>Skip setup</T>
+                </Button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {step === 2 && reviewProjects && selected.length > 0 ? (
+                  <Button variant="outline" disabled={isImporting || savingStep} onClick={start}>
+                    {isImporting
+                      ? gt`Importing…`
+                      : newCount > 0
+                        ? gt`${plural(
+                            { count: newCount },
+                            {
+                              one: part`Import ${{ count: newCount }} project and finish`,
+                              other: part`Import ${{ count: newCount }} projects and finish`,
+                            },
+                          )}`
+                        : gt`Import threads and finish`}
+                  </Button>
+                ) : null}
+                {step < 4 ? (
+                  <Button
+                    disabled={isImporting || savingStep}
+                    onClick={() => void goToStep((step + 1) as WelcomeWizardStep)}
+                  >
+                    {savingStep ? <T>Saving…</T> : <T>Next</T>}
+                  </Button>
+                ) : (
+                  <Button disabled={isImporting || savingStep} onClick={start}>
+                    {isImporting ? (
+                      selected.length > 0 ? (
+                        gt`Importing…`
+                      ) : (
+                        gt`Starting…`
+                      )
+                    ) : (
+                      <T>Start using Orbis</T>
+                    )}
+                  </Button>
+                )}
+              </div>
+            </div>
+            <TelemetryNotice environmentId={environmentId} />
+          </div>
+        </div>
+      </div>
+    </SidebarInset>
+  );
+}
+
+function WelcomeClassicView({
+  environmentId,
+  onDone,
+  reviewProjects,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly onDone: (projectRef?: ScopedProjectRef) => void | Promise<void>;
+  readonly reviewProjects: boolean;
+}) {
+  const gt = useGT();
+  const {
+    label,
+    agentReady,
+    isPrimary,
+    showPhone,
+    scanRequested,
+    setScanRequested,
+    scans,
+    isImporting,
+    projectImport,
+    selected,
+    newCount,
+    start,
+  } = useWelcomeSetup({ environmentId, onDone, reviewProjects });
 
   return (
     <SidebarInset

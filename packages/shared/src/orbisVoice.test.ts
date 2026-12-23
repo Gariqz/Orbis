@@ -2,9 +2,13 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   classifyOrbisFastIntent,
+  classifyVoiceIntentTier,
   decodeTurnAudioFrame,
   encodeTurnAudioFrame,
   float32ToPcm16,
+  isHallucinatedTranscript,
+  matchOrbisWakeWord,
+  parseVoiceApprovalDecision,
   pcm16ToFloat32,
   splitSpeechClauses,
   stripOrbisWakeWord,
@@ -126,6 +130,109 @@ describe("stripOrbisWakeWord", () => {
   });
 });
 
+describe("matchOrbisWakeWord", () => {
+  it("matches one-shot ID/EN commands and strips leading filler", () => {
+    expect(matchOrbisWakeWord("Orbis, catat beli kopi 35rb")).toEqual({
+      matched: true,
+      matchedPhrase: "Orbis",
+      remainder: "catat beli kopi 35rb",
+      isStandaloneWake: false,
+    });
+    expect(matchOrbisWakeWord("Hey Orbis what's my schedule")).toEqual({
+      matched: true,
+      matchedPhrase: "Hey Orbis",
+      remainder: "what's my schedule",
+      isStandaloneWake: false,
+    });
+    expect(matchOrbisWakeWord("um, hai orbis: cek jadwal")).toEqual({
+      matched: true,
+      matchedPhrase: "hai orbis",
+      remainder: "cek jadwal",
+      isStandaloneWake: false,
+    });
+  });
+
+  it("identifies standalone wake phrases", () => {
+    expect(matchOrbisWakeWord("Orbis")).toEqual({
+      matched: true,
+      matchedPhrase: "Orbis",
+      remainder: "",
+      isStandaloneWake: true,
+    });
+    expect(matchOrbisWakeWord("Hai Orbis!")).toEqual({
+      matched: true,
+      matchedPhrase: "Hai Orbis",
+      remainder: "",
+      isStandaloneWake: true,
+    });
+    expect(matchOrbisWakeWord("eh orbis")).toEqual({
+      matched: true,
+      matchedPhrase: "orbis",
+      remainder: "",
+      isStandaloneWake: true,
+    });
+  });
+
+  it("supports phonetic STT variants and custom wake word", () => {
+    expect(matchOrbisWakeWord("orvis catat kopi 35rb")).toEqual({
+      matched: true,
+      matchedPhrase: "orvis",
+      remainder: "catat kopi 35rb",
+      isStandaloneWake: false,
+    });
+    expect(matchOrbisWakeWord("hai orbi jadwal hari ini")).toEqual({
+      matched: true,
+      matchedPhrase: "hai orbi",
+      remainder: "jadwal hari ini",
+      isStandaloneWake: false,
+    });
+    expect(matchOrbisWakeWord("oke or bis rekap")).toEqual({
+      matched: true,
+      matchedPhrase: "oke or bis",
+      remainder: "rekap",
+      isStandaloneWake: false,
+    });
+    expect(matchOrbisWakeWord("orbes, brief pagi")).toEqual({
+      matched: true,
+      matchedPhrase: "orbes",
+      remainder: "brief pagi",
+      isStandaloneWake: false,
+    });
+    expect(matchOrbisWakeWord("orbisnya?")).toEqual({
+      matched: false,
+      matchedPhrase: "",
+      remainder: "",
+      isStandaloneWake: false,
+    });
+    expect(matchOrbisWakeWord("Hey Jarvis, open calendar", "Hey Jarvis")).toEqual({
+      matched: true,
+      matchedPhrase: "Hey Jarvis",
+      remainder: "open calendar",
+      isStandaloneWake: false,
+    });
+  });
+
+  it("rejects negative false-positive words and empty inputs", () => {
+    for (const input of [
+      "",
+      "   ",
+      "orbit satelit bumi",
+      "orbiting mars",
+      "pergi ke office sekarang",
+      "order makanan online",
+      "orbisnya bagus",
+      "um, uh, orbis",
+    ]) {
+      expect(matchOrbisWakeWord(input)).toEqual({
+        matched: false,
+        matchedPhrase: "",
+        remainder: "",
+        isStandaloneWake: false,
+      });
+    }
+  });
+});
+
 describe("classifyOrbisFastIntent", () => {
   it("detects voice stop phrases in English and Indonesian", () => {
     expect(classifyOrbisFastIntent("stop")).toEqual({ kind: "stop", arg: "stop" });
@@ -227,5 +334,180 @@ describe("PCM16 / Float32 conversion", () => {
     expect(floats[1]).toBeCloseTo(1, 4);
 
     expect(pcm16ToFloat32(new Uint8Array([0xaa])).length).toBe(0);
+  });
+});
+
+describe("classifyVoiceIntentTier", () => {
+  it("routes fast intents and clipboard commands to fast_tier1", () => {
+    expect(classifyVoiceIntentTier("stop")).toBe("fast_tier1");
+    expect(classifyVoiceIntentTier("brief pagi")).toBe("fast_tier1");
+    expect(classifyVoiceIntentTier("Ada jadwal meeting jam 2?")).toBe("fast_tier1");
+    expect(classifyVoiceIntentTier("Catat kopi 25rb")).toBe("fast_tier1");
+    expect(classifyVoiceIntentTier("Cek prediksi tagihan")).toBe("fast_tier1");
+    expect(classifyVoiceIntentTier("rekap pengeluaran minggu ini")).toBe("fast_tier1");
+    expect(classifyVoiceIntentTier("ingat wifi kantor")).toBe("fast_tier1");
+
+    expect(classifyVoiceIntentTier("salin ke clipboard")).toBe("fast_tier1");
+    expect(classifyVoiceIntentTier("kirim ke clipboard sekarang")).toBe("fast_tier1");
+    expect(classifyVoiceIntentTier("copy to clipboard")).toBe("fast_tier1");
+    expect(classifyVoiceIntentTier("paste from clipboard")).toBe("fast_tier1");
+    expect(classifyVoiceIntentTier("cek klipbord")).toBe("fast_tier1");
+  });
+
+  it("routes real action, coding, OS, browser, messaging, and directive cues to agent_tier3", () => {
+    const agentInputs = [
+      "benerin bug login ini",
+      "tolong perbaiki error build",
+      "fix the failing unit test",
+      "debug websocket reconnect",
+      "cek error di server",
+      "cek repo sekarang",
+      "cek project orbis",
+      "cek git status dong",
+      "jalankan test backend",
+      "run tests for server",
+      "build aplikasi desktop",
+      "commit semua perubahan",
+      "push ke remote branch",
+      "buat file konfigurasi baru",
+      "bikin file test",
+      "edit file orbisVoice",
+      "ubah kode auth",
+      "refactor service ini",
+      "buka browser dan cek localhost",
+      "cari di web dokumentasi effect",
+      "browse docs.t3.codes",
+      "buka app Spotify",
+      "buka aplikasi Finder",
+      "tutup app Notes",
+      "kirim ke whatsapp laporan hari ini",
+      "kirim ke telegram hasil test",
+      "carikan file invoice di downloads",
+      "transfer file ke device lain",
+      "suruh agent kerjakan migrasi",
+      "kerjain task backlog ini",
+      "tolong kerjakan PR review",
+      "audit security endpoint ini",
+      "deploy ke production",
+      "buat pull request baru",
+      "buat pr untuk branch ini",
+      "/goal selesaikan migrasi v2",
+      "/pipeline full-review",
+      "/role security cek endpoint",
+      "@coder implement dark mode",
+      "@architect desain schema baru",
+      "@debugger cari root cause",
+      "@reviewer review diff ini",
+      "@security audit auth",
+    ];
+    for (const input of agentInputs) {
+      expect(classifyVoiceIntentTier(input)).toBe("agent_tier3");
+    }
+  });
+
+  it("routes general conversational queries and empty input to quick_tier2", () => {
+    expect(classifyVoiceIntentTier("")).toBe("quick_tier2");
+    expect(classifyVoiceIntentTier("   ")).toBe("quick_tier2");
+    expect(classifyVoiceIntentTier("Jelaskan arsitektur WebSocket")).toBe("quick_tier2");
+    expect(classifyVoiceIntentTier("What is the difference between TCP and UDP?")).toBe(
+      "quick_tier2",
+    );
+    expect(classifyVoiceIntentTier("Halo Orbis, apa kabar hari ini?")).toBe("quick_tier2");
+  });
+});
+
+describe("parseVoiceApprovalDecision", () => {
+  it("recognizes Indonesian and English accept phrases", () => {
+    for (const phrase of [
+      "ya",
+      "Iya!",
+      "yup.",
+      "Yes",
+      "ok",
+      "oke",
+      "Okay!",
+      "lanjut",
+      "lanjutkan",
+      "setuju",
+      "approve",
+      "go ahead",
+      "proceed",
+      "gas",
+      "boleh",
+      "silakan",
+      "ya, lanjutkan!",
+      "ok go ahead please",
+    ]) {
+      expect(parseVoiceApprovalDecision(phrase)).toBe("accept");
+    }
+  });
+
+  it("recognizes Indonesian and English decline phrases", () => {
+    for (const phrase of [
+      "tidak",
+      "nggak",
+      "gak",
+      "ga",
+      "jangan",
+      "batal",
+      "batalkan",
+      "tolak",
+      "No.",
+      "nope",
+      "cancel",
+      "deny",
+      "decline",
+      "reject",
+      "stop",
+      "berhenti",
+      "tidak, batalkan!",
+      "no thanks",
+    ]) {
+      expect(parseVoiceApprovalDecision(phrase)).toBe("decline");
+    }
+  });
+
+  it("returns null for ambiguous, unrelated, or >5-word utterances", () => {
+    expect(parseVoiceApprovalDecision("")).toBeNull();
+    expect(parseVoiceApprovalDecision("   ")).toBeNull();
+    expect(parseVoiceApprovalDecision("mungkin nanti dulu")).toBeNull();
+    expect(parseVoiceApprovalDecision("ya tapi jangan dijalankan")).toBeNull();
+    expect(parseVoiceApprovalDecision("yes no maybe")).toBeNull();
+    expect(parseVoiceApprovalDecision("ok explain what that command does")).toBeNull();
+    expect(parseVoiceApprovalDecision("ya lanjutkan saja tapi tunggu sebentar dong")).toBeNull();
+    expect(parseVoiceApprovalDecision("yes please go ahead and run it now")).toBeNull();
+  });
+});
+
+describe("isHallucinatedTranscript", () => {
+  it("flags empty, 1-char, pure punctuation, music notes, and non-speech tags", () => {
+    for (const input of [
+      "",
+      "   ",
+      ".",
+      "a",
+      "1",
+      "...",
+      "?!—",
+      "♪",
+      "♫",
+      "♪ music ♪",
+      "[BLANK_AUDIO]",
+      "(music)",
+      "[applause]",
+      "(silence)",
+      "[inaudible]",
+      "(no speech)",
+      "[BLANK_AUDIO] (silence)",
+      "(music) ...",
+    ]) {
+      expect(isHallucinatedTranscript(input)).toBe(true);
+    }
+  });
+
+  it("preserves normal short replies and real utterances", () => {
+    for (const input of ["ya", "no", "ok", "stop", "orbis", "Cek git status.", "orbis (test)"]) {
+      expect(isHallucinatedTranscript(input)).toBe(false);
+    }
   });
 });

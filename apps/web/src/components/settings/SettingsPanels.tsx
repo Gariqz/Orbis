@@ -1239,6 +1239,19 @@ export function GeneralSettingsPanel() {
           }
         />
       </SettingsSection>
+
+      <SettingsSection id="setup" title={gt`Setup`}>
+        <SettingsRow
+          id="guided-setup"
+          title={gt`Guided setup`}
+          description={gt`Re-run the 4-step setup wizard for preferences, AI assistants, voice, and phone pairing.`}
+          control={
+            <Button size="sm" variant="outline" render={<Link to="/welcome" />}>
+              <T>Run setup wizard</T>
+            </Button>
+          }
+        />
+      </SettingsSection>
     </SettingsPageContainer>
   );
 }

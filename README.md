@@ -34,9 +34,13 @@
 Prebuilt desktop installers are published on [GitHub Releases](https://github.com/Gariqz/Orbis/releases/latest):
 
 - **Windows (`x64` &amp; `arm64` — Lightweight `.exe`):** `Orbis-Rust-<version>-<arch>-setup.exe` — Rust Tauri v2 shell with self-contained Node.js and an embedded WebView2 bootstrapper (`zlib`-compressed per-user NSIS installer; no Node.js pre-install or admin UAC required; unsigned builds may show Windows SmartScreen **More info → Run anyway**).
-- **macOS (Apple Silicon):** `Orbis-Rust-<version>-arm64.dmg` — lightweight Rust Tauri v2 shell with an interactive drag-to-Applications installer and self-contained Node.js.
-- **macOS Gatekeeper (unsigned community builds without Apple Developer ID notarization):** run `xattr -cr /Applications/Orbis.app` or allow it in _System Settings → Privacy & Security → Open Anyway_.
-- **Mobile & Web (iOS `16.4+` / iPhone 11+):** Connect from native iOS (`16.4+`, iPhone 11 and newer) and Android apps, or use the Safari PWA fallback over LAN, Tailscale, or T3 Connect.
+- **macOS (Apple Silicon, `macOS 13.5+`):** `Orbis-Rust-<version>-arm64.dmg` — lightweight Rust Tauri v2 shell with an interactive drag-to-Applications installer and self-contained Node.js.
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/Gariqz/Orbis/main/scripts/install-macos.sh | bash
+  ```
+  Downloads `Orbis-Rust-<version>-arm64.dmg` + `SHA256SUMS.txt`, verifies SHA-256 fail-closed, backs up `statev2.sqlite`, atomically swaps `/Applications/Orbis.app`, strips macOS quarantine on all bundled binaries, and launches Orbis.
+- **macOS Gatekeeper (unsigned community builds without Apple Developer ID notarization):** if installing manually from the DMG instead of the 1-line installer above, run `xattr -cr /Applications/Orbis.app && open /Applications/Orbis.app` or allow it in _System Settings → Privacy & Security → Open Anyway_.
+- **Mobile & Web (iOS `16.4+` / iPhone 11+ & Android):** Use the **Instant 10-second QR PWA** directly from **Settings** or onboarding (works on iPhone 11 / iOS `16.4+` & Android without an App Store install), or grab the prebuilt **Android `.apk`** directly from [GitHub Releases](https://github.com/Gariqz/Orbis/releases/latest) over LAN, Tailscale, or T3 Connect.
 - **Interactive In-App Updates:** Desktop builds check `Gariqz/Orbis` GitHub Releases with a floating update toast, changelog modal, live download progress bar, **Remind in 24h** / **Skip version** controls, and fail-closed `SHA256SUMS.txt` verification before installing.
 
 ---
@@ -128,6 +132,9 @@ Most AI coding tools optimize for a single model, a single thread, or a noisy ch
 
 ### 12. `<1s` 2-Way Orbis Live Voice Orb & iPhone 11 Support
 
+- Always-on background `"Orbis"` wake-word daemon in Rust (`cpal` + 63-tap windowed-sinc anti-aliasing resampler + adaptive VAD + auto-allowed mic), a pure borderless floating Siri-style interactive Orb HUD (`0%` idle GPU) with native Apple/OS typography (`SF Pro`), and a calm 4-step guided first-run onboarding wizard.
+- Bilingual ID+EN voice recognition powered by local offline **`Qwen3-ASR-0.6B`** (`handy-computer/Qwen3-ASR-0.6B-gguf`) plus automatic BYO provider credential reuse (`Groq Whisper v3 Turbo`, `OpenAI`, `Gemini 2.5 Flash-Lite`, `OpenRouter`, `xAI`).
+- **Full Voice-to-Agent Execution** (`OrbisVoiceAgentService`): 3-tier voice router dispatching real coding, workspace, browser, OS, and messaging tasks into your active project & model with hands-free mid-run voice approvals (`"ya"` / `"batal"`).
 - Zero-API-key default duplex voice over `/ws/orbis-voice` delivers `<400ms` fast-paths, clause-streamed free Edge TTS, `O(1)` instant barge-in, dual live subtitles, and a global `Cmd/Ctrl+Shift+O` desktop hotkey.
 - Includes a Safari PWA fallback (`webkitAudioContext` + `SpeechRecognition` / `ScriptProcessorNode`) and native iOS `16.4+` support for iPhone 11 and newer.
 

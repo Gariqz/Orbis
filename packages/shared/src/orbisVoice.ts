@@ -11,6 +11,8 @@ export type OrbisFastIntentKind =
   | "life_capture"
   | "chat";
 
+export type VoiceIntentTier = "fast_tier1" | "quick_tier2" | "agent_tier3";
+
 export interface OrbisFastIntent {
   readonly kind: OrbisFastIntentKind;
   readonly arg: string;
@@ -24,6 +26,13 @@ export interface DecodedTurnAudioFrame {
 export interface StripOrbisWakeWordResult {
   readonly matched: boolean;
   readonly remainder: string;
+}
+
+export interface MatchOrbisWakeWordResult {
+  readonly matched: boolean;
+  readonly matchedPhrase: string;
+  readonly remainder: string;
+  readonly isStandaloneWake: boolean;
 }
 
 const DEFAULT_MAX_SPEECH_CLAUSE_CHARS = 140;
@@ -41,14 +50,101 @@ const LIFE_RECAP_INTENT_PATTERN =
 const LIFE_CAPTURE_CUE_PATTERN =
   /\b(?:(?:catat|catet|note|log|record|simpan|ingatkan|beli|bayar|keluar|makan|dapat|spent|bought|paid|earned)\s+|terima gaji\b)/i;
 
-const BUILTIN_WAKE_WORDS = [
-  "hey orbis",
-  "hai orbis",
-  "halo orbis",
-  "ok orbis",
-  "oke orbis",
+const CLIPBOARD_INTENT_PATTERN =
+  /\b(?:clipboard|klipbord|salin\s+ke\s+clipboard|kirim\s+ke\s+clipboard|copy\s+to\s+clipboard|paste\s+from\s+clipboard)\b/iu;
+
+const AGENT_ACTION_PHRASE_PATTERN =
+  /\b(?:benerin|perbaiki|fix|debug|cek\s+(?:error|repo|project|git)|git\s+status|jalankan\s+tests?|run\s+tests?|build|commit|push|buat\s+file|bikin\s+file|edit\s+file|ubah\s+kode|refactor|buka\s+browser|cari\s+di\s+web|browse|buka\s+aplikasi|buka\s+app|tutup\s+app|kirim\s+ke\s+(?:whatsapp|telegram)|carikan\s+file|transfer\s+file|suruh\s+agent|kerjain|tolong\s+kerjakan|audit|deploy|pull\s+request|buat\s+pr)\b/iu;
+
+const AGENT_DIRECTIVE_PATTERN =
+  /(?:^|\s)(?:\/(?:goal|pipeline|role)|@(?:coder|architect|debugger|reviewer|security))(?=$|[\s,.:;!?])/iu;
+
+const VOICE_APPROVAL_ACCEPT_PHRASES = new Set([
+  "ya",
+  "iya",
+  "yup",
+  "yes",
+  "ok",
+  "oke",
+  "okay",
+  "lanjut",
+  "lanjutkan",
+  "setuju",
+  "approve",
+  "go ahead",
+  "proceed",
+  "gas",
+  "boleh",
+  "silakan",
+]);
+
+const VOICE_APPROVAL_DECLINE_PHRASES = new Set([
+  "tidak",
+  "nggak",
+  "gak",
+  "ga",
+  "jangan",
+  "batal",
+  "batalkan",
+  "tolak",
+  "no",
+  "nope",
+  "cancel",
+  "deny",
+  "decline",
+  "reject",
+  "stop",
+  "berhenti",
+]);
+
+const VOICE_APPROVAL_POLITE_PARTICLES = new Set([
+  "please",
+  "thanks",
+  "thank",
+  "you",
+  "terima",
+  "kasih",
+  "makasih",
+  "dong",
+  "deh",
+  "aja",
   "orbis",
+]);
+
+const MAX_APPROVAL_DECISION_WORDS = 5;
+
+const WAKE_GREETING_PREFIXES = [
+  "hey",
+  "hai",
+  "halo",
+  "hello",
+  "ok",
+  "oke",
+  "okay",
+  "hi",
+  "he",
+  "oi",
+  "eh",
 ] as const;
+
+const WAKE_ROOT_ALLOWLIST = [
+  "orbis",
+  "orvis",
+  "orbi",
+  "orbits",
+  "orbes",
+  "or bis",
+  "orb is",
+] as const;
+
+const LEADING_WAKE_FILLER_PATTERN = /^(?:eh|um|uh|nah|hm|hmm)[\s,]+/iu;
+
+const BUILTIN_WAKE_WORDS: ReadonlyArray<string> = [
+  ...WAKE_ROOT_ALLOWLIST,
+  ...WAKE_GREETING_PREFIXES.flatMap((prefix) =>
+    WAKE_ROOT_ALLOWLIST.map((root) => `${prefix} ${root}`),
+  ),
+];
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
@@ -186,13 +282,28 @@ export function splitSpeechClauses(
   return clauses;
 }
 
-export function stripOrbisWakeWord(
+export function matchOrbisWakeWord(
   text: string,
   customWakeWord?: string,
-): StripOrbisWakeWordResult {
+): MatchOrbisWakeWordResult {
   const trimmed = text.trim();
   if (trimmed.length === 0) {
-    return { matched: false, remainder: "" };
+    return {
+      matched: false,
+      matchedPhrase: "",
+      remainder: "",
+      isStandaloneWake: false,
+    };
+  }
+
+  const candidateText = trimmed.replace(LEADING_WAKE_FILLER_PATTERN, "").trim();
+  if (candidateText.length === 0) {
+    return {
+      matched: false,
+      matchedPhrase: "",
+      remainder: "",
+      isStandaloneWake: false,
+    };
   }
 
   const custom = customWakeWord?.trim() ?? "";
@@ -201,7 +312,7 @@ export function stripOrbisWakeWord(
     candidates.push(custom);
   }
 
-  // Sort longest first so multi-word triggers ("hey orbis", custom phrases) win over "orbis".
+  // Sort longest first so multi-word triggers ("hey orbis", custom phrases) win over bare roots.
   const uniqueSorted = [...new Set(candidates.map((item) => item.toLowerCase()))].sort(
     (a, b) => b.length - a.length,
   );
@@ -212,17 +323,40 @@ export function stripOrbisWakeWord(
       .map((part) => escapeRegex(part))
       .join("[\\s,]+");
     const regex = new RegExp(`^${flexPattern}(?=$|[\\s,.:;!?\\u2014-])`, "iu");
-    const match = regex.exec(trimmed);
+    const match = regex.exec(candidateText);
     if (match !== null) {
-      const remainder = trimmed
-        .slice(match[0].length)
+      const matchedPhrase = match[0];
+      const remainder = candidateText
+        .slice(matchedPhrase.length)
         .replace(/^[\s,.:;!?—-]+/u, "")
         .trim();
-      return { matched: true, remainder };
+      return {
+        matched: true,
+        matchedPhrase,
+        remainder,
+        isStandaloneWake: remainder.length === 0,
+      };
     }
   }
 
-  return { matched: false, remainder: trimmed };
+  return {
+    matched: false,
+    matchedPhrase: "",
+    remainder: "",
+    isStandaloneWake: false,
+  };
+}
+
+export function stripOrbisWakeWord(
+  text: string,
+  customWakeWord?: string,
+): StripOrbisWakeWordResult {
+  const trimmed = text.trim();
+  const match = matchOrbisWakeWord(trimmed, customWakeWord);
+  return {
+    matched: match.matched,
+    remainder: match.matched ? match.remainder : trimmed,
+  };
 }
 
 export function classifyOrbisFastIntent(text: string): OrbisFastIntent {
@@ -267,6 +401,98 @@ export function classifyOrbisFastIntent(text: string): OrbisFastIntent {
   }
 
   return { kind: "chat", arg: trimmed };
+}
+
+export function classifyVoiceIntentTier(text: string): VoiceIntentTier {
+  const trimmed = text.trim();
+  if (trimmed.length === 0) {
+    return "quick_tier2";
+  }
+
+  if (classifyOrbisFastIntent(trimmed).kind !== "chat" || CLIPBOARD_INTENT_PATTERN.test(trimmed)) {
+    return "fast_tier1";
+  }
+
+  if (AGENT_ACTION_PHRASE_PATTERN.test(trimmed) || AGENT_DIRECTIVE_PATTERN.test(trimmed)) {
+    return "agent_tier3";
+  }
+
+  return "quick_tier2";
+}
+
+function normalizeVoiceApprovalText(text: string): string {
+  return text
+    .trim()
+    .replace(/^[.,!?;:…"'`~-]+|[.,!?;:…"'`~-]+$/gu, "")
+    .replace(/[.,!?;:…]+/gu, " ")
+    .replace(/\s+/gu, " ")
+    .trim()
+    .toLowerCase();
+}
+
+export function parseVoiceApprovalDecision(text: string): "accept" | "decline" | null {
+  const normalized = normalizeVoiceApprovalText(text);
+  if (normalized.length === 0) {
+    return null;
+  }
+
+  const words = normalized.split(" ");
+  if (words.length > MAX_APPROVAL_DECISION_WORDS) {
+    return null;
+  }
+
+  if (VOICE_APPROVAL_ACCEPT_PHRASES.has(normalized)) {
+    return "accept";
+  }
+  if (VOICE_APPROVAL_DECLINE_PHRASES.has(normalized)) {
+    return "decline";
+  }
+
+  let acceptCount = 0;
+  let declineCount = 0;
+  for (let i = 0; i < words.length; i += 1) {
+    const word = words[i]!;
+    const bigram = i + 1 < words.length ? `${word} ${words[i + 1]!}` : "";
+    if (bigram === "go ahead") {
+      acceptCount += 1;
+      i += 1;
+      continue;
+    }
+    if (VOICE_APPROVAL_ACCEPT_PHRASES.has(word)) {
+      acceptCount += 1;
+    } else if (VOICE_APPROVAL_DECLINE_PHRASES.has(word)) {
+      declineCount += 1;
+    } else if (!VOICE_APPROVAL_POLITE_PARTICLES.has(word)) {
+      return null;
+    }
+  }
+
+  if (acceptCount > 0 && declineCount === 0) {
+    return "accept";
+  }
+  if (declineCount > 0 && acceptCount === 0) {
+    return "decline";
+  }
+  return null;
+}
+
+export function isHallucinatedTranscript(text: string): boolean {
+  const trimmed = text.trim();
+  if (trimmed.length <= 1) {
+    return true;
+  }
+
+  if (/[♪♫]/u.test(trimmed)) {
+    return true;
+  }
+
+  // Strip bracketed/parenthesized Whisper non-speech annotations such as [BLANK_AUDIO] or (music).
+  const withoutTags = trimmed.replace(/\[[^\]]*\]|\([^)]*\)/gu, "").trim();
+  if (withoutTags.length <= 1) {
+    return true;
+  }
+
+  return !/[\p{L}\p{N}]/u.test(withoutTags);
 }
 
 export function float32ToPcm16(samples: Float32Array): Uint8Array {

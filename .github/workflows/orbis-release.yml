@@ -17,10 +17,11 @@ on:
         type: choice
         options:
           - "all"
-          - "windows"
           - "windows-lite"
+          - "windows"
           - "macos"
           - "linux"
+          - "android"
 
 permissions:
   contents: read
@@ -38,6 +39,7 @@ jobs:
       tauri_matrix: ${{ steps.resolve.outputs.tauri_matrix }}
       has_tauri: ${{ steps.resolve.outputs.has_tauri }}
       windows_tauri_bundles: ${{ steps.resolve.outputs.windows_tauri_bundles }}
+      include_android: ${{ steps.resolve.outputs.include_android }}
     steps:
       - name: Resolve release parameters and build matrix
         id: resolve
@@ -93,6 +95,11 @@ jobs:
             windows_tauri_bundles="nsis,msi"
           fi
 
+          include_android="false"
+          if [[ "$target_platform" == "all" || "$target_platform" == "android" ]]; then
+            include_android="true"
+          fi
+
           {
             echo "release_tag=$release_tag"
             echo "checkout_ref=$checkout_ref"
@@ -102,6 +109,7 @@ jobs:
             echo "tauri_matrix=$tauri_matrix"
             echo "has_tauri=$has_tauri"
             echo "windows_tauri_bundles=$windows_tauri_bundles"
+            echo "include_android=$include_android"
           } >> "$GITHUB_OUTPUT"
 
   build-electron-macos:
@@ -418,6 +426,91 @@ jobs:
           path: release/Orbis-Rust-*
           if-no-files-found: error
 
+  build-android-apk:
+    name: Build Android APK
+    needs: prepare
+    if: needs.prepare.outputs.include_android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.checkout_ref }}
+          submodules: false
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Build Android release APK
+        shell: bash
+        env:
+          APP_VARIANT: production
+          EXPO_NO_GIT_STATUS: "1"
+          NODE_OPTIONS: "--max-old-space-size=4096"
+          ORG_GRADLE_PROJECT_reactNativeArchitectures: "armeabi-v7a,arm64-v8a"
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+        run: |
+          set -euo pipefail
+          if [[ "$RELEASE_TAG" =~ ^v[0-9] ]]; then
+            VERSION="${RELEASE_TAG#v}"
+          else
+            VERSION="$(node -p 'JSON.parse(require("fs").readFileSync("apps/desktop/package.json","utf8")).version')"
+          fi
+
+          (
+            cd apps/mobile
+            npx expo prebuild --clean --platform android
+            cd android
+            ./gradlew assembleRelease --no-daemon
+          )
+
+          apk_dir="apps/mobile/android/app/build/outputs/apk/release"
+          apk_path=""
+          if [[ -f "$apk_dir/app-release.apk" ]]; then
+            apk_path="$apk_dir/app-release.apk"
+          elif [[ -f "$apk_dir/app-release-unsigned.apk" ]]; then
+            apk_path="$apk_dir/app-release-unsigned.apk"
+          else
+            apk_path="$(find "$apk_dir" -maxdepth 2 -name '*.apk' -type f | head -n 1 || true)"
+          fi
+
+          if [[ -z "$apk_path" || ! -f "$apk_path" ]]; then
+            echo "::error::Missing Android release APK under $apk_dir"
+            exit 1
+          fi
+
+          mkdir -p release
+          out_apk="release/Orbis-${VERSION}-android.apk"
+          cp "$apk_path" "$out_apk"
+          (
+            cd release
+            sha256sum "Orbis-${VERSION}-android.apk" > orbis-android-SHA256SUMS.txt
+          )
+          cat release/orbis-android-SHA256SUMS.txt
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: orbis-android-apk
+          path: |
+            release/Orbis-*-android.apk
+            release/orbis-android-SHA256SUMS.txt
+          if-no-files-found: error
+
   publish-release:
     name: Publish GitHub Release
     needs:
@@ -425,6 +518,7 @@ jobs:
       - build-electron-macos
       - build-electron-windows
       - build-tauri-matrix
+      - build-android-apk
     if: always() && needs.prepare.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-latest
     permissions:

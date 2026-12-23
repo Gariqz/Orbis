@@ -48,6 +48,9 @@ export type GatewayIncomingCommand =
     }
   | { readonly kind: "status" }
   | { readonly kind: "voice"; readonly modeOrPrompt: string }
+  | { readonly kind: "recap"; readonly periodText: string }
+  | { readonly kind: "undo"; readonly targetId: string }
+  | { readonly kind: "move"; readonly targetId: string; readonly destination: string }
   | { readonly kind: "help" }
   | { readonly kind: "prompt"; readonly text: string };
 
@@ -338,6 +341,26 @@ export function parseGatewayIncomingCommand(rawText: string): GatewayIncomingCom
       return { kind: "status" };
     case "voice":
       return { kind: "voice", modeOrPrompt: arg };
+    case "rekap":
+    case "recap":
+      return { kind: "recap", periodText: arg };
+    case "undo":
+      return { kind: "undo", targetId: arg };
+    case "move": {
+      if (arg.length === 0) {
+        return { kind: "move", targetId: "", destination: "" };
+      }
+      const moveMatch = /^(\S+)(?:\s+([\s\S]*))?$/.exec(arg);
+      const firstToken = moveMatch?.[1] ?? "";
+      const rest = (moveMatch?.[2] ?? "").trim();
+      const looksLikeCaptureId =
+        /^life-[A-Za-z0-9_-]+$/i.test(firstToken) ||
+        /^[0-9a-f]{8,}(?:-[0-9a-f]+)*$/i.test(firstToken);
+      if (rest.length > 0 && looksLikeCaptureId) {
+        return { kind: "move", targetId: firstToken, destination: rest };
+      }
+      return { kind: "move", targetId: "", destination: arg };
+    }
     case "help":
       return { kind: "help" };
     default:

@@ -183,6 +183,51 @@ describe("parseGatewayIncomingCommand", () => {
       kind: "voice",
       modeOrPrompt: "Summarize Auth Flow in PR #42",
     });
+    expect(parseGatewayIncomingCommand("/rekap")).toEqual({
+      kind: "recap",
+      periodText: "",
+    });
+    expect(parseGatewayIncomingCommand("/rekap@OrbisBot minggu ini")).toEqual({
+      kind: "recap",
+      periodText: "minggu ini",
+    });
+    expect(parseGatewayIncomingCommand("/recap month")).toEqual({
+      kind: "recap",
+      periodText: "month",
+    });
+    expect(parseGatewayIncomingCommand("/undo")).toEqual({
+      kind: "undo",
+      targetId: "",
+    });
+    expect(parseGatewayIncomingCommand("/undo@MyBot life-019abc")).toEqual({
+      kind: "undo",
+      targetId: "life-019abc",
+    });
+    expect(parseGatewayIncomingCommand("/move life-019abc Projects/Orbis")).toEqual({
+      kind: "move",
+      targetId: "life-019abc",
+      destination: "Projects/Orbis",
+    });
+    expect(parseGatewayIncomingCommand("/move@Bot a1b2c3d4 Ideas")).toEqual({
+      kind: "move",
+      targetId: "a1b2c3d4",
+      destination: "Ideas",
+    });
+    expect(parseGatewayIncomingCommand("/move Projects/Orbis")).toEqual({
+      kind: "move",
+      targetId: "",
+      destination: "Projects/Orbis",
+    });
+    expect(parseGatewayIncomingCommand("/move MI Assa'idiyyah")).toEqual({
+      kind: "move",
+      targetId: "",
+      destination: "MI Assa'idiyyah",
+    });
+    expect(parseGatewayIncomingCommand("/move")).toEqual({
+      kind: "move",
+      targetId: "",
+      destination: "",
+    });
   });
 
   it("treats plain text, file paths, and unknown slash commands as prompts", () => {

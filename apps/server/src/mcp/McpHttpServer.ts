@@ -112,6 +112,8 @@ import * as RepoMapHandlers from "./toolkits/repoMap/handlers.ts";
 import { RepoMapToolkit } from "./toolkits/repoMap/tools.ts";
 import * as MediaHandlers from "./toolkits/media/handlers.ts";
 import { MediaToolkit } from "./toolkits/media/tools.ts";
+import * as LifeHandlers from "./toolkits/life/handlers.ts";
+import { LifeToolkit } from "./toolkits/life/tools.ts";
 import * as PullRequestsHandlers from "./toolkits/pullRequests/handlers.ts";
 import * as ToolSearchHandlers from "./toolkits/toolSearch/handlers.ts";
 import { ToolSearchToolkit } from "./toolkits/toolSearch/tools.ts";
@@ -1586,6 +1588,8 @@ const layerMediaToolkit = toolkitRegistration(MediaToolkit, MediaHandlers.layer)
   Layer.provide(HtmlRender.layer),
 );
 
+const layerLifeToolkit = toolkitRegistration(LifeToolkit, LifeHandlers.layer);
+
 // Reports may name any tool this server advertises, read when a report arrives.
 const layerFeedbackToolkit = toolkitRegistration(FeedbackToolkit, FeedbackHandlers.layer).pipe(
   Layer.provide(
@@ -1675,6 +1679,7 @@ export const layerTools = Layer.mergeAll(
   layerBacklogToolkit,
   layerRepoMapToolkit,
   layerMediaToolkit,
+  layerLifeToolkit,
 );
 
 const enabledWhenFallbackClient = {

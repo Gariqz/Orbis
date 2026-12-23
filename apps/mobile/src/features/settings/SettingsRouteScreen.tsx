@@ -305,6 +305,20 @@ function useSettingsIndexSections(): SettingsListSection[] {
             }
           },
         },
+        {
+          id: "SettingsLifeCapture",
+          icon: "tray.and.arrow.down",
+          label: gt`Life & Vault`,
+          value: gt`Quick capture & recap`,
+          disabled: noServerTargets || primaryTarget === null,
+          onPress: () => {
+            if (primaryTarget !== null) {
+              navigation.navigate("SettingsLifeCapture", {
+                environmentId: primaryTarget.environmentId,
+              });
+            }
+          },
+        },
       ],
     },
     {

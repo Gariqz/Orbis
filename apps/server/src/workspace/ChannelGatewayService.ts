@@ -10,6 +10,9 @@ import {
   CommandId,
   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
   isSecretReference,
+  LifeCaptureId,
+  LifeCaptureKind,
+  type LifeCapturePeriod,
   MAX_GATEWAY_ALLOWLIST_ENTRIES,
   MessageId,
   type MessagingGatewayActionInput,
@@ -66,6 +69,7 @@ import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
 import { redactMemorySecrets } from "@t3tools/shared/selfImprovingMemory";
 import { parseUrl } from "@t3tools/shared/url";
 import { getEnabledVerificationGates } from "@t3tools/shared/verificationGates";
+import { classifyLifeCaptureHeuristically } from "@t3tools/shared/lifeCaptureParser";
 import * as EffectNodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -114,6 +118,7 @@ import { decodeAudioTo16kMonoFloat32Pcm } from "../speech/audioDecode.ts";
 import * as CloudSpeech from "../speech/CloudSpeech.ts";
 import * as SpeechService from "../speech/SpeechService.ts";
 import * as TtsService from "../speech/TtsService.ts";
+import * as LifeCaptureService from "../life/LifeCaptureService.ts";
 import * as SelfImprovingMemoryService from "./SelfImprovingMemoryService.ts";
 import * as VerificationRunner from "./VerificationRunner.ts";
 
@@ -202,7 +207,22 @@ const decodeUnknownJsonOption = Schema.decodeUnknownOption(Schema.fromJsonString
 const encodeUnknownJson = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeUnknownJsonSync = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const encodeUnknownJsonPretty = Schema.encodeUnknownEffect(fromJsonStringPretty(Schema.Unknown));
+const decodeLifeCaptureKindOption = Schema.decodeUnknownOption(LifeCaptureKind);
 const isMessagingGatewayError = Schema.is(MessagingGatewayError);
+
+function parseRecapPeriod(raw: string): LifeCapturePeriod {
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === "minggu" || normalized === "minggu ini" || normalized === "week") {
+    return "week";
+  }
+  if (normalized === "bulan" || normalized === "bulan ini" || normalized === "month") {
+    return "month";
+  }
+  if (normalized === "all" || normalized === "semua") {
+    return "all";
+  }
+  return "today";
+}
 
 const CHANNEL_MAX_CHARS: Readonly<Record<MessagingGatewayChannel, number>> = {
   telegram: 4096,
@@ -1845,6 +1865,7 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
   const scheduledTaskOpt = yield* Effect.serviceOption(ScheduledTaskService.ScheduledTaskService);
   const taskBacklogOpt = yield* Effect.serviceOption(TaskBacklogService.TaskBacklogService);
   const eventHookOpt = yield* Effect.serviceOption(EventHookService.EventHookService);
+  const lifeCaptureOpt = yield* Effect.serviceOption(LifeCaptureService.LifeCaptureService);
   const sqlOpt = yield* Effect.serviceOption(SqlClient.SqlClient);
   const envIdentityOpt = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironmentIdentity);
 
@@ -3861,6 +3882,123 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
     );
   });
 
+  const tryDeliverVoiceReply = Effect.fn("ChannelGatewayService.tryDeliverVoiceReply")(
+    function* (voiceInput: {
+      readonly channel: MessagingGatewayChannel;
+      readonly conversationId: string;
+      readonly text: string;
+      readonly settings: ServerSettingsData;
+      readonly slackMessageTs?: string | undefined;
+    }): Effect.fn.Return<boolean> {
+      if (Option.isNone(ttsServiceOpt)) return false;
+      yield* sendPresenceAction(
+        voiceInput.channel,
+        voiceInput.conversationId,
+        "record_voice",
+        voiceInput.settings,
+        voiceInput.slackMessageTs !== undefined
+          ? { slackMessageTs: voiceInput.slackMessageTs }
+          : undefined,
+      );
+      const gw = voiceInput.settings.messagingGateways;
+      const openAiApiKey =
+        (yield* resolveGatewaySecret(voiceInput.settings.cloudSpeechCredentials.openai).pipe(
+          Effect.orElseSucceed(() => ""),
+        )) ||
+        (yield* resolveGatewaySecret(gw.imageGeneration.openaiApiKey).pipe(
+          Effect.orElseSucceed(() => ""),
+        ));
+      const ttsResult = yield* ttsServiceOpt.value
+        .synthesize({
+          text: voiceInput.text,
+          engine: gw.tts.engine,
+          language: gw.tts.language,
+          voiceId: gw.tts.voiceId.trim() || undefined,
+          openAiApiKey: openAiApiKey || undefined,
+          format: "ogg-opus",
+        })
+        .pipe(
+          Effect.map((result) => ({ ok: true as const, result })),
+          Effect.catch((error) => Effect.succeed({ ok: false as const, error })),
+        );
+
+      let voiceDelivered = false;
+      if (ttsResult.ok) {
+        const hasCodeBlocks = /```|~~~/.test(voiceInput.text);
+        const needsFullText = voiceInput.text.length > VOICE_TTS_MAX_CHARS || hasCodeBlocks;
+        const mediaRes = yield* deliverMedia({
+          channel: voiceInput.channel,
+          conversationId: voiceInput.conversationId,
+          kind: "voice",
+          bytes: ttsResult.result.bytes,
+          mimeType: ttsResult.result.mimeType,
+          fileName: ttsResult.result.fileName,
+        });
+        if (mediaRes.delivered) {
+          voiceDelivered = true;
+          if (needsFullText) {
+            yield* deliverMessage({
+              channel: voiceInput.channel,
+              conversationId: voiceInput.conversationId,
+              text: voiceInput.text,
+            });
+          }
+        } else {
+          yield* Effect.logWarning("Voice note delivery failed; falling back to text", {
+            channel: voiceInput.channel,
+            reason: mediaRes.error,
+          });
+        }
+      } else {
+        yield* Effect.logWarning("TTS synthesis failed; falling back to text", {
+          channel: voiceInput.channel,
+          reason: ttsResult.error.message,
+        });
+      }
+
+      if (voiceInput.channel === "whatsapp") {
+        yield* sendWhatsAppPresence(voiceInput.conversationId, "paused").pipe(
+          Effect.timeoutOption(Duration.millis(1_000)),
+          Effect.ignoreCause,
+        );
+      }
+
+      return voiceDelivered;
+    },
+  );
+
+  const replyWithOptionalVoice = Effect.fn("ChannelGatewayService.replyWithOptionalVoice")(
+    function* (replyInput: {
+      readonly channel: MessagingGatewayChannel;
+      readonly conversationId: string;
+      readonly text: string;
+      readonly settings: ServerSettingsData;
+      readonly preferVoiceReply: boolean;
+      readonly slackMessageTs?: string | undefined;
+    }) {
+      if (replyInput.preferVoiceReply) {
+        const voiceDelivered = yield* tryDeliverVoiceReply({
+          channel: replyInput.channel,
+          conversationId: replyInput.conversationId,
+          text: replyInput.text,
+          settings: replyInput.settings,
+          slackMessageTs: replyInput.slackMessageTs,
+        });
+        if (voiceDelivered) return;
+      }
+      yield* sendPresenceAction(
+        replyInput.channel,
+        replyInput.conversationId,
+        "paused",
+        replyInput.settings,
+        replyInput.slackMessageTs !== undefined
+          ? { slackMessageTs: replyInput.slackMessageTs }
+          : undefined,
+      );
+      yield* replyQuietly(replyInput.channel, replyInput.conversationId, replyInput.text);
+    },
+  );
+
   const clipStreamingText = (text: string, channel: MessagingGatewayChannel): string => {
     const limit = CHANNEL_MAX_CHARS[channel];
     if (text.length <= limit) return text;
@@ -4598,6 +4736,11 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
         });
       };
 
+      const hasInboundVoiceNote = (input.media ?? []).some((item) => item.kind === "audio");
+      const commandPreferVoiceReply =
+        settings.messagingGateways.voiceReplyMode === "always-voice" ||
+        (hasInboundVoiceNote && settings.messagingGateways.voiceReplyMode === "mirror");
+
       let forceVoiceReply = false;
       let voicePromptOverride: string | null = null;
       if (command !== null && command.kind !== "prompt") {
@@ -4627,6 +4770,9 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
                 "/approve [requestId] - Approve a pending tool request",
                 "/deny [requestId] - Deny a pending tool request",
                 "/voice [mirror|always|off|<prompt>] - Configure or trigger voice replies",
+                "/rekap [hari|minggu|bulan|all] - Show personal life & finance recap",
+                "/undo [id] - Undo latest or specific life capture",
+                "/move [id] <kind|project> - Move life capture & learn rule",
                 "/status - Show gateway and bound thread status",
                 "/pair <code> - Authorize this chat",
                 "/help - Show this message",
@@ -5522,6 +5668,163 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
             voicePromptOverride = arg;
             break;
           }
+
+          case "recap": {
+            if (Option.isNone(lifeCaptureOpt)) {
+              yield* replyQuietly(
+                input.channel,
+                input.conversationId,
+                "Life capture service is unavailable in this environment.",
+              );
+              return;
+            }
+            const period = parseRecapPeriod(command.periodText);
+            const recapRes = yield* lifeCaptureOpt.value.recap({ period }).pipe(
+              Effect.map((result) => ({ ok: true as const, message: result.markdownSummary })),
+              Effect.catch((error) =>
+                Effect.succeed({ ok: false as const, message: error.message }),
+              ),
+            );
+            if (!recapRes.ok) {
+              yield* replyQuietly(input.channel, input.conversationId, recapRes.message);
+              return;
+            }
+            yield* replyWithOptionalVoice({
+              channel: input.channel,
+              conversationId: input.conversationId,
+              text: recapRes.message,
+              settings,
+              preferVoiceReply: commandPreferVoiceReply,
+              slackMessageTs: input.slackMessageTs,
+            });
+            return;
+          }
+
+          case "undo": {
+            if (Option.isNone(lifeCaptureOpt)) {
+              yield* replyQuietly(
+                input.channel,
+                input.conversationId,
+                "Life capture service is unavailable in this environment.",
+              );
+              return;
+            }
+            const targetId = command.targetId.trim();
+            const undoRes = yield* lifeCaptureOpt.value
+              .undo(targetId.length > 0 ? { id: targetId } : {})
+              .pipe(
+                Effect.map((result) => ({ ok: true as const, message: result.message })),
+                Effect.catch((error) =>
+                  Effect.succeed({ ok: false as const, message: error.message }),
+                ),
+              );
+            if (!undoRes.ok) {
+              yield* replyQuietly(input.channel, input.conversationId, undoRes.message);
+              return;
+            }
+            yield* replyWithOptionalVoice({
+              channel: input.channel,
+              conversationId: input.conversationId,
+              text: undoRes.message,
+              settings,
+              preferVoiceReply: commandPreferVoiceReply,
+              slackMessageTs: input.slackMessageTs,
+            });
+            return;
+          }
+
+          case "move": {
+            if (Option.isNone(lifeCaptureOpt)) {
+              yield* replyQuietly(
+                input.channel,
+                input.conversationId,
+                "Life capture service is unavailable in this environment.",
+              );
+              return;
+            }
+            let targetIdStr = command.targetId.trim();
+            let dest = command.destination.trim();
+            if (targetIdStr.length === 0) {
+              const lcMatch = /^(lc_[A-Za-z0-9_-]+)\s+([\s\S]+)$/.exec(dest);
+              if (lcMatch !== null) {
+                targetIdStr = lcMatch[1]!;
+                dest = lcMatch[2]!.trim();
+              }
+            }
+            if (dest.length === 0) {
+              yield* replyQuietly(
+                input.channel,
+                input.conversationId,
+                "Usage: /move [id] <kind|projectName>",
+              );
+              return;
+            }
+
+            let resolvedId: LifeCaptureId;
+            if (targetIdStr.length > 0) {
+              resolvedId = LifeCaptureId.make(targetIdStr);
+            } else {
+              const listed = yield* lifeCaptureOpt.value.list({ limit: 1 }).pipe(
+                Effect.map((result) => ({ ok: true as const, entries: result.entries })),
+                Effect.catch((error) =>
+                  Effect.succeed({ ok: false as const, message: error.message }),
+                ),
+              );
+              if (!listed.ok) {
+                yield* replyQuietly(input.channel, input.conversationId, listed.message);
+                return;
+              }
+              const latest = listed.entries[0];
+              if (latest === undefined) {
+                yield* replyQuietly(
+                  input.channel,
+                  input.conversationId,
+                  "No active life capture found to move.",
+                );
+                return;
+              }
+              resolvedId = latest.id;
+            }
+
+            const parsedKind = decodeLifeCaptureKindOption(dest.toLowerCase());
+            const moveInput = Option.isSome(parsedKind)
+              ? { id: resolvedId, targetKind: parsedKind.value }
+              : { id: resolvedId, targetProjectName: dest };
+            const moveRes = yield* lifeCaptureOpt.value.move(moveInput).pipe(
+              Effect.map((result) => {
+                const destLabel =
+                  result.entry.obsidianPath.length > 0
+                    ? result.entry.obsidianPath
+                    : result.entry.projectName
+                      ? `${result.entry.kind} (${result.entry.projectName})`
+                      : result.entry.kind;
+                const ruleSuffix =
+                  result.learnedRulePattern !== null
+                    ? ` Learned rule: "${result.learnedRulePattern}" -> ${result.entry.kind}${result.entry.projectName ? ` (${result.entry.projectName})` : ""}.`
+                    : "";
+                return {
+                  ok: true as const,
+                  message: `Moved ${result.entry.id} (${result.entry.kind}) -> ${destLabel}.${ruleSuffix}`,
+                };
+              }),
+              Effect.catch((error) =>
+                Effect.succeed({ ok: false as const, message: error.message }),
+              ),
+            );
+            if (!moveRes.ok) {
+              yield* replyQuietly(input.channel, input.conversationId, moveRes.message);
+              return;
+            }
+            yield* replyWithOptionalVoice({
+              channel: input.channel,
+              conversationId: input.conversationId,
+              text: moveRes.message,
+              settings,
+              preferVoiceReply: commandPreferVoiceReply,
+              slackMessageTs: input.slackMessageTs,
+            });
+            return;
+          }
         }
       }
 
@@ -5556,22 +5859,12 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
             ? projects.find((project) => project.id === settings.messagingGateways.defaultProjectId)
             : undefined) ??
           projects[0];
-
-        if (targetProject === undefined) {
-          yield* replyQuietly(
-            input.channel,
-            input.conversationId,
-            "No active projects found. Create a project in Orbis first.",
-          );
-          return;
-        }
       }
 
       const targetThreadId =
         boundThreadId !== null && existingProjectId !== null
           ? boundThreadId
           : ThreadId.make(yield* nextUuid);
-      const targetProjectId = existingProjectId ?? targetProject!.id;
       const targetProjectTitle = targetProject?.title;
 
       yield* sendPresenceAction(input.channel, input.conversationId, "typing", settings, {
@@ -5592,7 +5885,6 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
       const transcripts: Array<string> = [];
       const attachments: Array<ChatAttachment> = [];
       let unconfiguredVoiceOnly = false;
-      const hasInboundVoiceNote = (input.media ?? []).some((item) => item.kind === "audio");
 
       if (hasMedia && input.media !== undefined) {
         for (const item of input.media) {
@@ -5698,6 +5990,72 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
       let expandedText: string;
       let rawTitleSource = effectiveRawText;
       let goalUseWorktree = false;
+
+      const captureCandidateText = [rawText, ...transcripts]
+        .filter((part) => part.length > 0)
+        .join("\n")
+        .trim();
+      const isExplicitSlashOrMention = /^\s*(?:\/|@)/.test(captureCandidateText);
+      if (
+        settings.lifeCapture.enabled &&
+        settings.lifeCapture.gatewayFastPath &&
+        Option.isSome(lifeCaptureOpt) &&
+        !forceVoiceReply &&
+        parsedGoal === null &&
+        parsedDirective === null &&
+        attachments.length === 0 &&
+        captureCandidateText.length > 0 &&
+        !isExplicitSlashOrMention
+      ) {
+        const nowMs = yield* Clock.currentTimeMillis;
+        const classification = classifyLifeCaptureHeuristically({
+          text: captureCandidateText,
+          nowMs,
+          defaultCurrency: settings.lifeCapture.defaultCurrency,
+          ...(settings.lifeCapture.timeZone ? { timeZone: settings.lifeCapture.timeZone } : {}),
+        });
+        if (
+          classification.isLikelyPersonalCapture &&
+          classification.confidence >= settings.lifeCapture.confidenceThreshold
+        ) {
+          const captureRes = yield* lifeCaptureOpt.value
+            .capture({
+              text: captureCandidateText,
+              source: input.channel,
+            })
+            .pipe(
+              Effect.map((result) => ({ ok: true as const, result })),
+              Effect.catch((error) =>
+                Effect.succeed({ ok: false as const, message: error.message }),
+              ),
+            );
+          if (!captureRes.ok) {
+            yield* clearStartPresence();
+            yield* replyQuietly(input.channel, input.conversationId, captureRes.message);
+            return;
+          }
+          yield* replyWithOptionalVoice({
+            channel: input.channel,
+            conversationId: input.conversationId,
+            text: captureRes.result.summary,
+            settings,
+            preferVoiceReply,
+            slackMessageTs: input.slackMessageTs,
+          });
+          return;
+        }
+      }
+
+      if (existingProjectId === null && targetProject === undefined) {
+        yield* clearStartPresence();
+        yield* replyQuietly(
+          input.channel,
+          input.conversationId,
+          "No active projects found. Create a project in Orbis first.",
+        );
+        return;
+      }
+      const targetProjectId = existingProjectId ?? targetProject!.id;
 
       if (parsedGoal !== null) {
         goalUseWorktree = parsedGoal.useWorktree;
@@ -8405,76 +8763,13 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
                   pendingVoicePref ??
                   settledSettings?.messagingGateways.voiceReplyMode === "always-voice");
 
-              if (preferVoice && Option.isSome(ttsServiceOpt) && settledSettings !== null) {
-                yield* sendPresenceAction(
-                  binding.channel,
-                  binding.conversationId,
-                  "record_voice",
-                  settledSettings,
-                );
-                const gw = settledSettings.messagingGateways;
-                const openAiApiKey =
-                  (yield* resolveGatewaySecret(settledSettings.cloudSpeechCredentials.openai).pipe(
-                    Effect.orElseSucceed(() => ""),
-                  )) ||
-                  (yield* resolveGatewaySecret(gw.imageGeneration.openaiApiKey).pipe(
-                    Effect.orElseSucceed(() => ""),
-                  ));
-                const ttsResult = yield* ttsServiceOpt.value
-                  .synthesize({
-                    text: message,
-                    engine: gw.tts.engine,
-                    language: gw.tts.language,
-                    voiceId: gw.tts.voiceId.trim() || undefined,
-                    openAiApiKey: openAiApiKey || undefined,
-                    format: "ogg-opus",
-                  })
-                  .pipe(
-                    Effect.map((result) => ({ ok: true as const, result })),
-                    Effect.catch((error) => Effect.succeed({ ok: false as const, error })),
-                  );
-
-                let voiceDelivered = false;
-                if (ttsResult.ok) {
-                  const hasCodeBlocks = /```|~~~/.test(message);
-                  const needsFullText = message.length > VOICE_TTS_MAX_CHARS || hasCodeBlocks;
-                  const mediaRes = yield* deliverMedia({
-                    channel: binding.channel,
-                    conversationId: binding.conversationId,
-                    kind: "voice",
-                    bytes: ttsResult.result.bytes,
-                    mimeType: ttsResult.result.mimeType,
-                    fileName: ttsResult.result.fileName,
-                  });
-                  if (mediaRes.delivered) {
-                    voiceDelivered = true;
-                    if (needsFullText) {
-                      yield* deliverMessage({
-                        channel: binding.channel,
-                        conversationId: binding.conversationId,
-                        text: message,
-                      });
-                    }
-                  } else {
-                    yield* Effect.logWarning("Voice note delivery failed; falling back to text", {
-                      channel: binding.channel,
-                      reason: mediaRes.error,
-                    });
-                  }
-                } else {
-                  yield* Effect.logWarning("TTS synthesis failed; falling back to text", {
-                    channel: binding.channel,
-                    reason: ttsResult.error.message,
-                  });
-                }
-
-                if (binding.channel === "whatsapp") {
-                  yield* sendWhatsAppPresence(binding.conversationId, "paused").pipe(
-                    Effect.timeoutOption(Duration.millis(1_000)),
-                    Effect.ignoreCause,
-                  );
-                }
-
+              if (preferVoice && settledSettings !== null) {
+                const voiceDelivered = yield* tryDeliverVoiceReply({
+                  channel: binding.channel,
+                  conversationId: binding.conversationId,
+                  text: message,
+                  settings: settledSettings,
+                });
                 if (voiceDelivered) {
                   continue;
                 }

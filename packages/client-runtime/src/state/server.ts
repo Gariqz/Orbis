@@ -1639,6 +1639,42 @@ export function createServerEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) => `${environmentId}:${input.proposalId}`,
       },
     }),
+    lifeCaptureAdd: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:life-capture-add",
+      tag: WS_METHODS.serverLifeCaptureAdd,
+    }),
+    lifeCaptureRecap: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:life-capture-recap",
+      tag: WS_METHODS.serverLifeCaptureRecap,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => `${environmentId}:${input.period}:${input.kind ?? ""}`,
+      },
+    }),
+    lifeCaptureList: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:life-capture-list",
+      tag: WS_METHODS.serverLifeCaptureList,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => `${environmentId}:${input.kind ?? ""}`,
+      },
+    }),
+    lifeCaptureUndo: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:life-capture-undo",
+      tag: WS_METHODS.serverLifeCaptureUndo,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => `${environmentId}:${input.id ?? "latest"}`,
+      },
+    }),
+    lifeCaptureMove: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:life-capture-move",
+      tag: WS_METHODS.serverLifeCaptureMove,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => `${environmentId}:${input.id}`,
+      },
+    }),
     gatewaysStatus: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:gateways-status",
       tag: WS_METHODS.serverGatewaysStatus,

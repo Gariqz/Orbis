@@ -112,6 +112,7 @@ import {
   PersistChatAttachmentsError,
   RpcClientId,
   EnvironmentAuthorizationError,
+  LifeCaptureError,
   ThreadId,
   type TerminalMetadataStreamEvent,
   type PullRequestRef,
@@ -223,6 +224,7 @@ import * as ChannelGatewayService from "./workspace/ChannelGatewayService.ts";
 import * as SelfImprovingMemoryService from "./workspace/SelfImprovingMemoryService.ts";
 import * as TaskBacklogService from "./scheduledTasks/TaskBacklogService.ts";
 import * as EventHookService from "./scheduledTasks/EventHookService.ts";
+import * as LifeCaptureService from "./life/LifeCaptureService.ts";
 import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtocol.ts";
 import { withSocketHeartbeat } from "./socketHeartbeat.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
@@ -1646,6 +1648,7 @@ export const layerWsRpc = (
       const channelGateway = yield* ChannelGatewayService.ChannelGatewayService;
       const taskBacklogOpt = yield* Effect.serviceOption(TaskBacklogService.TaskBacklogService);
       const eventHooksOpt = yield* Effect.serviceOption(EventHookService.EventHookService);
+      const lifeCaptureOpt = yield* Effect.serviceOption(LifeCaptureService.LifeCaptureService);
       const costBudgetGuard = yield* Effect.serviceOption(CostBudgetGuard.CostBudgetGuard);
       const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -2995,6 +2998,46 @@ export const layerWsRpc = (
         [WS_METHODS.serverMemoryListProposals]: (_input) => selfImprovingMemory.listProposals(),
         [WS_METHODS.serverMemoryResolveProposal]: (input) =>
           selfImprovingMemory.resolveProposal(input),
+        [WS_METHODS.serverLifeCaptureAdd]: (input) =>
+          Option.match(lifeCaptureOpt, {
+            onNone: () =>
+              Effect.fail(
+                new LifeCaptureError({ message: "Life capture service is unavailable." }),
+              ),
+            onSome: (service) => service.capture(input),
+          }),
+        [WS_METHODS.serverLifeCaptureRecap]: (input) =>
+          Option.match(lifeCaptureOpt, {
+            onNone: () =>
+              Effect.fail(
+                new LifeCaptureError({ message: "Life capture service is unavailable." }),
+              ),
+            onSome: (service) => service.recap(input),
+          }),
+        [WS_METHODS.serverLifeCaptureList]: (input) =>
+          Option.match(lifeCaptureOpt, {
+            onNone: () =>
+              Effect.fail(
+                new LifeCaptureError({ message: "Life capture service is unavailable." }),
+              ),
+            onSome: (service) => service.list(input),
+          }),
+        [WS_METHODS.serverLifeCaptureUndo]: (input) =>
+          Option.match(lifeCaptureOpt, {
+            onNone: () =>
+              Effect.fail(
+                new LifeCaptureError({ message: "Life capture service is unavailable." }),
+              ),
+            onSome: (service) => service.undo(input),
+          }),
+        [WS_METHODS.serverLifeCaptureMove]: (input) =>
+          Option.match(lifeCaptureOpt, {
+            onNone: () =>
+              Effect.fail(
+                new LifeCaptureError({ message: "Life capture service is unavailable." }),
+              ),
+            onSome: (service) => service.move(input),
+          }),
         [WS_METHODS.serverGatewaysStatus]: (_input) => channelGateway.getStatus,
         [WS_METHODS.serverGatewaysAction]: (input) => channelGateway.performAction(input),
         [WS_METHODS.serverGatewaysSendTest]: (input) => channelGateway.sendTestMessage(input),

@@ -14,11 +14,13 @@ import {
   ClientServerSettingsPatch,
   ClaudeSettings,
   DEFAULT_AGENT_ROLES,
+  DEFAULT_LIFE_CAPTURE,
   DEFAULT_MESSAGING_GATEWAYS,
   DEFAULT_SERVER_SETTINGS,
   globalIdleCompaction,
   idleCompactionPatch,
   ImageGenerationConfig,
+  LifeCaptureConfig,
   MessagingGatewayTtsConfig,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   requiredScopesForProjectMutation,
@@ -680,5 +682,50 @@ describe("harness upgrade settings defaults", () => {
       "geminiApiKey",
       "openaiApiKey",
     ]);
+  });
+});
+
+describe("lifeCapture settings", () => {
+  it("decodes defaults for empty settings and accepts custom overrides", () => {
+    const decoded = decodeServerSettings({});
+    expect(decoded.lifeCapture).toEqual({
+      enabled: true,
+      defaultCurrency: "IDR",
+      timeZone: "",
+      autoCreateReminders: true,
+      gatewayFastPath: true,
+      confidenceThreshold: 0.7,
+      dailyDigestEnabled: false,
+    });
+    expect(DEFAULT_LIFE_CAPTURE).toEqual(decoded.lifeCapture);
+    expect(secretSettingsFields(LifeCaptureConfig)).toEqual([]);
+
+    const custom = decodeServerSettings({
+      lifeCapture: {
+        enabled: false,
+        defaultCurrency: "USD",
+        timeZone: "Asia/Jakarta",
+        autoCreateReminders: false,
+        gatewayFastPath: false,
+        confidenceThreshold: 0.85,
+        dailyDigestEnabled: true,
+      },
+    });
+    expect(custom.lifeCapture).toEqual({
+      enabled: false,
+      defaultCurrency: "USD",
+      timeZone: "Asia/Jakarta",
+      autoCreateReminders: false,
+      gatewayFastPath: false,
+      confidenceThreshold: 0.85,
+      dailyDigestEnabled: true,
+    });
+
+    expect(() =>
+      decodeServerSettingsPatch({ lifeCapture: { confidenceThreshold: 1.5 } }),
+    ).toThrow();
+    expect(() =>
+      decodeServerSettingsPatch({ lifeCapture: { defaultCurrency: "TOOLONGCURRENCY" } }),
+    ).toThrow();
   });
 });

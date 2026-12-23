@@ -18571,6 +18571,8 @@
   "7fb5629366497d69": "Permitir acciones de control del sistema iniciadas de forma remota desde WhatsApp, Telegram o atajos del teléfono cuando estés fuera.",
   "2f0d4ac49929e4b9": "Aprobar automáticamente mutaciones seguras de la interfaz",
   "e70e6aee44d1ec96": "Omitir las solicitudes de aprobación para clics, desplazamientos y escritura de bajo riesgo en aplicaciones no sensibles. Los comandos de terminal y activadores remotos siguen requiriendo aprobación explícita.",
+  "c414820a5b6dbd0c": "Permitir acciones de energía del dispositivo (bloquear, suspender, reiniciar, apagar)",
+  "96c1d9c66a48bf2d": "Permite que Orbis active el bloqueo del sistema, la suspensión, el reinicio o el apagado en este entorno.",
   "660c02cbb07c80c2": "Máximo de pasos por ejecución",
   "61837a0b9974d529": "Número máximo de acciones del sistema que un agente puede ejecutar en una sola sesión (1–30, predeterminado 15).",
   "2d60eb58d2d8093f": "Restablecer el máximo de pasos por ejecución",
@@ -18651,6 +18653,7 @@
   "a64cd4ce499fb678": "Activado",
   "a3fe20345f43419f": "Desactivado por defecto",
   "d71c70edaaab4690": "Las terminales y los activadores remotos siempre requieren aprobación explícita.",
+  "419ded0ca91798d3": "Apagar y reiniciar siempre requieren confirmación explícita y una cuenta regresiva cancelable.",
   "b437921cb01d2205": [
     "Separa los nombres de aplicaciones con comas o saltos de línea (",
     {
@@ -18679,6 +18682,172 @@
   "547e138a08a8eb73": "Reset Build model to thread default",
   "910031509672250b": "Connect an environment to configure Plan and Build models.",
   "cfd4dbf3ef5066f7": "Uses thread model",
+  "da3b64f210e6b58b": "Permitido",
+  "1407034410d32980": "Censurado",
+  "ae624a71f7187d1e": "Bloqueado (Nunca leer)",
+  "6eb3f61d9ae2f9bd": "Bloqueado (No listado)",
+  "74a324e7cdb9385a": "En pausa",
+  "417c25ce2ee178bf": "Life Capture",
+  "85335afbb111ea13": "Calendario",
+  "259db1f42334bbb6": "API de voz",
+  "b7eb9a912c20e29e": "API de texto",
+  "9254c1626201a831": "Memoria",
+  "a47047fd3f563c1a": "Pico de gastos",
+  "a84fd85612e4c8f8": "Factura recurrente",
+  "694fe7c96fea0310": "Conflicto de horario",
+  "43a9cd86b7fffc40": "Resumen previo a la reunión",
+  "d9a8bef343d892df": "Seguimiento de Obsidian",
+  "0e3da84f9e3f58d0": "Firewall de privacidad y zonas",
+  "ea82b913036b9027": "Firewall de privacidad no disponible",
+  "98f807e14d13c117": "Conecta un entorno para configurar las zonas de nunca leer, el filtrado de PII y los registros de auditoría de Orbis.",
+  "0106df97f420b8b2": "Calendario de solo lectura y predicciones proactivas",
+  "b451d41f7be5af07": "Calendario y predicciones no disponibles",
+  "e2203b11949792c7": "Conecta un entorno para configurar fuentes ICS/CalDAV de solo lectura y avisos proactivos de Orbis.",
+  "2913188da584ecc8": "No se pudo cargar el registro de auditoría de privacidad.",
+  "ab19333e6e474976": "No se pudieron cargar los próximos eventos del calendario.",
+  "dc0032395083da15": "No se pudieron cargar las predicciones proactivas.",
+  "be908014fc4d0e56": "La ingesta externa de Orbis se pausó durante 1 hora.",
+  "53518bf6ba489213": "Se reanudó la ingesta externa de Orbis.",
+  "c807c86cb7faae08": "No se pudo actualizar el estado de pausa de privacidad.",
+  "6e55118266a1a18e": [
+    "Se eliminaron ",
+    ["auditRows"],
+    " filas de auditoría y ",
+    ["contextRows"],
+    " filas de contexto."
+  ],
+  "cf9f9b2294474fa8": "No se pudo purgar el registro de privacidad de hoy.",
+  "9904319c224bcad8": "Introduce un nombre de fuente.",
+  "de1146b2479df573": "Introduce una URL de fuente de calendario válida (https://, http:// o webcal://).",
+  "93aeb5a2889c0a99": "No se pudieron sincronizar las fuentes del calendario.",
+  "ae1d150d48cb4bfd": "No se pudo descartar la predicción.",
+  "b01c3ed96e834aef": "Controles de ingesta y purga de emergencia",
+  "b51cfc46beaced8f": "Pausa toda la ingesta de mensajes externos durante 1 hora o purga de inmediato la auditoría de Orbis de hoy y el contexto laboral capturado.",
+  "fa19fa6ca7c726aa": "Activar firewall de privacidad",
+  "c2ae6eca05872c40": "Aplica el aislamiento de contactos de nunca leer y el filtrado por lista de permitidos en todos los canales de chat conectados.",
+  "dd66e4803735303e": "Filtrado estricto de PII y secretos",
+  "b3c2512a71ea4004": "Censura también documentos nacionales de identidad y datos médicos, además de OTP, PIN, contraseñas, tarjetas, cuentas bancarias y tokens de API.",
+  "bf521602438ec893": "Permitir captura opcional de contexto laboral de WhatsApp",
+  "64671cb43b166953": "Desactivado por defecto. Si se activa, Orbis solo lee remitentes o grupos de WhatsApp incluidos explícitamente en la lista de trabajo permitida de abajo.",
+  "9987fb1291bd0e74": "Zona de nunca leer (Pareja / Familia: máxima prioridad)",
+  "934347c8600ac5c4": "Un contacto, número de teléfono, JID o nombre visible por línea. Las entradas aquí SIEMPRE anulan la lista de trabajo permitida, incluso si figuran en ambas.",
+  "65f4d8af203fc5e7": "Borrar entradas de la zona de nunca leer",
+  "f3a7c13a23f3b324": "6281234567890\nMamá\nfamily-group@g.us",
+  "742d49c94448c138": "Contactos de la zona de nunca leer",
+  "428f1c033b86a6de": ["Una entrada por línea (", ["count"], " / ", ["max"], " entradas)."],
+  "a9c2fbb719a96395": "Lista de trabajo permitida (Contactos laborales / grupos @g.us)",
+  "459c193835ad0891": "Un contacto, número de teléfono o JID de grupo de WhatsApp (@g.us) por línea. Se ignora si el contacto también coincide con la zona de nunca leer.",
+  "7ee278d8f9c8ca38": "Borrar entradas de la lista de trabajo permitida",
+  "05fa4110a8377a53": "120363000000000000@g.us\nEngineering Standup",
+  "b330e79dfc03c7c9": "Contactos de la lista de trabajo permitida",
+  "678e9299f3e1f47a": "¿Qué leyó Orbis hoy?",
+  "ad6e06194afe752b": "Inspecciona decisiones recientes, remitentes bloqueados y categorías de secretos censuradas sin exponer texto sensible sin procesar.",
+  "1739db3ef3a4d105": "Activar sincronización de calendario de solo lectura",
+  "f608c530e15ddf2e": "Obtiene próximos eventos de tus fuentes ICS/CalDAV suscritas para contexto de agenda y resúmenes previos a reuniones. Nunca escribe ni modifica eventos.",
+  "8e500dbe976b5d63": "Fuentes ICS / CalDAV suscritas",
+  "a0888b5aae9de023": "Las URL de las fuentes se ocultan en la interfaz para proteger tokens privados de consulta. Hasta 12 fuentes.",
+  "b23129b5cc781a9b": ["Activar fuente de calendario ", ["name"]],
+  "ab29372b981e5285": ["Eliminar fuente de calendario ", ["name"]],
+  "9098fffe42240382": "Calendario de trabajo",
+  "c0dc53c513a09f52": "Resumen previo a la reunión (minutos)",
+  "8dfe2666d5b12b0d": "Cuántos minutos antes de una reunión Orbis prepara un resumen con proyectos y notas coincidentes (5–60, por defecto 10).",
+  "d36f0de6e7ed885f": "Restablecer minutos del resumen previo a la reunión al valor predeterminado",
+  "903b34f99602d198": "Vista previa de próximos eventos",
+  "7d47946931f71b42": "Sincroniza ahora las fuentes suscritas o inspecciona los próximos eventos vinculados a tu espacio de trabajo.",
+  "d69f5999a03a9375": "Activar predicciones proactivas",
+  "1b44813b080e9efe": "Permite que Orbis muestre avisos oportunos sobre picos de gastos, facturas recurrentes, conflictos de horario, resúmenes previos y seguimientos de Obsidian.",
+  "613af07c8a76e2ec": "Horas de silencio",
+  "ae69463a944650c5": "Suprime los avisos no urgentes de Orbis entre estas horas locales de 24 horas (HH:MM).",
+  "a319c41e74bb9425": "Inicio de horas de silencio",
+  "99474203555c6a24": "Fin de horas de silencio",
+  "664970cfe711d7dd": "Máx. avisos por día",
+  "b1dcfefd593eeb70": "Limita las notificaciones proactivas diarias de Orbis (1–20, por defecto 5).",
+  "8bad072133dca071": "Restablecer máximo de avisos por día al valor predeterminado",
+  "2f4905efd378d822": "Predicciones activas de Orbis",
+  "0c2211811627c9bf": "Avisos proactivos en vivo generados a partir de tus tendencias de gastos, calendario y notas de Obsidian.",
+  "483f898b717cb13d": "El filtrado determinista de PII y secretos está ACTIVADO por defecto",
+  "a4308be631ea84dd": [
+    "Orbis censura de forma determinista códigos OTP, PIN, contraseñas, números de tarjeta, cuentas bancarias,",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " y claves de API antes de que el contexto llegue a los prompts o a la memoria. Los contactos privados de nunca leer permanecen totalmente aislados del contexto laboral opcional."
+  ],
+  "028c518865e90337": "Ingesta en pausa",
+  "9c116f2b9cebf94a": "Firewall activo",
+  "cb6e74e6f7272ee8": [
+    "Hasta ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "3abda9af3486e758": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " registrados hoy"
+  ],
+  "3d9761e81798fcd8": "Reanudar",
+  "33e3ca59dfcfc836": "Pausar ingesta (1 h)",
+  "ac9ddc5ae2f7191e": "Purgar registro de hoy",
+  "1c1ddbbd4567f2ab": "Desactivado",
+  "20513484f7496cdd": "Suscrito",
+  "3874ec1edeed3b94": "Cargando registro de auditoría de privacidad…",
+  "fe95d1b28d7a7f4b": "No se han registrado eventos del firewall de privacidad hoy.",
+  "5d1b9a4c1df56986": "Aún no hay fuentes de calendario configuradas.",
+  "f135a6be957c3a25": "Nombre de la fuente",
+  "f99bc3bb4c640d30": "URL de fuente ICS",
+  "2dc9c15e3709e831": "Añadir fuente",
+  "00a807af5c243223": [
+    "Última sincronización",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "1bb42d428fcb6392": "Sincronizar ahora",
+  "e6484bac2d9e3e11": [
+    "Se sincronizaron ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " fuentes (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " eventos)."
+  ],
+  "ef5b588f41feccb2": "Cargando próximos eventos…",
+  "2854dfe1eff45376": "No hay eventos próximos en las siguientes 48 horas.",
+  "03bf1d58faddbec8": "Todo el día",
+  "7a4e5e17bc86fd03": "Inicio",
+  "e72a5d4b2081c99a": "Fin",
+  "9c6b6a37452b05a5": "Introduce las horas de silencio en formato de 24 horas HH:MM (p. ej., 22:00 y 07:00).",
+  "cf2072492a017a85": "Cargando predicciones activas…",
+  "14b0aa9a7d3451ce": "No hay predicciones activas en este momento.",
+  "b196a1570b95dbcb": "Advertencia",
+  "09211ec5391ee8d5": "Info",
+  "fde887e4ea383cd6": [
+    "Sugerencia: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "cdf6a99ebed211fe": "¿Purgar el registro de privacidad de Orbis de hoy?",
+  "7f679f903fc1d19c": "Esto elimina permanentemente las filas de auditoría de privacidad de hoy y cualquier fila de contexto laboral capturada en este entorno. Esta acción no se puede deshacer.",
   "1ecf552066a9867c": ["Enviar ", ["signal"]],
   "7048eb1a797cac72": [
     "Enviar ",
@@ -23744,7 +23913,6 @@
       "v": "v"
     }
   ],
-  "3d9761e81798fcd8": "Reanudar",
   "8cebd63fc4c967d5": "Solo se vuelve a ejecutar el paso que falló; lo que terminó antes se conserva.",
   "bc1e0a2a0f1e9552": "Te necesitan",
   "5ff658b6115e1070": [

@@ -1,7 +1,10 @@
 import {
   AgentToolsListError,
+  CalendarError,
   GitCommandError,
   OrchestrationDispatchCommandError,
+  PrivacyFirewallError,
+  ProactivePredictionError,
 } from "@t3tools/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
@@ -226,7 +229,10 @@ import * as ChannelGatewayService from "./workspace/ChannelGatewayService.ts";
 import * as SelfImprovingMemoryService from "./workspace/SelfImprovingMemoryService.ts";
 import * as TaskBacklogService from "./scheduledTasks/TaskBacklogService.ts";
 import * as EventHookService from "./scheduledTasks/EventHookService.ts";
+import * as CalendarService from "./calendar/CalendarService.ts";
 import * as LifeCaptureService from "./life/LifeCaptureService.ts";
+import * as ProactivePredictionService from "./life/ProactivePredictionService.ts";
+import * as PrivacyFirewallService from "./privacy/PrivacyFirewallService.ts";
 import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtocol.ts";
 import { withSocketHeartbeat } from "./socketHeartbeat.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
@@ -1651,6 +1657,13 @@ export const layerWsRpc = (
       const taskBacklogOpt = yield* Effect.serviceOption(TaskBacklogService.TaskBacklogService);
       const eventHooksOpt = yield* Effect.serviceOption(EventHookService.EventHookService);
       const lifeCaptureOpt = yield* Effect.serviceOption(LifeCaptureService.LifeCaptureService);
+      const privacyFirewallOpt = yield* Effect.serviceOption(
+        PrivacyFirewallService.PrivacyFirewallService,
+      );
+      const calendarOpt = yield* Effect.serviceOption(CalendarService.CalendarService);
+      const proactivePredictionsOpt = yield* Effect.serviceOption(
+        ProactivePredictionService.ProactivePredictionService,
+      );
       const peerFilesOpt = yield* Effect.serviceOption(PeerFileService.PeerFileService);
       const costBudgetGuard = yield* Effect.serviceOption(CostBudgetGuard.CostBudgetGuard);
       const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
@@ -3041,6 +3054,64 @@ export const layerWsRpc = (
               ),
             onSome: (service) => service.move(input),
           }),
+        [WS_METHODS.serverPrivacyAuditList]: (input) =>
+          Effect.fromOption(privacyFirewallOpt).pipe(
+            Effect.mapError(
+              () =>
+                new PrivacyFirewallError({ message: "Privacy firewall service is unavailable." }),
+            ),
+            Effect.flatMap((service) => service.listAudit(input)),
+          ),
+        [WS_METHODS.serverPrivacyPurge]: (input) =>
+          Effect.fromOption(privacyFirewallOpt).pipe(
+            Effect.mapError(
+              () =>
+                new PrivacyFirewallError({ message: "Privacy firewall service is unavailable." }),
+            ),
+            Effect.flatMap((service) => service.purge(input)),
+          ),
+        [WS_METHODS.serverPrivacySetPaused]: (input) =>
+          Effect.fromOption(privacyFirewallOpt).pipe(
+            Effect.mapError(
+              () =>
+                new PrivacyFirewallError({ message: "Privacy firewall service is unavailable." }),
+            ),
+            Effect.flatMap((service) => service.setPaused(input)),
+          ),
+        [WS_METHODS.serverCalendarUpcoming]: (input) =>
+          Effect.fromOption(calendarOpt).pipe(
+            Effect.mapError(
+              () => new CalendarError({ message: "Calendar service is unavailable." }),
+            ),
+            Effect.flatMap((service) => service.getUpcoming(input)),
+          ),
+        [WS_METHODS.serverCalendarRefresh]: () =>
+          Effect.fromOption(calendarOpt).pipe(
+            Effect.mapError(
+              () => new CalendarError({ message: "Calendar service is unavailable." }),
+            ),
+            Effect.flatMap((service) => service.refresh()),
+          ),
+        [WS_METHODS.serverPredictionsList]: (input) =>
+          Effect.fromOption(proactivePredictionsOpt).pipe(
+            Effect.mapError(
+              () =>
+                new ProactivePredictionError({
+                  message: "Proactive prediction service is unavailable.",
+                }),
+            ),
+            Effect.flatMap((service) => service.list(input)),
+          ),
+        [WS_METHODS.serverPredictionsDismiss]: (input) =>
+          Effect.fromOption(proactivePredictionsOpt).pipe(
+            Effect.mapError(
+              () =>
+                new ProactivePredictionError({
+                  message: "Proactive prediction service is unavailable.",
+                }),
+            ),
+            Effect.flatMap((service) => service.dismiss(input)),
+          ),
         [WS_METHODS.serverPeerFilesList]: (input) =>
           Option.match(peerFilesOpt, {
             onNone: () =>

@@ -7,6 +7,7 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import { AppText as Text } from "../../components/ui/AppText";
 import {
   DEFAULT_OS_CONTROL,
+  DEFAULT_PRIVACY_FIREWALL,
   type ResponseStreamingMode,
   type ServerSettings,
   type ServerSettingsPatch,
@@ -472,6 +473,129 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                                 ...DEFAULT_OS_CONTROL,
                                 ...reference.settings.osControl,
                                 allowRemoteTrigger,
+                              },
+                            })
+                          }
+                        />
+                      </View>
+                      <View className="border-t border-border-subtle">
+                        <SettingsSwitchRow
+                          icon="bolt.circle"
+                          label={gt`OS power actions`}
+                          subtitle={gt`Allow Orbis to lock, sleep, restart, or shut down this device when OS control is enabled. Shutdown and restart always require confirmation.`}
+                          value={
+                            displayTargets.every(
+                              (entry) =>
+                                (entry.settings.osControl ?? DEFAULT_OS_CONTROL)
+                                  .allowPowerActions ===
+                                (reference.settings.osControl ?? DEFAULT_OS_CONTROL)
+                                  .allowPowerActions,
+                            )
+                              ? (reference.settings.osControl ?? DEFAULT_OS_CONTROL)
+                                  .allowPowerActions
+                              : null
+                          }
+                          disabled={disabled || managed("osControl") !== undefined}
+                          onValueChange={(allowPowerActions) =>
+                            write({
+                              osControl: {
+                                ...DEFAULT_OS_CONTROL,
+                                ...reference.settings.osControl,
+                                allowPowerActions,
+                              },
+                            })
+                          }
+                        />
+                      </View>
+                    </SettingsSection>
+                    <SettingsSection
+                      title={gt`Privacy Firewall`}
+                      footer={
+                        managed("privacyFirewall") ??
+                        gt`Never-Read contacts, work allowlists, and deterministic PII scrubbing protect private messages from reaching Orbis.`
+                      }
+                    >
+                      <SettingsSwitchRow
+                        icon="exclamationmark.shield"
+                        label={gt`Privacy Firewall`}
+                        subtitle={gt`Enforce contact privacy zones and scrub OTPs, PINs, passwords, cards, and ID numbers before ingestion.`}
+                        value={
+                          displayTargets.every(
+                            (entry) =>
+                              (entry.settings.privacyFirewall ?? DEFAULT_PRIVACY_FIREWALL)
+                                .enabled ===
+                              (reference.settings.privacyFirewall ?? DEFAULT_PRIVACY_FIREWALL)
+                                .enabled,
+                          )
+                            ? (reference.settings.privacyFirewall ?? DEFAULT_PRIVACY_FIREWALL)
+                                .enabled
+                            : null
+                        }
+                        disabled={disabled || managed("privacyFirewall") !== undefined}
+                        onValueChange={(enabled) =>
+                          write({
+                            privacyFirewall: {
+                              ...DEFAULT_PRIVACY_FIREWALL,
+                              ...reference.settings.privacyFirewall,
+                              enabled,
+                            },
+                          })
+                        }
+                      />
+                      <View className="border-t border-border-subtle">
+                        <SettingsSwitchRow
+                          icon="pause"
+                          label={gt`Pause ingestion`}
+                          subtitle={gt`Temporarily pause all external message and context capture by Orbis.`}
+                          value={
+                            displayTargets.every(
+                              (entry) =>
+                                (entry.settings.privacyFirewall ?? DEFAULT_PRIVACY_FIREWALL)
+                                  .paused ===
+                                (reference.settings.privacyFirewall ?? DEFAULT_PRIVACY_FIREWALL)
+                                  .paused,
+                            )
+                              ? (reference.settings.privacyFirewall ?? DEFAULT_PRIVACY_FIREWALL)
+                                  .paused
+                              : null
+                          }
+                          disabled={disabled || managed("privacyFirewall") !== undefined}
+                          onValueChange={(paused) =>
+                            write({
+                              privacyFirewall: {
+                                ...DEFAULT_PRIVACY_FIREWALL,
+                                ...reference.settings.privacyFirewall,
+                                paused,
+                                pausedUntil: null,
+                              },
+                            })
+                          }
+                        />
+                      </View>
+                      <View className="border-t border-border-subtle">
+                        <SettingsSwitchRow
+                          icon="bubble.left.and.bubble.right"
+                          label={gt`Opt-in Work WhatsApp context`}
+                          subtitle={gt`Allow Orbis to ingest work-allowlisted WhatsApp messages. Never-Read contacts always stay blocked.`}
+                          value={
+                            displayTargets.every(
+                              (entry) =>
+                                (entry.settings.privacyFirewall ?? DEFAULT_PRIVACY_FIREWALL)
+                                  .captureWorkWhatsAppContext ===
+                                (reference.settings.privacyFirewall ?? DEFAULT_PRIVACY_FIREWALL)
+                                  .captureWorkWhatsAppContext,
+                            )
+                              ? (reference.settings.privacyFirewall ?? DEFAULT_PRIVACY_FIREWALL)
+                                  .captureWorkWhatsAppContext
+                              : null
+                          }
+                          disabled={disabled || managed("privacyFirewall") !== undefined}
+                          onValueChange={(captureWorkWhatsAppContext) =>
+                            write({
+                              privacyFirewall: {
+                                ...DEFAULT_PRIVACY_FIREWALL,
+                                ...reference.settings.privacyFirewall,
+                                captureWorkWhatsAppContext,
                               },
                             })
                           }

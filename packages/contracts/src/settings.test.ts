@@ -9,14 +9,18 @@ import {
 } from "./providerInstance.ts";
 import {
   AgentRoleConfigs,
+  CalendarConfig,
   ClientSettingsSchema,
   ClientSettingsPatch,
   ClientServerSettingsPatch,
   ClaudeSettings,
   DEFAULT_AGENT_ROLES,
+  DEFAULT_CALENDAR_CONFIG,
   DEFAULT_LIFE_CAPTURE,
   DEFAULT_MESSAGING_GATEWAYS,
   DEFAULT_OS_CONTROL,
+  DEFAULT_PRIVACY_FIREWALL,
+  DEFAULT_PROACTIVE_PREDICTIONS,
   DEFAULT_SERVER_SETTINGS,
   globalIdleCompaction,
   idleCompactionPatch,
@@ -24,6 +28,8 @@ import {
   LifeCaptureConfig,
   MessagingGatewayTtsConfig,
   OsControlConfig,
+  PrivacyFirewallConfig,
+  ProactivePredictionsConfig,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   requiredScopesForProjectMutation,
   resolveIdleCompaction,
@@ -767,6 +773,7 @@ describe("osControl settings", () => {
       allowScreenCapture: false,
       allowRemoteTrigger: false,
       autoApproveSafeMutations: false,
+      allowPowerActions: false,
       maxStepsPerRun: 15,
       blockedApps: [
         "1Password",
@@ -802,6 +809,7 @@ describe("osControl settings", () => {
       allowScreenCapture: true,
       allowRemoteTrigger: false,
       autoApproveSafeMutations: false,
+      allowPowerActions: false,
       maxStepsPerRun: 30,
       blockedApps: ["CustomVault"],
       visionEndpoint: "http://127.0.0.1:8080/v1",
@@ -815,6 +823,94 @@ describe("osControl settings", () => {
           blockedApps: Array.from({ length: 65 }, (_, index) => `App${index}`),
         },
       }),
+    ).toThrow();
+  });
+});
+
+describe("privacyFirewall, calendar, and proactivePredictions settings", () => {
+  it("decodes backward-compatible defaults for empty settings", () => {
+    const decoded = decodeServerSettings({});
+    expect(decoded.osControl.allowPowerActions).toBe(false);
+    expect(decoded.privacyFirewall).toEqual({
+      enabled: true,
+      paused: false,
+      pausedUntil: null,
+      strictPiiScrubbing: true,
+      neverReadContacts: [],
+      workAllowlist: [],
+      captureWorkWhatsAppContext: false,
+    });
+    expect(DEFAULT_PRIVACY_FIREWALL).toEqual(decoded.privacyFirewall);
+    expect(secretSettingsFields(PrivacyFirewallConfig)).toEqual([]);
+
+    expect(decoded.calendar).toEqual({
+      enabled: false,
+      feeds: [],
+      preMeetingBriefMinutes: 10,
+      syncIntervalMinutes: 15,
+    });
+    expect(DEFAULT_CALENDAR_CONFIG).toEqual(decoded.calendar);
+    expect(secretSettingsFields(CalendarConfig)).toEqual([]);
+
+    expect(decoded.proactivePredictions).toEqual({
+      enabled: true,
+      quietHoursStart: "22:00",
+      quietHoursEnd: "07:00",
+      maxNudgesPerDay: 5,
+      spendingSpikeMultiplier: 1.5,
+    });
+    expect(DEFAULT_PROACTIVE_PREDICTIONS).toEqual(decoded.proactivePredictions);
+    expect(secretSettingsFields(ProactivePredictionsConfig)).toEqual([]);
+  });
+
+  it("validates bounds and patches for privacyFirewall, calendar, and proactivePredictions", () => {
+    const patched = decodeServerSettingsPatch({
+      osControl: { allowPowerActions: true },
+      privacyFirewall: {
+        enabled: true,
+        paused: true,
+        pausedUntil: "2026-12-23T15:00:00.000Z",
+        neverReadContacts: ["+6281234567890", "Family Group"],
+        workAllowlist: ["120363000123456@g.us"],
+        captureWorkWhatsAppContext: true,
+      },
+      calendar: {
+        enabled: true,
+        feeds: [
+          {
+            id: "work-ics",
+            name: "Work Calendar",
+            url: "https://calendar.example.com/feed.ics",
+            enabled: true,
+          },
+        ],
+        preMeetingBriefMinutes: 15,
+        syncIntervalMinutes: 30,
+      },
+      proactivePredictions: {
+        enabled: true,
+        quietHoursStart: "23:00",
+        quietHoursEnd: "06:30",
+        maxNudgesPerDay: 8,
+        spendingSpikeMultiplier: 2.0,
+      },
+    });
+
+    expect(patched.osControl?.allowPowerActions).toBe(true);
+    expect(patched.privacyFirewall?.captureWorkWhatsAppContext).toBe(true);
+    expect(patched.calendar?.feeds).toHaveLength(1);
+    expect(patched.proactivePredictions?.spendingSpikeMultiplier).toBe(2.0);
+
+    expect(() => decodeServerSettingsPatch({ calendar: { preMeetingBriefMinutes: 4 } })).toThrow();
+    expect(() => decodeServerSettingsPatch({ calendar: { syncIntervalMinutes: 121 } })).toThrow();
+    expect(() =>
+      decodeServerSettingsPatch({ proactivePredictions: { quietHoursStart: "25:00" } }),
+    ).toThrow();
+    expect(() =>
+      decodeServerSettingsPatch({ proactivePredictions: { spendingSpikeMultiplier: 1.1 } }),
+    ).toThrow();
+    expect(() =>
+      decodeServerSettingsPatch({ proactivePredictions: { maxNudgesPerDay: 25 } }),
     ).toThrow();
   });
 });

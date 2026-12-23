@@ -18643,6 +18643,8 @@
   "7fb5629366497d69": "Aktionen der Betriebssystemsteuerung zulassen, die unterwegs über WhatsApp, Telegram oder Telefonkurzbefehle ausgelöst werden.",
   "2f0d4ac49929e4b9": "Sichere UI-Änderungen automatisch genehmigen",
   "e70e6aee44d1ec96": "Genehmigungsabfragen für risikoarme UI-Klicks, Scrollen und Tippen in unkritischen Apps überspringen. Terminalbefehle und Remote-Auslöser erfordern weiterhin eine ausdrückliche Genehmigung.",
+  "c414820a5b6dbd0c": "Geräte-Energieaktionen zulassen (Sperren, Ruhezustand, Neustart, Herunterfahren)",
+  "96c1d9c66a48bf2d": "Orbis erlauben, in dieser Umgebung Systemsperre, Ruhezustand, Neustart oder Herunterfahren auszulösen.",
   "660c02cbb07c80c2": "Max. Schritte pro Ausführung",
   "61837a0b9974d529": "Maximale Anzahl an Betriebssystem-Aktionen, die ein Agent in einer einzigen Computersteuerungs-Ausführung ausführen darf (1–30, Standard 15).",
   "2d60eb58d2d8093f": "Max. Schritte pro Ausführung auf Standard zurücksetzen",
@@ -18722,6 +18724,7 @@
   "a64cd4ce499fb678": "Aktiviert",
   "a3fe20345f43419f": "Standardmäßig aus",
   "d71c70edaaab4690": "Terminals und Remote-Auslöser erfordern immer eine ausdrückliche Genehmigung.",
+  "419ded0ca91798d3": "Herunterfahren und Neustart erfordern immer eine ausdrückliche Bestätigung und einen abbrechbaren Countdown.",
   "b437921cb01d2205": [
     "App-Namen durch Kommas oder Zeilenumbrüche trennen (",
     {
@@ -18750,6 +18753,170 @@
   "547e138a08a8eb73": "Reset Build model to thread default",
   "910031509672250b": "Connect an environment to configure Plan and Build models.",
   "cfd4dbf3ef5066f7": "Uses thread model",
+  "da3b64f210e6b58b": "Zugelassen",
+  "1407034410d32980": "Geschwärzt",
+  "ae624a71f7187d1e": "Blockiert (Nie-lesen)",
+  "6eb3f61d9ae2f9bd": "Blockiert (Nicht gelistet)",
+  "74a324e7cdb9385a": "Pausiert",
+  "417c25ce2ee178bf": "Life Capture",
+  "85335afbb111ea13": "Kalender",
+  "259db1f42334bbb6": "Sprach-API",
+  "b7eb9a912c20e29e": "Text-API",
+  "9254c1626201a831": "Speicher",
+  "a47047fd3f563c1a": "Ausgabenspitze",
+  "a84fd85612e4c8f8": "Wiederkehrende Rechnung",
+  "694fe7c96fea0310": "Terminkonflikt",
+  "43a9cd86b7fffc40": "Briefing vor dem Termin",
+  "d9a8bef343d892df": "Obsidian-Nachverfolgung",
+  "0e3da84f9e3f58d0": "Datenschutz-Firewall & Zonen",
+  "ea82b913036b9027": "Datenschutz-Firewall nicht verfügbar",
+  "98f807e14d13c117": "Verbinden Sie eine Umgebung, um Nie-lesen-Zonen, PII-Bereinigung und Orbis-Auditprotokolle zu konfigurieren.",
+  "0106df97f420b8b2": "Schreibgeschützter Kalender & proaktive Vorhersagen",
+  "b451d41f7be5af07": "Kalender & Vorhersagen nicht verfügbar",
+  "e2203b11949792c7": "Verbinden Sie eine Umgebung, um schreibgeschützte ICS/CalDAV-Feeds und proaktive Orbis-Hinweise zu konfigurieren.",
+  "2913188da584ecc8": "Datenschutz-Auditprotokoll konnte nicht geladen werden.",
+  "ab19333e6e474976": "Bevorstehende Kalendertermine konnten nicht geladen werden.",
+  "dc0032395083da15": "Proaktive Vorhersagen konnten nicht geladen werden.",
+  "be908014fc4d0e56": "Externe Orbis-Erfassung für 1 Stunde pausiert.",
+  "53518bf6ba489213": "Externe Orbis-Erfassung fortgesetzt.",
+  "c807c86cb7faae08": "Datenschutz-Pausenstatus konnte nicht aktualisiert werden.",
+  "6e55118266a1a18e": [
+    ["auditRows"],
+    " Audit-Zeilen und ",
+    ["contextRows"],
+    " Kontextzeilen gelöscht."
+  ],
+  "cf9f9b2294474fa8": "Heutiges Datenschutzprotokoll konnte nicht gelöscht werden.",
+  "9904319c224bcad8": "Geben Sie einen Feed-Namen ein.",
+  "de1146b2479df573": "Geben Sie eine gültige https://-, http://- oder webcal://-Kalender-Feed-URL ein.",
+  "93aeb5a2889c0a99": "Kalender-Feeds konnten nicht synchronisiert werden.",
+  "ae1d150d48cb4bfd": "Vorhersage konnte nicht verworfen werden.",
+  "b01c3ed96e834aef": "Erfassungssteuerung & Notfall-Löschung",
+  "b51cfc46beaced8f": "Pausieren Sie die gesamte externe Nachrichtenerfassung für 1 Stunde oder löschen Sie sofort das heutige Orbis-Audit und den erfassten Arbeitskontext.",
+  "fa19fa6ca7c726aa": "Datenschutz-Firewall aktivieren",
+  "c2ae6eca05872c40": "Nie-lesen-Kontaktisolierung und Allowlist-Filterung über alle verbundenen Chat-Kanäle erzwingen.",
+  "dd66e4803735303e": "Strenge PII- & Geheimnisbereinigung",
+  "b3c2512a71ea4004": "Neben OTPs, PINs, Passwörtern, Karten, Bankkonten und API-Tokens auch eigenständige Ausweisnummern und medizinische Details schwärzen.",
+  "bf521602438ec893": "Opt-in-Erfassung von geschäftlichem WhatsApp-Kontext zulassen",
+  "64671cb43b166953": "Standardmäßig aus. Wenn aktiviert, liest Orbis nur WhatsApp-Absender oder -Gruppen, die ausdrücklich in der untenstehenden Opt-in-Arbeits-Allowlist aufgeführt sind.",
+  "9987fb1291bd0e74": "Nie-lesen-Zone (Partner / Familie: höchste Priorität)",
+  "934347c8600ac5c4": "Ein Kontakt, eine Telefonnummer, eine JID oder ein Anzeigename pro Zeile. Einträge hier überschreiben IMMER die Arbeits-Allowlist, selbst wenn sie in beiden Listen stehen.",
+  "65f4d8af203fc5e7": "Einträge der Nie-lesen-Zone löschen",
+  "f3a7c13a23f3b324": "6281234567890\nMama\nfamily-group@g.us",
+  "742d49c94448c138": "Kontakte der Nie-lesen-Zone",
+  "428f1c033b86a6de": ["Ein Eintrag pro Zeile (", ["count"], " / ", ["max"], " Einträge)."],
+  "a9c2fbb719a96395": "Opt-in-Arbeits-Allowlist (Arbeitskontakte / @g.us-Gruppen)",
+  "459c193835ad0891": "Ein Kontakt, eine Telefonnummer oder eine WhatsApp-Gruppen-JID (@g.us) pro Zeile. Wird ignoriert, wenn ein Kontakt auch zur Nie-lesen-Zone gehört.",
+  "7ee278d8f9c8ca38": "Einträge der Arbeits-Allowlist löschen",
+  "05fa4110a8377a53": "120363000000000000@g.us\nEngineering Standup",
+  "b330e79dfc03c7c9": "Kontakte der Opt-in-Arbeits-Allowlist",
+  "678e9299f3e1f47a": "Was hat Orbis heute gelesen?",
+  "ad6e06194afe752b": "Prüfen Sie aktuelle Entscheidungen, blockierte Absender und geschwärzte Geheimniskategorien, ohne sensible Rohtexte offenzulegen.",
+  "1739db3ef3a4d105": "Schreibgeschützte Kalendersynchronisierung aktivieren",
+  "f608c530e15ddf2e": "Bevorstehende Termine aus Ihren abonnierten ICS/CalDAV-Feeds für Zeitplan-Kontext und Briefings vor Meetings abrufen. Schreibt oder ändert niemals Termine.",
+  "8e500dbe976b5d63": "Abonnierte ICS-/CalDAV-Feeds",
+  "a0888b5aae9de023": "Feed-URLs werden in der Oberfläche maskiert, um private Query-Token zu schützen. Bis zu 12 Feeds.",
+  "b23129b5cc781a9b": ["Kalender-Feed ", ["name"], " aktivieren"],
+  "ab29372b981e5285": ["Kalender-Feed ", ["name"], " entfernen"],
+  "9098fffe42240382": "Arbeitskalender",
+  "c0dc53c513a09f52": "Briefing vor dem Termin (Minuten)",
+  "8dfe2666d5b12b0d": "Wie viele Minuten vor einem Termin Orbis ein Briefing aus passenden Projekten und Notizen vorbereitet (5–60, Standard 10).",
+  "d36f0de6e7ed885f": "Minuten für Briefing vor dem Termin auf Standard zurücksetzen",
+  "903b34f99602d198": "Vorschau bevorstehender Termine",
+  "7d47946931f71b42": "Abonnierte Feeds jetzt synchronisieren oder bevorstehende Termine prüfen, die Ihrem Arbeitsbereich zugeordnet sind.",
+  "d69f5999a03a9375": "Proaktive Vorhersagen aktivieren",
+  "1b44813b080e9efe": "Orbis erlauben, rechtzeitig Hinweise zu Ausgabenspitzen, wiederkehrenden Rechnungen, Terminkonflikten, Briefings vor Meetings und Obsidian-Nachverfolgungen anzuzeigen.",
+  "613af07c8a76e2ec": "Ruhezeiten",
+  "ae69463a944650c5": "Nicht dringende Orbis-Hinweise zwischen diesen lokalen 24-Stunden-Zeiten (HH:MM) unterdrücken.",
+  "a319c41e74bb9425": "Beginn der Ruhezeit",
+  "99474203555c6a24": "Ende der Ruhezeit",
+  "664970cfe711d7dd": "Max. Hinweise pro Tag",
+  "b1dcfefd593eeb70": "Tägliche proaktive Orbis-Benachrichtigungen begrenzen (1–20, Standard 5).",
+  "8bad072133dca071": "Max. Hinweise pro Tag auf Standard zurücksetzen",
+  "2f4905efd378d822": "Aktive Orbis-Vorhersagen",
+  "0c2211811627c9bf": "Live erzeugte proaktive Hinweise aus Ihren Ausgabentrends, Ihrem Kalender und Ihren Obsidian-Notizen.",
+  "483f898b717cb13d": "Deterministische PII- & Geheimnisbereinigung ist standardmäßig EIN",
+  "a4308be631ea84dd": [
+    "Orbis schwärzt deterministisch OTPs, PINs, Passwörter, Kartennummern, Bankkonten,",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " und API-Schlüssel, bevor Kontext Prompts oder Speicher erreicht. Private Nie-lesen-Kontakte bleiben vollständig vom Opt-in-Arbeitskontext getrennt."
+  ],
+  "028c518865e90337": "Erfassung pausiert",
+  "9c116f2b9cebf94a": "Firewall aktiv",
+  "cb6e74e6f7272ee8": [
+    "Bis ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "3abda9af3486e758": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " heute protokolliert"
+  ],
+  "3d9761e81798fcd8": "Fortsetzen",
+  "33e3ca59dfcfc836": "Erfassung pausieren (1 Std.)",
+  "ac9ddc5ae2f7191e": "Heutiges Protokoll löschen",
+  "1c1ddbbd4567f2ab": "Deaktiviert",
+  "20513484f7496cdd": "Aktiviert (Opt-in)",
+  "3874ec1edeed3b94": "Datenschutz-Auditprotokoll wird geladen…",
+  "fe95d1b28d7a7f4b": "Heute wurden keine Datenschutz-Firewall-Ereignisse aufgezeichnet.",
+  "5d1b9a4c1df56986": "Noch keine Kalender-Feeds konfiguriert.",
+  "f135a6be957c3a25": "Feed-Name",
+  "f99bc3bb4c640d30": "ICS-Feed-URL",
+  "2dc9c15e3709e831": "Feed hinzufügen",
+  "00a807af5c243223": [
+    "Zuletzt synchronisiert",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "1bb42d428fcb6392": "Jetzt synchronisieren",
+  "e6484bac2d9e3e11": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " Feeds synchronisiert (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " Termine)."
+  ],
+  "ef5b588f41feccb2": "Bevorstehende Termine werden geladen…",
+  "2854dfe1eff45376": "Keine bevorstehenden Termine in den nächsten 48 Stunden.",
+  "03bf1d58faddbec8": "Ganztägig",
+  "7a4e5e17bc86fd03": "Start",
+  "e72a5d4b2081c99a": "Ende",
+  "9c6b6a37452b05a5": "Geben Sie Ruhezeiten im 24-Stunden-Format HH:MM ein (z. B. 22:00 und 07:00).",
+  "cf2072492a017a85": "Aktive Vorhersagen werden geladen…",
+  "14b0aa9a7d3451ce": "Derzeit gibt es keine aktiven Vorhersagen.",
+  "b196a1570b95dbcb": "Warnung",
+  "09211ec5391ee8d5": "Info",
+  "fde887e4ea383cd6": [
+    "Vorschlag: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "cdf6a99ebed211fe": "Heutiges Orbis-Datenschutzprotokoll löschen?",
+  "7f679f903fc1d19c": "Dadurch werden die heutigen Datenschutz-Auditzeilen und alle erfassten Arbeitskontext-Zeilen in dieser Umgebung dauerhaft gelöscht. Diese Aktion kann nicht rückgängig gemacht werden.",
   "1ecf552066a9867c": [["signal"], " senden"],
   "7048eb1a797cac72": [
     {
@@ -23814,7 +23981,6 @@
       "v": "v"
     }
   ],
-  "3d9761e81798fcd8": "Fortsetzen",
   "8cebd63fc4c967d5": "Nur der fehlgeschlagene Schritt läuft erneut; zuvor Abgeschlossenes bleibt erhalten.",
   "bc1e0a2a0f1e9552": "Braucht dich",
   "5ff658b6115e1070": [

@@ -103,6 +103,10 @@
       "types": "./src/messagingGateways.ts",
       "import": "./src/messagingGateways.ts"
     },
+    "./privacyFirewall": {
+      "types": "./src/privacyFirewall.ts",
+      "import": "./src/privacyFirewall.ts"
+    },
     "./lifeCaptureParser": {
       "types": "./src/lifeCaptureParser.ts",
       "import": "./src/lifeCaptureParser.ts"

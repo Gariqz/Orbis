@@ -18486,6 +18486,8 @@
   "7fb5629366497d69": "Tillåt OS-styrningsåtgärder som startas på distans från WhatsApp, Telegram eller telefongenvägar när du är borta.",
   "2f0d4ac49929e4b9": "Godkänn säkra UI-ändringar automatiskt",
   "e70e6aee44d1ec96": "Hoppa över godkännandefrågor för lågriskklick, rullning och textinmatning i icke-känsliga appar. Terminalkommandon och fjärrutlösare kräver fortfarande uttryckligt godkännande.",
+  "c414820a5b6dbd0c": "Tillåt strömåtgärder på enheten (lås, vila, starta om, stäng av)",
+  "96c1d9c66a48bf2d": "Tillåt att Orbis utlöser systemlåsning, viloläge, omstart eller avstängning i den här miljön.",
   "660c02cbb07c80c2": "Max antal steg per körning",
   "61837a0b9974d529": "Maximalt antal OS-åtgärder som en agent kan utföra under en enskild körning (1–30, standard 15).",
   "2d60eb58d2d8093f": "Återställ max antal steg per körning",
@@ -18566,6 +18568,7 @@
   "a64cd4ce499fb678": "Aktiverad",
   "a3fe20345f43419f": "Av som standard",
   "d71c70edaaab4690": "Terminaler och fjärrutlösare kräver alltid uttryckligt godkännande.",
+  "419ded0ca91798d3": "Avstängning och omstart kräver alltid uttrycklig bekräftelse och en avbrytbar nedräkning.",
   "b437921cb01d2205": [
     "Separera appnamn med kommatecken eller radbrytningar (",
     {
@@ -18594,6 +18597,172 @@
   "547e138a08a8eb73": "Reset Build model to thread default",
   "910031509672250b": "Connect an environment to configure Plan and Build models.",
   "cfd4dbf3ef5066f7": "Uses thread model",
+  "da3b64f210e6b58b": "Tillåten",
+  "1407034410d32980": "Maskerad",
+  "ae624a71f7187d1e": "Blockerad (Läs aldrig)",
+  "6eb3f61d9ae2f9bd": "Blockerad (Ej listad)",
+  "74a324e7cdb9385a": "Pausad",
+  "417c25ce2ee178bf": "Life Capture",
+  "85335afbb111ea13": "Kalender",
+  "259db1f42334bbb6": "Röst-API",
+  "b7eb9a912c20e29e": "Text-API",
+  "9254c1626201a831": "Minne",
+  "a47047fd3f563c1a": "Utgiftstopp",
+  "a84fd85612e4c8f8": "Återkommande räkning",
+  "694fe7c96fea0310": "Schemakonflikt",
+  "43a9cd86b7fffc40": "Genomgång före möte",
+  "d9a8bef343d892df": "Obsidian-uppföljning",
+  "0e3da84f9e3f58d0": "Integritetsbrandvägg och zoner",
+  "ea82b913036b9027": "Integritetsbrandvägg otillgänglig",
+  "98f807e14d13c117": "Anslut en miljö för att konfigurera Läs aldrig-zoner, PII-rensning och Orbis-granskningsloggar.",
+  "0106df97f420b8b2": "Skrivskyddad kalender och proaktiva förutsägelser",
+  "b451d41f7be5af07": "Kalender och förutsägelser otillgängliga",
+  "e2203b11949792c7": "Anslut en miljö för att konfigurera skrivskyddade ICS/CalDAV-flöden och proaktiva Orbis-påminnelser.",
+  "2913188da584ecc8": "Kunde inte läsa in granskningsloggen för integritet.",
+  "ab19333e6e474976": "Kunde inte läsa in kommande kalenderhändelser.",
+  "dc0032395083da15": "Kunde inte läsa in proaktiva förutsägelser.",
+  "be908014fc4d0e56": "Orbis externa insamling har pausats i 1 timme.",
+  "53518bf6ba489213": "Orbis externa insamling har återupptagits.",
+  "c807c86cb7faae08": "Kunde inte uppdatera pausstatus för integritet.",
+  "6e55118266a1a18e": [
+    "Rensade ",
+    ["auditRows"],
+    " granskningsrader och ",
+    ["contextRows"],
+    " kontextrader."
+  ],
+  "cf9f9b2294474fa8": "Kunde inte rensa dagens integritetslogg.",
+  "9904319c224bcad8": "Ange ett flödesnamn.",
+  "de1146b2479df573": "Ange en giltig kalenderflödes-URL med https://, http:// eller webcal://.",
+  "93aeb5a2889c0a99": "Kunde inte synkronisera kalenderflöden.",
+  "ae1d150d48cb4bfd": "Kunde inte avfärda förutsägelsen.",
+  "b01c3ed96e834aef": "Insamling och nödrensning",
+  "b51cfc46beaced8f": "Pausa all extern meddelandeinsamling i 1 timme eller rensa dagens Orbis-granskning och insamlade arbetskontext omedelbart.",
+  "fa19fa6ca7c726aa": "Aktivera integritetsbrandvägg",
+  "c2ae6eca05872c40": "Tillämpa isolering av Läs aldrig-kontakter och tillåtelselista i alla anslutna chattkanaler.",
+  "dd66e4803735303e": "Strikt rensning av PII och hemligheter",
+  "b3c2512a71ea4004": "Maskera även fristående ID-nummer och medicinska uppgifter utöver engångskoder, PIN-koder, lösenord, kort, bankkonton och API-token.",
+  "bf521602438ec893": "Tillåt frivillig insamling av arbetskontext från WhatsApp",
+  "64671cb43b166953": "Av som standard. När den är på läser Orbis endast WhatsApp-avsändare eller -grupper som uttryckligen finns i arbetslistan nedan.",
+  "9987fb1291bd0e74": "Läs aldrig-zon (Partner / Familj: högsta prioritet)",
+  "934347c8600ac5c4": "En kontakt, ett telefonnummer, JID eller visningsnamn per rad. Poster här åsidosätter ALLTID arbetslistan, även om de finns i båda.",
+  "65f4d8af203fc5e7": "Rensa poster i Läs aldrig-zonen",
+  "f3a7c13a23f3b324": "6281234567890\nMamma\nfamily-group@g.us",
+  "742d49c94448c138": "Kontakter i Läs aldrig-zonen",
+  "428f1c033b86a6de": ["En post per rad (", ["count"], " / ", ["max"], " poster)."],
+  "a9c2fbb719a96395": "Tillåtelselista för arbete (Arbetskontakter / @g.us-grupper)",
+  "459c193835ad0891": "En kontakt, ett telefonnummer eller ett WhatsApp-grupp-JID (@g.us) per rad. Ignoreras om kontakten även matchar Läs aldrig-zonen.",
+  "7ee278d8f9c8ca38": "Rensa poster i arbetslistan",
+  "05fa4110a8377a53": "120363000000000000@g.us\nEngineering Standup",
+  "b330e79dfc03c7c9": "Kontakter i tillåtelselistan för arbete",
+  "678e9299f3e1f47a": "Vad läste Orbis idag?",
+  "ad6e06194afe752b": "Granska senaste beslut, blockerade avsändare och maskerade hemlighetskategorier utan att exponera känslig råtext.",
+  "1739db3ef3a4d105": "Aktivera skrivskyddad kalendersynkronisering",
+  "f608c530e15ddf2e": "Hämtar kommande händelser från dina prenumererade ICS/CalDAV-flöden för schemaöversikt och genomgångar före möten. Skriver eller ändrar aldrig händelser.",
+  "8e500dbe976b5d63": "Prenumererade ICS-/CalDAV-flöden",
+  "a0888b5aae9de023": "Flödes-URL:er maskeras i gränssnittet för att skydda privata frågetoken. Upp till 12 flöden.",
+  "b23129b5cc781a9b": ["Aktivera kalenderflöde ", ["name"]],
+  "ab29372b981e5285": ["Ta bort kalenderflöde ", ["name"]],
+  "9098fffe42240382": "Arbetskalender",
+  "c0dc53c513a09f52": "Genomgång före möte (minuter)",
+  "8dfe2666d5b12b0d": "Hur många minuter före ett möte Orbis förbereder en genomgång från matchande projekt och anteckningar (5–60, standard 10).",
+  "d36f0de6e7ed885f": "Återställ minuter för genomgång före möte till standard",
+  "903b34f99602d198": "Förhandsvisning av kommande händelser",
+  "7d47946931f71b42": "Synkronisera prenumererade flöden nu eller granska kommande händelser matchade mot din arbetsyta.",
+  "d69f5999a03a9375": "Aktivera proaktiva förutsägelser",
+  "1b44813b080e9efe": "Tillåt att Orbis visar påminnelser i rätt tid för utgiftstoppar, återkommande räkningar, schemakonflikter, mötesgenomgångar och Obsidian-uppföljningar.",
+  "613af07c8a76e2ec": "Tysta timmar",
+  "ae69463a944650c5": "Dölj icke-brådskande Orbis-påminnelser mellan dessa lokala 24-timmarstider (HH:MM).",
+  "a319c41e74bb9425": "Starttid för tysta timmar",
+  "99474203555c6a24": "Sluttid för tysta timmar",
+  "664970cfe711d7dd": "Max antal påminnelser per dag",
+  "b1dcfefd593eeb70": "Begränsa dagliga proaktiva Orbis-aviseringar (1–20, standard 5).",
+  "8bad072133dca071": "Återställ max antal påminnelser per dag till standard",
+  "2f4905efd378d822": "Aktiva Orbis-förutsägelser",
+  "0c2211811627c9bf": "Proaktiva påminnelser i realtid skapade utifrån dina utgiftstrender, kalender och Obsidian-anteckningar.",
+  "483f898b717cb13d": "Deterministisk PII- och hemlighetsrensning är PÅ som standard",
+  "a4308be631ea84dd": [
+    "Orbis maskerar deterministiskt engångskoder, PIN-koder, lösenord, kortnummer, bankkonton,",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " och API-nycklar innan kontext når prompter eller minne. Privata Läs aldrig-kontakter hålls helt isolerade från frivillig arbetskontext."
+  ],
+  "028c518865e90337": "Insamling pausad",
+  "9c116f2b9cebf94a": "Brandvägg aktiv",
+  "cb6e74e6f7272ee8": [
+    "Till ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "3abda9af3486e758": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " loggade idag"
+  ],
+  "3d9761e81798fcd8": "Återuppta",
+  "33e3ca59dfcfc836": "Pausa insamling (1 tim)",
+  "ac9ddc5ae2f7191e": "Rensa dagens logg",
+  "1c1ddbbd4567f2ab": "Inaktiverad",
+  "20513484f7496cdd": "Vald (Opt-in)",
+  "3874ec1edeed3b94": "Läser in granskningslogg för integritet…",
+  "fe95d1b28d7a7f4b": "Inga händelser för integritetsbrandväggen har registrerats idag.",
+  "5d1b9a4c1df56986": "Inga kalenderflöden konfigurerade ännu.",
+  "f135a6be957c3a25": "Flödesnamn",
+  "f99bc3bb4c640d30": "ICS-flödes-URL",
+  "2dc9c15e3709e831": "Lägg till flöde",
+  "00a807af5c243223": [
+    "Senast synkroniserad",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "1bb42d428fcb6392": "Synkronisera nu",
+  "e6484bac2d9e3e11": [
+    "Synkroniserade ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " flöden (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " händelser)."
+  ],
+  "ef5b588f41feccb2": "Läser in kommande händelser…",
+  "2854dfe1eff45376": "Inga kommande händelser under de närmaste 48 timmarna.",
+  "03bf1d58faddbec8": "Heldag",
+  "7a4e5e17bc86fd03": "Start",
+  "e72a5d4b2081c99a": "Slut",
+  "9c6b6a37452b05a5": "Ange tysta timmar i 24-timmarsformatet HH:MM (t.ex. 22:00 och 07:00).",
+  "cf2072492a017a85": "Läser in aktiva förutsägelser…",
+  "14b0aa9a7d3451ce": "Inga aktiva förutsägelser just nu.",
+  "b196a1570b95dbcb": "Varning",
+  "09211ec5391ee8d5": "Info",
+  "fde887e4ea383cd6": [
+    "Förslag: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "cdf6a99ebed211fe": "Rensa dagens Orbis-integritetslogg?",
+  "7f679f903fc1d19c": "Detta tar permanent bort dagens integritetsgranskningsrader och all insamlad arbetskontext i den här miljön. Åtgärden kan inte ångras.",
   "1ecf552066a9867c": ["Skicka ", ["signal"]],
   "7048eb1a797cac72": [
     "Skicka ",
@@ -23616,7 +23785,6 @@
       "v": "v"
     }
   ],
-  "3d9761e81798fcd8": "Återuppta",
   "8cebd63fc4c967d5": "Bara det misslyckade steget körs igen; det som blev klart före det behålls.",
   "bc1e0a2a0f1e9552": "Behöver dig",
   "5ff658b6115e1070": [

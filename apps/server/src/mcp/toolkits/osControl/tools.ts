@@ -18,13 +18,19 @@ const OsInspectAction = Schema.Literals([
 
 const OsActAction = Schema.Literals([
   "open_app",
+  "close_app",
   "open_url",
+  "browse_web",
   "focus_window",
   "scroll",
   "click",
   "type_text",
   "press_key",
   "run_shortcut",
+  "lock_screen",
+  "sleep_device",
+  "shutdown_device",
+  "restart_device",
 ]);
 
 const OsInspectInput = Schema.Struct({
@@ -45,6 +51,9 @@ const OsActInput = Schema.Struct({
   deltaY: Schema.optional(Schema.Number),
   shortcutName: Schema.optional(Schema.String),
   isSecureField: Schema.optional(Schema.Boolean),
+  visible: Schema.optional(Schema.Boolean),
+  confirmPowerAction: Schema.optional(Schema.Boolean),
+  delaySeconds: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 5, maximum: 60 }))),
 });
 
 const OsAbortInput = Schema.Struct({
@@ -72,7 +81,7 @@ const OsInspectTool = Tool.make("t3_os_inspect", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 const OsActTool = Tool.make("t3_os_act", {
-  description: "Run OS GUI/app action (open, focus, scroll, click, type, key, shortcut).",
+  description: "Run OS GUI, app, incognito browse, or power action.",
   parameters: OsActInput,
   success: OsControlActionResult,
   failure: OsControlToolFailure,

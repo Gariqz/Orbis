@@ -18352,6 +18352,8 @@
   "7fb5629366497d69": "Permit OS control actions initiated remotely from WhatsApp, Telegram, or phone shortcuts while away from your desk.",
   "2f0d4ac49929e4b9": "Auto-approve safe UI mutations",
   "e70e6aee44d1ec96": "Skip approval prompts for low-risk UI clicks, scrolls, and typing in non-sensitive apps. Terminal commands and remote triggers still require explicit approval.",
+  "c414820a5b6dbd0c": "Allow device power actions (lock, sleep, restart, shutdown)",
+  "96c1d9c66a48bf2d": "Permit Orbis to trigger system lock, sleep, restart, or shutdown on this environment.",
   "660c02cbb07c80c2": "Max steps per run",
   "61837a0b9974d529": "Maximum OS actions an agent can execute in a single computer-use run (1–30, default 15).",
   "2d60eb58d2d8093f": "Reset max steps per run to default",
@@ -18432,6 +18434,7 @@
   "a64cd4ce499fb678": "Enabled",
   "a3fe20345f43419f": "Off by default",
   "d71c70edaaab4690": "Terminals and remote triggers always require explicit approval.",
+  "419ded0ca91798d3": "Shutdown and restart always require explicit confirmation and a cancellable countdown.",
   "b437921cb01d2205": [
     "Separate app names with commas or new lines (",
     {
@@ -18460,6 +18463,172 @@
   "547e138a08a8eb73": "Reset Build model to thread default",
   "910031509672250b": "Connect an environment to configure Plan and Build models.",
   "cfd4dbf3ef5066f7": "Uses thread model",
+  "da3b64f210e6b58b": "Allowed",
+  "1407034410d32980": "Redacted",
+  "ae624a71f7187d1e": "Blocked (Never-Read)",
+  "6eb3f61d9ae2f9bd": "Blocked (Unlisted)",
+  "74a324e7cdb9385a": "Paused",
+  "417c25ce2ee178bf": "Life Capture",
+  "85335afbb111ea13": "Calendar",
+  "259db1f42334bbb6": "Voice API",
+  "b7eb9a912c20e29e": "Text API",
+  "9254c1626201a831": "Memory",
+  "a47047fd3f563c1a": "Spending spike",
+  "a84fd85612e4c8f8": "Recurring bill",
+  "694fe7c96fea0310": "Schedule conflict",
+  "43a9cd86b7fffc40": "Pre-meeting brief",
+  "d9a8bef343d892df": "Obsidian follow-up",
+  "0e3da84f9e3f58d0": "Privacy Firewall & Zones",
+  "ea82b913036b9027": "Privacy Firewall unavailable",
+  "98f807e14d13c117": "Connect an environment to configure Never-Read zones, PII scrubbing, and Orbis audit logs.",
+  "0106df97f420b8b2": "Read-Only Calendar & Proactive Predictions",
+  "b451d41f7be5af07": "Calendar & predictions unavailable",
+  "e2203b11949792c7": "Connect an environment to configure read-only ICS/CalDAV feeds and proactive Orbis nudges.",
+  "2913188da584ecc8": "Could not load privacy audit log.",
+  "ab19333e6e474976": "Could not load upcoming calendar events.",
+  "dc0032395083da15": "Could not load proactive predictions.",
+  "be908014fc4d0e56": "Orbis external ingestion paused for 1 hour.",
+  "53518bf6ba489213": "Orbis external ingestion resumed.",
+  "c807c86cb7faae08": "Could not update privacy pause state.",
+  "6e55118266a1a18e": [
+    "Purged ",
+    ["auditRows"],
+    " audit rows and ",
+    ["contextRows"],
+    " context rows."
+  ],
+  "cf9f9b2294474fa8": "Could not purge today's privacy log.",
+  "9904319c224bcad8": "Enter a feed name.",
+  "de1146b2479df573": "Enter a valid https://, http://, or webcal:// calendar feed URL.",
+  "93aeb5a2889c0a99": "Could not sync calendar feeds.",
+  "ae1d150d48cb4bfd": "Could not dismiss prediction.",
+  "b01c3ed96e834aef": "Ingestion controls & emergency purge",
+  "b51cfc46beaced8f": "Pause all external message ingestion for 1 hour or purge today's Orbis audit and captured work context immediately.",
+  "fa19fa6ca7c726aa": "Enable Privacy Firewall",
+  "c2ae6eca05872c40": "Enforce Never-Read contact isolation and allowlist filtering across connected chat channels.",
+  "dd66e4803735303e": "Strict PII & secret scrubbing",
+  "b3c2512a71ea4004": "Scrub standalone national IDs and medical details in addition to OTPs, PINs, passwords, cards, bank accounts, and API tokens.",
+  "bf521602438ec893": "Allow opt-in Work WhatsApp context capture",
+  "64671cb43b166953": "Off by default. When enabled, Orbis only reads WhatsApp senders or groups explicitly listed in the Opt-In Work Allowlist below.",
+  "9987fb1291bd0e74": "Never-Read Zone (Partner / Family: highest priority)",
+  "934347c8600ac5c4": "One contact, phone number, JID, or display name per line. Entries here ALWAYS override the Work Allowlist, even if listed in both.",
+  "65f4d8af203fc5e7": "Clear Never-Read Zone entries",
+  "f3a7c13a23f3b324": "6281234567890\nMom\nfamily-group@g.us",
+  "742d49c94448c138": "Never-Read Zone contacts",
+  "428f1c033b86a6de": ["One entry per line (", ["count"], " / ", ["max"], " entries)."],
+  "a9c2fbb719a96395": "Opt-In Work Allowlist (Work contacts / @g.us groups)",
+  "459c193835ad0891": "One contact, phone number, or WhatsApp group JID (@g.us) per line. Ignored if a contact also matches the Never-Read Zone.",
+  "7ee278d8f9c8ca38": "Clear Work Allowlist entries",
+  "05fa4110a8377a53": "120363000000000000@g.us\nEngineering Standup",
+  "b330e79dfc03c7c9": "Opt-In Work Allowlist contacts",
+  "678e9299f3e1f47a": "What did Orbis read today?",
+  "ad6e06194afe752b": "Inspect recent decisions, blocked senders, and scrubbed secret categories without exposing raw sensitive text.",
+  "1739db3ef3a4d105": "Enable read-only calendar sync",
+  "f608c530e15ddf2e": "Fetch upcoming events from your subscribed ICS/CalDAV feeds for schedule awareness and pre-meeting briefs. Never writes or modifies events.",
+  "8e500dbe976b5d63": "Subscribed ICS / CalDAV feeds",
+  "a0888b5aae9de023": "Feed URLs are masked in the UI to protect private query tokens. Up to 12 feeds.",
+  "b23129b5cc781a9b": ["Enable calendar feed ", ["name"]],
+  "ab29372b981e5285": ["Remove calendar feed ", ["name"]],
+  "9098fffe42240382": "Work Calendar",
+  "c0dc53c513a09f52": "Pre-meeting brief (minutes)",
+  "8dfe2666d5b12b0d": "How many minutes before a meeting Orbis prepares a brief from matching projects and notes (5–60, default 10).",
+  "d36f0de6e7ed885f": "Reset pre-meeting brief minutes to default",
+  "903b34f99602d198": "Upcoming events preview",
+  "7d47946931f71b42": "Sync subscribed feeds now or inspect upcoming events matched to your workspace.",
+  "d69f5999a03a9375": "Enable proactive predictions",
+  "1b44813b080e9efe": "Allow Orbis to surface timely nudges for spending spikes, recurring bills, schedule conflicts, pre-meeting briefs, and Obsidian follow-ups.",
+  "613af07c8a76e2ec": "Quiet hours",
+  "ae69463a944650c5": "Suppress non-urgent Orbis nudges between these 24-hour local times (HH:MM).",
+  "a319c41e74bb9425": "Quiet hours start",
+  "99474203555c6a24": "Quiet hours end",
+  "664970cfe711d7dd": "Max nudges per day",
+  "b1dcfefd593eeb70": "Cap daily proactive Orbis notifications (1–20, default 5).",
+  "8bad072133dca071": "Reset max nudges per day to default",
+  "2f4905efd378d822": "Active Orbis predictions",
+  "0c2211811627c9bf": "Live proactive nudges generated from your spending trends, calendar, and Obsidian notes.",
+  "483f898b717cb13d": "Deterministic PII & Secret Scrubbing is ON by default",
+  "a4308be631ea84dd": [
+    "Orbis deterministically scrubs OTPs, PINs, passwords, card numbers, bank accounts,",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ", and API keys before context reaches prompts or memory. Private Never-Read contacts stay completely isolated from opt-in work context."
+  ],
+  "028c518865e90337": "Ingestion paused",
+  "9c116f2b9cebf94a": "Firewall active",
+  "cb6e74e6f7272ee8": [
+    "Until ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "3abda9af3486e758": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " logged today"
+  ],
+  "3d9761e81798fcd8": "Resume",
+  "33e3ca59dfcfc836": "Pause ingestion (1h)",
+  "ac9ddc5ae2f7191e": "Purge today's log",
+  "1c1ddbbd4567f2ab": "Disabled",
+  "20513484f7496cdd": "Opted in",
+  "3874ec1edeed3b94": "Loading privacy audit log…",
+  "fe95d1b28d7a7f4b": "No privacy firewall events recorded today.",
+  "5d1b9a4c1df56986": "No calendar feeds configured yet.",
+  "f135a6be957c3a25": "Feed name",
+  "f99bc3bb4c640d30": "ICS feed URL",
+  "2dc9c15e3709e831": "Add feed",
+  "00a807af5c243223": [
+    "Last synced",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "1bb42d428fcb6392": "Sync now",
+  "e6484bac2d9e3e11": [
+    "Synced ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " feeds (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " events)."
+  ],
+  "ef5b588f41feccb2": "Loading upcoming events…",
+  "2854dfe1eff45376": "No upcoming events in the next 48 hours.",
+  "03bf1d58faddbec8": "All day",
+  "7a4e5e17bc86fd03": "Start",
+  "e72a5d4b2081c99a": "End",
+  "9c6b6a37452b05a5": "Enter quiet hours in 24-hour HH:MM format (e.g. 22:00 and 07:00).",
+  "cf2072492a017a85": "Loading active predictions…",
+  "14b0aa9a7d3451ce": "No active predictions right now.",
+  "b196a1570b95dbcb": "Warning",
+  "09211ec5391ee8d5": "Info",
+  "fde887e4ea383cd6": [
+    "Suggested: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "cdf6a99ebed211fe": "Purge today's Orbis privacy log?",
+  "7f679f903fc1d19c": "This permanently deletes today's privacy audit rows and any captured work context rows on this environment. This action cannot be undone.",
   "1ecf552066a9867c": ["Send ", ["signal"]],
   "7048eb1a797cac72": [
     "Send ",
@@ -23453,7 +23622,6 @@
       "v": "v"
     }
   ],
-  "3d9761e81798fcd8": "Resume",
   "8cebd63fc4c967d5": "Only the failed step runs again; what finished before it is kept.",
   "bc1e0a2a0f1e9552": "Needs you",
   "5ff658b6115e1070": [

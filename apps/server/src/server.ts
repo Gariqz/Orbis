@@ -76,8 +76,11 @@ import * as ProcessLauncher from "./process/ProcessLauncher.ts";
 import * as SpawnWorker from "./process/SpawnWorker.ts";
 import * as NodePtyAdapter from "./terminal/NodePtyAdapter.ts";
 import * as CaptureHttp from "./capture/http.ts";
+import * as CalendarService from "./calendar/CalendarService.ts";
 import * as LifeCaptureService from "./life/LifeCaptureService.ts";
+import * as ProactivePredictionService from "./life/ProactivePredictionService.ts";
 import * as OsControlService from "./osControl/OsControlService.ts";
+import * as PrivacyFirewallService from "./privacy/PrivacyFirewallService.ts";
 import * as PullRequestHttp from "./pullRequest/http.ts";
 import * as SpeechModelStore from "./speech/SpeechModelStore.ts";
 import * as SpeechService from "./speech/SpeechService.ts";
@@ -799,6 +802,13 @@ const layerVerificationLoop = VerificationLoopService.layer.pipe(
   Layer.provide(VerificationRunner.layer),
 );
 
+const layerLifeAndPrivacyServices = Layer.mergeAll(
+  LifeCaptureService.layer,
+  OsControlService.layer,
+  PeerFileService.layer,
+  ProactivePredictionService.layer,
+).pipe(Layer.provideMerge(Layer.mergeAll(PrivacyFirewallService.layer, CalendarService.layer)));
+
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   AgentAwarenessRelay.layer,
   ProviderHostPathWatcher.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),
@@ -884,11 +894,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ReplayMarkers.layer,
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),
 )
-  .pipe(
-    Layer.provideMerge(
-      Layer.mergeAll(LifeCaptureService.layer, OsControlService.layer, PeerFileService.layer),
-    ),
-  )
+  .pipe(Layer.provideMerge(layerLifeAndPrivacyServices))
   .pipe(
     Layer.provideMerge(layerOrchestrationApplication),
     // One hub, which the feeders above and the workflow store inside the runtime publish to.

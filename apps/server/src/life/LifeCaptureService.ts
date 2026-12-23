@@ -20,6 +20,7 @@ import {
   type LifeCaptureSource,
   type LifeCaptureUndoInput,
   type LifeCaptureUndoResult,
+  type PrivacyAuditSource,
 } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { isResolvedPathInsideRoot } from "../../../../packages/shared/src/autonomyPolicy.ts";
@@ -31,6 +32,7 @@ import {
   type LearnedLifeCaptureRule,
 } from "@t3tools/shared/lifeCaptureParser";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { scrubSensitiveContent } from "@t3tools/shared/privacyFirewall";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -43,6 +45,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as PrivacyFirewallService from "../privacy/PrivacyFirewallService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 
@@ -146,6 +149,22 @@ export class LifeCaptureService extends Context.Service<
     ) => Effect.Effect<LifeCaptureMoveResult, LifeCaptureError>;
   }
 >()("t3/life/LifeCaptureService") {}
+
+function toPrivacyAuditSource(source: LifeCaptureSource): PrivacyAuditSource {
+  switch (source) {
+    case "whatsapp":
+    case "telegram":
+    case "discord":
+    case "slack":
+    case "http_voice":
+    case "http_text":
+      return source;
+    case "web":
+    case "mobile":
+    case "mcp":
+      return "life_capture";
+  }
+}
 
 const isLifeCaptureError = Schema.is(LifeCaptureError);
 
@@ -925,8 +944,34 @@ const makeLayer = (options?: LifeCaptureServiceTestOptions) =>
             ? currencyOverride
             : settings.lifeCapture.defaultCurrency;
 
+        const source: LifeCaptureSource = input.source ?? "web";
+        const privacyOpt = yield* Effect.serviceOption(
+          PrivacyFirewallService.PrivacyFirewallService,
+        );
+        let scrubbedText: string;
+        if (Option.isSome(privacyOpt)) {
+          const scrubbedResult = yield* privacyOpt.value
+            .scrubAndEvaluate({
+              source: toPrivacyAuditSource(source),
+              text: input.text,
+              isSelfChannel: true,
+            })
+            .pipe(
+              Effect.mapError((cause) =>
+                toLifeCaptureError("Failed to scrub life capture content.", cause),
+              ),
+            );
+          scrubbedText = scrubbedResult.scrubbedText;
+        } else {
+          const strict = settings.privacyFirewall?.strictPiiScrubbing ?? true;
+          const enabled = settings.privacyFirewall?.enabled ?? true;
+          scrubbedText = enabled
+            ? scrubSensitiveContent(input.text, { strict }).scrubbedText
+            : input.text;
+        }
+
         const classified = classifyLifeCaptureHeuristically({
-          text: input.text,
+          text: scrubbedText,
           nowMs,
           defaultCurrency,
           timeZone,
@@ -968,7 +1013,6 @@ const makeLayer = (options?: LifeCaptureServiceTestOptions) =>
             ),
           );
         const id = LifeCaptureId.make(`lc_${uuid.replace(/-/g, "").slice(0, 12)}`);
-        const source: LifeCaptureSource = input.source ?? "web";
 
         const nowLocal = localDateStrings(nowMs, timeZone);
         const scheduleLocal =
@@ -1078,7 +1122,7 @@ const makeLayer = (options?: LifeCaptureServiceTestOptions) =>
             ${id},
             ${classified.kind},
             ${classified.title},
-            ${input.text},
+            ${scrubbedText},
             ${amount},
             ${currency},
             ${classified.category},
@@ -1099,7 +1143,7 @@ const makeLayer = (options?: LifeCaptureServiceTestOptions) =>
           id,
           kind: classified.kind,
           title: classified.title,
-          rawText: input.text,
+          rawText: scrubbedText,
           amount,
           currency,
           category: classified.category,

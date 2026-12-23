@@ -71,6 +71,7 @@ function isDefaultOsControl(config: OsControlConfig): boolean {
     config.allowScreenCapture === DEFAULT_OS_CONTROL.allowScreenCapture &&
     config.allowRemoteTrigger === DEFAULT_OS_CONTROL.allowRemoteTrigger &&
     config.autoApproveSafeMutations === DEFAULT_OS_CONTROL.autoApproveSafeMutations &&
+    config.allowPowerActions === DEFAULT_OS_CONTROL.allowPowerActions &&
     config.maxStepsPerRun === DEFAULT_OS_CONTROL.maxStepsPerRun &&
     config.visionEndpoint === DEFAULT_OS_CONTROL.visionEndpoint &&
     stringArraysEqual(config.blockedApps, DEFAULT_OS_CONTROL.blockedApps)
@@ -488,6 +489,30 @@ function OsControlSettingsContent({ environmentId }: { readonly environmentId: E
             disabled={isReadOnly}
             aria-label={gt`Auto-approve safe UI mutations`}
             onCheckedChange={(checked) => patchOsControl({ autoApproveSafeMutations: checked })}
+          />
+        }
+      />
+
+      <SettingsRow
+        id="os-control-power-actions"
+        title={gt`Allow device power actions (lock, sleep, restart, shutdown)`}
+        description={gt`Permit Orbis to trigger system lock, sleep, restart, or shutdown on this environment.`}
+        serverScoped
+        settingKeys={["osControl"]}
+        status={
+          <span className="inline-flex items-center gap-1.5 text-warning-foreground">
+            <AlertTriangleIcon className="size-3.5 shrink-0" aria-hidden />
+            <T>
+              Shutdown and restart always require explicit confirmation and a cancellable countdown.
+            </T>
+          </span>
+        }
+        control={
+          <Switch
+            checked={config.allowPowerActions}
+            disabled={!config.enabled || isReadOnly}
+            aria-label={gt`Allow device power actions (lock, sleep, restart, shutdown)`}
+            onCheckedChange={(checked) => patchOsControl({ allowPowerActions: checked })}
           />
         }
       />

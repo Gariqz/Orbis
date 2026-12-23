@@ -4,6 +4,7 @@ import {
   OsControlActionResult,
   OsControlError,
 } from "@t3tools/contracts";
+import type { OsControlConfig } from "@t3tools/contracts/settings";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import { parseUrl } from "@t3tools/shared/url";
 import * as Clock from "effect/Clock";
@@ -46,10 +47,22 @@ export interface OsControlServiceTestOptions {
   readonly env?: Readonly<Record<string, string | undefined>> | undefined;
 }
 
+export interface BrowseWebCheckInput {
+  readonly url: string;
+  readonly visible?: boolean | undefined;
+  readonly threadId?: string | undefined;
+  readonly runId?: string | undefined;
+  readonly isRemote?: boolean | undefined;
+  readonly source?: string | undefined;
+}
+
 export class OsControlService extends Context.Service<
   OsControlService,
   {
     readonly execute: (request: OsControlActionRequest) => Effect.Effect<OsControlActionResult>;
+    readonly checkAndAuditBrowseWeb: (
+      input: BrowseWebCheckInput,
+    ) => Effect.Effect<OsControlActionResult>;
     readonly abortAll: () => Effect.Effect<{ readonly aborted: boolean }>;
     readonly resetAbort: () => Effect.Effect<{ readonly aborted: boolean }>;
     readonly isAborted: () => Effect.Effect<boolean>;
@@ -107,11 +120,25 @@ function summarizeTarget(request: OsControlActionRequest): string {
       request.modifiers && request.modifiers.length > 0 ? ` [${request.modifiers.join("+")}]` : "";
     return truncateText(`key=${request.key ?? ""}${mods}`, MAX_SUMMARY_CHARS);
   }
-  if (request.action === "open_url") {
+  if (request.action === "open_url" || request.action === "browse_web") {
     const parsed = parseUrl((request.url ?? "").trim());
     const safeUrl =
       parsed !== null ? `${parsed.protocol}//${parsed.host}${parsed.pathname}` : "(invalid url)";
     return truncateText(safeUrl, MAX_SUMMARY_CHARS);
+  }
+  if (request.action === "close_app") {
+    const app = request.appName?.trim();
+    return truncateText(app ? `close:${app}` : "close_app", MAX_SUMMARY_CHARS);
+  }
+  if (
+    request.action === "lock_screen" ||
+    request.action === "sleep_device" ||
+    request.action === "shutdown_device" ||
+    request.action === "restart_device"
+  ) {
+    return request.delaySeconds !== undefined
+      ? `${request.action} (delay=${request.delaySeconds}s)`
+      : request.action;
   }
   if (request.action === "click") {
     return `click (${request.x ?? "?"}, ${request.y ?? "?"})`;
@@ -128,9 +155,13 @@ function summarizeTarget(request: OsControlActionRequest): string {
   return truncateText(parts.length > 0 ? parts.join(" | ") : request.action, MAX_SUMMARY_CHARS);
 }
 
-function buildExecutorPayload(request: OsControlActionRequest): Record<string, unknown> {
+function buildExecutorPayload(
+  request: OsControlActionRequest,
+  policy: OsControlConfig,
+): Record<string, unknown> {
   const payload: Record<string, unknown> = {
     action: request.action,
+    extraBlockedApps: [...policy.blockedApps],
   };
   if (request.appName !== undefined) payload.appName = request.appName;
   if (request.windowTitle !== undefined) payload.windowTitle = request.windowTitle;
@@ -142,6 +173,10 @@ function buildExecutorPayload(request: OsControlActionRequest): Record<string, u
   if (request.y !== undefined) payload.y = request.y;
   if (request.deltaY !== undefined) payload.deltaY = request.deltaY;
   if (request.shortcutName !== undefined) payload.shortcutName = request.shortcutName;
+  if (request.confirmPowerAction !== undefined) {
+    payload.confirmPowerAction = request.confirmPowerAction;
+  }
+  if (request.delaySeconds !== undefined) payload.delaySeconds = request.delaySeconds;
   return payload;
 }
 
@@ -291,7 +326,7 @@ const makeLayer = (options?: OsControlServiceTestOptions) =>
         };
       });
 
-      const execute = Effect.fn("OsControlService.execute")(function* (
+      const evaluateAndGate = Effect.fn("OsControlService.evaluateAndGate")(function* (
         request: OsControlActionRequest,
       ) {
         const settings = yield* serverSettings.getSettings.pipe(
@@ -311,14 +346,17 @@ const makeLayer = (options?: OsControlServiceTestOptions) =>
             errorMessage: message,
           });
           return {
-            ok: false,
-            outcome: "aborted",
-            riskTier: actionRiskTier,
-            decision: "deny",
-            reason: message,
-            message,
-            stepIndex: 0,
-          } satisfies OsControlActionResult;
+            allowed: false as const,
+            result: {
+              ok: false,
+              outcome: "aborted",
+              riskTier: actionRiskTier,
+              decision: "deny",
+              reason: message,
+              message,
+              stepIndex: 0,
+            } satisfies OsControlActionResult,
+          };
         }
 
         const runKey = request.runId ?? request.threadId ?? "default";
@@ -334,14 +372,17 @@ const makeLayer = (options?: OsControlServiceTestOptions) =>
             errorMessage: reason,
           });
           return {
-            ok: false,
-            outcome: "denied",
-            riskTier: actionRiskTier,
-            decision: "deny",
-            reason,
-            message: reason,
-            stepIndex,
-          } satisfies OsControlActionResult;
+            allowed: false as const,
+            result: {
+              ok: false,
+              outcome: "denied",
+              riskTier: actionRiskTier,
+              decision: "deny",
+              reason,
+              message: reason,
+              stepIndex,
+            } satisfies OsControlActionResult,
+          };
         }
 
         const evaluation = evaluateOsControlAction({
@@ -351,6 +392,7 @@ const makeLayer = (options?: OsControlServiceTestOptions) =>
           url: request.url,
           isSecureField: request.isSecureField,
           isRemote: request.isRemote,
+          confirmPowerAction: request.confirmPowerAction,
           policy,
         });
 
@@ -364,14 +406,17 @@ const makeLayer = (options?: OsControlServiceTestOptions) =>
             errorMessage: evaluation.reason,
           });
           return {
-            ok: false,
-            outcome: "denied",
-            riskTier: evaluation.riskTier,
-            decision: "deny",
-            reason: evaluation.reason,
-            message: evaluation.reason,
-            stepIndex,
-          } satisfies OsControlActionResult;
+            allowed: false as const,
+            result: {
+              ok: false,
+              outcome: "denied",
+              riskTier: evaluation.riskTier,
+              decision: "deny",
+              reason: evaluation.reason,
+              message: evaluation.reason,
+              stepIndex,
+            } satisfies OsControlActionResult,
+          };
         }
 
         if (evaluation.decision === "ask") {
@@ -384,15 +429,35 @@ const makeLayer = (options?: OsControlServiceTestOptions) =>
             errorMessage: null,
           });
           return {
-            ok: false,
-            outcome: "needs_approval",
-            riskTier: evaluation.riskTier,
-            decision: "ask",
-            reason: evaluation.reason,
-            message: evaluation.reason,
-            stepIndex,
-          } satisfies OsControlActionResult;
+            allowed: false as const,
+            result: {
+              ok: false,
+              outcome: "needs_approval",
+              riskTier: evaluation.riskTier,
+              decision: "ask",
+              reason: evaluation.reason,
+              message: evaluation.reason,
+              stepIndex,
+            } satisfies OsControlActionResult,
+          };
         }
+
+        return {
+          allowed: true as const,
+          policy,
+          stepIndex,
+          evaluation,
+        };
+      });
+
+      const execute = Effect.fn("OsControlService.execute")(function* (
+        request: OsControlActionRequest,
+      ) {
+        const gate = yield* evaluateAndGate(request);
+        if (!gate.allowed) {
+          return gate.result;
+        }
+        const { policy, stepIndex, evaluation } = gate;
 
         const executor = resolveExecutorConfig(options);
         if (executor === null) {
@@ -416,7 +481,9 @@ const makeLayer = (options?: OsControlServiceTestOptions) =>
           } satisfies OsControlActionResult;
         }
 
-        const bodyResult = yield* Effect.result(encodeUnknownJson(buildExecutorPayload(request)));
+        const bodyResult = yield* Effect.result(
+          encodeUnknownJson(buildExecutorPayload(request, policy)),
+        );
         if (bodyResult._tag === "Failure") {
           const message = "Failed to serialize OS control action payload.";
           yield* recordAudit({
@@ -535,6 +602,40 @@ const makeLayer = (options?: OsControlServiceTestOptions) =>
         } satisfies OsControlActionResult;
       });
 
+      const checkAndAuditBrowseWeb = Effect.fn("OsControlService.checkAndAuditBrowseWeb")(
+        function* (input: BrowseWebCheckInput) {
+          const request: OsControlActionRequest = {
+            action: "browse_web",
+            url: input.url,
+            ...(input.visible !== undefined ? { visible: input.visible } : {}),
+            ...(input.threadId !== undefined ? { threadId: input.threadId } : {}),
+            ...(input.runId !== undefined ? { runId: input.runId } : {}),
+            ...(input.isRemote !== undefined ? { isRemote: input.isRemote } : {}),
+            ...(input.source !== undefined ? { source: input.source } : {}),
+          };
+          const gate = yield* evaluateAndGate(request);
+          if (!gate.allowed) {
+            return gate.result;
+          }
+          yield* recordAudit({
+            request,
+            stepIndex: gate.stepIndex,
+            riskTier: gate.evaluation.riskTier,
+            decision: "allow",
+            outcome: "executed",
+            errorMessage: null,
+          });
+          return {
+            ok: true,
+            outcome: "executed",
+            riskTier: gate.evaluation.riskTier,
+            decision: "allow",
+            reason: gate.evaluation.reason,
+            stepIndex: gate.stepIndex,
+          } satisfies OsControlActionResult;
+        },
+      );
+
       const abortAll = Effect.fn("OsControlService.abortAll")(function* () {
         yield* Ref.set(abortedRef, true);
         const executor = resolveExecutorConfig(options);
@@ -615,6 +716,7 @@ const makeLayer = (options?: OsControlServiceTestOptions) =>
 
       return OsControlService.of({
         execute,
+        checkAndAuditBrowseWeb,
         abortAll,
         resetAbort,
         isAborted,

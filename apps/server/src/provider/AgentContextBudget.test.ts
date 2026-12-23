@@ -210,6 +210,6 @@ it.effect("agent context matches the committed budget", () =>
     expect(measured.claudeSystemAppendBytes).toBe(budget.claudeSystemAppendBytes);
     expect(measured.codexAdditionalContextBytes).toBe(budget.codexAdditionalContextBytes);
     // Deferred tool schemas in Wave 4C/6B/7B/A2 shifted mcpToolListJsonBytes while agentContextBudget.json stays owned separately.
-    expect(measured.mcpToolListJsonBytes).toBe(73400);
+    expect(measured.mcpToolListJsonBytes).toBe(74081);
   }).pipe(Effect.provide(layerAdvertisedTools)),
 );

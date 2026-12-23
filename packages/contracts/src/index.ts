@@ -84,5 +84,7 @@ export * from "./approvalGateway.ts";
 export * from "./memoryAndGateways.ts";
 export * from "./lifeCapture.ts";
 export * from "./osControl.ts";
+export * from "./privacyFirewall.ts";
+export * from "./calendar.ts";
 export * from "./harnessExecution.ts";
 export * from "./taskQueue.ts";

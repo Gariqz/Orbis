@@ -19969,6 +19969,8 @@
   "7fb5629366497d69": "Zezwól na akcje sterowania systemem wywoływane zdalnie z WhatsApp, Telegrama lub skrótów telefonu podczas Twojej nieobecności.",
   "2f0d4ac49929e4b9": "Automatycznie zatwierdzaj bezpieczne zmiany UI",
   "e70e6aee44d1ec96": "Pomijaj monity o zatwierdzenie dla niskiego ryzyka kliknięć, przewijania i wpisywania w niewrażliwych aplikacjach. Polecenia terminala i wyzwalacze zdalne nadal wymagają wyraźnej zgody.",
+  "c414820a5b6dbd0c": "Zezwól na akcje zasilania urządzenia (blokowanie, uśpienie, restart, wyłączenie)",
+  "96c1d9c66a48bf2d": "Pozwól Orbis wyzwalać blokadę systemu, uśpienie, restart lub wyłączenie w tym środowisku.",
   "660c02cbb07c80c2": "Maks. liczba kroków na uruchomienie",
   "61837a0b9974d529": "Maksymalna liczba akcji systemowych, jakie agent może wykonać w jednym uruchomieniu (1–30, domyślnie 15).",
   "2d60eb58d2d8093f": "Przywróć domyślną maksymalną liczbę kroków",
@@ -20049,6 +20051,7 @@
   "a64cd4ce499fb678": "Włączone",
   "a3fe20345f43419f": "Domyślnie wyłączone",
   "d71c70edaaab4690": "Terminale i zdalne wyzwalacze zawsze wymagają wyraźnego zatwierdzenia.",
+  "419ded0ca91798d3": "Wyłączenie i restart zawsze wymagają wyraźnego potwierdzenia oraz odliczania, które można anulować.",
   "b437921cb01d2205": [
     "Oddziel nazwy aplikacji przecinkami lub nowymi liniami (",
     {
@@ -20077,6 +20080,172 @@
   "547e138a08a8eb73": "Reset Build model to thread default",
   "910031509672250b": "Connect an environment to configure Plan and Build models.",
   "cfd4dbf3ef5066f7": "Uses thread model",
+  "da3b64f210e6b58b": "Dozwolono",
+  "1407034410d32980": "Zredagowano",
+  "ae624a71f7187d1e": "Zablokowano (Nigdy nie czytaj)",
+  "6eb3f61d9ae2f9bd": "Zablokowano (Spoza listy)",
+  "74a324e7cdb9385a": "Wstrzymano",
+  "417c25ce2ee178bf": "Life Capture",
+  "85335afbb111ea13": "Kalendarz",
+  "259db1f42334bbb6": "API głosowe",
+  "b7eb9a912c20e29e": "API tekstowe",
+  "9254c1626201a831": "Pamięć",
+  "a47047fd3f563c1a": "Skok wydatków",
+  "a84fd85612e4c8f8": "Cykliczny rachunek",
+  "694fe7c96fea0310": "Konflikt harmonogramu",
+  "43a9cd86b7fffc40": "Podsumowanie przed spotkaniem",
+  "d9a8bef343d892df": "Zadanie z Obsidian",
+  "0e3da84f9e3f58d0": "Zapora prywatności i strefy",
+  "ea82b913036b9027": "Zapora prywatności niedostępna",
+  "98f807e14d13c117": "Połącz środowisko, aby skonfigurować strefy Nigdy nie czytaj, maskowanie PII oraz dzienniki audytu Orbis.",
+  "0106df97f420b8b2": "Kalendarz tylko do odczytu i proaktywne przewidywania",
+  "b451d41f7be5af07": "Kalendarz i przewidywania niedostępne",
+  "e2203b11949792c7": "Połącz środowisko, aby skonfigurować kanały ICS/CalDAV tylko do odczytu oraz proaktywne powiadomienia Orbis.",
+  "2913188da584ecc8": "Nie udało się wczytać dziennika audytu prywatności.",
+  "ab19333e6e474976": "Nie udało się wczytać nadchodzących wydarzeń z kalendarza.",
+  "dc0032395083da15": "Nie udało się wczytać proaktywnych przewidywań.",
+  "be908014fc4d0e56": "Zewnętrzne pozyskiwanie danych przez Orbis wstrzymane na 1 godzinę.",
+  "53518bf6ba489213": "Wznowiono zewnętrzne pozyskiwanie danych przez Orbis.",
+  "c807c86cb7faae08": "Nie udało się zaktualizować stanu wstrzymania prywatności.",
+  "6e55118266a1a18e": [
+    "Usunięto ",
+    ["auditRows"],
+    " wierszy audytu i ",
+    ["contextRows"],
+    " wierszy kontekstu."
+  ],
+  "cf9f9b2294474fa8": "Nie udało się wyczyścić dzisiejszego dziennika prywatności.",
+  "9904319c224bcad8": "Wpisz nazwę kanału.",
+  "de1146b2479df573": "Wpisz prawidłowy adres URL kanału kalendarza https://, http:// lub webcal://.",
+  "93aeb5a2889c0a99": "Nie udało się zsynchronizować kanałów kalendarza.",
+  "ae1d150d48cb4bfd": "Nie udało się odrzucić przewidywania.",
+  "b01c3ed96e834aef": "Kontrola pozyskiwania i czyszczenie awaryjne",
+  "b51cfc46beaced8f": "Wstrzymaj pozyskiwanie wszystkich wiadomości zewnętrznych na 1 godzinę lub natychmiast wyczyść dzisiejszy audyt Orbis i zebrany kontekst pracy.",
+  "fa19fa6ca7c726aa": "Włącz zaporę prywatności",
+  "c2ae6eca05872c40": "Wymuszaj izolację kontaktów Nigdy nie czytaj i filtrowanie według listy dozwolonych we wszystkich połączonych kanałach czatu.",
+  "dd66e4803735303e": "Ścisłe maskowanie PII i sekretów",
+  "b3c2512a71ea4004": "Maskuj także numery dokumentów tożsamości i dane medyczne oprócz kodów OTP, PIN-ów, haseł, kart, rachunków bankowych i tokenów API.",
+  "bf521602438ec893": "Zezwól na opcjonalne przechwytywanie kontekstu służbowego WhatsApp",
+  "64671cb43b166953": "Domyślnie wyłączone. Po włączeniu Orbis czyta wyłącznie nadawców lub grupy WhatsApp wpisane na poniższą opcjonalną listę dozwolonych kontaktów służbowych.",
+  "9987fb1291bd0e74": "Strefa Nigdy nie czytaj (Partner / Rodzina: najwyższy priorytet)",
+  "934347c8600ac5c4": "Jeden kontakt, numer telefonu, JID lub nazwa wyświetlana w wierszu. Wpisy tutaj ZAWSZE mają pierwszeństwo przed listą służbową, nawet jeśli znajdują się na obu.",
+  "65f4d8af203fc5e7": "Wyczyść wpisy strefy Nigdy nie czytaj",
+  "f3a7c13a23f3b324": "6281234567890\nMama\nfamily-group@g.us",
+  "742d49c94448c138": "Kontakty strefy Nigdy nie czytaj",
+  "428f1c033b86a6de": ["Jeden wpis w wierszu (", ["count"], " / ", ["max"], " wpisów)."],
+  "a9c2fbb719a96395": "Opcjonalna lista dozwolonych kontaktów służbowych (Kontakty / grupy @g.us)",
+  "459c193835ad0891": "Jeden kontakt, numer telefonu lub JID grupy WhatsApp (@g.us) w wierszu. Ignorowane, jeśli kontakt pasuje również do strefy Nigdy nie czytaj.",
+  "7ee278d8f9c8ca38": "Wyczyść wpisy listy służbowej",
+  "05fa4110a8377a53": "120363000000000000@g.us\nEngineering Standup",
+  "b330e79dfc03c7c9": "Kontakty opcjonalnej listy służbowej",
+  "678e9299f3e1f47a": "Co Orbis dziś przeczytał?",
+  "ad6e06194afe752b": "Przeglądaj ostatnie decyzje, zablokowanych nadawców i zredagowane kategorie sekretów bez ujawniania surowego tekstu wrażliwego.",
+  "1739db3ef3a4d105": "Włącz synchronizację kalendarza tylko do odczytu",
+  "f608c530e15ddf2e": "Pobiera nadchodzące wydarzenia z subskrybowanych kanałów ICS/CalDAV na potrzeby orientacji w harmonogramie i podsumowań przed spotkaniami. Nigdy nie zapisuje ani nie zmienia wydarzeń.",
+  "8e500dbe976b5d63": "Subskrybowane kanały ICS / CalDAV",
+  "a0888b5aae9de023": "Adresy URL kanałów są maskowane w interfejsie, aby chronić prywatne tokeny zapytań. Maksymalnie 12 kanałów.",
+  "b23129b5cc781a9b": ["Włącz kanał kalendarza ", ["name"]],
+  "ab29372b981e5285": ["Usuń kanał kalendarza ", ["name"]],
+  "9098fffe42240382": "Kalendarz służbowy",
+  "c0dc53c513a09f52": "Podsumowanie przed spotkaniem (minuty)",
+  "8dfe2666d5b12b0d": "Ile minut przed spotkaniem Orbis przygotowuje podsumowanie z pasujących projektów i notatek (5–60, domyślnie 10).",
+  "d36f0de6e7ed885f": "Przywróć domyślną liczbę minut podsumowania przed spotkaniem",
+  "903b34f99602d198": "Podgląd nadchodzących wydarzeń",
+  "7d47946931f71b42": "Zsynchronizuj teraz subskrybowane kanały lub sprawdź nadchodzące wydarzenia dopasowane do przestrzeni roboczej.",
+  "d69f5999a03a9375": "Włącz proaktywne przewidywania",
+  "1b44813b080e9efe": "Pozwól Orbis wyświetlać podpowiedzi dotyczące skoków wydatków, cyklicznych rachunków, konfliktów w kalendarzu, podsumowań przed spotkaniami i zadań w Obsidian.",
+  "613af07c8a76e2ec": "Cisza nocna",
+  "ae69463a944650c5": "Wyciszaj niepilne powiadomienia Orbis w tych lokalnych godzinach w formacie 24-godzinnym (HH:MM).",
+  "a319c41e74bb9425": "Początek ciszy nocnej",
+  "99474203555c6a24": "Koniec ciszy nocnej",
+  "664970cfe711d7dd": "Maks. powiadomień dziennie",
+  "b1dcfefd593eeb70": "Ogranicz dzienną liczbę proaktywnych powiadomień Orbis (1–20, domyślnie 5).",
+  "8bad072133dca071": "Przywróć domyślny dzienny limit powiadomień",
+  "2f4905efd378d822": "Aktywne przewidywania Orbis",
+  "0c2211811627c9bf": "Bieżące proaktywne podpowiedzi wygenerowane na podstawie trendów wydatków, kalendarza i notatek Obsidian.",
+  "483f898b717cb13d": "Deterministyczne maskowanie PII i sekretów jest domyślnie WŁĄCZONE",
+  "a4308be631ea84dd": [
+    "Orbis deterministycznie maskuje kody OTP, PIN-y, hasła, numery kart, rachunki bankowe,",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " oraz klucze API, zanim kontekst trafi do promptów lub pamięci. Prywatne kontakty Nigdy nie czytaj pozostają całkowicie odizolowane od opcjonalnego kontekstu służbowego."
+  ],
+  "028c518865e90337": "Pozyskiwanie wstrzymane",
+  "9c116f2b9cebf94a": "Zapora aktywna",
+  "cb6e74e6f7272ee8": [
+    "Do ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "3abda9af3486e758": [
+    "Zarejestrowano dziś: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "3d9761e81798fcd8": "Wznów",
+  "33e3ca59dfcfc836": "Wstrzymaj pozyskiwanie (1 godz.)",
+  "ac9ddc5ae2f7191e": "Wyczyść dzisiejszy dziennik",
+  "1c1ddbbd4567f2ab": "Wyłączone",
+  "20513484f7496cdd": "Zgoda wyrażona",
+  "3874ec1edeed3b94": "Wczytywanie dziennika audytu prywatności…",
+  "fe95d1b28d7a7f4b": "Dziś nie zarejestrowano żadnych zdarzeń zapory prywatności.",
+  "5d1b9a4c1df56986": "Nie skonfigurowano jeszcze żadnych kanałów kalendarza.",
+  "f135a6be957c3a25": "Nazwa kanału",
+  "f99bc3bb4c640d30": "URL kanału ICS",
+  "2dc9c15e3709e831": "Dodaj kanał",
+  "00a807af5c243223": [
+    "Ostatnia synchronizacja",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "1bb42d428fcb6392": "Synchronizuj teraz",
+  "e6484bac2d9e3e11": [
+    "Zsynchronizowano ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " kanałów (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " wydarzeń)."
+  ],
+  "ef5b588f41feccb2": "Wczytywanie nadchodzących wydarzeń…",
+  "2854dfe1eff45376": "Brak nadchodzących wydarzeń w ciągu najbliższych 48 godzin.",
+  "03bf1d58faddbec8": "Cały dzień",
+  "7a4e5e17bc86fd03": "Początek",
+  "e72a5d4b2081c99a": "Koniec",
+  "9c6b6a37452b05a5": "Wpisz godziny ciszy nocnej w formacie 24-godzinnym HH:MM (np. 22:00 i 07:00).",
+  "cf2072492a017a85": "Wczytywanie aktywnych przewidywań…",
+  "14b0aa9a7d3451ce": "Brak aktywnych przewidywań w tej chwili.",
+  "b196a1570b95dbcb": "Ostrzeżenie",
+  "09211ec5391ee8d5": "Informacja",
+  "fde887e4ea383cd6": [
+    "Sugestia: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "cdf6a99ebed211fe": "Wyczyścić dzisiejszy dziennik prywatności Orbis?",
+  "7f679f903fc1d19c": "Spowoduje to trwałe usunięcie dzisiejszych wierszy audytu prywatności oraz przechwyconego kontekstu pracy w tym środowisku. Tej operacji nie można cofnąć.",
   "1ecf552066a9867c": ["Wyślij ", ["signal"]],
   "7048eb1a797cac72": [
     "Wyślij ",
@@ -25343,7 +25512,6 @@
       "v": "v"
     }
   ],
-  "3d9761e81798fcd8": "Wznów",
   "8cebd63fc4c967d5": "Uruchamia się ponownie tylko nieudany krok; to, co zostało zakończone przed nim, jest zachowywane.",
   "bc1e0a2a0f1e9552": "Potrzebuje Ciebie",
   "5ff658b6115e1070": [

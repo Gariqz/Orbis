@@ -384,6 +384,10 @@ export class CloudSpeech extends Context.Service<
       options: SpeechTranscriptionOptions,
       opts?: { readonly reuseProviderCredentials?: boolean },
     ) => Effect.Effect<EffectiveCloudSpeechResult | null, CloudSpeechError>;
+    readonly resolveProviderApiKey?: (
+      provider: "openai" | "gemini",
+      reuseProviderCredentials?: boolean,
+    ) => Effect.Effect<string | undefined>;
   }
 >()("t3/speech/CloudSpeech") {}
 
@@ -663,6 +667,24 @@ export const layer = Layer.effect(
       );
     });
 
+    const resolveProviderApiKey = Effect.fn("CloudSpeech.resolveProviderApiKey")(function* (
+      provider: "openai" | "gemini",
+      reuseProviderCredentials = true,
+    ) {
+      const serverSettings = yield* settings.getSettings.pipe(
+        Effect.catchCause(() => Effect.succeed(null)),
+      );
+      if (serverSettings === null) return undefined;
+      const key = yield* resolveProviderKey(
+        serverSettings,
+        provider,
+        reuseProviderCredentials,
+        false,
+      ).pipe(Effect.catchCause(() => Effect.succeed(null)));
+      const trimmed = key?.trim();
+      return trimmed && trimmed.length > 0 ? trimmed : undefined;
+    });
+
     return CloudSpeech.of({
       configured,
       models,
@@ -670,6 +692,7 @@ export const layer = Layer.effect(
       transcribe,
       bestAvailableProvider,
       transcribeBestAvailable,
+      resolveProviderApiKey,
     });
   }),
 );

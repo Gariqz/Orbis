@@ -1081,10 +1081,16 @@ pub struct VoiceDaemonConfig {
     pub backend: BackendManager,
     pub background_reaction: String,
     pub follow_up_seconds: u32,
+    pub start_armed: bool,
+    pub auto_stop_on_standby: bool,
     pub on_hud_update: Arc<dyn Fn(VoiceHudSnapshot) + Send + Sync>,
     pub on_open_orb: Arc<dyn Fn(&str) + Send + Sync>,
     pub on_state_change: Arc<dyn Fn(DaemonPhase, Option<String>) + Send + Sync>,
     pub is_screen_locked: Arc<dyn Fn() -> bool + Send + Sync>,
+}
+
+fn should_auto_stop_on_phase(auto_stop_on_standby: bool, phase: DaemonPhase) -> bool {
+    auto_stop_on_standby && phase == DaemonPhase::Standby
 }
 
 struct AudioChunk {
@@ -1139,9 +1145,18 @@ impl VoiceDaemonHandle {
         let playback_ended_at: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
         let playback_finished_notify = Arc::new(Notify::new());
 
-        let initial_hud = VoiceHudSnapshot::hidden(DaemonPhase::Standby.as_str(), false);
+        let mut state = DaemonStateMachine::new(
+            config.background_reaction.clone(),
+            config.follow_up_seconds,
+        );
+        let initial_effects = if config.start_armed {
+            state.on_arm_now(Instant::now())
+        } else {
+            Vec::new()
+        };
+        let initial_hud = state.snapshot(0.0);
         let shared = Arc::new(Mutex::new(SharedStatus {
-            phase: DaemonPhase::Standby,
+            phase: state.phase(),
             error: None,
             hud: initial_hud,
         }));
@@ -1159,11 +1174,6 @@ impl VoiceDaemonHandle {
             cmd_tx.clone(),
             Arc::clone(&shutdown_flag),
         )?;
-
-        let state = DaemonStateMachine::new(
-            config.background_reaction.clone(),
-            config.follow_up_seconds,
-        );
 
         let runtime = DaemonRuntime {
             config,
@@ -1185,7 +1195,7 @@ impl VoiceDaemonHandle {
             shutdown_flag: Arc::clone(&shutdown_flag),
         };
 
-        tauri::async_runtime::spawn(runtime.run(cmd_rx, audio_rx));
+        tauri::async_runtime::spawn(runtime.run(cmd_rx, audio_rx, initial_effects));
 
         Ok(Self {
             cmd_tx,
@@ -1616,11 +1626,19 @@ impl DaemonRuntime {
         mut self,
         mut cmd_rx: mpsc::UnboundedReceiver<DaemonCmd>,
         mut audio_rx: mpsc::Receiver<AudioChunk>,
+        initial_effects: Vec<StateEffect>,
     ) {
         let mut ws_writer: Option<WsWriter> = None;
         let mut ws_reader: Option<WsReader> = None;
         let mut tick_interval = tokio::time::interval(Duration::from_millis(66));
         tick_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+        if !initial_effects.is_empty() {
+            self.apply_effects(initial_effects, &mut ws_writer).await;
+            if self.config.start_armed {
+                self.ensure_ws_connected(&mut ws_writer, &mut ws_reader).await;
+            }
+        }
 
         loop {
             if self.shutdown_flag.load(Ordering::Acquire) {
@@ -1676,17 +1694,25 @@ impl DaemonRuntime {
                     self.handle_tick(&mut ws_writer, &mut ws_reader).await;
                 }
             }
+
+            if should_auto_stop_on_phase(self.config.auto_stop_on_standby, self.state.phase()) {
+                self.shutdown_flag.store(true, Ordering::Release);
+                let _ = self.playback_tx.send(PlaybackCmd::Shutdown);
+                break;
+            }
         }
 
         self.disconnect_ws(&mut ws_writer, &mut ws_reader).await;
+        let muted_on_exit = !self.config.auto_stop_on_standby && self.state.is_muted();
         if let Ok(mut guard) = self.shared.lock() {
             guard.phase = DaemonPhase::Off;
-            guard.hud = VoiceHudSnapshot::hidden(DaemonPhase::Off.as_str(), self.state.is_muted());
+            guard.error = None;
+            guard.hud = VoiceHudSnapshot::hidden(DaemonPhase::Off.as_str(), muted_on_exit);
         }
         (self.config.on_state_change)(DaemonPhase::Off, None);
         (self.config.on_hud_update)(VoiceHudSnapshot::hidden(
             DaemonPhase::Off.as_str(),
-            self.state.is_muted(),
+            muted_on_exit,
         ));
     }
 
@@ -2610,6 +2636,8 @@ mod tests {
                 backend: BackendManager::disabled(),
                 background_reaction: "hud-pill".to_string(),
                 follow_up_seconds: 6,
+                start_armed: false,
+                auto_stop_on_standby: false,
                 on_hud_update: Arc::new(|_| {}),
                 on_open_orb: Arc::new(|_| {}),
                 on_state_change: Arc::new(|_, _| {}),
@@ -2658,5 +2686,99 @@ mod tests {
             .await;
         assert_eq!(runtime.state.phase(), DaemonPhase::Standby);
         assert_eq!(runtime.state.error_message(), None);
+    }
+
+    #[test]
+    fn should_auto_stop_on_phase_only_triggers_for_standby_when_enabled() {
+        assert!(should_auto_stop_on_phase(true, DaemonPhase::Standby));
+        assert!(!should_auto_stop_on_phase(false, DaemonPhase::Standby));
+        assert!(!should_auto_stop_on_phase(true, DaemonPhase::Armed));
+        assert!(!should_auto_stop_on_phase(true, DaemonPhase::Capturing));
+        assert!(!should_auto_stop_on_phase(true, DaemonPhase::Thinking));
+        assert!(!should_auto_stop_on_phase(true, DaemonPhase::Speaking));
+        assert!(!should_auto_stop_on_phase(true, DaemonPhase::FollowUp));
+        assert!(!should_auto_stop_on_phase(true, DaemonPhase::Error));
+        assert!(!should_auto_stop_on_phase(true, DaemonPhase::Off));
+    }
+
+    #[tokio::test]
+    async fn runtime_start_armed_and_auto_stop_on_dismiss_lifecycle() {
+        let now = Instant::now();
+        let mut state = DaemonStateMachine::new("hud-pill".to_string(), 6);
+        let initial_effects = state.on_arm_now(now);
+        assert_eq!(state.phase(), DaemonPhase::Armed);
+        assert!(state.snapshot(0.0).visible);
+        assert!(initial_effects.contains(&StateEffect::PlayChime));
+        assert!(initial_effects.contains(&StateEffect::NotifyHudChanged));
+        assert!(initial_effects.contains(&StateEffect::NotifyStateChanged));
+
+        let shared = Arc::new(Mutex::new(SharedStatus {
+            phase: state.phase(),
+            error: None,
+            hud: state.snapshot(0.0),
+        }));
+        let phases = Arc::new(Mutex::new(Vec::<DaemonPhase>::new()));
+        let hud_events = Arc::new(Mutex::new(Vec::<VoiceHudSnapshot>::new()));
+        let phases_cb = Arc::clone(&phases);
+        let hud_cb = Arc::clone(&hud_events);
+
+        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        let (_audio_tx, audio_rx) = mpsc::channel(4);
+        let (playback_tx, playback_rx) = std::sync::mpsc::channel();
+        let shutdown_flag = Arc::new(AtomicBool::new(false));
+
+        let runtime = DaemonRuntime {
+            config: VoiceDaemonConfig {
+                backend: BackendManager::disabled(),
+                background_reaction: "hud-pill".to_string(),
+                follow_up_seconds: 6,
+                start_armed: true,
+                auto_stop_on_standby: true,
+                on_hud_update: Arc::new(move |snap| {
+                    hud_cb.lock().expect("lock hud_events").push(snap);
+                }),
+                on_open_orb: Arc::new(|_| {}),
+                on_state_change: Arc::new(move |phase, _| {
+                    phases_cb.lock().expect("lock phases").push(phase);
+                }),
+                is_screen_locked: Arc::new(|| false),
+            },
+            state,
+            vad: AdaptiveVad::default(),
+            ring_buffer: AudioRingBuffer::new(RING_BUFFER_CAPACITY),
+            pending_ws_audio: Vec::new(),
+            in_utterance: false,
+            muted_until: None,
+            last_rms: 0.0,
+            last_hud_emit_at: now,
+            last_standby_activity: now,
+            playback_tx,
+            is_playing: Arc::new(AtomicBool::new(false)),
+            playback_rms_bits: Arc::new(AtomicU32::new(0.0f32.to_bits())),
+            playback_ended_at: Arc::new(Mutex::new(None)),
+            playback_finished_notify: Arc::new(Notify::new()),
+            shared: Arc::clone(&shared),
+            shutdown_flag: Arc::clone(&shutdown_flag),
+        };
+
+        let task = tokio::spawn(runtime.run(cmd_rx, audio_rx, initial_effects));
+        let _ = cmd_tx.send(DaemonCmd::DismissHud);
+        task.await.expect("runtime task should finish");
+
+        assert!(shutdown_flag.load(Ordering::Acquire));
+        assert_eq!(shared.lock().expect("lock shared").phase, DaemonPhase::Off);
+        assert!(!shared.lock().expect("lock shared").hud.visible);
+
+        let recorded_phases = phases.lock().expect("lock phases");
+        assert_eq!(recorded_phases.first().copied(), Some(DaemonPhase::Armed));
+        assert_eq!(recorded_phases.last().copied(), Some(DaemonPhase::Off));
+
+        let recorded_hud = hud_events.lock().expect("lock hud_events");
+        assert!(recorded_hud.first().is_some_and(|s| s.visible && s.phase == "armed"));
+        assert!(recorded_hud.last().is_some_and(|s| !s.visible && s.phase == "off"));
+
+        let playback_cmds: Vec<PlaybackCmd> = playback_rx.try_iter().collect();
+        assert!(playback_cmds.iter().any(|c| matches!(c, PlaybackCmd::PlayChime)));
+        assert!(playback_cmds.iter().any(|c| matches!(c, PlaybackCmd::Shutdown)));
     }
 }

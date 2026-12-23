@@ -51,8 +51,8 @@ const OPEN_UPDATE_MODAL_EVENT: &str = "orbis:open-update-modal";
 pub const VOICE_HUD_WINDOW_LABEL: &str = "orbis-hud";
 pub const VOICE_HUD_STATE_EVENT: &str = "orbis:voice-hud-state";
 const VOICE_HUD_WIDTH: f64 = 380.0;
-const VOICE_HUD_HEIGHT: f64 = 190.0;
-const VOICE_HUD_TOP_MARGIN: f64 = 18.0;
+const VOICE_HUD_HEIGHT: f64 = 200.0;
+const VOICE_HUD_TOP_MARGIN: f64 = 8.0;
 const AUTO_UNLOAD_GRACE_SECS: u64 = 180;
 const BACKGROUND_UPDATE_INITIAL_DELAY_SECS: u64 = 12;
 const BACKGROUND_UPDATE_INTERVAL_SECS: u64 = 4 * 60 * 60;
@@ -120,6 +120,8 @@ const VOICE_BRIDGE_PATCH_SCRIPT: &str = r#"(() => {
   window.desktopBridge.getVoiceHudState = () => invoke("get_voice_hud_state");
   window.desktopBridge.sendVoiceHudAction = (action) =>
     invoke("send_voice_hud_action", { action: String(action ?? "") });
+  window.desktopBridge.triggerVoiceHud = (source) =>
+    invoke("trigger_voice_hud", { source: source ?? null });
   window.desktopBridge.onVoiceHudState = (listener) =>
     listenEvent("orbis:voice-hud-state", listener);
   window.desktopBridge.getLocalBackendDiagnostics = () =>
@@ -479,6 +481,108 @@ fn build_main_window(
     Ok(window)
 }
 
+#[cfg(target_os = "macos")]
+fn configure_voice_hud_macos_window(window: &WebviewWindow, order_front: bool) {
+    use objc2_app_kit::{NSColor, NSWindow, NSWindowCollectionBehavior};
+
+    let Ok(ns_win_ptr) = window.ns_window() else {
+        return;
+    };
+    if ns_win_ptr.is_null() {
+        return;
+    }
+    let ns_window: &NSWindow = unsafe { &*(ns_win_ptr as *const NSWindow) };
+    // NSStatusWindowLevel (25) floats above normal and floating app windows without stealing focus.
+    ns_window.setLevel(25);
+    ns_window.setCollectionBehavior(
+        NSWindowCollectionBehavior::CanJoinAllSpaces
+            | NSWindowCollectionBehavior::FullScreenAuxiliary
+            | NSWindowCollectionBehavior::Stationary
+            | NSWindowCollectionBehavior::IgnoresCycle,
+    );
+    ns_window.setOpaque(false);
+    ns_window.setHasShadow(false);
+    ns_window.setBackgroundColor(Some(&NSColor::clearColor()));
+    if order_front {
+        ns_window.orderFrontRegardless();
+    }
+}
+
+fn monitor_to_logical_rect(monitor: &tauri::Monitor) -> DisplayRect {
+    let scale = if monitor.scale_factor().is_finite() && monitor.scale_factor() > 0.0 {
+        monitor.scale_factor()
+    } else {
+        1.0
+    };
+    let pos = monitor.position();
+    let size = monitor.size();
+    let (lx, ly) = physical_to_logical(pos.x as f64, pos.y as f64, scale);
+    let (lw, lh) = physical_to_logical(size.width as f64, size.height as f64, scale);
+    DisplayRect {
+        x: lx.round() as i32,
+        y: ly.round() as i32,
+        width: lw.round().max(1.0) as u32,
+        height: lh.round().max(1.0) as u32,
+    }
+}
+
+fn select_monitor_rect_for_point(
+    point_x: f64,
+    point_y: f64,
+    monitors: &[(DisplayRect, DisplayRect)],
+) -> Option<DisplayRect> {
+    if !point_x.is_finite() || !point_y.is_finite() {
+        return None;
+    }
+    for (physical, logical) in monitors {
+        let left = physical.x as f64;
+        let top = physical.y as f64;
+        let right = left + physical.width as f64;
+        let bottom = top + physical.height as f64;
+        if point_x >= left && point_x < right && point_y >= top && point_y < bottom {
+            return Some(*logical);
+        }
+    }
+    None
+}
+
+fn position_voice_hud_on_active_monitor(app: &AppHandle, window: &WebviewWindow) {
+    let monitors: Vec<(DisplayRect, DisplayRect)> = app
+        .available_monitors()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|monitor| {
+            let pos = monitor.position();
+            let size = monitor.size();
+            let physical = DisplayRect {
+                x: pos.x,
+                y: pos.y,
+                width: size.width,
+                height: size.height,
+            };
+            (physical, monitor_to_logical_rect(&monitor))
+        })
+        .collect();
+
+    let active_rect = app
+        .cursor_position()
+        .ok()
+        .and_then(|pos| select_monitor_rect_for_point(pos.x, pos.y, &monitors))
+        .or_else(|| {
+            app.primary_monitor()
+                .ok()
+                .flatten()
+                .map(|monitor| monitor_to_logical_rect(&monitor))
+        })
+        .or_else(|| collect_display_rects(app).into_iter().next());
+
+    if let Some(rect) = active_rect {
+        let x = rect.x as f64 + (rect.width as f64 - VOICE_HUD_WIDTH) / 2.0;
+        let y = rect.y as f64 + VOICE_HUD_TOP_MARGIN;
+        let _ = window.set_position(tauri::LogicalPosition::new(x, y));
+    }
+}
+
 fn ensure_voice_hud_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     if let Some(existing) = app.get_webview_window(VOICE_HUD_WINDOW_LABEL) {
         return Ok(existing);
@@ -488,21 +592,7 @@ fn ensure_voice_hud_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .primary_monitor()
         .ok()
         .flatten()
-        .map(|monitor| {
-            let scale = if monitor.scale_factor().is_finite() && monitor.scale_factor() > 0.0 {
-                monitor.scale_factor()
-            } else {
-                1.0
-            };
-            let pos = monitor.position();
-            let size = monitor.size();
-            DisplayRect {
-                x: (pos.x as f64 / scale).round() as i32,
-                y: (pos.y as f64 / scale).round() as i32,
-                width: (size.width as f64 / scale).round().max(1.0) as u32,
-                height: (size.height as f64 / scale).round().max(1.0) as u32,
-            }
-        })
+        .map(|monitor| monitor_to_logical_rect(&monitor))
         .or_else(|| collect_display_rects(app).into_iter().next());
 
     let (x, y) = if let Some(rect) = primary_rect {
@@ -515,7 +605,7 @@ fn ensure_voice_hud_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     };
 
     let hud_init_script = build_voice_hud_init_script();
-    WebviewWindowBuilder::new(app, VOICE_HUD_WINDOW_LABEL, WebviewUrl::App("index.html".into()))
+    let win = WebviewWindowBuilder::new(app, VOICE_HUD_WINDOW_LABEL, WebviewUrl::App("index.html".into()))
         .title("Orbis Voice HUD")
         .inner_size(VOICE_HUD_WIDTH, VOICE_HUD_HEIGHT)
         .position(x, y)
@@ -524,6 +614,7 @@ fn ensure_voice_hud_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .background_color(Color(0, 0, 0, 0))
         .shadow(false)
         .always_on_top(true)
+        .visible_on_all_workspaces(true)
         .skip_taskbar(true)
         .resizable(false)
         .visible(false)
@@ -534,7 +625,12 @@ fn ensure_voice_hud_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
             PermissionKind::Microphone => PermissionResponse::Allow,
             _ => PermissionResponse::Default,
         })
-        .build()
+        .build()?;
+
+    #[cfg(target_os = "macos")]
+    configure_voice_hud_macos_window(&win, false);
+
+    Ok(win)
 }
 
 pub fn update_voice_hud(app: &AppHandle, snapshot: crate::voice_daemon::VoiceHudSnapshot) {
@@ -543,7 +639,13 @@ pub fn update_voice_hud(app: &AppHandle, snapshot: crate::voice_daemon::VoiceHud
     let _ = app.run_on_main_thread(move || {
         if snapshot.visible {
             if let Ok(win) = ensure_voice_hud_window(&app_handle) {
-                let _ = win.show();
+                let was_visible = win.is_visible().unwrap_or(false);
+                if !was_visible {
+                    position_voice_hud_on_active_monitor(&app_handle, &win);
+                    let _ = win.show();
+                    #[cfg(target_os = "macos")]
+                    configure_voice_hud_macos_window(&win, true);
+                }
                 let _ = win.emit(VOICE_HUD_STATE_EVENT, &snapshot);
             }
         } else if let Some(win) = app_handle.get_webview_window(VOICE_HUD_WINDOW_LABEL) {
@@ -1579,6 +1681,7 @@ pub fn run() {
             commands::get_voice_settings,
             commands::set_voice_settings,
             commands::trigger_voice_capture,
+            commands::trigger_voice_hud,
             commands::request_microphone_permission,
             commands::get_voice_hud_state,
             commands::send_voice_hud_action,
@@ -1669,6 +1772,7 @@ mod tests {
         assert!(script.contains("requestMicrophonePermission"));
         assert!(script.contains("getVoiceHudState"));
         assert!(script.contains("sendVoiceHudAction"));
+        assert!(script.contains("triggerVoiceHud"));
         assert!(script.contains("onVoiceHudState"));
         assert!(script.contains("getLocalBackendDiagnostics"));
         assert!(script.contains("backgroundReaction"));
@@ -1727,5 +1831,67 @@ mod tests {
             physical_to_logical(120.0, 60.0, f64::INFINITY),
             (120.0, 60.0)
         );
+    }
+
+    #[test]
+    fn select_monitor_rect_for_point_picks_matching_monitor_and_handles_boundaries() {
+        let primary = (
+            DisplayRect {
+                x: 0,
+                y: 0,
+                width: 3024,
+                height: 1964,
+            },
+            DisplayRect {
+                x: 0,
+                y: 0,
+                width: 1512,
+                height: 982,
+            },
+        );
+        let external_right = (
+            DisplayRect {
+                x: 3024,
+                y: 0,
+                width: 2560,
+                height: 1440,
+            },
+            DisplayRect {
+                x: 3024,
+                y: 0,
+                width: 2560,
+                height: 1440,
+            },
+        );
+        let external_left = (
+            DisplayRect {
+                x: -1920,
+                y: -200,
+                width: 1920,
+                height: 1080,
+            },
+            DisplayRect {
+                x: -1920,
+                y: -200,
+                width: 1920,
+                height: 1080,
+            },
+        );
+        let monitors = [primary, external_right, external_left];
+
+        assert_eq!(
+            select_monitor_rect_for_point(100.0, 100.0, &monitors),
+            Some(primary.1)
+        );
+        assert_eq!(
+            select_monitor_rect_for_point(3024.0, 0.0, &monitors),
+            Some(external_right.1)
+        );
+        assert_eq!(
+            select_monitor_rect_for_point(-500.0, 400.0, &monitors),
+            Some(external_left.1)
+        );
+        assert_eq!(select_monitor_rect_for_point(9999.0, 9999.0, &monitors), None);
+        assert_eq!(select_monitor_rect_for_point(f64::NAN, 100.0, &monitors), None);
     }
 }

@@ -2188,6 +2188,20 @@ pub fn trigger_voice_capture(app: AppHandle, source: Option<String>) {
 }
 
 #[tauri::command]
+pub fn trigger_voice_hud(
+    app: AppHandle,
+    voice: State<'_, crate::voice::VoiceController>,
+    source: Option<String>,
+) -> bool {
+    let resolved_source = source
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("manual");
+    voice.trigger_standalone_hud(&app, resolved_source)
+}
+
+#[tauri::command]
 pub async fn request_microphone_permission() -> Result<String, String> {
     tokio::task::spawn_blocking(|| crate::os_control::request_microphone_permission().to_string())
         .await

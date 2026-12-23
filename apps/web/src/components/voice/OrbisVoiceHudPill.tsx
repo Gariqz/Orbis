@@ -138,24 +138,41 @@ export function OrbisVoiceHudPill() {
 
   const handleOrbClick = () => {
     if (!hud.visible) return;
-    sendAction(isBusyPhase ? "stop" : "expand");
+    if (isBusyPhase) {
+      sendAction("stop");
+      return;
+    }
+    if (hasErrorAction) {
+      sendAction("expand");
+      return;
+    }
+    sendAction("dismiss");
   };
 
-  const orbAriaLabel = isBusyPhase ? gt`Stop Orbis` : gt`Expand Orbis Live`;
+  const orbAriaLabel = isBusyPhase
+    ? gt`Stop Orbis`
+    : hasErrorAction
+      ? gt`Expand Orbis Live`
+      : gt`Dismiss Orbis HUD`;
 
   const microButtonClass =
-    "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full bg-black/55 text-white/75 backdrop-blur-md transition-colors hover:bg-black/80 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/60";
+    // oxlint-disable-next-line shadcn/no-arbitrary-values -- borderless transparent micro-buttons need drop-shadow contrast over arbitrary wallpapers
+    "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-white/75 transition-opacity hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/60 [filter:drop-shadow(0_1px_5px_rgba(0,0,0,0.92))]";
+
+  const floatingTextShadow =
+    // oxlint-disable-next-line shadcn/no-arbitrary-values -- borderless floating text requires multi-layer text-shadow for legibility on light and dark surfaces
+    "[text-shadow:0_1px_12px_rgba(0,0,0,0.92),0_0_3px_rgba(0,0,0,0.98)]";
 
   return (
     <div
       aria-hidden={!hud.visible}
-      className="pointer-events-none fixed inset-x-0 top-2 z-50 flex flex-col items-center gap-2 bg-transparent px-3 font-display select-none"
+      className="pointer-events-none fixed inset-x-0 top-7 z-50 flex flex-col items-center gap-2 bg-transparent px-3 font-display select-none"
     >
       <div
         role="region"
         aria-label={gt`Orbis voice HUD`}
         className={cn(
-          "flex flex-col items-center gap-2 transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none",
+          "flex flex-col items-center gap-2 bg-transparent transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none",
           hud.visible ? "scale-100 opacity-100" : "scale-95 opacity-0",
         )}
       >
@@ -179,7 +196,7 @@ export function OrbisVoiceHudPill() {
           </div>
 
           <OrbisVoiceOrb
-            size={64}
+            size={70}
             phase={hud.phase}
             rmsLevel={clampedRms}
             active={hud.visible}
@@ -217,21 +234,29 @@ export function OrbisVoiceHudPill() {
         {hasTextBlock ? (
           <div
             className={cn(
-              "flex max-w-[330px] flex-col items-center text-center [-webkit-app-region:no-drag]",
+              "flex max-w-[330px] flex-col items-center bg-transparent text-center [-webkit-app-region:no-drag]",
               hud.visible ? "pointer-events-auto" : "pointer-events-none",
             )}
           >
-            <div className="inline-flex flex-col items-center gap-0.5 rounded-2xl bg-black/62 px-3.5 py-1.5 text-white shadow-xl backdrop-blur-xl">
+            <div className="inline-flex flex-col items-center gap-0.5 bg-transparent">
               {trimmedError.length > 0 ? (
                 <>
                   {trimmedUserSubtitle.length > 0 ? (
-                    <p className="max-w-[290px] truncate text-2xs leading-tight text-white/55">
+                    <p
+                      className={cn(
+                        "max-w-[290px] truncate text-2xs leading-tight text-white/75",
+                        floatingTextShadow,
+                      )}
+                    >
                       {trimmedUserSubtitle}
                     </p>
                   ) : null}
                   <p
                     aria-live="polite"
-                    className="line-clamp-2 text-sm leading-snug font-medium tracking-tight text-error"
+                    className={cn(
+                      "line-clamp-2 text-sm leading-snug font-medium tracking-tight text-error",
+                      floatingTextShadow,
+                    )}
                   >
                     {trimmedError}
                   </p>
@@ -239,13 +264,21 @@ export function OrbisVoiceHudPill() {
               ) : trimmedAssistantSubtitle.length > 0 ? (
                 <>
                   {trimmedUserSubtitle.length > 0 ? (
-                    <p className="max-w-[290px] truncate text-2xs leading-tight text-white/55">
+                    <p
+                      className={cn(
+                        "max-w-[290px] truncate text-2xs leading-tight text-white/75",
+                        floatingTextShadow,
+                      )}
+                    >
                       {trimmedUserSubtitle}
                     </p>
                   ) : null}
                   <p
                     aria-live="polite"
-                    className="line-clamp-2 text-sm leading-snug font-medium tracking-tight text-white/95"
+                    className={cn(
+                      "line-clamp-2 text-sm leading-snug font-medium tracking-tight text-white",
+                      floatingTextShadow,
+                    )}
                   >
                     {trimmedAssistantSubtitle}
                   </p>
@@ -253,12 +286,20 @@ export function OrbisVoiceHudPill() {
               ) : trimmedUserSubtitle.length > 0 ? (
                 activeToolLabel.length > 0 || hud.phase === "thinking" ? (
                   <>
-                    <p className="max-w-[290px] truncate text-2xs leading-tight text-white/55">
+                    <p
+                      className={cn(
+                        "max-w-[290px] truncate text-2xs leading-tight text-white/75",
+                        floatingTextShadow,
+                      )}
+                    >
                       {trimmedUserSubtitle}
                     </p>
                     <p
                       aria-live="polite"
-                      className="max-w-[290px] truncate text-sm leading-snug font-medium tracking-tight text-white/95"
+                      className={cn(
+                        "max-w-[290px] truncate text-sm leading-snug font-medium tracking-tight text-white",
+                        floatingTextShadow,
+                      )}
                     >
                       {activeToolLabel.length > 0 ? activeToolLabel : statusText}
                     </p>
@@ -266,7 +307,10 @@ export function OrbisVoiceHudPill() {
                 ) : (
                   <p
                     aria-live="polite"
-                    className="line-clamp-2 text-sm leading-snug font-medium tracking-tight text-white/95"
+                    className={cn(
+                      "line-clamp-2 text-sm leading-snug font-medium tracking-tight text-white",
+                      floatingTextShadow,
+                    )}
                   >
                     {trimmedUserSubtitle}
                   </p>
@@ -274,7 +318,10 @@ export function OrbisVoiceHudPill() {
               ) : (
                 <p
                   aria-live="polite"
-                  className="max-w-[290px] truncate text-sm leading-snug font-medium tracking-tight text-white/95"
+                  className={cn(
+                    "max-w-[290px] truncate text-sm leading-snug font-medium tracking-tight text-white",
+                    floatingTextShadow,
+                  )}
                 >
                   {activeToolLabel.length > 0 ? activeToolLabel : statusText}
                 </p>
@@ -287,7 +334,8 @@ export function OrbisVoiceHudPill() {
                 tabIndex={hud.visible ? 0 : -1}
                 disabled={!hud.visible}
                 onClick={() => sendAction("expand")}
-                className="mt-1 inline-flex cursor-pointer items-center gap-1 rounded-full bg-black/62 px-2.5 py-0.5 text-2xs font-medium text-white/85 shadow-lg backdrop-blur-xl transition-colors hover:bg-black/80 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/60"
+                // oxlint-disable-next-line shadcn/no-arbitrary-values -- borderless action link needs text-shadow contrast over arbitrary wallpapers
+                className="mt-1 inline-flex cursor-pointer items-center gap-1 border-0 bg-transparent text-2xs font-medium text-white/90 hover:text-white hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/60 [text-shadow:0_1px_8px_rgba(0,0,0,0.95)]"
               >
                 {hasErrorAction ? <T>Expand</T> : <T>Open</T>}
               </button>

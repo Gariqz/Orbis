@@ -38,6 +38,7 @@ import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CloudSpeech from "../speech/CloudSpeech.ts";
 import * as SpeechService from "../speech/SpeechService.ts";
+import type { TtsSynthesizeInput } from "../speech/TtsService.ts";
 import type { VoiceAgentDispatchInput } from "./OrbisVoiceAgentService.ts";
 import {
   type OrbisVoiceSocketDeps,
@@ -1935,5 +1936,141 @@ it.live(
         Effect.provide(Layer.mergeAll(NodeHttpServer.layerTest, NodeServices.layer)),
         Effect.scoped,
       );
+    }),
+);
+
+it.effect(
+  "resolves BYO OpenAI and Gemini keys for TTS, reports ttsEngine in ready, and respects reuseProviderCredentials: false",
+  () =>
+    Effect.gen(function* () {
+      const seenTtsInputs: Array<TtsSynthesizeInput> = [];
+      const seenResolveCalls: Array<{
+        readonly provider: "openai" | "gemini";
+        readonly reuse: boolean | undefined;
+      }> = [];
+      let reuseProviderCredentials = true;
+      let mockOpenAiKey: string | undefined = "sk-byo-openai";
+      let mockGeminiKey: string | undefined = "AIza-byo-gemini";
+
+      const makeDeps = (): OrbisVoiceSocketDeps => ({
+        serverSettings: {
+          getSettings: Effect.sync(() => ({
+            ...DEFAULT_SERVER_SETTINGS,
+            orbisVoice: {
+              ...DEFAULT_SERVER_SETTINGS.orbisVoice,
+              reuseProviderCredentials,
+            },
+          })),
+        },
+        cloudSpeech: {
+          configured: Effect.succeed({ openai: true, xai: false, groq: false }),
+          transcribe: () => Effect.succeed(""),
+          resolveProviderApiKey: (provider, reuse) =>
+            Effect.sync(() => {
+              seenResolveCalls.push({ provider, reuse });
+              if (reuse === false) {
+                return provider === "openai" ? undefined : undefined;
+              }
+              return provider === "openai" ? mockOpenAiKey : mockGeminiKey;
+            }),
+        },
+        calendar: {
+          getUpcoming: () =>
+            Effect.succeed({
+              events: [],
+              lastSyncedAt: "2026-12-23T05:00:00.000Z",
+              briefSummary: "Meeting at noon.",
+            }),
+        },
+        tts: {
+          synthesize: (input) =>
+            Effect.sync(() => {
+              seenTtsInputs.push(input);
+              return {
+                bytes: new TextEncoder().encode("audio"),
+                mimeType: "audio/mpeg",
+                fileName: "voice.mp3",
+                isOpus: false,
+                engine: input.openAiApiKey ? "openai" : input.geminiApiKey ? "gemini" : "edge",
+                language: "en",
+                voiceId: "coral",
+              };
+            }),
+        },
+      });
+
+      // 1. OpenAI + Gemini keys resolved -> ready.ttsEngine === "openai", both keys passed to tts.synthesize
+      const openAiHarness = yield* makeMockSocketHarness();
+      yield* runOrbisVoiceSocket(openAiHarness.socket, makeDeps()).pipe(
+        Effect.scoped,
+        Effect.forkScoped,
+      );
+      yield* openAiHarness.sendJson({ type: "start", language: "en", voiceReply: true });
+      const readyOpenAi = yield* openAiHarness.nextTextEvent();
+      expect(readyOpenAi).toMatchObject({ type: "ready", ttsEngine: "openai" });
+      yield* openAiHarness.collectUntil(
+        (f) => f.kind === "text" && f.event.type === "state" && f.event.phase === "listening",
+      );
+      yield* openAiHarness.sendJson({ type: "utterance_text", turnId: 1, text: "calendar" });
+      yield* openAiHarness.collectUntil(
+        (f) =>
+          f.kind === "text" &&
+          f.event.type === "state" &&
+          f.event.phase === "listening" &&
+          f.event.turnId === 1,
+      );
+      expect(seenTtsInputs[0]).toMatchObject({
+        openAiApiKey: "sk-byo-openai",
+        geminiApiKey: "AIza-byo-gemini",
+      });
+
+      // 2. Only Gemini key resolved -> ready.ttsEngine === "gemini", only geminiApiKey passed
+      mockOpenAiKey = undefined;
+      const geminiHarness = yield* makeMockSocketHarness();
+      yield* runOrbisVoiceSocket(geminiHarness.socket, makeDeps()).pipe(
+        Effect.scoped,
+        Effect.forkScoped,
+      );
+      yield* geminiHarness.sendJson({ type: "start", language: "en", voiceReply: true });
+      const readyGemini = yield* geminiHarness.nextTextEvent();
+      expect(readyGemini).toMatchObject({ type: "ready", ttsEngine: "gemini" });
+      yield* geminiHarness.collectUntil(
+        (f) => f.kind === "text" && f.event.type === "state" && f.event.phase === "listening",
+      );
+      yield* geminiHarness.sendJson({ type: "utterance_text", turnId: 2, text: "calendar" });
+      yield* geminiHarness.collectUntil(
+        (f) =>
+          f.kind === "text" &&
+          f.event.type === "state" &&
+          f.event.phase === "listening" &&
+          f.event.turnId === 2,
+      );
+      expect(seenTtsInputs[1]?.openAiApiKey).toBeUndefined();
+      expect(seenTtsInputs[1]?.geminiApiKey).toBe("AIza-byo-gemini");
+
+      // 3. reuseProviderCredentials: false passes false and skips provider credentials -> ready.ttsEngine === "edge"
+      reuseProviderCredentials = false;
+      const disabledHarness = yield* makeMockSocketHarness();
+      yield* runOrbisVoiceSocket(disabledHarness.socket, makeDeps()).pipe(
+        Effect.scoped,
+        Effect.forkScoped,
+      );
+      yield* disabledHarness.sendJson({ type: "start", language: "en", voiceReply: true });
+      const readyDisabled = yield* disabledHarness.nextTextEvent();
+      expect(readyDisabled).toMatchObject({ type: "ready", ttsEngine: "edge" });
+      yield* disabledHarness.collectUntil(
+        (f) => f.kind === "text" && f.event.type === "state" && f.event.phase === "listening",
+      );
+      yield* disabledHarness.sendJson({ type: "utterance_text", turnId: 3, text: "calendar" });
+      yield* disabledHarness.collectUntil(
+        (f) =>
+          f.kind === "text" &&
+          f.event.type === "state" &&
+          f.event.phase === "listening" &&
+          f.event.turnId === 3,
+      );
+      expect(seenTtsInputs[2]?.openAiApiKey).toBeUndefined();
+      expect(seenTtsInputs[2]?.geminiApiKey).toBeUndefined();
+      expect(seenResolveCalls.some((c) => c.reuse === false)).toBe(true);
     }),
 );

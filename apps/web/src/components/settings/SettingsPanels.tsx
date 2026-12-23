@@ -2488,7 +2488,7 @@ export function MaintenanceSettingsPanel() {
   );
 }
 
-type TauriTraySleepMode = "pause" | "unload-webview";
+type TauriTraySleepMode = "pause" | "unload-webview" | "auto-unload";
 
 interface TauriPowerSettingsState {
   readonly traySleepMode: TauriTraySleepMode;
@@ -2517,8 +2517,9 @@ function getTauriPowerBridge(): TauriPowerBridge | undefined {
 function normalizeTauriPowerSettings(
   raw: Partial<TauriPowerSettingsState> | null | undefined,
 ): TauriPowerSettingsState {
+  const mode = raw?.traySleepMode;
   return {
-    traySleepMode: raw?.traySleepMode === "unload-webview" ? "unload-webview" : "pause",
+    traySleepMode: mode === "unload-webview" || mode === "auto-unload" ? mode : "pause",
     launchAtLogin: Boolean(raw?.launchAtLogin),
     automationsPaused: Boolean(raw?.automationsPaused),
   };
@@ -2615,7 +2616,7 @@ function TauriPowerStartupSection() {
           <Select
             value={powerSettings.traySleepMode}
             onValueChange={(value) => {
-              if (value === "pause" || value === "unload-webview") {
+              if (value === "pause" || value === "unload-webview" || value === "auto-unload") {
                 handleTraySleepModeChange(value);
               }
             }}
@@ -2629,12 +2630,17 @@ function TauriPowerStartupSection() {
               <SelectValue>
                 {powerSettings.traySleepMode === "unload-webview"
                   ? gt`Unload WebView (Ultra-low RAM ~95–135 MB)`
-                  : gt`Pause (Recommended, instant reopen)`}
+                  : powerSettings.traySleepMode === "auto-unload"
+                    ? gt`Auto-unload after 3 min in tray`
+                    : gt`Pause (Recommended, instant reopen)`}
               </SelectValue>
             </SelectTrigger>
             <SelectPopup align="end" alignItemWithTrigger={false}>
               <SelectItem hideIndicator value="pause">
                 <T>Pause (Recommended, instant reopen)</T>
+              </SelectItem>
+              <SelectItem hideIndicator value="auto-unload">
+                <T>Auto-unload after 3 min in tray</T>
               </SelectItem>
               <SelectItem hideIndicator value="unload-webview">
                 <T>Unload WebView (Ultra-low RAM ~95–135 MB)</T>

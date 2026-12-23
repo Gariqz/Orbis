@@ -40,39 +40,47 @@ import {
   type ClaudeModelLedger,
 } from "../../provider/ClaudeTurnTokenUsage.ts";
 import { toMcpElicitationResponse } from "../../provider/CodexMcpElicitation.ts";
-import {
-  type CanUseTool,
-  type ElicitationRequest,
-  type ElicitationResult,
-  forkSession as forkClaudeSession,
-  type EffortLevel,
-  type ForkSessionOptions,
-  type ForkSessionResult,
-  getSessionMessages,
-  getSubagentMessages,
-  type HookCallback,
-  type McpServerStatus as ClaudeMcpServerStatus,
-  query,
-  resolveSettings as resolveClaudeSettings,
-  type Options as ClaudeQueryOptions,
-  type PermissionMode,
-  type PermissionResult,
-  type PermissionUpdate,
-  type Query as ClaudeQuery,
-  type Settings as ClaudeSdkSettings,
-  type SpawnOptions as ClaudeSpawnOptions,
-  type SpawnedProcess as ClaudeSpawnedProcess,
-  type SDKAssistantMessage,
-  type SDKAPIRetryMessage,
-  type SDKMessage,
-  type SDKRateLimitInfo,
-  type SDKResultMessage,
-  type SDKUserMessage,
+import type {
+  CanUseTool,
+  ElicitationRequest,
+  ElicitationResult,
+  EffortLevel,
+  ForkSessionOptions,
+  ForkSessionResult,
+  HookCallback,
+  McpServerStatus as ClaudeMcpServerStatus,
+  Options as ClaudeQueryOptions,
+  PermissionMode,
+  PermissionResult,
+  PermissionUpdate,
+  Query as ClaudeQuery,
+  Settings as ClaudeSdkSettings,
+  SpawnOptions as ClaudeSpawnOptions,
+  SpawnedProcess as ClaudeSpawnedProcess,
+  SDKAssistantMessage,
+  SDKAPIRetryMessage,
+  SDKMessage,
+  SDKRateLimitInfo,
+  SDKResultMessage,
+  SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import type {
   AskUserQuestionInput,
   WebSearchOutput,
 } from "@anthropic-ai/claude-agent-sdk/sdk-tools";
+
+type ClaudeAgentSdkModule = typeof import("@anthropic-ai/claude-agent-sdk");
+let claudeAgentSdkPromise: Promise<ClaudeAgentSdkModule> | undefined;
+
+function loadClaudeAgentSdk(): Promise<ClaudeAgentSdkModule> {
+  if (claudeAgentSdkPromise === undefined) {
+    claudeAgentSdkPromise = import("@anthropic-ai/claude-agent-sdk").catch((error) => {
+      claudeAgentSdkPromise = undefined;
+      throw error;
+    });
+  }
+  return claudeAgentSdkPromise;
+}
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- the SDK takes a Node ChildProcess for the CLI.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeUtil from "node:util";
@@ -1914,11 +1922,15 @@ export const layerQueryRunner: Layer.Layer<
         });
         return child;
       };
+      const claudeSdk = yield* Effect.tryPromise({
+        try: () => loadClaudeAgentSdk(),
+        catch: (cause) => queryRunnerError(cause, "query"),
+      });
       const queryRuntime = yield* Effect.uninterruptibleMask((restore) =>
         Effect.try({
           try: () =>
             withoutClaudeCanUseToolShadowedWarning(() =>
-              query({
+              claudeSdk.query({
                 prompt,
                 options: { ...options, spawnClaudeCodeProcess },
               }),
@@ -2348,7 +2360,10 @@ export const layerQueryRunner: Layer.Layer<
           unknown
         > = usesHostConfig
           ? Effect.tryPromise({
-              try: () => forkClaudeSession(input.sessionId, input.options),
+              try: async () => {
+                const { forkSession } = await loadClaudeAgentSdk();
+                return await forkSession(input.sessionId, input.options);
+              },
               catch: (cause) => queryRunnerError(cause, "forkSession"),
             })
           : forkClaudeSessionInWorker(input).pipe(
@@ -2370,11 +2385,13 @@ export const layerQueryRunner: Layer.Layer<
         // fork's first run appends messages.
         const headMessageId = usesHostConfig
           ? yield* Effect.tryPromise({
-              try: () =>
-                getSessionMessages(
+              try: async () => {
+                const { getSessionMessages } = await loadClaudeAgentSdk();
+                return await getSessionMessages(
                   result.sessionId,
                   input.options.dir === undefined ? {} : { dir: input.options.dir },
-                ),
+                );
+              },
               catch: (cause) => queryRunnerError(cause, "getSessionMessages"),
             }).pipe(
               Effect.map((messages) => messages.at(-1)?.uuid),
@@ -2402,11 +2419,13 @@ export const layerQueryRunner: Layer.Layer<
             },
           });
           const messages = yield* Effect.tryPromise({
-            try: () =>
-              getSubagentMessages(input.sessionId, input.agentId, {
+            try: async () => {
+              const { getSubagentMessages } = await loadClaudeAgentSdk();
+              return await getSubagentMessages(input.sessionId, input.agentId, {
                 ...(input.dir === null ? {} : { dir: input.dir }),
                 limit: 1,
-              }),
+              });
+            },
             catch: (cause) => queryRunnerError(cause, "getSubagentMessages"),
           });
           const toolUseId = messages[0]?.parent_tool_use_id ?? null;
@@ -2422,12 +2441,14 @@ export const layerQueryRunner: Layer.Layer<
         input: ClaudeAgentSdkSubagentLookupInput,
       ) {
         const messages = yield* Effect.tryPromise({
-          try: () =>
-            getSubagentMessages(
+          try: async () => {
+            const { getSubagentMessages } = await loadClaudeAgentSdk();
+            return await getSubagentMessages(
               input.sessionId,
               input.agentId,
               input.dir === null ? {} : { dir: input.dir },
-            ),
+            );
+          },
           catch: (cause) => queryRunnerError(cause, "getSubagentMessages"),
         });
         return (
@@ -4171,12 +4192,14 @@ export const resolveClaudeModeAvailability = Effect.fn("ClaudeAdapterV2.resolveM
     const remote = yield* readBypassSettings(path.join(homePath, "remote-settings.json"));
     const home = customHome ? yield* readBypassSettings(path.join(homePath, "settings.json")) : {};
     const resolved = yield* Effect.tryPromise({
-      try: () =>
-        resolveClaudeSettings({
+      try: async () => {
+        const { resolveSettings } = await loadClaudeAgentSdk();
+        return await resolveSettings({
           ...(cwd === null ? {} : { cwd }),
           settingSources: customHome ? ["project", "local"] : ["user", "project", "local"],
           serverManagedSettings: claudeSdkBypassSettings(remote),
-        }),
+        });
+      },
       catch: (cause) => queryRunnerError(cause, "resolveSettings"),
     });
     const launchArgSettings = yield* readClaudeLaunchArgSettings({
@@ -6438,11 +6461,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
       );
       if (Option.isSome(fromEnvironment)) return fromEnvironment.value;
       const resolved = yield* Effect.tryPromise({
-        try: () =>
-          resolveClaudeSettings({
+        try: async () => {
+          const { resolveSettings } = await loadClaudeAgentSdk();
+          return await resolveSettings({
             ...(cwd === null ? {} : { cwd }),
             settingSources: customHome ? ["project", "local"] : ["user", "project", "local"],
-          }),
+          });
+        },
         catch: (cause) => queryRunnerError(cause, "resolveSettings"),
       }).pipe(Effect.orElseSucceed(() => undefined));
       const home = customHome

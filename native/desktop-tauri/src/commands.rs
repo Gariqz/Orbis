@@ -2,7 +2,7 @@ use std::fs;
 use std::net::{Ipv4Addr, UdpSocket};
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -29,9 +29,11 @@ use crate::settings::{
     write_connection_catalog, write_local_environment_enabled, WindowBounds,
 };
 use crate::updater::{
-    check_github_release_update, download_release_asset, install_downloaded_asset,
-    will_install_launch_atomic_swap, InstallAssetOutcome, TauriUpdateActionResult,
-    TauriUpdateState, TauriUpdaterRuntime,
+    check_github_release_update_with_etag, compute_snooze_until_iso,
+    download_release_asset_with_checksums, install_downloaded_asset, normalize_version,
+    now_iso8601, should_notify_update, will_install_launch_atomic_swap, DownloadProgressUpdate,
+    GitHubReleaseCheckOutcome, InstallAssetOutcome, TauriUpdateActionResult, TauriUpdateState,
+    TauriUpdaterRuntime,
 };
 use crate::vibrancy::{apply_macos_backdrop, apply_window_theme};
 
@@ -65,6 +67,8 @@ pub struct AppState {
     pub updater: Mutex<TauriUpdaterRuntime>,
     pub explicit_quit: AtomicBool,
     pub suppress_next_exit_for_tray_unload: AtomicBool,
+    pub auto_unload_generation: AtomicU64,
+    pub auto_unload_task: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
     pub saved_bounds: Mutex<Option<WindowBounds>>,
     pub quit_shortcut: Mutex<QuitShortcutTracker>,
     pub tray_next_automation: Mutex<Option<tauri::menu::MenuItem<tauri::Wry>>>,
@@ -885,6 +889,12 @@ pub fn clear_preview_diagnostics(state: State<'_, AppState>, tab_id: String) {
     state.preview_diagnostics.clear(&tab_id);
 }
 
+pub const UPDATE_STATE_EVENT: &str = "orbis:update-state";
+
+pub fn emit_update_state(app: &AppHandle, state: &TauriUpdateState) {
+    let _ = app.emit(UPDATE_STATE_EVENT, state);
+}
+
 #[tauri::command]
 pub fn get_update_state(state: State<'_, AppState>) -> Result<TauriUpdateState, String> {
     state
@@ -896,29 +906,110 @@ pub fn get_update_state(state: State<'_, AppState>) -> Result<TauriUpdateState, 
 
 pub async fn run_update_check(app: &AppHandle) -> Result<TauriUpdateState, String> {
     let state = app.state::<AppState>();
-    let (current_version, arch, checking_state) = {
+    let (current_version, arch, cached_etag, checking_state) = {
         let mut guard = state
             .updater
             .lock()
             .map_err(|_| "Update state mutex poisoned".to_string())?;
+        if guard.state.status == "downloading" {
+            return Ok(guard.state.clone());
+        }
+        let cached_etag = guard.cached_etag.clone();
         let checking = guard.begin_check();
-        (guard.state.current_version.clone(), guard.state.host_arch.clone(), checking)
+        (
+            guard.state.current_version.clone(),
+            guard.state.host_arch.clone(),
+            cached_etag,
+            checking,
+        )
     };
-    let _ = app.emit("orbis:update-state", &checking_state);
+    emit_update_state(app, &checking_state);
 
-    let (next_state, selected_asset, selected_checksum) =
-        check_github_release_update(&state.http_client, &current_version, &arch).await;
+    let outcome = check_github_release_update_with_etag(
+        &state.http_client,
+        &current_version,
+        &arch,
+        cached_etag.as_deref(),
+    )
+    .await;
 
     let final_state = {
         let mut guard = state
             .updater
             .lock()
             .map_err(|_| "Update state mutex poisoned".to_string())?;
-        guard.apply_check_result_with_assets(next_state, selected_asset, selected_checksum)
+        guard.apply_check_outcome(outcome)
     };
-    let _ = app.emit("orbis:update-state", &final_state);
+    emit_update_state(app, &final_state);
 
     Ok(final_state)
+}
+
+pub async fn run_background_update_check(app: &AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    if state.explicit_quit.load(std::sync::atomic::Ordering::Acquire) {
+        return;
+    }
+
+    let (current_version, arch, cached_etag) = {
+        let Ok(guard) = state.updater.lock() else {
+            return;
+        };
+        if matches!(
+            guard.state.status.as_str(),
+            "downloading" | "checking" | "downloaded"
+        ) {
+            return;
+        }
+        (
+            guard.state.current_version.clone(),
+            guard.state.host_arch.clone(),
+            guard.cached_etag.clone(),
+        )
+    };
+
+    let outcome = check_github_release_update_with_etag(
+        &state.http_client,
+        &current_version,
+        &arch,
+        cached_etag.as_deref(),
+    )
+    .await;
+
+    if let GitHubReleaseCheckOutcome::Updated { state: ref next, .. } = outcome
+        && next.status == "error"
+    {
+        return;
+    }
+
+    let emit_candidate = {
+        let Ok(mut guard) = state.updater.lock() else {
+            return;
+        };
+        if matches!(guard.state.status.as_str(), "downloading" | "downloaded") {
+            return;
+        }
+        match outcome {
+            GitHubReleaseCheckOutcome::NotModified { checked_at } => {
+                guard.state.checked_at = Some(checked_at);
+                None
+            }
+            other => {
+                let final_state = guard.apply_check_outcome(other);
+                if final_state.status == "available" {
+                    should_notify_update(&final_state, &now_iso8601()).then_some(final_state)
+                } else {
+                    Some(final_state)
+                }
+            }
+        }
+    };
+
+    if let Some(next_state) = emit_candidate {
+        emit_update_state(app, &next_state);
+    }
 }
 
 #[tauri::command]
@@ -926,25 +1017,24 @@ pub async fn check_for_update(app: AppHandle) -> Result<TauriUpdateState, String
     run_update_check(&app).await
 }
 
-#[tauri::command]
-pub async fn download_update(
-    app: AppHandle,
-    state: State<'_, AppState>,
+async fn download_update_inner(
+    app: &AppHandle,
+    state: &AppState,
 ) -> Result<TauriUpdateActionResult, String> {
-    let (version, url, filename, checksum_url, current_version, downloading_state) = {
+    let (version, url, filename, checksum_urls, current_version, downloading_state) = {
         let mut guard = state
             .updater
             .lock()
             .map_err(|_| "Update state mutex poisoned".to_string())?;
-        match guard.begin_download() {
-            Ok((version, url, filename, checksum_url)) => {
+        match guard.begin_download_with_checksums() {
+            Ok((version, url, filename, checksum_urls)) => {
                 let current_version = guard.state.current_version.clone();
                 let downloading_state = guard.state.clone();
                 (
                     version,
                     url,
                     filename,
-                    checksum_url,
+                    checksum_urls,
                     current_version,
                     downloading_state,
                 )
@@ -953,7 +1043,7 @@ pub async fn download_update(
                 let was_missing_asset = current_state.status == "error"
                     && current_state.error_context.as_deref() == Some("download");
                 if was_missing_asset {
-                    let _ = app.emit("orbis:update-state", &current_state);
+                    emit_update_state(app, &current_state);
                 }
                 return Ok(TauriUpdateActionResult {
                     accepted: was_missing_asset,
@@ -963,7 +1053,7 @@ pub async fn download_update(
             }
         }
     };
-    let _ = app.emit("orbis:update-state", &downloading_state);
+    emit_update_state(app, &downloading_state);
 
     let updates_dir = match app.path().app_cache_dir() {
         Ok(cache_dir) => cache_dir.join("updates"),
@@ -975,7 +1065,7 @@ pub async fn download_update(
                     .map_err(|_| "Update state mutex poisoned".to_string())?;
                 guard.finish_download_error(format!("Failed to resolve updates directory: {err}"))
             };
-            let _ = app.emit("orbis:update-state", &error_state);
+            emit_update_state(app, &error_state);
             return Ok(TauriUpdateActionResult {
                 accepted: true,
                 completed: false,
@@ -984,17 +1074,31 @@ pub async fn download_update(
         }
     };
 
-    let download_result = download_release_asset(
+    let checksum_url_refs: Vec<&str> = checksum_urls.iter().map(String::as_str).collect();
+    let download_result = download_release_asset_with_checksums(
         &state.http_client,
         &url,
         &filename,
-        checksum_url.as_deref(),
+        &checksum_url_refs,
         &current_version,
         &updates_dir,
-        |percent| {
-            if let Ok(mut guard) = state.updater.lock() {
-                let progress_state = guard.update_download_progress(percent);
-                let _ = app.emit("orbis:update-state", &progress_state);
+        |progress| match progress {
+            DownloadProgressUpdate::Downloading {
+                downloaded_bytes,
+                percent,
+                ..
+            } => {
+                if let Ok(mut guard) = state.updater.lock() {
+                    let progress_state =
+                        guard.update_download_progress_bytes(downloaded_bytes, percent);
+                    emit_update_state(app, &progress_state);
+                }
+            }
+            DownloadProgressUpdate::VerifyingChecksum { downloaded_bytes } => {
+                if let Ok(mut guard) = state.updater.lock() {
+                    let verifying_state = guard.begin_checksum_verification(downloaded_bytes);
+                    emit_update_state(app, &verifying_state);
+                }
             }
         },
     )
@@ -1009,7 +1113,7 @@ pub async fn download_update(
                     .map_err(|_| "Update state mutex poisoned".to_string())?;
                 guard.finish_download_success(&version, final_path)
             };
-            let _ = app.emit("orbis:update-state", &downloaded_state);
+            emit_update_state(app, &downloaded_state);
             Ok(TauriUpdateActionResult {
                 accepted: true,
                 completed: true,
@@ -1024,7 +1128,7 @@ pub async fn download_update(
                     .map_err(|_| "Update state mutex poisoned".to_string())?;
                 guard.finish_download_error(err)
             };
-            let _ = app.emit("orbis:update-state", &error_state);
+            emit_update_state(app, &error_state);
             Ok(TauriUpdateActionResult {
                 accepted: true,
                 completed: false,
@@ -1035,9 +1139,16 @@ pub async fn download_update(
 }
 
 #[tauri::command]
-pub async fn install_update(
+pub async fn download_update(
     app: AppHandle,
     state: State<'_, AppState>,
+) -> Result<TauriUpdateActionResult, String> {
+    download_update_inner(&app, state.inner()).await
+}
+
+async fn install_update_inner(
+    app: &AppHandle,
+    state: &AppState,
     expected_version: Option<String>,
 ) -> Result<TauriUpdateActionResult, String> {
     let (asset_path, current_state) = {
@@ -1084,7 +1195,7 @@ pub async fn install_update(
                     .map_err(|_| "Update state mutex poisoned".to_string())?;
                 guard.mark_install_error(format!("Failed to resolve updates directory: {err}"))
             };
-            let _ = app.emit("orbis:update-state", &error_state);
+            emit_update_state(app, &error_state);
             return Ok(TauriUpdateActionResult {
                 accepted: true,
                 completed: false,
@@ -1111,7 +1222,7 @@ pub async fn install_update(
                     .map_err(|_| "Update state mutex poisoned".to_string())?;
                 guard.mark_install_error(err)
             };
-            let _ = app.emit("orbis:update-state", &error_state);
+            emit_update_state(app, &error_state);
             return Ok(TauriUpdateActionResult {
                 accepted: true,
                 completed: false,
@@ -1144,7 +1255,7 @@ pub async fn install_update(
                 state
                     .explicit_quit
                     .store(false, std::sync::atomic::Ordering::Release);
-                let _ = restart_backend_if_enabled(&app, &state).await;
+                let _ = restart_backend_if_enabled(app, state).await;
             }
             Ok(TauriUpdateActionResult {
                 accepted: true,
@@ -1157,7 +1268,7 @@ pub async fn install_update(
                 state
                     .explicit_quit
                     .store(false, std::sync::atomic::Ordering::Release);
-                let _ = restart_backend_if_enabled(&app, &state).await;
+                let _ = restart_backend_if_enabled(app, state).await;
             }
             let error_state = {
                 let mut guard = state
@@ -1166,7 +1277,7 @@ pub async fn install_update(
                     .map_err(|_| "Update state mutex poisoned".to_string())?;
                 guard.mark_install_error(err)
             };
-            let _ = app.emit("orbis:update-state", &error_state);
+            emit_update_state(app, &error_state);
             Ok(TauriUpdateActionResult {
                 accepted: true,
                 completed: false,
@@ -1174,6 +1285,89 @@ pub async fn install_update(
             })
         }
     }
+}
+
+#[tauri::command]
+pub async fn install_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    expected_version: Option<String>,
+) -> Result<TauriUpdateActionResult, String> {
+    install_update_inner(&app, state.inner(), expected_version).await
+}
+
+#[tauri::command]
+pub async fn download_and_install_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<TauriUpdateActionResult, String> {
+    let already_downloaded = state
+        .updater
+        .lock()
+        .map(|guard| {
+            guard.state.status == "downloaded"
+                && guard.downloaded_path.as_ref().is_some_and(|p| p.is_file())
+        })
+        .map_err(|_| "Update state mutex poisoned".to_string())?;
+
+    if already_downloaded {
+        return install_update_inner(&app, state.inner(), None).await;
+    }
+
+    let download_result = download_update_inner(&app, state.inner()).await?;
+    if !download_result.completed {
+        return Ok(download_result);
+    }
+
+    install_update_inner(&app, state.inner(), None).await
+}
+
+#[tauri::command]
+pub fn skip_update_version(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    version: String,
+) -> Result<TauriUpdateState, String> {
+    let normalized = normalize_version(&version);
+    let next_pref = (!normalized.is_empty()).then_some(normalized);
+    update_desktop_settings(&state.paths, |doc| {
+        doc.skipped_update_version = next_pref.clone();
+    })?;
+    let next_state = {
+        let mut guard = state
+            .updater
+            .lock()
+            .map_err(|_| "Update state mutex poisoned".to_string())?;
+        guard.skip_version(next_pref.as_deref().unwrap_or(""))
+    };
+    emit_update_state(&app, &next_state);
+    Ok(next_state)
+}
+
+#[tauri::command]
+pub fn snooze_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    hours: Option<u64>,
+) -> Result<TauriUpdateState, String> {
+    let requested_hours = hours.unwrap_or(24);
+    let until_iso = if requested_hours == 0 {
+        None
+    } else {
+        Some(compute_snooze_until_iso(requested_hours.clamp(1, 24 * 30)))
+    };
+    update_desktop_settings(&state.paths, |doc| {
+        doc.snoozed_update_until = until_iso.clone();
+    })?;
+    let next_state = {
+        let mut guard = state
+            .updater
+            .lock()
+            .map_err(|_| "Update state mutex poisoned".to_string())?;
+        guard.snooze_until(until_iso)
+    };
+    emit_update_state(&app, &next_state);
+    Ok(next_state)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1863,17 +2057,22 @@ pub fn get_desktop_power_settings(state: State<'_, AppState>) -> DesktopPowerSet
 
 #[tauri::command]
 pub fn set_tray_sleep_mode(
+    app: AppHandle,
     state: State<'_, AppState>,
     mode: String,
 ) -> Result<DesktopPowerSettingsState, String> {
     let normalized = match mode.trim() {
         "pause" => "pause",
         "unload-webview" => "unload-webview",
+        "auto-unload" => "auto-unload",
         other => return Err(format!("Invalid tray sleep mode '{other}'")),
     };
     update_desktop_settings(&state.paths, |doc| {
         doc.tray_sleep_mode = normalized.to_string();
     })?;
+    if normalized != "auto-unload" {
+        crate::cancel_auto_unload_timer(&app);
+    }
     Ok(build_power_settings_state(&state.paths))
 }
 

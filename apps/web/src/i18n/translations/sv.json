@@ -6592,6 +6592,85 @@
   "909d75a87db4ea85": "Dagar",
   "a91dd8bf0432d8e7": "Redigera snooze-alternativ",
   "8637f52504a3e1d3": "Snooza",
+  "048f1619c9b7a71d": "Uppdateringen misslyckades",
+  "da6dd5f8d69bfaca": "Det gick inte att installera uppdateringen.",
+  "3ef224a6d1edb064": "Kunde inte söka efter uppdateringar",
+  "3bd99f4244a51051": "Sökningen efter uppdateringar misslyckades.",
+  "bc1a3656e20abec5": "Kunde inte skjuta upp uppdateringen",
+  "38b9eab7c8026c51": "Det gick inte att skjuta upp uppdateringen.",
+  "d6dbb76a0cff4bda": "Kunde inte hoppa över versionen",
+  "cde248f56915f1d8": "Det gick inte att hoppa över uppdateringen.",
+  "545022d30ea12da1": "Programuppdatering",
+  "b1c56842d512c933": "Nedladdningsförlopp för uppdatering",
+  "bfdc58ec8d26878a": "Ett fel uppstod vid uppdatering av Orbis.",
+  "93a634ea774c08ee": "Verifierar SHA-256…",
+  "7d66c626643d232a": "SHA-256 verifierad",
+  "ea70d863db219599": "Verifieringen misslyckades",
+  "b866bc2e3bdee5d8": [
+    "Verifierar Orbis v",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "…"
+  ],
+  "3048f48e5b68c768": [
+    "Hämtar Orbis v",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " %)"
+  ],
+  "1bec822f40dce179": [
+    "Orbis v",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " redo att starta om"
+  ],
+  "e8b8c1b87258494b": [
+    "Orbis v",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " tillgänglig"
+  ],
+  "653783451ae3b365": "Hämtar…",
+  "74aec9919cefac55": "Uppdatera & starta om",
+  "402f4f5127fafcaf": "Visa ändringslogg",
+  "303bebfc6d4afe11": "Senare (24 tim)",
+  "025538a612b475ea": "Skip",
+  "41270f163351a052": [
+    "Orbis v",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "4223d480734e930e": "Orbis-uppdateringar",
+  "a231ab5068fdd2ca": "Sök efter den senaste skrivbordsversionen av Orbis.",
+  "69594716f24954c2": "Uppdateringen misslyckades",
+  "9bbecec926c3b695": "Försök igen",
+  "fa279e89bf08e84a": "Redo att installera och starta om",
+  "57000395a1af2b93": "Hämtar uppdatering…",
+  "1e38c29b9949110c": "Versionsfakta",
+  "c3b483da3d1794db": "Visa på GitHub",
+  "3ad00a4ed49d3d9d": "Du kör den senaste versionen av Orbis.",
+  "79653688841bb596": "Söker efter uppdateringar på GitHub Releases…",
+  "52a771273e939fe7": "Inga versionsfakta inkluderades med den här utgåvan.",
+  "a483816b14b0f565": "Sök efter uppdateringar för att visa versionsfakta för den senaste Orbis-versionen.",
+  "6c31c586b7cf5a98": "Påminn om 24 tim",
+  "c2c462bba16c110a": "Hoppa över version",
+  "fc05a3512bf05489": "Kontrollerar…",
+  "ff7d5cdc159712f0": "Sök nu",
   "696e95c6606be836": "Replay behöver en utvecklingsserver med ett projekt och leverantören Replay (dev).",
   "76f973099c6a6d74": ["Okänt replay-scenario ”", ["model"], "”."],
   "414d7c745e8f1b98": "Replay misslyckades",
@@ -8304,7 +8383,6 @@
     ["version"],
     " har laddats ned. Klicka för att starta om och installera."
   ],
-  "048f1619c9b7a71d": "Uppdateringen misslyckades",
   "b80079f025b79057": [
     "Den här ",
     ["build"],
@@ -9926,7 +10004,6 @@
       "v": "v"
     }
   ],
-  "9bbecec926c3b695": "Försök igen",
   "de5331276861cb54": "Kopiera meddelande",
   "e9425ec49c42b470": "Tanke",
   "eb3d2650a8b6632a": "Webbsökning",
@@ -13273,7 +13350,6 @@
   "8330812e7b81f020": "T3 Connect är på för den här datorn. Logga in i appen med samma konto.",
   "b625d6ba3be34a56": "Logga in på T3 Connect här och sedan i appen med samma konto.",
   "2eb756ce7da7d95d": "Redo",
-  "fc05a3512bf05489": "Kontrollerar…",
   "8ea6b18a95b11d41": [
     "Kör",
     " ",
@@ -19679,7 +19755,6 @@
   "c252355a8f2e8f2d": "Kör var",
   "9e4a9b1b6907630f": "Quiet hours",
   "3199f94277859bb4": "Skip or defer runs during off-hours.",
-  "025538a612b475ea": "Skip",
   "8842f18a6db859fc": "Defer",
   "c00380116d95706e": "Pair channel",
   "179ba40c2ff2d30f": "Only notify if actionable",
@@ -19847,8 +19922,6 @@
   "a03f1edc7c67a30c": "Bekräftelsen av uppdateringen misslyckades.",
   "d37284be709c98cf": "Kunde inte installera uppdateringen",
   "922783a6b2755f58": "Installationen misslyckades.",
-  "3ef224a6d1edb064": "Kunde inte söka efter uppdateringar",
-  "3bd99f4244a51051": "Sökningen efter uppdateringar misslyckades.",
   "a2574f8f3909bcee": "Ladda ned",
   "4785cb44c3a35f8c": "Uppdaterad",
   "93a0de7f3ff8287b": "Sök efter uppdateringar",
@@ -20049,6 +20122,7 @@
   "447469e016646ce9": "Tray sleep mode",
   "7577dc85ea8d5228": "Choose whether closing to the system tray keeps the window paused for instant reopen or unloads the WebView to minimize memory.",
   "7f7c5cb01cca8802": "Unload WebView (Ultra-low RAM ~95–135 MB)",
+  "107d65dd8fb465a8": "Ladda ur automatiskt efter 3 min i fältet",
   "ad5edf3fd220f44c": "Pause (Recommended, instant reopen)",
   "e0e974f9a11a19ee": "Launch at login (minimized to tray)",
   "65b80330260d05eb": "Automatically start Orbis in the system tray when you sign in.",
@@ -20091,6 +20165,7 @@
   "5fe5a45199fa9c07": "Inga leverantörer för textgenerering tillgängliga.",
   "99ceba64591c9257": "Visa diagnostik",
   "0e4510b0e45fc68f": "Pause (Recommended, instant reopen)",
+  "725bde48c34c29f1": "Ladda ur automatiskt efter 3 min i fältet",
   "4327f5c259cf1ce6": "Unload WebView (Ultra-low RAM ~95–135 MB)",
   "66647e8c8123a51f": "Visa policy",
   "6d59e1e516e53d17": "Visa licenser",

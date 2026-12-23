@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,7 +16,7 @@ use tauri::{AppHandle, Emitter, Manager, Wry};
 use tauri_plugin_global_shortcut::{GlobalShortcut, ShortcutState};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use url::Url;
+use url::{Host, Url};
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -30,6 +30,7 @@ const HEADER_TIMESTAMP: &str = "x-orbis-timestamp";
 const HEADER_SIGNATURE: &str = "x-orbis-signature";
 const HTTP_READ_TIMEOUT: Duration = Duration::from_secs(5);
 const OS_COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
+const MAX_APP_NAME_LEN: usize = 256;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -271,17 +272,26 @@ fn host_matches_domain(host: &str, domain: &str) -> bool {
             .is_some_and(|prefix| prefix.ends_with('.'))
 }
 
-pub fn is_sensitive_target(
+pub fn is_sensitive_target_with_extras(
     app_name: Option<&str>,
     window_title: Option<&str>,
     url: Option<&str>,
+    extra_blocked_apps: &[String],
 ) -> bool {
+    let extra_cues: Vec<String> = extra_blocked_apps
+        .iter()
+        .map(|entry| entry.trim().to_ascii_lowercase())
+        .filter(|entry| !entry.is_empty())
+        .collect();
+
     for raw in [app_name, window_title, url].into_iter().flatten() {
         let lower = raw.trim().to_ascii_lowercase();
         if lower.is_empty() {
             continue;
         }
-        if SENSITIVE_SUBSTRINGS.iter().any(|cue| lower.contains(cue)) {
+        if SENSITIVE_SUBSTRINGS.iter().any(|cue| lower.contains(cue))
+            || extra_cues.iter().any(|cue| lower.contains(cue.as_str()))
+        {
             return true;
         }
     }
@@ -302,6 +312,79 @@ pub fn is_sensitive_target(
     false
 }
 
+pub fn is_sensitive_target(
+    app_name: Option<&str>,
+    window_title: Option<&str>,
+    url: Option<&str>,
+) -> bool {
+    is_sensitive_target_with_extras(app_name, window_title, url, &[])
+}
+
+pub fn is_protected_close_app(app_name: &str) -> bool {
+    let trimmed = app_name.trim().trim_end_matches(['/', '\\']).to_ascii_lowercase();
+    let mut normalized = trimmed
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(&trimmed)
+        .to_string();
+    loop {
+        if let Some(stripped) = normalized.strip_suffix(".app") {
+            normalized = stripped.to_string();
+        } else if let Some(stripped) = normalized.strip_suffix(".exe") {
+            normalized = stripped.to_string();
+        } else {
+            break;
+        }
+    }
+    matches!(
+        normalized.trim(),
+        "orbis"
+            | "t3"
+            | "t3 code"
+            | "t3-code"
+            | "finder"
+            | "loginwindow"
+            | "systemuiserver"
+            | "windowserver"
+            | "explorer"
+            | "dwm"
+            | "csrss"
+            | "lsass"
+            | "winlogon"
+            | "systemd"
+            | "init"
+    )
+}
+
+fn is_blocked_ipv4(ip: Ipv4Addr) -> bool {
+    let octets = ip.octets();
+    ip.is_link_local()
+        || octets[0] == 10
+        || (octets[0] == 172 && (16..=31).contains(&octets[1]))
+        || (octets[0] == 192 && octets[1] == 168)
+        || octets[0] == 0
+}
+
+fn is_blocked_ipv6(ip: Ipv6Addr) -> bool {
+    if let Some(mapped) = ip.to_ipv4_mapped() {
+        return is_blocked_ipv4(mapped);
+    }
+    if ip.is_unspecified() {
+        return true;
+    }
+    let segs = ip.segments();
+    let is_ula = (segs[0] & 0xfe00) == 0xfc00;
+    let is_link_local = (segs[0] & 0xffc0) == 0xfe80;
+    let is_aws_imds_v6 = ip == Ipv6Addr::new(0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254);
+    is_ula || is_link_local || is_aws_imds_v6
+}
+
+fn is_cloud_metadata_host(normalized_host: &str) -> bool {
+    normalized_host == "metadata"
+        || normalized_host == "metadata.goog"
+        || host_matches_domain(normalized_host, "metadata.google.internal")
+}
+
 pub fn validate_open_url(raw_url: &str) -> Result<Url, String> {
     let trimmed = raw_url.trim();
     if trimmed.is_empty() {
@@ -319,13 +402,66 @@ pub fn validate_open_url(raw_url: &str) -> Result<Url, String> {
             ));
         }
     }
-    if parsed.host_str().is_none_or(str::is_empty) {
+    let Some(host) = parsed.host() else {
         return Err("URL must include a valid host".to_string());
-    }
+    };
     if !parsed.username().is_empty() || parsed.password().is_some() {
         return Err("URLs with embedded credentials are not allowed".to_string());
     }
+
+    match host {
+        Host::Domain(domain) => {
+            let normalized = domain.trim_end_matches('.').to_ascii_lowercase();
+            if normalized.is_empty() {
+                return Err("URL must include a valid host".to_string());
+            }
+            if is_cloud_metadata_host(&normalized) {
+                return Err("URLs targeting cloud metadata hosts are not allowed".to_string());
+            }
+            if let Ok(ip) = normalized.parse::<IpAddr>() {
+                match ip {
+                    IpAddr::V4(v4) if is_blocked_ipv4(v4) => {
+                        return Err(
+                            "URLs targeting private, unspecified, or link-local IPv4 addresses are not allowed"
+                                .to_string(),
+                        );
+                    }
+                    IpAddr::V6(v6) if is_blocked_ipv6(v6) => {
+                        return Err(
+                            "URLs targeting private, unspecified, or link-local IPv6 addresses are not allowed"
+                                .to_string(),
+                        );
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Host::Ipv4(v4) => {
+            if is_blocked_ipv4(v4) {
+                return Err(
+                    "URLs targeting private, unspecified, or link-local IPv4 addresses are not allowed"
+                        .to_string(),
+                );
+            }
+        }
+        Host::Ipv6(v6) => {
+            if is_blocked_ipv6(v6) {
+                return Err(
+                    "URLs targeting private, unspecified, or link-local IPv6 addresses are not allowed"
+                        .to_string(),
+                );
+            }
+        }
+    }
+
     Ok(parsed)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExecuteEnvelopeMeta {
+    #[serde(default, alias = "extra_blocked_apps")]
+    extra_blocked_apps: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -397,6 +533,29 @@ pub enum OsControlAction {
     CaptureScreenshot,
     #[serde(rename_all = "camelCase")]
     OpenPermissionPane { pane: String },
+    #[serde(rename_all = "camelCase")]
+    CloseApp {
+        #[serde(alias = "app", alias = "name")]
+        app_name: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    LockScreen,
+    #[serde(rename_all = "camelCase")]
+    SleepDevice,
+    #[serde(rename_all = "camelCase")]
+    ShutdownDevice {
+        #[serde(default, alias = "delay_seconds")]
+        delay_seconds: Option<u64>,
+        #[serde(default, alias = "confirm_power_action")]
+        confirm_power_action: Option<bool>,
+    },
+    #[serde(rename_all = "camelCase")]
+    RestartDevice {
+        #[serde(default, alias = "delay_seconds")]
+        delay_seconds: Option<u64>,
+        #[serde(default, alias = "confirm_power_action")]
+        confirm_power_action: Option<bool>,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -678,7 +837,34 @@ pub async fn dispatch_request(
                 );
             }
 
-            let action: OsControlAction = match serde_json::from_slice(body) {
+            let raw_value: Value = match serde_json::from_slice(body) {
+                Ok(parsed) => parsed,
+                Err(err) => {
+                    return (
+                        400,
+                        json!({
+                            "ok": false,
+                            "code": "INVALID_REQUEST",
+                            "error": format!("Invalid execute payload: {err}")
+                        }),
+                    );
+                }
+            };
+            let extra_blocked_apps =
+                match serde_json::from_value::<ExecuteEnvelopeMeta>(raw_value.clone()) {
+                    Ok(meta) => meta.extra_blocked_apps,
+                    Err(err) => {
+                        return (
+                            400,
+                            json!({
+                                "ok": false,
+                                "code": "INVALID_REQUEST",
+                                "error": format!("Invalid execute payload: {err}")
+                            }),
+                        );
+                    }
+                };
+            let action: OsControlAction = match serde_json::from_value(raw_value) {
                 Ok(parsed) => parsed,
                 Err(err) => {
                     return (
@@ -693,7 +879,11 @@ pub async fn dispatch_request(
             };
 
             let state_clone = state.clone();
-            match tokio::task::spawn_blocking(move || execute_action(&state_clone, action)).await {
+            match tokio::task::spawn_blocking(move || {
+                execute_action_with_extras(&state_clone, action, &extra_blocked_apps)
+            })
+            .await
+            {
                 Ok(res) => res,
                 Err(err) => (
                     500,
@@ -942,7 +1132,74 @@ fn run_command_with_timeout(
     }
 }
 
-fn execute_action(state: &OsControlState, action: OsControlAction) -> (u16, Value) {
+fn validate_app_name(app_name: &str) -> Result<&str, (u16, Value)> {
+    let trimmed = app_name.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > MAX_APP_NAME_LEN
+        || trimmed.chars().any(char::is_control)
+    {
+        return Err((
+            400,
+            json!({ "ok": false, "code": "INVALID_ARGUMENT", "error": "Invalid appName" }),
+        ));
+    }
+    Ok(trimmed)
+}
+
+pub fn wait_power_countdown(state: &OsControlState, duration: Duration) -> Result<(), &'static str> {
+    let step = Duration::from_millis(250);
+    let deadline = std::time::Instant::now() + duration;
+    loop {
+        if state.is_aborted() {
+            return Err("Power action cancelled via kill-switch.");
+        }
+        let now = std::time::Instant::now();
+        if now >= deadline {
+            return Ok(());
+        }
+        let remaining = deadline.saturating_duration_since(now);
+        std::thread::sleep(remaining.min(step));
+    }
+}
+
+fn execute_power_action(
+    state: &OsControlState,
+    delay_seconds: Option<u64>,
+    confirm_power_action: Option<bool>,
+    run_platform: fn() -> Result<(), PlatformActionError>,
+) -> (u16, Value) {
+    if confirm_power_action != Some(true) {
+        return (
+            403,
+            json!({
+                "ok": false,
+                "code": "POWER_CONFIRMATION_REQUIRED",
+                "error": "Explicit confirmPowerAction: true is required for shutdown/restart."
+            }),
+        );
+    }
+    let clamped_delay = delay_seconds.unwrap_or(15).clamp(5, 60);
+    if let Err(reason) = wait_power_countdown(state, Duration::from_secs(clamped_delay)) {
+        return (
+            423,
+            json!({
+                "ok": false,
+                "code": "ABORTED",
+                "error": reason
+            }),
+        );
+    }
+    match run_platform() {
+        Ok(()) => (200, json!({ "ok": true, "delaySeconds": clamped_delay })),
+        Err(err) => err.into_response(),
+    }
+}
+
+fn execute_action_with_extras(
+    state: &OsControlState,
+    action: OsControlAction,
+    extra_blocked_apps: &[String],
+) -> (u16, Value) {
     if state.is_aborted() {
         return (
             423,
@@ -983,7 +1240,8 @@ fn execute_action(state: &OsControlState, action: OsControlAction) -> (u16, Valu
                     );
                 }
             };
-            if is_sensitive_target(None, None, Some(parsed.as_str())) {
+            if is_sensitive_target_with_extras(None, None, Some(parsed.as_str()), extra_blocked_apps)
+            {
                 return sensitive_target_error();
             }
             match platform_open_url(parsed.as_str()) {
@@ -992,14 +1250,11 @@ fn execute_action(state: &OsControlState, action: OsControlAction) -> (u16, Valu
             }
         }
         OsControlAction::OpenApp { app_name } => {
-            let trimmed = app_name.trim();
-            if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
-                return (
-                    400,
-                    json!({ "ok": false, "code": "INVALID_ARGUMENT", "error": "Invalid appName" }),
-                );
-            }
-            if is_sensitive_target(Some(trimmed), None, None) {
+            let trimmed = match validate_app_name(&app_name) {
+                Ok(v) => v,
+                Err(resp) => return resp,
+            };
+            if is_sensitive_target_with_extras(Some(trimmed), None, None, extra_blocked_apps) {
                 return sensitive_target_error();
             }
             match platform_open_app(trimmed) {
@@ -1007,6 +1262,55 @@ fn execute_action(state: &OsControlState, action: OsControlAction) -> (u16, Valu
                 Err(err) => err.into_response(),
             }
         }
+        OsControlAction::CloseApp { app_name } => {
+            let trimmed = match validate_app_name(&app_name) {
+                Ok(v) => v,
+                Err(resp) => return resp,
+            };
+            if is_protected_close_app(trimmed) {
+                return (
+                    403,
+                    json!({
+                        "ok": false,
+                        "code": "PROTECTED_TARGET",
+                        "error": "Blocked closing protected system or host application."
+                    }),
+                );
+            }
+            if is_sensitive_target_with_extras(Some(trimmed), None, None, extra_blocked_apps) {
+                return sensitive_target_error();
+            }
+            match platform_close_app(trimmed) {
+                Ok(()) => (200, json!({ "ok": true, "appName": trimmed })),
+                Err(err) => err.into_response(),
+            }
+        }
+        OsControlAction::LockScreen => match platform_lock_screen() {
+            Ok(()) => (200, json!({ "ok": true })),
+            Err(err) => err.into_response(),
+        },
+        OsControlAction::SleepDevice => match platform_sleep_device() {
+            Ok(()) => (200, json!({ "ok": true })),
+            Err(err) => err.into_response(),
+        },
+        OsControlAction::ShutdownDevice {
+            delay_seconds,
+            confirm_power_action,
+        } => execute_power_action(
+            state,
+            delay_seconds,
+            confirm_power_action,
+            platform_shutdown_device,
+        ),
+        OsControlAction::RestartDevice {
+            delay_seconds,
+            confirm_power_action,
+        } => execute_power_action(
+            state,
+            delay_seconds,
+            confirm_power_action,
+            platform_restart_device,
+        ),
         OsControlAction::FocusWindow {
             app_name,
             window_title,
@@ -1026,7 +1330,12 @@ fn execute_action(state: &OsControlState, action: OsControlAction) -> (u16, Valu
                     }),
                 );
             }
-            if is_sensitive_target(app_trimmed, title_trimmed, None) {
+            if is_sensitive_target_with_extras(
+                app_trimmed,
+                title_trimmed,
+                None,
+                extra_blocked_apps,
+            ) {
                 return sensitive_target_error();
             }
             match platform_focus_window(app_trimmed, title_trimmed) {
@@ -1045,7 +1354,7 @@ fn execute_action(state: &OsControlState, action: OsControlAction) -> (u16, Valu
                     json!({ "ok": false, "code": "INVALID_ARGUMENT", "error": "Invalid shortcut name" }),
                 );
             }
-            if is_sensitive_target(Some(trimmed), None, None) {
+            if is_sensitive_target_with_extras(Some(trimmed), None, None, extra_blocked_apps) {
                 return sensitive_target_error();
             }
             match platform_run_shortcut(trimmed, input.as_deref()) {
@@ -1058,23 +1367,37 @@ fn execute_action(state: &OsControlState, action: OsControlAction) -> (u16, Valu
                 Ok(info) => info,
                 Err(err) => return err.into_response(),
             };
-            if is_sensitive_target(
+            if is_sensitive_target_with_extras(
                 Some(&info.app_name),
                 Some(&info.window_title),
                 None,
+                extra_blocked_apps,
             ) {
                 return sensitive_target_error();
             }
             (200, json!({ "ok": true, "frontmost": info }))
         }
         OsControlAction::ListWindows => {
-            if let Ok(front) = platform_get_frontmost_app()
-                && is_sensitive_target(Some(&front.app_name), Some(&front.window_title), None)
-            {
-                return sensitive_target_error();
+            if let Err(resp) = check_frontmost_not_sensitive_with_extras(extra_blocked_apps) {
+                return resp;
             }
             match platform_list_windows() {
-                Ok(windows) => (200, json!({ "ok": true, "windows": windows })),
+                Ok(windows) => {
+                    let filtered: Vec<Value> = windows
+                        .into_iter()
+                        .filter(|item| {
+                            let app_name = item.get("appName").and_then(Value::as_str);
+                            let title = item.get("title").and_then(Value::as_str);
+                            !is_sensitive_target_with_extras(
+                                app_name,
+                                title,
+                                None,
+                                extra_blocked_apps,
+                            )
+                        })
+                        .collect();
+                    (200, json!({ "ok": true, "windows": filtered }))
+                }
                 Err(err) => err.into_response(),
             }
         }
@@ -1084,19 +1407,29 @@ fn execute_action(state: &OsControlState, action: OsControlAction) -> (u16, Valu
             max_nodes,
         } => {
             if let Some(target) = app_name.as_deref()
-                && is_sensitive_target(Some(target), None, None)
+                && is_sensitive_target_with_extras(Some(target), None, None, extra_blocked_apps)
             {
                 return sensitive_target_error();
             }
-            if let Ok(front) = platform_get_frontmost_app()
-                && is_sensitive_target(Some(&front.app_name), Some(&front.window_title), None)
-            {
-                return sensitive_target_error();
+            if let Err(resp) = check_frontmost_not_sensitive_with_extras(extra_blocked_apps) {
+                return resp;
             }
             let depth = max_depth.unwrap_or(4).clamp(1, 6);
             let nodes = max_nodes.unwrap_or(120).clamp(1, 300);
             match platform_inspect_ui_tree(app_name.as_deref(), depth, nodes) {
-                Ok(tree) => (200, json!({ "ok": true, "tree": tree })),
+                Ok(tree) => {
+                    let resolved_app = tree.get("appName").and_then(Value::as_str);
+                    let win_title = tree.get("windowTitle").and_then(Value::as_str);
+                    if is_sensitive_target_with_extras(
+                        resolved_app,
+                        win_title,
+                        None,
+                        extra_blocked_apps,
+                    ) {
+                        return sensitive_target_error();
+                    }
+                    (200, json!({ "ok": true, "tree": tree }))
+                }
                 Err(err) => err.into_response(),
             }
         }
@@ -1112,7 +1445,7 @@ fn execute_action(state: &OsControlState, action: OsControlAction) -> (u16, Valu
                     json!({ "ok": false, "code": "INVALID_ARGUMENT", "error": "Coordinates must be finite non-negative numbers" }),
                 );
             }
-            if let Err(resp) = check_frontmost_not_sensitive() {
+            if let Err(resp) = check_frontmost_not_sensitive_with_extras(extra_blocked_apps) {
                 return resp;
             }
             let btn = button.as_deref().unwrap_or("left").trim().to_ascii_lowercase();
@@ -1142,7 +1475,7 @@ fn execute_action(state: &OsControlState, action: OsControlAction) -> (u16, Valu
                     json!({ "ok": false, "code": "INVALID_ARGUMENT", "error": "Coordinates must be finite non-negative numbers" }),
                 );
             }
-            if let Err(resp) = check_frontmost_not_sensitive() {
+            if let Err(resp) = check_frontmost_not_sensitive_with_extras(extra_blocked_apps) {
                 return resp;
             }
             match platform_scroll(delta_x, delta_y, x, y) {
@@ -1151,7 +1484,7 @@ fn execute_action(state: &OsControlState, action: OsControlAction) -> (u16, Valu
             }
         }
         OsControlAction::PressKey { key, modifiers } => {
-            if let Err(resp) = check_frontmost_not_sensitive() {
+            if let Err(resp) = check_frontmost_not_sensitive_with_extras(extra_blocked_apps) {
                 return resp;
             }
             match platform_press_key(&key, &modifiers) {
@@ -1163,7 +1496,7 @@ fn execute_action(state: &OsControlState, action: OsControlAction) -> (u16, Valu
             if text.is_empty() {
                 return (200, json!({ "ok": true, "typed": 0 }));
             }
-            if let Err(resp) = check_frontmost_not_sensitive() {
+            if let Err(resp) = check_frontmost_not_sensitive_with_extras(extra_blocked_apps) {
                 return resp;
             }
             if platform_is_focused_element_password() {
@@ -1183,7 +1516,7 @@ fn execute_action(state: &OsControlState, action: OsControlAction) -> (u16, Valu
             }
         }
         OsControlAction::CaptureScreenshot => {
-            if let Err(resp) = check_frontmost_not_sensitive() {
+            if let Err(resp) = check_frontmost_not_sensitive_with_extras(extra_blocked_apps) {
                 return resp;
             }
             match platform_capture_screenshot() {
@@ -1235,9 +1568,16 @@ fn action_failed_error(msg: String) -> (u16, Value) {
     )
 }
 
-fn check_frontmost_not_sensitive() -> Result<(), (u16, Value)> {
+fn check_frontmost_not_sensitive_with_extras(
+    extra_blocked_apps: &[String],
+) -> Result<(), (u16, Value)> {
     if let Ok(front) = platform_get_frontmost_app()
-        && is_sensitive_target(Some(&front.app_name), Some(&front.window_title), None)
+        && is_sensitive_target_with_extras(
+            Some(&front.app_name),
+            Some(&front.window_title),
+            None,
+            extra_blocked_apps,
+        )
     {
         return Err(sensitive_target_error());
     }
@@ -1304,6 +1644,177 @@ fn platform_open_url(url: &str) -> Result<(), String> {
                 stderr
             })
         }
+    }
+}
+
+fn run_status_command(
+    program: &str,
+    args: &[&str],
+    failure_msg: &str,
+) -> Result<(), PlatformActionError> {
+    let mut cmd = std::process::Command::new(program);
+    cmd.args(args);
+    let output =
+        run_command_with_timeout(cmd, OS_COMMAND_TIMEOUT).map_err(PlatformActionError::Failed)?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        Err(PlatformActionError::Failed(if stderr.is_empty() {
+            failure_msg.to_string()
+        } else {
+            stderr
+        }))
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn escape_applescript_string(raw: &str) -> String {
+    raw.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+fn platform_close_app(app_name: &str) -> Result<(), PlatformActionError> {
+    #[cfg(target_os = "macos")]
+    {
+        let escaped = escape_applescript_string(app_name);
+        let script = format!("tell application \"{escaped}\" to quit");
+        run_status_command(
+            "osascript",
+            &["-e", &script],
+            &format!("Failed to close app '{app_name}'"),
+        )
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let target = app_name
+            .strip_suffix(".exe")
+            .or_else(|| app_name.strip_suffix(".EXE"))
+            .unwrap_or(app_name);
+        let escaped = target.replace('\'', "''");
+        let script = format!(
+            "$procs = Get-Process | Where-Object {{ $_.ProcessName -ieq '{escaped}' }}\n\
+             if (-not $procs) {{ throw 'Application is not running' }}\n\
+             $closed = $false\n\
+             foreach ($p in $procs) {{ if ($p.CloseMainWindow()) {{ $closed = $true }} }}\n\
+             if (-not $closed) {{ throw 'Failed to gracefully close application window' }}"
+        );
+        run_windows_powershell(&script, &[])
+            .map(|_| ())
+            .map_err(PlatformActionError::Failed)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        if run_status_command(
+            "wmctrl",
+            &["-c", app_name],
+            &format!("Failed to close app '{app_name}' via wmctrl"),
+        )
+        .is_ok()
+        {
+            return Ok(());
+        }
+        run_status_command(
+            "pkill",
+            &["-TERM", "-x", app_name],
+            &format!("Failed to close app '{app_name}'"),
+        )
+    }
+}
+
+fn platform_lock_screen() -> Result<(), PlatformActionError> {
+    #[cfg(target_os = "macos")]
+    {
+        if run_status_command(
+            "/System/Library/CoreServices/Menu Extras/User.menu/Contents/Resources/CGSession",
+            &["-suspend"],
+            "Failed to lock screen via CGSession",
+        )
+        .is_ok()
+        {
+            return Ok(());
+        }
+        run_status_command(
+            "pmset",
+            &["displaysleepnow"],
+            "Failed to lock screen via pmset displaysleepnow",
+        )
+    }
+    #[cfg(target_os = "windows")]
+    {
+        run_status_command(
+            "rundll32.exe",
+            &["user32.dll,LockWorkStation"],
+            "Failed to lock workstation",
+        )
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        run_status_command(
+            "loginctl",
+            &["lock-session"],
+            "Failed to lock session via loginctl",
+        )
+    }
+}
+
+fn platform_sleep_device() -> Result<(), PlatformActionError> {
+    #[cfg(target_os = "macos")]
+    {
+        run_status_command("pmset", &["sleepnow"], "Failed to put device to sleep")
+    }
+    #[cfg(target_os = "windows")]
+    {
+        run_status_command(
+            "rundll32.exe",
+            &["powrprof.dll,SetSuspendState", "0,1,0"],
+            "Failed to put device to sleep",
+        )
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        run_status_command("systemctl", &["suspend"], "Failed to suspend device")
+    }
+}
+
+fn platform_shutdown_device() -> Result<(), PlatformActionError> {
+    #[cfg(target_os = "macos")]
+    {
+        run_status_command(
+            "osascript",
+            &["-e", r#"tell application "System Events" to shut down"#],
+            "Failed to shut down device",
+        )
+    }
+    #[cfg(target_os = "windows")]
+    {
+        run_status_command(
+            "shutdown",
+            &["/s", "/t", "0"],
+            "Failed to shut down device",
+        )
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        run_status_command("systemctl", &["poweroff"], "Failed to shut down device")
+    }
+}
+
+fn platform_restart_device() -> Result<(), PlatformActionError> {
+    #[cfg(target_os = "macos")]
+    {
+        run_status_command(
+            "osascript",
+            &["-e", r#"tell application "System Events" to restart"#],
+            "Failed to restart device",
+        )
+    }
+    #[cfg(target_os = "windows")]
+    {
+        run_status_command("shutdown", &["/r", "/t", "0"], "Failed to restart device")
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        run_status_command("systemctl", &["reboot"], "Failed to restart device")
     }
 }
 
@@ -2730,9 +3241,49 @@ mod tests {
     }
 
     #[test]
+    fn sensitive_target_with_extras_blocks_custom_apps() {
+        let extras = vec!["  MySecretApp  ".to_string(), "".to_string()];
+        assert!(is_sensitive_target_with_extras(
+            Some("mysecretapp"),
+            None,
+            None,
+            &extras
+        ));
+        assert!(is_sensitive_target_with_extras(
+            Some("Safari"),
+            Some("MySecretApp - Vault"),
+            None,
+            &extras
+        ));
+        assert!(!is_sensitive_target_with_extras(
+            Some("Notes"),
+            Some("Scratchpad"),
+            None,
+            &extras
+        ));
+    }
+
+    #[test]
+    fn protected_close_app_blocks_host_and_system_processes() {
+        assert!(is_protected_close_app("Orbis"));
+        assert!(is_protected_close_app("Orbis.app"));
+        assert!(is_protected_close_app("Finder"));
+        assert!(is_protected_close_app("explorer.exe"));
+        assert!(is_protected_close_app("T3 Code"));
+        assert!(is_protected_close_app("t3-code"));
+        assert!(is_protected_close_app("WindowServer"));
+        assert!(is_protected_close_app("systemd"));
+
+        assert!(!is_protected_close_app("Safari"));
+        assert!(!is_protected_close_app("Notes"));
+    }
+
+    #[test]
     fn validate_open_url_allows_only_http_and_https() {
         assert!(validate_open_url("https://example.com/path?a=1").is_ok());
         assert!(validate_open_url("http://127.0.0.1:3000").is_ok());
+        assert!(validate_open_url("http://localhost:5173").is_ok());
+        assert!(validate_open_url("http://[::1]:3000").is_ok());
 
         assert!(validate_open_url("").is_err());
         assert!(validate_open_url("javascript:alert(1)").is_err());
@@ -2742,6 +3293,22 @@ mod tests {
         assert!(validate_open_url("https://user:pass@example.com").is_err());
         assert!(validate_open_url("https://").is_err());
         assert!(validate_open_url("http://").is_err());
+
+        // SSRF hardening: cloud metadata, private, unspecified, link-local, ULA
+        assert!(validate_open_url("http://169.254.169.254/latest/meta-data/").is_err());
+        assert!(validate_open_url("http://metadata.google.internal").is_err());
+        assert!(validate_open_url("http://sub.metadata.google.internal.").is_err());
+        assert!(validate_open_url("http://metadata.goog").is_err());
+        assert!(validate_open_url("http://metadata").is_err());
+        assert!(validate_open_url("http://10.0.0.5").is_err());
+        assert!(validate_open_url("http://172.16.0.1").is_err());
+        assert!(validate_open_url("http://192.168.1.1").is_err());
+        assert!(validate_open_url("http://0.0.0.0").is_err());
+        assert!(validate_open_url("http://[::ffff:169.254.169.254]/").is_err());
+        assert!(validate_open_url("http://[fd00:ec2::254]/").is_err());
+        assert!(validate_open_url("http://[fe80::1]/").is_err());
+        assert!(validate_open_url("http://[fc00::1]/").is_err());
+        assert!(validate_open_url("http://[::]/").is_err());
     }
 
     #[test]
@@ -2825,6 +3392,152 @@ mod tests {
                 ..
             }
         ));
+
+        let close_app: OsControlAction =
+            serde_json::from_str(r#"{"action":"close_app","appName":"Safari"}"#)
+                .expect("close_app");
+        assert!(matches!(
+            close_app,
+            OsControlAction::CloseApp { app_name } if app_name == "Safari"
+        ));
+
+        let lock_screen: OsControlAction =
+            serde_json::from_str(r#"{"action":"lock_screen"}"#).expect("lock_screen");
+        assert!(matches!(lock_screen, OsControlAction::LockScreen));
+
+        let sleep_device: OsControlAction =
+            serde_json::from_str(r#"{"action":"sleep_device"}"#).expect("sleep_device");
+        assert!(matches!(sleep_device, OsControlAction::SleepDevice));
+
+        let shutdown_raw = r#"{"action":"shutdown_device","delaySeconds":10,"confirmPowerAction":true,"extraBlockedApps":["MySecretApp"]}"#;
+        let shutdown_val: Value = serde_json::from_str(shutdown_raw).expect("shutdown value");
+        let meta: ExecuteEnvelopeMeta =
+            serde_json::from_value(shutdown_val.clone()).expect("envelope meta");
+        assert_eq!(meta.extra_blocked_apps, vec!["MySecretApp".to_string()]);
+        let shutdown: OsControlAction = serde_json::from_value(shutdown_val).expect("shutdown");
+        assert!(matches!(
+            shutdown,
+            OsControlAction::ShutdownDevice {
+                delay_seconds: Some(10),
+                confirm_power_action: Some(true),
+            }
+        ));
+
+        let restart: OsControlAction = serde_json::from_str(
+            r#"{"action":"restart_device","delaySeconds":20,"confirmPowerAction":false}"#,
+        )
+        .expect("restart_device");
+        assert!(matches!(
+            restart,
+            OsControlAction::RestartDevice {
+                delay_seconds: Some(20),
+                confirm_power_action: Some(false),
+            }
+        ));
+    }
+
+    #[test]
+    fn dispatch_request_enforces_power_guards_and_extra_blocked_apps() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("build tokio runtime");
+        rt.block_on(async {
+            let state = OsControlState::new(50124);
+            let now = 1_750_000_000u64;
+
+            async fn send_execute(
+                state: &OsControlState,
+                now: u64,
+                body: &[u8],
+            ) -> (u16, Value) {
+                let sig = sign_request(&state.hmac_secret, now, body);
+                let raw = format!(
+                    "POST /execute HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Orbis-Timestamp: {now}\r\nX-Orbis-Signature: {sig}\r\nContent-Length: {}\r\n\r\n",
+                    body.len()
+                );
+                let head = parse_http_request_head(raw.as_bytes()).expect("parse execute head");
+                dispatch_request(state, &head, body, now).await
+            }
+
+            // 1. Missing or false confirmPowerAction returns 403 POWER_CONFIRMATION_REQUIRED
+            for payload in [
+                br#"{"action":"shutdown_device"}"#.as_slice(),
+                br#"{"action":"shutdown_device","confirmPowerAction":false}"#.as_slice(),
+                br#"{"action":"restart_device"}"#.as_slice(),
+                br#"{"action":"restart_device","confirmPowerAction":false}"#.as_slice(),
+            ] {
+                let (code, resp) = send_execute(&state, now, payload).await;
+                assert_eq!(code, 403);
+                assert_eq!(resp["code"], "POWER_CONFIRMATION_REQUIRED");
+            }
+
+            // 2. extraBlockedApps blocks open_app, open_url, and close_app
+            for payload in [
+                br#"{"action":"open_app","appName":"MySecretApp","extraBlockedApps":["MySecretApp"]}"#.as_slice(),
+                br#"{"action":"close_app","appName":"MySecretApp","extraBlockedApps":["MySecretApp"]}"#.as_slice(),
+                br#"{"action":"open_url","url":"https://mysecretapp.example.com","extraBlockedApps":["MySecretApp"]}"#.as_slice(),
+            ] {
+                let (code, resp) = send_execute(&state, now, payload).await;
+                assert_eq!(code, 403);
+                assert_eq!(resp["code"], "SENSITIVE_TARGET");
+            }
+
+            // 3. Protected close_app returns 403
+            let (code, resp) =
+                send_execute(&state, now, br#"{"action":"close_app","appName":"Orbis.app"}"#).await;
+            assert_eq!(code, 403);
+            assert_eq!(resp["code"], "PROTECTED_TARGET");
+
+            // 4. Mid-countdown abort cancels shutdown/restart with 423 ABORTED without executing OS command
+            let abort_state = state.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                abort_state.abort();
+            });
+            let (code, resp) = send_execute(
+                &state,
+                now,
+                br#"{"action":"shutdown_device","delaySeconds":5,"confirmPowerAction":true}"#,
+            )
+            .await;
+            assert_eq!(code, 423);
+            assert_eq!(resp["code"], "ABORTED");
+
+            state.reset_abort();
+            let abort_state2 = state.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                abort_state2.abort();
+            });
+            let (code, resp) = send_execute(
+                &state,
+                now,
+                br#"{"action":"restart_device","delaySeconds":5,"confirmPowerAction":true}"#,
+            )
+            .await;
+            assert_eq!(code, 423);
+            assert_eq!(resp["code"], "ABORTED");
+
+            // Pre-aborted restart_device returns 423 ABORTED immediately
+            let (code, resp) = send_execute(
+                &state,
+                now,
+                br#"{"action":"restart_device","delaySeconds":5,"confirmPowerAction":true}"#,
+            )
+            .await;
+            assert_eq!(code, 423);
+            assert_eq!(resp["code"], "ABORTED");
+        });
+    }
+
+    #[test]
+    fn wait_power_countdown_respects_duration_and_abort() {
+        let state = OsControlState::new(50125);
+        assert!(wait_power_countdown(&state, Duration::from_millis(30)).is_ok());
+
+        state.abort();
+        assert!(wait_power_countdown(&state, Duration::from_secs(5)).is_err());
     }
 
     #[test]

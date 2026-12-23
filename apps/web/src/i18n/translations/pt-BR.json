@@ -18599,6 +18599,8 @@
   "7fb5629366497d69": "Permitir ações de controle de SO iniciadas remotamente via WhatsApp, Telegram ou atalhos do celular enquanto estiver ausente.",
   "2f0d4ac49929e4b9": "Aprovar automaticamente mutações seguras de UI",
   "e70e6aee44d1ec96": "Pular solicitações de aprovação para cliques, rolagens e digitação de baixo risco em apps não sensíveis. Comandos de terminal e acionadores remotos ainda exigem aprovação explícita.",
+  "c414820a5b6dbd0c": "Permitir ações de energia do dispositivo (bloquear, suspender, reiniciar, desligar)",
+  "96c1d9c66a48bf2d": "Permite que o Orbis acione bloqueio do sistema, suspensão, reinicialização ou desligamento neste ambiente.",
   "660c02cbb07c80c2": "Máximo de passos por execução",
   "61837a0b9974d529": "Número máximo de ações de SO que um agente pode executar em uma única tarefa (1–30, padrão 15).",
   "2d60eb58d2d8093f": "Restaurar máximo de passos padrão",
@@ -18679,6 +18681,7 @@
   "a64cd4ce499fb678": "Ativado",
   "a3fe20345f43419f": "Desativado por padrão",
   "d71c70edaaab4690": "Terminais e acionadores remotos sempre exigem aprovação explícita.",
+  "419ded0ca91798d3": "Desligar e reiniciar sempre exigem confirmação explícita e uma contagem regressiva cancelável.",
   "b437921cb01d2205": [
     "Separe os nomes dos aplicativos por vírgulas ou quebras de linha (",
     {
@@ -18707,6 +18710,171 @@
   "547e138a08a8eb73": "Reset Build model to thread default",
   "910031509672250b": "Connect an environment to configure Plan and Build models.",
   "cfd4dbf3ef5066f7": "Uses thread model",
+  "da3b64f210e6b58b": "Permitido",
+  "1407034410d32980": "Ocultado",
+  "ae624a71f7187d1e": "Bloqueado (Nunca ler)",
+  "6eb3f61d9ae2f9bd": "Bloqueado (Não listado)",
+  "74a324e7cdb9385a": "Pausado",
+  "417c25ce2ee178bf": "Life Capture",
+  "85335afbb111ea13": "Calendário",
+  "259db1f42334bbb6": "API de voz",
+  "b7eb9a912c20e29e": "API de texto",
+  "9254c1626201a831": "Memória",
+  "a47047fd3f563c1a": "Pico de gastos",
+  "a84fd85612e4c8f8": "Conta recorrente",
+  "694fe7c96fea0310": "Conflito de agenda",
+  "43a9cd86b7fffc40": "Resumo pré-reunião",
+  "d9a8bef343d892df": "Acompanhamento do Obsidian",
+  "0e3da84f9e3f58d0": "Firewall de privacidade e zonas",
+  "ea82b913036b9027": "Firewall de privacidade indisponível",
+  "98f807e14d13c117": "Conecte um ambiente para configurar zonas de nunca ler, limpeza de PII e registros de auditoria do Orbis.",
+  "0106df97f420b8b2": "Calendário somente leitura e previsões proativas",
+  "b451d41f7be5af07": "Calendário e previsões indisponíveis",
+  "e2203b11949792c7": "Conecte um ambiente para configurar feeds ICS/CalDAV somente leitura e alertas proativos do Orbis.",
+  "2913188da584ecc8": "Não foi possível carregar o registro de auditoria de privacidade.",
+  "ab19333e6e474976": "Não foi possível carregar os próximos eventos do calendário.",
+  "dc0032395083da15": "Não foi possível carregar as previsões proativas.",
+  "be908014fc4d0e56": "Ingestão externa do Orbis pausada por 1 hora.",
+  "53518bf6ba489213": "Ingestão externa do Orbis retomada.",
+  "c807c86cb7faae08": "Não foi possível atualizar o estado de pausa da privacidade.",
+  "6e55118266a1a18e": [
+    "Foram removidas ",
+    ["auditRows"],
+    " linhas de auditoria e ",
+    ["contextRows"],
+    " linhas de contexto."
+  ],
+  "cf9f9b2294474fa8": "Não foi possível limpar o registro de privacidade de hoje.",
+  "9904319c224bcad8": "Digite um nome para o feed.",
+  "de1146b2479df573": "Digite uma URL de feed de calendário válida (https://, http:// ou webcal://).",
+  "93aeb5a2889c0a99": "Não foi possível sincronizar os feeds do calendário.",
+  "ae1d150d48cb4bfd": "Não foi possível dispensar a previsão.",
+  "b01c3ed96e834aef": "Controles de ingestão e limpeza de emergência",
+  "b51cfc46beaced8f": "Pause toda a ingestão de mensagens externas por 1 hora ou limpe imediatamente a auditoria de hoje do Orbis e o contexto de trabalho capturado.",
+  "fa19fa6ca7c726aa": "Ativar firewall de privacidade",
+  "c2ae6eca05872c40": "Aplica isolamento de contatos de nunca ler e filtragem por lista de permitidos em todos os canais de chat conectados.",
+  "dd66e4803735303e": "Limpeza rigorosa de PII e segredos",
+  "b3c2512a71ea4004": "Oculta documentos nacionais e detalhes médicos isolados além de OTPs, PINs, senhas, cartões, contas bancárias e tokens de API.",
+  "bf521602438ec893": "Permitir captura opcional de contexto de trabalho do WhatsApp",
+  "64671cb43b166953": "Desativado por padrão. Quando ativado, o Orbis lê apenas remetentes ou grupos do WhatsApp listados explicitamente na lista de trabalho permitida abaixo.",
+  "9987fb1291bd0e74": "Zona de nunca ler (Parceiro / Família: prioridade máxima)",
+  "934347c8600ac5c4": "Um contato, número de telefone, JID ou nome de exibição por linha. Entradas aqui SEMPRE prevalecem sobre a lista de trabalho permitida, mesmo se estiverem em ambas.",
+  "65f4d8af203fc5e7": "Limpar entradas da zona de nunca ler",
+  "f3a7c13a23f3b324": "6281234567890\nMãe\nfamily-group@g.us",
+  "742d49c94448c138": "Contatos da zona de nunca ler",
+  "428f1c033b86a6de": ["Uma entrada por linha (", ["count"], " / ", ["max"], " entradas)."],
+  "a9c2fbb719a96395": "Lista de trabalho permitida (Contatos de trabalho / grupos @g.us)",
+  "459c193835ad0891": "Um contato, número de telefone ou JID de grupo do WhatsApp (@g.us) por linha. Ignorado se o contato também corresponder à zona de nunca ler.",
+  "7ee278d8f9c8ca38": "Limpar entradas da lista de trabalho permitida",
+  "05fa4110a8377a53": "120363000000000000@g.us\nEngineering Standup",
+  "b330e79dfc03c7c9": "Contatos da lista de trabalho permitida",
+  "678e9299f3e1f47a": "O que o Orbis leu hoje?",
+  "ad6e06194afe752b": "Inspecione decisões recentes, remetentes bloqueados e categorias de segredos ocultadas sem expor texto sensível bruto.",
+  "1739db3ef3a4d105": "Ativar sincronização de calendário somente leitura",
+  "f608c530e15ddf2e": "Busca próximos eventos dos seus feeds ICS/CalDAV assinados para contexto de agenda e resumos pré-reunião. Nunca grava nem altera eventos.",
+  "8e500dbe976b5d63": "Feeds ICS / CalDAV assinados",
+  "a0888b5aae9de023": "As URLs dos feeds são mascaradas na interface para proteger tokens privados de consulta. Até 12 feeds.",
+  "b23129b5cc781a9b": ["Ativar feed de calendário ", ["name"]],
+  "ab29372b981e5285": ["Remover feed de calendário ", ["name"]],
+  "9098fffe42240382": "Calendário de trabalho",
+  "c0dc53c513a09f52": "Resumo pré-reunião (minutos)",
+  "8dfe2666d5b12b0d": "Quantos minutos antes de uma reunião o Orbis prepara um resumo com projetos e notas correspondentes (5–60, padrão 10).",
+  "d36f0de6e7ed885f": "Redefinir minutos do resumo pré-reunião para o padrão",
+  "903b34f99602d198": "Prévia dos próximos eventos",
+  "7d47946931f71b42": "Sincronize os feeds assinados agora ou inspecione próximos eventos associados ao seu espaço de trabalho.",
+  "d69f5999a03a9375": "Ativar previsões proativas",
+  "1b44813b080e9efe": "Permite que o Orbis exiba alertas oportunos sobre picos de gastos, contas recorrentes, conflitos de agenda, resumos pré-reunião e acompanhamentos do Obsidian.",
+  "613af07c8a76e2ec": "Horário de silêncio",
+  "ae69463a944650c5": "Suprime alertas não urgentes do Orbis entre estes horários locais de 24 horas (HH:MM).",
+  "a319c41e74bb9425": "Início do horário de silêncio",
+  "99474203555c6a24": "Fim do horário de silêncio",
+  "664970cfe711d7dd": "Máx. de alertas por dia",
+  "b1dcfefd593eeb70": "Limita notificações proativas diárias do Orbis (1–20, padrão 5).",
+  "8bad072133dca071": "Redefinir máx. de alertas por dia para o padrão",
+  "2f4905efd378d822": "Previsões ativas do Orbis",
+  "0c2211811627c9bf": "Alertas proativos em tempo real gerados a partir de tendências de gastos, calendário e notas do Obsidian.",
+  "483f898b717cb13d": "A limpeza determinística de PII e segredos está ATIVADA por padrão",
+  "a4308be631ea84dd": [
+    "O Orbis oculta deterministicamente OTPs, PINs, senhas, números de cartão, contas bancárias,",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " e chaves de API antes que o contexto chegue aos prompts ou à memória. Contatos privados de nunca ler permanecem totalmente isolados do contexto de trabalho opcional."
+  ],
+  "028c518865e90337": "Ingestão pausada",
+  "9c116f2b9cebf94a": "Firewall ativo",
+  "cb6e74e6f7272ee8": [
+    "Até ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "3abda9af3486e758": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " registrados hoje"
+  ],
+  "3d9761e81798fcd8": "Retomar",
+  "33e3ca59dfcfc836": "Pausar ingestão (1h)",
+  "ac9ddc5ae2f7191e": "Limpar registro de hoje",
+  "1c1ddbbd4567f2ab": "Desativado",
+  "20513484f7496cdd": "Ativado (Opt-in)",
+  "3874ec1edeed3b94": "Carregando registro de auditoria de privacidade…",
+  "fe95d1b28d7a7f4b": "Nenhum evento do firewall de privacidade registrado hoje.",
+  "5d1b9a4c1df56986": "Nenhum feed de calendário configurado ainda.",
+  "f135a6be957c3a25": "Nome do feed",
+  "f99bc3bb4c640d30": "URL do feed ICS",
+  "2dc9c15e3709e831": "Adicionar feed",
+  "00a807af5c243223": [
+    "Última sincronização",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "1bb42d428fcb6392": "Sincronizar agora",
+  "e6484bac2d9e3e11": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " feeds sincronizados (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " eventos)."
+  ],
+  "ef5b588f41feccb2": "Carregando próximos eventos…",
+  "2854dfe1eff45376": "Nenhum evento próximo nas próximas 48 horas.",
+  "03bf1d58faddbec8": "Dia inteiro",
+  "7a4e5e17bc86fd03": "Início",
+  "e72a5d4b2081c99a": "Fim",
+  "9c6b6a37452b05a5": "Digite o horário de silêncio no formato 24 horas HH:MM (ex.: 22:00 e 07:00).",
+  "cf2072492a017a85": "Carregando previsões ativas…",
+  "14b0aa9a7d3451ce": "Nenhuma previsão ativa no momento.",
+  "b196a1570b95dbcb": "Aviso",
+  "09211ec5391ee8d5": "Info",
+  "fde887e4ea383cd6": [
+    "Sugestão: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "cdf6a99ebed211fe": "Limpar o registro de privacidade do Orbis de hoje?",
+  "7f679f903fc1d19c": "Isso exclui permanentemente as linhas de auditoria de privacidade de hoje e quaisquer linhas de contexto de trabalho capturadas neste ambiente. Essa ação não pode ser desfeita.",
   "1ecf552066a9867c": ["Enviar ", ["signal"]],
   "7048eb1a797cac72": [
     "Enviar ",
@@ -23755,7 +23923,6 @@
       "v": "v"
     }
   ],
-  "3d9761e81798fcd8": "Retomar",
   "8cebd63fc4c967d5": "Só a etapa que falhou é executada de novo; o que terminou antes dela é mantido.",
   "bc1e0a2a0f1e9552": "Precisam de você",
   "5ff658b6115e1070": [

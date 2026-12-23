@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import type { LifeCaptureConfig } from "@t3tools/contracts/settings";
+import type { LifeCaptureConfig, PrivacyFirewallConfig } from "@t3tools/contracts/settings";
 import {
   EventId,
   MessageId,
@@ -48,6 +48,7 @@ import * as SpeechService from "../speech/SpeechService.ts";
 import * as TtsService from "../speech/TtsService.ts";
 import * as LifeCaptureService from "../life/LifeCaptureService.ts";
 import * as OsControlService from "../osControl/OsControlService.ts";
+import * as PrivacyFirewallService from "../privacy/PrivacyFirewallService.ts";
 import * as ChannelGatewayService from "./ChannelGatewayService.ts";
 
 class MockWebSocket implements ChannelGatewayService.GatewayWebSocket {
@@ -7091,5 +7092,328 @@ describe("ChannelGatewayService", () => {
         }),
       ).pipe(Effect.provide(layer));
     }),
+  );
+
+  function buildPrivacyChannelGatewayLayer(options: {
+    readonly privacyFirewallOverrides?: Partial<PrivacyFirewallConfig>;
+    readonly gatewayOverrides?: Partial<MessagingGatewaysConfig>;
+    readonly testOptions?: ChannelGatewayService.ChannelGatewayTestOptions;
+  }) {
+    const settingsLayer = ServerSettings.ServerSettingsService.layerTest({
+      messagingGateways: {
+        enabled: true,
+        defaultProjectId: null,
+        requireApprovalForRemoteTools: true,
+        ...options.gatewayOverrides,
+      },
+      ...(options.privacyFirewallOverrides !== undefined
+        ? { privacyFirewall: options.privacyFirewallOverrides }
+        : {}),
+    });
+    const configLayer = ServerConfig.layerTest("/tmp", { prefix: "t3-gw-privacy-test-" }).pipe(
+      Layer.provideMerge(NodeServices.layer),
+    );
+    const httpLayer = Layer.succeed(
+      HttpClient.HttpClient,
+      HttpClient.make((request) =>
+        Effect.succeed(HttpClientResponse.fromWeb(request, new Response("{}", { status: 200 }))),
+      ),
+    );
+    const sharedDeps = Layer.mergeAll(
+      SqlitePersistence.layerMemory,
+      settingsLayer,
+      configLayer,
+      MilestoneHub.layer,
+      httpLayer,
+      NodeCrypto.layer,
+    );
+    const privacyLayer = PrivacyFirewallService.makeLayerForTest().pipe(
+      Layer.provideMerge(sharedDeps),
+    );
+    return ChannelGatewayService.makeLayerForTest(options.testOptions).pipe(
+      Layer.provideMerge(privacyLayer),
+    );
+  }
+
+  it.effect(
+    "hard-drops WhatsApp messages from neverReadContacts even when also in workAllowlist without storing body or replying",
+    () =>
+      Effect.gen(function* () {
+        let mockSock!: ObservingBaileysSocket;
+        const launchedPrompts = yield* Queue.unbounded<string>();
+        const waOutText = yield* Queue.unbounded<string>();
+
+        const layer = buildPrivacyChannelGatewayLayer({
+          gatewayOverrides: {
+            whatsapp: { enabled: false, selfChatOnly: true, allowedPhoneNumbers: [] },
+          },
+          privacyFirewallOverrides: {
+            enabled: true,
+            strictPiiScrubbing: true,
+            captureWorkWhatsAppContext: true,
+            neverReadContacts: ["15550001111"],
+            workAllowlist: ["15550001111"],
+          },
+          testOptions: {
+            whatsappDriverInstalled: true,
+            whatsappLoader: async () => {
+              mockSock = new ObservingBaileysSocket((entry) =>
+                Queue.offerUnsafe(waOutText, entry.text),
+              );
+              return {
+                makeWASocket: () => mockSock,
+                useMultiFileAuthState: async () => ({ state: {}, saveCreds: async () => {} }),
+                DisconnectReason: { loggedOut: 401 },
+              };
+            },
+            bridge: makeTestBridge({
+              launchThread: (input) =>
+                Queue.offer(launchedPrompts, input.text).pipe(
+                  Effect.as({ threadId: input.threadId }),
+                ),
+            }),
+          },
+        });
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const gateway = yield* ChannelGatewayService.ChannelGatewayService;
+            const privacy = yield* PrivacyFirewallService.PrivacyFirewallService;
+            const sql = yield* SqlClient.SqlClient;
+            yield* gateway.startRuntime;
+
+            yield* gateway.performAction({ channel: "whatsapp", action: "connect" });
+            mockSock.emit("connection.update", { connection: "open" });
+            yield* Effect.yieldNow;
+            yield* Effect.yieldNow;
+
+            mockSock.emit("messages.upsert", {
+              type: "notify",
+              messages: [
+                {
+                  key: {
+                    id: "wa-never-read-1",
+                    remoteJid: "15550001111@s.whatsapp.net",
+                    fromMe: false,
+                  },
+                  message: { conversation: "SECRET_FAMILY_TEXT_12345" },
+                },
+                {
+                  key: {
+                    id: "wa-sentinel-1",
+                    remoteJid: "15551234567@s.whatsapp.net",
+                    fromMe: true,
+                  },
+                  message: { conversation: "sentinel drain message" },
+                },
+              ],
+            });
+
+            const sentinelPrompt = yield* Queue.take(launchedPrompts);
+            expect(sentinelPrompt).toContain("sentinel drain message");
+            expect((yield* Queue.poll(launchedPrompts))._tag).toBe("None");
+            expect(mockSock.sentMessages).toHaveLength(0);
+            expect(
+              mockSock.presenceUpdates.filter(
+                (update) => update.jid === "15550001111@s.whatsapp.net",
+              ),
+            ).toHaveLength(0);
+
+            const workNotes = yield* sql<{ count: number }>`
+              SELECT COUNT(*) AS count FROM work_context_notes
+            `;
+            expect(workNotes[0]?.count).toBe(0);
+
+            const audit = yield* privacy.listAudit({});
+            expect(audit.entries).toHaveLength(1);
+            expect(audit.entries[0]?.zone).toBe("never_read");
+            expect(audit.entries[0]?.action).toBe("blocked_never_read");
+            expect(audit.entries[0]?.summary).not.toContain("SECRET_FAMILY_TEXT_12345");
+          }),
+        ).pipe(Effect.provide(layer));
+      }),
+  );
+
+  it.effect(
+    "passively scrubs and records allowlisted @g.us work group messages into work_context_notes without replying or typing",
+    () =>
+      Effect.gen(function* () {
+        let mockSock!: ObservingBaileysSocket;
+        const launchedPrompts = yield* Queue.unbounded<string>();
+        const waOutText = yield* Queue.unbounded<string>();
+        const groupJid = "120363999888@g.us";
+
+        const layer = buildPrivacyChannelGatewayLayer({
+          gatewayOverrides: {
+            whatsapp: { enabled: false, selfChatOnly: true, allowedPhoneNumbers: [] },
+          },
+          privacyFirewallOverrides: {
+            enabled: true,
+            strictPiiScrubbing: true,
+            captureWorkWhatsAppContext: true,
+            neverReadContacts: [],
+            workAllowlist: [groupJid],
+          },
+          testOptions: {
+            whatsappDriverInstalled: true,
+            whatsappLoader: async () => {
+              mockSock = new ObservingBaileysSocket((entry) =>
+                Queue.offerUnsafe(waOutText, entry.text),
+              );
+              return {
+                makeWASocket: () => mockSock,
+                useMultiFileAuthState: async () => ({ state: {}, saveCreds: async () => {} }),
+                DisconnectReason: { loggedOut: 401 },
+              };
+            },
+            bridge: makeTestBridge({
+              launchThread: (input) =>
+                Queue.offer(launchedPrompts, input.text).pipe(
+                  Effect.as({ threadId: input.threadId }),
+                ),
+            }),
+          },
+        });
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const gateway = yield* ChannelGatewayService.ChannelGatewayService;
+            const sql = yield* SqlClient.SqlClient;
+            yield* gateway.startRuntime;
+
+            yield* gateway.performAction({ channel: "whatsapp", action: "connect" });
+            mockSock.emit("connection.update", { connection: "open" });
+            yield* Effect.yieldNow;
+            yield* Effect.yieldNow;
+
+            mockSock.emit("messages.upsert", {
+              type: "notify",
+              messages: [
+                {
+                  key: {
+                    id: "wa-work-group-1",
+                    remoteJid: groupJid,
+                    participant: "15557778888@s.whatsapp.net",
+                    fromMe: false,
+                  },
+                  pushName: "Alice Ops",
+                  message: {
+                    conversation: "Deploy ready; OTP 482910 and password=supersecretpass",
+                  },
+                },
+                {
+                  key: {
+                    id: "wa-sentinel-2",
+                    remoteJid: "15551234567@s.whatsapp.net",
+                    fromMe: true,
+                  },
+                  message: { conversation: "sentinel drain message" },
+                },
+              ],
+            });
+
+            const sentinelPrompt = yield* Queue.take(launchedPrompts);
+            expect(sentinelPrompt).toContain("sentinel drain message");
+            expect((yield* Queue.poll(launchedPrompts))._tag).toBe("None");
+            expect(mockSock.sentMessages).toHaveLength(0);
+            expect(
+              mockSock.presenceUpdates.filter((update) => update.jid === groupJid),
+            ).toHaveLength(0);
+
+            const workNotes = yield* sql<{
+              channel: string;
+              chat_id: string;
+              sender_label: string;
+              scrubbed_text: string;
+            }>`
+              SELECT channel, chat_id, sender_label, scrubbed_text FROM work_context_notes
+            `;
+            expect(workNotes).toHaveLength(1);
+            expect(workNotes[0]?.channel).toBe("whatsapp");
+            expect(workNotes[0]?.chat_id).toBe(groupJid);
+            expect(workNotes[0]?.sender_label).toBe("Alice Ops");
+            expect(workNotes[0]?.scrubbed_text).toContain("[REDACTED:OTP]");
+            expect(workNotes[0]?.scrubbed_text).toContain("[REDACTED:PASSWORD]");
+            expect(workNotes[0]?.scrubbed_text).not.toContain("482910");
+            expect(workNotes[0]?.scrubbed_text).not.toContain("supersecretpass");
+          }),
+        ).pipe(Effect.provide(layer));
+      }),
+  );
+
+  it.effect(
+    "scrubs OTP, password, and card numbers in authorized self-chat messages before forwarding to thread",
+    () =>
+      Effect.gen(function* () {
+        let mockSock!: ObservingBaileysSocket;
+        const launchedPrompts = yield* Queue.unbounded<string>();
+        const waOutText = yield* Queue.unbounded<string>();
+
+        const layer = buildPrivacyChannelGatewayLayer({
+          gatewayOverrides: {
+            whatsapp: { enabled: false, selfChatOnly: true, allowedPhoneNumbers: [] },
+          },
+          privacyFirewallOverrides: {
+            enabled: true,
+            strictPiiScrubbing: true,
+          },
+          testOptions: {
+            whatsappDriverInstalled: true,
+            whatsappLoader: async () => {
+              mockSock = new ObservingBaileysSocket((entry) =>
+                Queue.offerUnsafe(waOutText, entry.text),
+              );
+              return {
+                makeWASocket: () => mockSock,
+                useMultiFileAuthState: async () => ({ state: {}, saveCreds: async () => {} }),
+                DisconnectReason: { loggedOut: 401 },
+              };
+            },
+            bridge: makeTestBridge({
+              launchThread: (input) =>
+                Queue.offer(launchedPrompts, input.text).pipe(
+                  Effect.as({ threadId: input.threadId }),
+                ),
+            }),
+          },
+        });
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const gateway = yield* ChannelGatewayService.ChannelGatewayService;
+            yield* gateway.startRuntime;
+
+            yield* gateway.performAction({ channel: "whatsapp", action: "connect" });
+            mockSock.emit("connection.update", { connection: "open" });
+            yield* Effect.yieldNow;
+            yield* Effect.yieldNow;
+
+            mockSock.emit("messages.upsert", {
+              type: "notify",
+              messages: [
+                {
+                  key: {
+                    id: "wa-self-pii-1",
+                    remoteJid: "15551234567@s.whatsapp.net",
+                    fromMe: true,
+                  },
+                  message: {
+                    conversation:
+                      "Fix billing flow using OTP 482910 password=MySecretPass123 card 4111-1111-1111-1111",
+                  },
+                },
+              ],
+            });
+
+            const prompt = yield* Queue.take(launchedPrompts);
+            expect(prompt).toContain("[REDACTED:OTP]");
+            expect(prompt).toContain("[REDACTED:PASSWORD]");
+            expect(prompt).toContain("[REDACTED:CARD_NUMBER]");
+            expect(prompt).not.toContain("482910");
+            expect(prompt).not.toContain("MySecretPass123");
+            expect(prompt).not.toContain("4111-1111-1111-1111");
+          }),
+        ).pipe(Effect.provide(layer));
+      }),
   );
 });

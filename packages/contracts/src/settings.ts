@@ -71,6 +71,7 @@ import {
   McpServerProjectOverrides,
   McpServers,
 } from "./agentTools.ts";
+import { CalendarFeedConfig } from "./calendar.ts";
 
 export const TimestampFormat = Schema.Literals(["locale", "12-hour", "24-hour"]);
 export type TimestampFormat = typeof TimestampFormat.Type;
@@ -2038,6 +2039,7 @@ export const OsControlConfig = Schema.Struct({
   allowScreenCapture: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   allowRemoteTrigger: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   autoApproveSafeMutations: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  allowPowerActions: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   maxStepsPerRun: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 30 })).pipe(
     Schema.withDecodingDefault(Effect.succeed(15)),
   ),
@@ -2050,6 +2052,62 @@ export const OsControlConfig = Schema.Struct({
 });
 export type OsControlConfig = typeof OsControlConfig.Type;
 export const DEFAULT_OS_CONTROL: OsControlConfig = Schema.decodeSync(OsControlConfig)({});
+
+export const PrivacyFirewallConfig = Schema.Struct({
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  paused: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  pausedUntil: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
+  strictPiiScrubbing: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  neverReadContacts: Schema.Array(TrimmedNonEmptyString)
+    .check(Schema.isMaxLength(200))
+    .pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  workAllowlist: Schema.Array(TrimmedNonEmptyString)
+    .check(Schema.isMaxLength(200))
+    .pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  captureWorkWhatsAppContext: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(false)),
+  ),
+});
+export type PrivacyFirewallConfig = typeof PrivacyFirewallConfig.Type;
+export const DEFAULT_PRIVACY_FIREWALL: PrivacyFirewallConfig = Schema.decodeSync(
+  PrivacyFirewallConfig,
+)({});
+
+export const CalendarConfig = Schema.Struct({
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  feeds: Schema.Array(CalendarFeedConfig)
+    .check(Schema.isMaxLength(12))
+    .pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  preMeetingBriefMinutes: Schema.Int.check(Schema.isBetween({ minimum: 5, maximum: 60 })).pipe(
+    Schema.withDecodingDefault(Effect.succeed(10)),
+  ),
+  syncIntervalMinutes: Schema.Int.check(Schema.isBetween({ minimum: 5, maximum: 120 })).pipe(
+    Schema.withDecodingDefault(Effect.succeed(15)),
+  ),
+});
+export type CalendarConfig = typeof CalendarConfig.Type;
+export const DEFAULT_CALENDAR_CONFIG: CalendarConfig = Schema.decodeSync(CalendarConfig)({});
+
+export const ProactivePredictionsConfig = Schema.Struct({
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  quietHoursStart: Schema.String.check(Schema.isPattern(/^([01]\d|2[0-3]):([0-5]\d)$/)).pipe(
+    Schema.withDecodingDefault(Effect.succeed("22:00")),
+  ),
+  quietHoursEnd: Schema.String.check(Schema.isPattern(/^([01]\d|2[0-3]):([0-5]\d)$/)).pipe(
+    Schema.withDecodingDefault(Effect.succeed("07:00")),
+  ),
+  maxNudgesPerDay: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 20 })).pipe(
+    Schema.withDecodingDefault(Effect.succeed(5)),
+  ),
+  spendingSpikeMultiplier: Schema.Number.check(
+    Schema.isFinite(),
+    Schema.isBetween({ minimum: 1.2, maximum: 5.0 }),
+  ).pipe(Schema.withDecodingDefault(Effect.succeed(1.5))),
+});
+export type ProactivePredictionsConfig = typeof ProactivePredictionsConfig.Type;
+export const DEFAULT_PROACTIVE_PREDICTIONS: ProactivePredictionsConfig = Schema.decodeSync(
+  ProactivePredictionsConfig,
+)({});
 
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
@@ -2338,6 +2396,15 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_LIFE_CAPTURE)),
   ),
   osControl: OsControlConfig.pipe(Schema.withDecodingDefault(Effect.succeed(DEFAULT_OS_CONTROL))),
+  privacyFirewall: PrivacyFirewallConfig.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_PRIVACY_FIREWALL)),
+  ),
+  calendar: CalendarConfig.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_CALENDAR_CONFIG)),
+  ),
+  proactivePredictions: ProactivePredictionsConfig.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_PROACTIVE_PREDICTIONS)),
+  ),
 });
 export type ServerSettings = typeof ServerSettings.Type;
 
@@ -2749,6 +2816,9 @@ export const ServerSettingsPatch = Schema.Struct({
   messagingGateways: Schema.optionalKey(MessagingGatewaysConfig),
   lifeCapture: Schema.optionalKey(LifeCaptureConfig),
   osControl: Schema.optionalKey(OsControlConfig),
+  privacyFirewall: Schema.optionalKey(PrivacyFirewallConfig),
+  calendar: Schema.optionalKey(CalendarConfig),
+  proactivePredictions: Schema.optionalKey(ProactivePredictionsConfig),
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 

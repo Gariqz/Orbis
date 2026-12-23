@@ -1675,6 +1675,65 @@ export function createServerEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) => `${environmentId}:${input.id}`,
       },
     }),
+    privacyAuditList: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:privacy-audit-list",
+      tag: WS_METHODS.serverPrivacyAuditList,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) =>
+          `${environmentId}:${input.limit ?? ""}:${input.source ?? ""}:${input.action ?? ""}`,
+      },
+    }),
+    privacyPurge: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:privacy-purge",
+      tag: WS_METHODS.serverPrivacyPurge,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => `${environmentId}:${input.scope}`,
+      },
+    }),
+    privacySetPaused: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:privacy-set-paused",
+      tag: WS_METHODS.serverPrivacySetPaused,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId }) => environmentId,
+      },
+    }),
+    calendarUpcoming: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:calendar-upcoming",
+      tag: WS_METHODS.serverCalendarUpcoming,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) =>
+          `${environmentId}:${input.hoursAhead ?? ""}:${input.refresh ?? ""}`,
+      },
+    }),
+    calendarRefresh: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:calendar-refresh",
+      tag: WS_METHODS.serverCalendarRefresh,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId }) => environmentId,
+      },
+    }),
+    predictionsList: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:predictions-list",
+      tag: WS_METHODS.serverPredictionsList,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) =>
+          `${environmentId}:${input.includeDismissed ?? ""}:${input.limit ?? ""}`,
+      },
+    }),
+    predictionsDismiss: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:predictions-dismiss",
+      tag: WS_METHODS.serverPredictionsDismiss,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => `${environmentId}:${input.id}`,
+      },
+    }),
     gatewaysStatus: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:gateways-status",
       tag: WS_METHODS.serverGatewaysStatus,

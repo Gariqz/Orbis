@@ -462,4 +462,167 @@ describe("OsControlService", () => {
       }).pipe(Effect.provide(testLayer));
     }),
   );
+
+  it.effect(
+    "forwards extraBlockedApps in signed /execute JSON and blocks SSRF open_url before executor",
+    () =>
+      Effect.gen(function* () {
+        const { fetchFn, requests } = makeMockFetch();
+        const testLayer = buildTestLayer({
+          osControl: { enabled: true, blockedApps: ["1Password", "CorporateVault"] },
+          testOptions: { fetch: fetchFn, port: 49_555, secret: "ssrf-secret" },
+        });
+
+        yield* Effect.gen(function* () {
+          const svc = yield* OsControlService.OsControlService;
+
+          const ssrfRes = yield* svc.execute({
+            action: "open_url",
+            url: "http://169.254.169.254/latest/meta-data/",
+            runId: "run-ssrf",
+          });
+          expect(ssrfRes.ok).toBe(false);
+          expect(ssrfRes.outcome).toBe("denied");
+          expect(requests).toHaveLength(0);
+
+          const openRes = yield* svc.execute({
+            action: "open_app",
+            appName: "Notes",
+            runId: "run-ssrf",
+          });
+          expect(openRes.ok).toBe(true);
+          expect(requests).toHaveLength(1);
+          const sentPayload = JSON.parse(requests[0]!.body) as {
+            extraBlockedApps?: Array<string>;
+          };
+          expect(sentPayload.extraBlockedApps).toEqual(["1Password", "CorporateVault"]);
+        }).pipe(Effect.provide(testLayer));
+      }),
+  );
+
+  it.effect("requires both allowPowerActions and confirmPowerAction for shutdown_device", () =>
+    Effect.gen(function* () {
+      const { fetchFn, requests } = makeMockFetch();
+      const disabledLayer = buildTestLayer({
+        osControl: {
+          enabled: true,
+          allowPowerActions: false,
+          autoApproveSafeMutations: true,
+        },
+        testOptions: { fetch: fetchFn, port: 49_556, secret: "power-secret" },
+      });
+
+      yield* Effect.gen(function* () {
+        const svc = yield* OsControlService.OsControlService;
+        const res = yield* svc.execute({
+          action: "shutdown_device",
+          confirmPowerAction: true,
+          delaySeconds: 10,
+          runId: "run-power-off",
+        });
+        expect(res.ok).toBe(false);
+        expect(res.outcome).toBe("denied");
+        expect(requests).toHaveLength(0);
+      }).pipe(Effect.provide(disabledLayer));
+
+      const enabledLayer = buildTestLayer({
+        osControl: {
+          enabled: true,
+          allowPowerActions: true,
+          autoApproveSafeMutations: true,
+        },
+        testOptions: { fetch: fetchFn, port: 49_556, secret: "power-secret" },
+      });
+
+      yield* Effect.gen(function* () {
+        const svc = yield* OsControlService.OsControlService;
+        const unconfirmed = yield* svc.execute({
+          action: "shutdown_device",
+          runId: "run-power-on",
+        });
+        expect(unconfirmed.ok).toBe(false);
+        expect(unconfirmed.outcome).toBe("needs_approval");
+        expect(unconfirmed.decision).toBe("ask");
+        expect(requests).toHaveLength(0);
+
+        const confirmed = yield* svc.execute({
+          action: "shutdown_device",
+          confirmPowerAction: true,
+          delaySeconds: 15,
+          runId: "run-power-on",
+        });
+        expect(confirmed.ok).toBe(true);
+        expect(confirmed.outcome).toBe("executed");
+        expect(requests).toHaveLength(1);
+        expect(JSON.parse(requests[0]!.body)).toMatchObject({
+          action: "shutdown_device",
+          confirmPowerAction: true,
+          delaySeconds: 15,
+        });
+      }).pipe(Effect.provide(enabledLayer));
+    }),
+  );
+
+  it.effect(
+    "checkAndAuditBrowseWeb blocks banking/private/loopback URLs and audits public URLs",
+    () =>
+      Effect.gen(function* () {
+        const testLayer = buildTestLayer({
+          osControl: { enabled: true },
+        });
+
+        yield* Effect.gen(function* () {
+          const svc = yield* OsControlService.OsControlService;
+          const sql = yield* SqlClient.SqlClient;
+
+          const bankRes = yield* svc.checkAndAuditBrowseWeb({
+            url: "https://klikbca.com/login?token=secret",
+            threadId: "thread-browse",
+            runId: "run-browse",
+          });
+          expect(bankRes.ok).toBe(false);
+          expect(bankRes.outcome).toBe("denied");
+
+          const loopbackRes = yield* svc.checkAndAuditBrowseWeb({
+            url: "http://127.0.0.1:3000/local",
+            threadId: "thread-browse",
+            runId: "run-browse",
+          });
+          expect(loopbackRes.ok).toBe(false);
+          expect(loopbackRes.outcome).toBe("denied");
+
+          const privateRes = yield* svc.checkAndAuditBrowseWeb({
+            url: "http://10.0.0.5/internal",
+            threadId: "thread-browse",
+            runId: "run-browse",
+          });
+          expect(privateRes.ok).toBe(false);
+          expect(privateRes.outcome).toBe("denied");
+
+          const publicRes = yield* svc.checkAndAuditBrowseWeb({
+            url: "https://example.com/docs?api_key=should_not_appear",
+            visible: true,
+            threadId: "thread-browse",
+            runId: "run-browse",
+            source: "mcp",
+          });
+          expect(publicRes.ok).toBe(true);
+          expect(publicRes.outcome).toBe("executed");
+          expect(publicRes.decision).toBe("allow");
+
+          const rows = yield* sql`SELECT * FROM os_control_audit_log ORDER BY rowid ASC`.pipe(
+            Effect.flatMap(decodeAuditRows),
+          );
+          expect(rows).toHaveLength(4);
+          expect(rows[3]).toMatchObject({
+            action: "browse_web",
+            outcome: "executed",
+            decision: "allow",
+            target_summary: "https://example.com/docs",
+            source: "mcp",
+          });
+          expect(rows[3]!.target_summary).not.toContain("should_not_appear");
+        }).pipe(Effect.provide(testLayer));
+      }),
+  );
 });

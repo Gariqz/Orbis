@@ -18,6 +18,10 @@ function normalizeLid(raw: string): string {
   return raw.trim().toLowerCase().replace(/@lid$/i, "").replace(/:\d+$/, "");
 }
 
+export function isWhatsAppGroupJid(jid: string): boolean {
+  return jid.trim().toLowerCase().endsWith("@g.us");
+}
+
 export type GatewayIncomingCommand =
   | { readonly kind: "pair"; readonly code: string }
   | { readonly kind: "new_thread" }

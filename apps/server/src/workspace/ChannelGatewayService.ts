@@ -62,11 +62,17 @@ import {
   generatePairingCode,
   type GatewaySenderIdentity,
   isSenderAllowed,
+  isWhatsAppGroupJid,
   normalizePhoneNumber,
   parseGatewayIncomingCommand,
   parseReminderSpec,
   resolveChannelProjectBinding,
 } from "@t3tools/shared/messagingGateways";
+import {
+  evaluateContactPrivacyZone,
+  isPrivacyFirewallPaused,
+  scrubSensitiveContent,
+} from "@t3tools/shared/privacyFirewall";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
 import { redactMemorySecrets } from "@t3tools/shared/selfImprovingMemory";
@@ -123,6 +129,7 @@ import * as SpeechService from "../speech/SpeechService.ts";
 import * as TtsService from "../speech/TtsService.ts";
 import * as LifeCaptureService from "../life/LifeCaptureService.ts";
 import * as OsControlService from "../osControl/OsControlService.ts";
+import * as PrivacyFirewallService from "../privacy/PrivacyFirewallService.ts";
 import * as SelfImprovingMemoryService from "./SelfImprovingMemoryService.ts";
 import * as VerificationRunner from "./VerificationRunner.ts";
 
@@ -306,9 +313,11 @@ export interface BaileysIncomingMessage {
         readonly id?: string | null | undefined;
         readonly remoteJid?: string | null | undefined;
         readonly remoteJidAlt?: string | null | undefined;
+        readonly participant?: string | null | undefined;
         readonly fromMe?: boolean | null | undefined;
       }
     | undefined;
+  readonly pushName?: string | null | undefined;
   readonly message?: BaileysMessageContent | null | undefined;
 }
 
@@ -638,6 +647,9 @@ type GatewayQueueEvent =
       readonly conversationId: string;
       readonly sender: GatewaySenderIdentity;
       readonly text: string;
+      readonly passiveWorkContextOnly?: boolean | undefined;
+      readonly senderName?: string | undefined;
+      readonly groupName?: string | undefined;
       readonly slackMessageTs?: string | undefined;
       readonly media?: ReadonlyArray<GatewayInboundMedia> | undefined;
     }
@@ -1871,6 +1883,9 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
   const eventHookOpt = yield* Effect.serviceOption(EventHookService.EventHookService);
   const lifeCaptureOpt = yield* Effect.serviceOption(LifeCaptureService.LifeCaptureService);
   const osControlOpt = yield* Effect.serviceOption(OsControlService.OsControlService);
+  const privacyFirewallOpt = yield* Effect.serviceOption(
+    PrivacyFirewallService.PrivacyFirewallService,
+  );
   const sqlOpt = yield* Effect.serviceOption(SqlClient.SqlClient);
   const envIdentityOpt = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironmentIdentity);
 
@@ -4695,12 +4710,19 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
       readonly conversationId: string;
       readonly sender: GatewaySenderIdentity;
       readonly text: string;
+      readonly passiveWorkContextOnly?: boolean | undefined;
+      readonly senderName?: string | undefined;
+      readonly groupName?: string | undefined;
       readonly slackMessageTs?: string | undefined;
       readonly media?: ReadonlyArray<GatewayInboundMedia> | undefined;
     }) {
-      const command = parseGatewayIncomingCommand(input.text);
-      const hasMedia = (input.media?.length ?? 0) > 0;
-      if (command === null && !hasMedia) return;
+      const isPassiveWhatsAppGroup =
+        input.channel === "whatsapp" &&
+        (input.passiveWorkContextOnly === true || isWhatsAppGroupJid(input.conversationId));
+      const command = isPassiveWhatsAppGroup ? null : parseGatewayIncomingCommand(input.text);
+      const hasMedia = !isPassiveWhatsAppGroup && (input.media?.length ?? 0) > 0;
+      if (isPassiveWhatsAppGroup && input.text.trim().length === 0) return;
+      if (!isPassiveWhatsAppGroup && command === null && !hasMedia) return;
 
       const settingsResult = yield* serverSettings.getSettings.pipe(
         Effect.map((settings) => ({ ok: true as const, settings })),
@@ -4709,7 +4731,38 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
       if (!settingsResult.ok) return;
       const settings = settingsResult.settings;
 
-      if (command?.kind === "pair") {
+      const senderAuthorized =
+        !isPassiveWhatsAppGroup &&
+        isSenderAllowed(input.channel, settings.messagingGateways, input.sender);
+
+      if (command?.kind === "pair" && !senderAuthorized) {
+        if (input.channel === "whatsapp" && settings.privacyFirewall !== undefined) {
+          const nowMs = yield* Clock.currentTimeMillis;
+          const zoneResult = evaluateContactPrivacyZone({
+            senderId: input.sender.senderPhone ?? null,
+            chatId: input.sender.chatId ?? input.conversationId,
+            senderName: input.senderName ?? null,
+            groupName: input.groupName ?? null,
+            config: settings.privacyFirewall,
+            nowMs,
+          });
+          if (!zoneResult.allowed && zoneResult.zone === "never_read") {
+            if (Option.isSome(privacyFirewallOpt)) {
+              yield* privacyFirewallOpt.value
+                .scrubAndEvaluate({
+                  source: "whatsapp",
+                  text: "",
+                  senderId: input.sender.senderPhone ?? null,
+                  chatId: input.sender.chatId ?? input.conversationId,
+                  senderName: input.senderName ?? null,
+                  groupName: input.groupName ?? null,
+                  isSelfChannel: false,
+                })
+                .pipe(Effect.ignore);
+            }
+            return;
+          }
+        }
         yield* handlePairCommand({
           channel: input.channel,
           conversationId: input.conversationId,
@@ -4720,7 +4773,76 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
         return;
       }
 
-      if (!isSenderAllowed(input.channel, settings.messagingGateways, input.sender)) {
+      if (!senderAuthorized) {
+        if (input.channel === "whatsapp" && settings.privacyFirewall !== undefined) {
+          const senderId = input.sender.senderPhone ?? null;
+          const chatId = input.sender.chatId ?? input.conversationId;
+          const nowMs = yield* Clock.currentTimeMillis;
+          const zoneResult = evaluateContactPrivacyZone({
+            senderId,
+            chatId,
+            senderName: input.senderName ?? null,
+            groupName: input.groupName ?? null,
+            config: settings.privacyFirewall,
+            nowMs,
+          });
+          if (!zoneResult.allowed) {
+            if (
+              Option.isSome(privacyFirewallOpt) &&
+              (zoneResult.zone === "never_read" ||
+                isPrivacyFirewallPaused(settings.privacyFirewall, nowMs))
+            ) {
+              yield* privacyFirewallOpt.value
+                .scrubAndEvaluate({
+                  source: "whatsapp",
+                  text: "",
+                  senderId,
+                  chatId,
+                  senderName: input.senderName ?? null,
+                  groupName: input.groupName ?? null,
+                  isSelfChannel: false,
+                })
+                .pipe(Effect.ignore);
+            }
+            return;
+          }
+
+          if (input.text.trim().length > 0 && Option.isSome(privacyFirewallOpt)) {
+            const evalResult = yield* privacyFirewallOpt.value
+              .scrubAndEvaluate({
+                source: "whatsapp",
+                text: input.text,
+                senderId,
+                chatId,
+                senderName: input.senderName ?? null,
+                groupName: input.groupName ?? null,
+                isSelfChannel: false,
+              })
+              .pipe(Effect.orElseSucceed(() => null));
+            if (evalResult === null || !evalResult.allowed) {
+              return;
+            }
+            const chatLabel =
+              input.groupName?.trim() ||
+              input.senderName?.trim() ||
+              input.sender.chatId ||
+              input.conversationId;
+            const senderLabel =
+              input.senderName?.trim() ||
+              input.sender.senderPhone ||
+              input.sender.chatId ||
+              input.conversationId;
+            yield* privacyFirewallOpt.value
+              .recordWorkContextNote({
+                channel: "whatsapp",
+                chatId: input.conversationId,
+                chatLabel,
+                senderLabel,
+                scrubbedText: evalResult.scrubbedText,
+              })
+              .pipe(Effect.ignore);
+          }
+        }
         return;
       }
 
@@ -5969,9 +6091,22 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
         return;
       }
 
+      const shouldScrubInboundPii = settings.privacyFirewall.enabled;
+      const strictScrubbing = settings.privacyFirewall.strictPiiScrubbing;
+      const scrubbedRawText =
+        shouldScrubInboundPii && rawText.length > 0
+          ? scrubSensitiveContent(rawText, { strict: strictScrubbing }).scrubbedText
+          : rawText;
+      const scrubbedTranscripts = shouldScrubInboundPii
+        ? transcripts.map(
+            (transcript) =>
+              scrubSensitiveContent(transcript, { strict: strictScrubbing }).scrubbedText,
+          )
+        : transcripts;
+
       const combinedParts: Array<string> = [];
-      if (rawText.length > 0) combinedParts.push(rawText);
-      for (const transcript of transcripts) {
+      if (scrubbedRawText.length > 0) combinedParts.push(scrubbedRawText);
+      for (const transcript of scrubbedTranscripts) {
         combinedParts.push(`[Voice transcript]: ${transcript}`);
       }
       if (unconfiguredVoiceOnly && combinedParts.length > 0) {
@@ -6003,7 +6138,7 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
       let rawTitleSource = effectiveRawText;
       let goalUseWorktree = false;
 
-      const captureCandidateText = [rawText, ...transcripts]
+      const captureCandidateText = [scrubbedRawText, ...scrubbedTranscripts]
         .filter((part) => part.length > 0)
         .join("\n")
         .trim();
@@ -6355,6 +6490,11 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
           conversationId: event.conversationId,
           sender: event.sender,
           text: event.text,
+          ...(event.passiveWorkContextOnly !== undefined
+            ? { passiveWorkContextOnly: event.passiveWorkContextOnly }
+            : {}),
+          ...(event.senderName !== undefined ? { senderName: event.senderName } : {}),
+          ...(event.groupName !== undefined ? { groupName: event.groupName } : {}),
           ...(event.slackMessageTs !== undefined ? { slackMessageTs: event.slackMessageTs } : {}),
           ...(event.media !== undefined ? { media: event.media } : {}),
         });
@@ -7571,13 +7711,10 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
           newInboundIds.push(msgId);
         }
         const remoteJid = msg.key?.remoteJid ?? "";
-        if (
-          remoteJid.length === 0 ||
-          remoteJid.endsWith("@g.us") ||
-          remoteJid === "status@broadcast"
-        ) {
+        if (remoteJid.length === 0 || remoteJid === "status@broadcast") {
           continue;
         }
+        const isGroup = isWhatsAppGroupJid(remoteJid);
         const unwrapped = unwrapWhatsAppMessage(msg.message);
         const unwrappedMsg: BaileysIncomingMessage =
           unwrapped != null && unwrapped !== msg.message ? { ...msg, message: unwrapped } : msg;
@@ -7587,41 +7724,46 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
           unwrapped?.imageMessage?.caption ??
           unwrapped?.documentMessage?.caption ??
           "";
+        if (isGroup && text.trim().length === 0) {
+          continue;
+        }
         const media: Array<GatewayInboundMedia> = [];
-        if (unwrapped?.audioMessage) {
-          const audio = unwrapped.audioMessage;
-          media.push({
-            kind: "audio",
-            fileName: audio.fileName ?? "voice.ogg",
-            mimeType: audio.mimetype ?? "audio/ogg",
-            sizeBytes: parseBaileysFileLength(audio.fileLength),
-            downloadUrl: audio.url ?? undefined,
-            whatsappMessage: unwrappedMsg,
-          });
-        }
-        if (unwrapped?.imageMessage) {
-          const image = unwrapped.imageMessage;
-          media.push({
-            kind: "image",
-            fileName: image.fileName ?? "image.jpg",
-            mimeType: image.mimetype ?? "image/jpeg",
-            sizeBytes: parseBaileysFileLength(image.fileLength),
-            downloadUrl: image.url ?? undefined,
-            whatsappMessage: unwrappedMsg,
-          });
-        }
-        if (unwrapped?.documentMessage) {
-          const doc = unwrapped.documentMessage;
-          const docName = doc.fileName ?? doc.title ?? "document.bin";
-          const docMime = doc.mimetype ?? "application/octet-stream";
-          media.push({
-            kind: classifyMediaKind(docMime, docName),
-            fileName: docName,
-            mimeType: docMime,
-            sizeBytes: parseBaileysFileLength(doc.fileLength),
-            downloadUrl: doc.url ?? undefined,
-            whatsappMessage: unwrappedMsg,
-          });
+        if (!isGroup) {
+          if (unwrapped?.audioMessage) {
+            const audio = unwrapped.audioMessage;
+            media.push({
+              kind: "audio",
+              fileName: audio.fileName ?? "voice.ogg",
+              mimeType: audio.mimetype ?? "audio/ogg",
+              sizeBytes: parseBaileysFileLength(audio.fileLength),
+              downloadUrl: audio.url ?? undefined,
+              whatsappMessage: unwrappedMsg,
+            });
+          }
+          if (unwrapped?.imageMessage) {
+            const image = unwrapped.imageMessage;
+            media.push({
+              kind: "image",
+              fileName: image.fileName ?? "image.jpg",
+              mimeType: image.mimetype ?? "image/jpeg",
+              sizeBytes: parseBaileysFileLength(image.fileLength),
+              downloadUrl: image.url ?? undefined,
+              whatsappMessage: unwrappedMsg,
+            });
+          }
+          if (unwrapped?.documentMessage) {
+            const doc = unwrapped.documentMessage;
+            const docName = doc.fileName ?? doc.title ?? "document.bin";
+            const docMime = doc.mimetype ?? "application/octet-stream";
+            media.push({
+              kind: classifyMediaKind(docMime, docName),
+              fileName: docName,
+              mimeType: docMime,
+              sizeBytes: parseBaileysFileLength(doc.fileLength),
+              downloadUrl: doc.url ?? undefined,
+              whatsappMessage: unwrappedMsg,
+            });
+          }
         }
         if (text.trim().length === 0 && media.length === 0) continue;
 
@@ -7630,7 +7772,11 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
         const ownLid = sock.user?.lid ?? null;
         const senderPhone = isFromMe
           ? (ownPhone ?? remoteJid)
-          : (msg.key?.remoteJidAlt ?? remoteJid);
+          : (msg.key?.participant ?? msg.key?.remoteJidAlt ?? remoteJid);
+        const senderName =
+          typeof msg.pushName === "string" && msg.pushName.trim().length > 0
+            ? msg.pushName.trim()
+            : undefined;
 
         enqueueGatewayEvent({
           kind: "incoming_message",
@@ -7644,6 +7790,8 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
             isFromMe,
           },
           text,
+          ...(isGroup ? { passiveWorkContextOnly: true } : {}),
+          ...(senderName !== undefined ? { senderName } : {}),
           ...(media.length > 0 ? { media } : {}),
         });
       }

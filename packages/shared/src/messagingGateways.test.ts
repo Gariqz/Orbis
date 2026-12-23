@@ -14,6 +14,7 @@ import {
   frameRemoteChannelMessage,
   generatePairingCode,
   isSenderAllowed,
+  isWhatsAppGroupJid,
   normalizePhoneNumber,
   parseGatewayIncomingCommand,
   parseReminderSpec,
@@ -35,6 +36,15 @@ describe("normalizePhoneNumber", () => {
     expect(normalizePhoneNumber("120363000000000@g.us")).toBe("120363000000000");
     expect(normalizePhoneNumber("  44-20-7946-0958:0  ")).toBe("442079460958");
     expect(normalizePhoneNumber("not-a-phone")).toBe("");
+  });
+});
+
+describe("isWhatsAppGroupJid", () => {
+  it("detects WhatsApp group JIDs case-insensitively", () => {
+    expect(isWhatsAppGroupJid("120363000000000@g.us")).toBe(true);
+    expect(isWhatsAppGroupJid("  120363000000000@G.US  ")).toBe(true);
+    expect(isWhatsAppGroupJid("15551234567@s.whatsapp.net")).toBe(false);
+    expect(isWhatsAppGroupJid("15551234567@lid")).toBe(false);
   });
 });
 

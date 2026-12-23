@@ -77,6 +77,7 @@ import { HarnessPackManager } from "./HarnessPackManager";
 import { HarnessSetupWizard } from "./HarnessSetupWizard";
 import { MessagingGatewaysSettings } from "./MessagingGatewaysSettings";
 import { OsControlSettings } from "./OsControlSettings";
+import { PrivacyFirewallSettings } from "./PrivacyFirewallSettings";
 import { ProjectMemorySettings } from "./ProjectMemorySettings";
 import { VerificationGatesSettings } from "./VerificationGatesSettings";
 
@@ -131,6 +132,12 @@ const AGENT_ROLES_HASH_TO_TAB: Readonly<Record<string, AgentRolesTabId>> = {
   "os-control-max-steps": "verification",
   "os-control-blocked-apps": "verification",
   "os-control-vision-endpoint": "verification",
+  "os-control-power-actions": "verification",
+  "privacy-firewall": "verification",
+  privacy: "verification",
+  calendar: "verification",
+  "calendar-predictions": "verification",
+  predictions: "verification",
   verification: "verification",
   guardrails: "verification",
   autonomy: "verification",
@@ -515,6 +522,7 @@ function AgentRolesSettings({
           <VerificationGatesSettings environmentId={environmentId} />
           <AutonomyPolicySettings environmentId={environmentId} />
           <OsControlSettings environmentId={environmentId} />
+          <PrivacyFirewallSettings environmentId={environmentId} />
         </div>
       ) : null}
 

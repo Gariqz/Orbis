@@ -378,15 +378,61 @@ export function classifyOsControlRiskTier(action: OsControlActionKind): OsContro
       return "read";
     case "open_app":
     case "open_url":
+    case "browse_web":
     case "focus_window":
     case "scroll":
       return "focus_open";
+    case "close_app":
     case "click":
     case "type_text":
     case "press_key":
     case "run_shortcut":
+    case "lock_screen":
+    case "sleep_device":
+    case "shutdown_device":
+    case "restart_device":
       return "mutate";
   }
+}
+
+const PROTECTED_CLOSE_APPS = new Set([
+  "orbis",
+  "t3",
+  "t3 code",
+  "t3-code",
+  "finder",
+  "loginwindow",
+  "systemuiserver",
+  "windowserver",
+  "explorer",
+  "dwm",
+  "csrss",
+  "lsass",
+  "winlogon",
+  "systemd",
+  "init",
+]);
+
+function isProtectedCloseApp(appName: string | null | undefined): boolean {
+  if (typeof appName !== "string") {
+    return false;
+  }
+  const base = appName.trim().split(/[/\\]/).pop() ?? "";
+  const normalized = base
+    .trim()
+    .toLowerCase()
+    .replace(/\.(app|exe)$/u, "")
+    .trim();
+  return normalized.length > 0 && PROTECTED_CLOSE_APPS.has(normalized);
+}
+
+function isPowerOsControlAction(action: OsControlActionKind): boolean {
+  return (
+    action === "lock_screen" ||
+    action === "sleep_device" ||
+    action === "shutdown_device" ||
+    action === "restart_device"
+  );
 }
 
 const TERMINAL_APP_PATTERNS: ReadonlyArray<RegExp> = [
@@ -425,6 +471,7 @@ export interface OsControlEvaluationInput {
   readonly url?: string | null | undefined;
   readonly isSecureField?: boolean | undefined;
   readonly isRemote?: boolean | undefined;
+  readonly confirmPowerAction?: boolean | undefined;
   readonly policy: OsControlConfig;
 }
 
@@ -476,6 +523,14 @@ export function evaluateOsControlAction(input: OsControlEvaluationInput): OsCont
     };
   }
 
+  if (isPowerOsControlAction(input.action) && !input.policy.allowPowerActions) {
+    return {
+      decision: "deny",
+      riskTier,
+      reason: "Device power actions are disabled in OS control settings.",
+    };
+  }
+
   if (input.isRemote === true && !input.policy.allowRemoteTrigger) {
     return {
       decision: "deny",
@@ -493,6 +548,36 @@ export function evaluateOsControlAction(input: OsControlEvaluationInput): OsCont
         reason: "Only http: and https: URLs are allowed for open_url.",
       };
     }
+    if (isBlockedPrivateOrMetadataUrl(input.url ?? "", true)) {
+      return {
+        decision: "deny",
+        riskTier,
+        reason: "Private network or metadata URLs are blocked for open_url.",
+      };
+    }
+  }
+
+  if (input.action === "browse_web") {
+    const parsed = parseUrl((input.url ?? "").trim());
+    if (
+      parsed === null ||
+      (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+      isBlockedPrivateOrMetadataUrl(input.url ?? "", false)
+    ) {
+      return {
+        decision: "deny",
+        riskTier,
+        reason: "Only public http/https URLs are allowed for browse_web.",
+      };
+    }
+  }
+
+  if (input.action === "close_app" && isProtectedCloseApp(input.targetApp)) {
+    return {
+      decision: "deny",
+      riskTier,
+      reason: "Cannot close Orbis or critical system processes.",
+    };
   }
 
   if (riskTier === "read" || riskTier === "focus_open") {
@@ -500,6 +585,21 @@ export function evaluateOsControlAction(input: OsControlEvaluationInput): OsCont
       decision: "allow",
       riskTier,
       reason: `Action '${input.action}' is allowed under '${riskTier}' tier.`,
+    };
+  }
+
+  if (isPowerOsControlAction(input.action)) {
+    if (input.confirmPowerAction !== true) {
+      return {
+        decision: "ask",
+        riskTier,
+        reason: "Power action requires explicit confirmation (confirmPowerAction: true).",
+      };
+    }
+    return {
+      decision: "allow",
+      riskTier,
+      reason: `Power action '${input.action}' explicitly confirmed.`,
     };
   }
 

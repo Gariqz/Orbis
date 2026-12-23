@@ -1,7 +1,13 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import {
+  CalendarError,
+  OrchestratorMcpFailure,
+  ProactivePredictionError,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
+import * as CalendarService from "../../../calendar/CalendarService.ts";
 import * as LifeCaptureService from "../../../life/LifeCaptureService.ts";
+import * as ProactivePredictionService from "../../../life/ProactivePredictionService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { LifeToolkit } from "./tools.ts";
@@ -47,6 +53,45 @@ const handlers = {
       }
       const life = yield* LifeCaptureService.LifeCaptureService;
       return yield* life.undo(input);
+    }),
+  ),
+  t3_calendar_upcoming: McpToolAccess.readsAsCaller((input) =>
+    Effect.gen(function* () {
+      const context = yield* McpInvocationContext.McpInvocationContext;
+      if (!context.capabilities.has("orchestration")) {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "Credential cannot read calendar events.",
+        });
+      }
+      const calendarOpt = yield* Effect.serviceOption(CalendarService.CalendarService);
+      const calendar = yield* Effect.fromOption(calendarOpt).pipe(
+        Effect.mapError(() => new CalendarError({ message: "Calendar service is unavailable." })),
+      );
+      return yield* calendar.getUpcoming(input);
+    }),
+  ),
+  t3_life_predictions: McpToolAccess.readsAsCaller((input) =>
+    Effect.gen(function* () {
+      const context = yield* McpInvocationContext.McpInvocationContext;
+      if (!context.capabilities.has("orchestration")) {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "Credential cannot read proactive predictions.",
+        });
+      }
+      const predictionOpt = yield* Effect.serviceOption(
+        ProactivePredictionService.ProactivePredictionService,
+      );
+      const predictions = yield* Effect.fromOption(predictionOpt).pipe(
+        Effect.mapError(
+          () =>
+            new ProactivePredictionError({
+              message: "Proactive prediction service is unavailable.",
+            }),
+        ),
+      );
+      return yield* predictions.list(input);
     }),
   ),
 } satisfies McpToolAccess.Handlers<typeof LifeToolkit.tools>;

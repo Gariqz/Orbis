@@ -142,6 +142,26 @@ import {
   LifeCaptureUndoResult,
 } from "./lifeCapture.ts";
 import {
+  PrivacyAuditListInput,
+  PrivacyAuditListResult,
+  PrivacyFirewallError,
+  PrivacyPurgeInput,
+  PrivacyPurgeResult,
+  PrivacySetPausedInput,
+  PrivacySetPausedResult,
+} from "./privacyFirewall.ts";
+import {
+  CalendarError,
+  CalendarRefreshResult,
+  CalendarUpcomingInput,
+  CalendarUpcomingResult,
+  ProactivePredictionDismissInput,
+  ProactivePredictionDismissResult,
+  ProactivePredictionError,
+  ProactivePredictionsListInput,
+  ProactivePredictionsListResult,
+} from "./calendar.ts";
+import {
   FilesystemGetMetadataInput,
   FilesystemGetMetadataResult,
   FilesystemBrowseInput,
@@ -689,6 +709,13 @@ export const WS_METHODS = {
   serverLifeCaptureList: "server.lifeCaptureList",
   serverLifeCaptureUndo: "server.lifeCaptureUndo",
   serverLifeCaptureMove: "server.lifeCaptureMove",
+  serverPrivacyAuditList: "server.privacyAuditList",
+  serverPrivacyPurge: "server.privacyPurge",
+  serverPrivacySetPaused: "server.privacySetPaused",
+  serverCalendarUpcoming: "server.calendarUpcoming",
+  serverCalendarRefresh: "server.calendarRefresh",
+  serverPredictionsList: "server.predictionsList",
+  serverPredictionsDismiss: "server.predictionsDismiss",
   serverGatewaysStatus: "server.gatewaysStatus",
   serverGatewaysAction: "server.gatewaysAction",
   serverGatewaysSendTest: "server.gatewaysSendTest",
@@ -1126,6 +1153,41 @@ const WsServerLifeCaptureMoveRpc = Rpc.make(WS_METHODS.serverLifeCaptureMove, {
   payload: LifeCaptureMoveInput,
   success: LifeCaptureMoveResult,
   error: Schema.Union([LifeCaptureError, EnvironmentAuthorizationError]),
+});
+const WsServerPrivacyAuditListRpc = Rpc.make(WS_METHODS.serverPrivacyAuditList, {
+  payload: PrivacyAuditListInput,
+  success: PrivacyAuditListResult,
+  error: Schema.Union([PrivacyFirewallError, EnvironmentAuthorizationError]),
+});
+const WsServerPrivacyPurgeRpc = Rpc.make(WS_METHODS.serverPrivacyPurge, {
+  payload: PrivacyPurgeInput,
+  success: PrivacyPurgeResult,
+  error: Schema.Union([PrivacyFirewallError, EnvironmentAuthorizationError]),
+});
+const WsServerPrivacySetPausedRpc = Rpc.make(WS_METHODS.serverPrivacySetPaused, {
+  payload: PrivacySetPausedInput,
+  success: PrivacySetPausedResult,
+  error: Schema.Union([PrivacyFirewallError, EnvironmentAuthorizationError]),
+});
+const WsServerCalendarUpcomingRpc = Rpc.make(WS_METHODS.serverCalendarUpcoming, {
+  payload: CalendarUpcomingInput,
+  success: CalendarUpcomingResult,
+  error: Schema.Union([CalendarError, EnvironmentAuthorizationError]),
+});
+const WsServerCalendarRefreshRpc = Rpc.make(WS_METHODS.serverCalendarRefresh, {
+  payload: Schema.Struct({}),
+  success: CalendarRefreshResult,
+  error: Schema.Union([CalendarError, EnvironmentAuthorizationError]),
+});
+const WsServerPredictionsListRpc = Rpc.make(WS_METHODS.serverPredictionsList, {
+  payload: ProactivePredictionsListInput,
+  success: ProactivePredictionsListResult,
+  error: Schema.Union([ProactivePredictionError, EnvironmentAuthorizationError]),
+});
+const WsServerPredictionsDismissRpc = Rpc.make(WS_METHODS.serverPredictionsDismiss, {
+  payload: ProactivePredictionDismissInput,
+  success: ProactivePredictionDismissResult,
+  error: Schema.Union([ProactivePredictionError, EnvironmentAuthorizationError]),
 });
 const WsServerGatewaysStatusRpc = Rpc.make(WS_METHODS.serverGatewaysStatus, {
   payload: Schema.Struct({}),
@@ -2931,6 +2993,13 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerLifeCaptureListRpc,
   WsServerLifeCaptureUndoRpc,
   WsServerLifeCaptureMoveRpc,
+  WsServerPrivacyAuditListRpc,
+  WsServerPrivacyPurgeRpc,
+  WsServerPrivacySetPausedRpc,
+  WsServerCalendarUpcomingRpc,
+  WsServerCalendarRefreshRpc,
+  WsServerPredictionsListRpc,
+  WsServerPredictionsDismissRpc,
   WsServerGatewaysStatusRpc,
   WsServerGatewaysActionRpc,
   WsServerGatewaysSendTestRpc,

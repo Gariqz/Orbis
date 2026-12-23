@@ -216,13 +216,19 @@ describe("classifyOsControlRiskTier", () => {
 
     expect(classifyOsControlRiskTier("open_app")).toBe("focus_open");
     expect(classifyOsControlRiskTier("open_url")).toBe("focus_open");
+    expect(classifyOsControlRiskTier("browse_web")).toBe("focus_open");
     expect(classifyOsControlRiskTier("focus_window")).toBe("focus_open");
     expect(classifyOsControlRiskTier("scroll")).toBe("focus_open");
 
+    expect(classifyOsControlRiskTier("close_app")).toBe("mutate");
     expect(classifyOsControlRiskTier("click")).toBe("mutate");
     expect(classifyOsControlRiskTier("type_text")).toBe("mutate");
     expect(classifyOsControlRiskTier("press_key")).toBe("mutate");
     expect(classifyOsControlRiskTier("run_shortcut")).toBe("mutate");
+    expect(classifyOsControlRiskTier("lock_screen")).toBe("mutate");
+    expect(classifyOsControlRiskTier("sleep_device")).toBe("mutate");
+    expect(classifyOsControlRiskTier("shutdown_device")).toBe("mutate");
+    expect(classifyOsControlRiskTier("restart_device")).toBe("mutate");
   });
 });
 
@@ -314,6 +320,136 @@ describe("evaluateOsControlAction", () => {
         policy,
       }),
     ).toMatchObject({ decision: "allow", riskTier: "focus_open" });
+  });
+
+  it("enforces SSRF protection on open_url while keeping loopback allowed", () => {
+    const policy = makeOsPolicy();
+    for (const url of [
+      "http://169.254.169.254/latest/meta-data/",
+      "http://metadata.google.internal/computeMetadata/v1/",
+      "http://10.0.0.1/admin",
+    ]) {
+      expect(
+        evaluateOsControlAction({
+          action: "open_url",
+          url,
+          policy,
+        }),
+      ).toMatchObject({ decision: "deny", riskTier: "focus_open" });
+    }
+
+    for (const url of ["http://127.0.0.1:3000", "https://example.com"]) {
+      expect(
+        evaluateOsControlAction({
+          action: "open_url",
+          url,
+          policy,
+        }),
+      ).toMatchObject({ decision: "allow", riskTier: "focus_open" });
+    }
+  });
+
+  it("allows only public non-sensitive http/https URLs for browse_web", () => {
+    const policy = makeOsPolicy();
+    for (const url of [
+      "http://127.0.0.1:3000",
+      "http://localhost:8080",
+      "http://[::1]:3000",
+      "http://10.0.0.1/internal",
+      "http://169.254.169.254/latest/meta-data/",
+      "https://klikbca.com/login",
+      "file:///etc/passwd",
+    ]) {
+      expect(
+        evaluateOsControlAction({
+          action: "browse_web",
+          url,
+          policy,
+        }),
+      ).toMatchObject({ decision: "deny", riskTier: "focus_open" });
+    }
+
+    expect(
+      evaluateOsControlAction({
+        action: "browse_web",
+        url: "https://example.com",
+        policy,
+      }),
+    ).toMatchObject({ decision: "allow", riskTier: "focus_open" });
+  });
+
+  it("blocks close_app for Orbis and critical OS processes while allowing normal apps", () => {
+    const askPolicy = makeOsPolicy({ autoApproveSafeMutations: false });
+    const autoPolicy = makeOsPolicy({ autoApproveSafeMutations: true });
+
+    for (const targetApp of ["Orbis", "Orbis.app", "Finder", "explorer.exe", "T3 Code"]) {
+      expect(
+        evaluateOsControlAction({
+          action: "close_app",
+          targetApp,
+          policy: autoPolicy,
+        }),
+      ).toMatchObject({ decision: "deny", riskTier: "mutate" });
+    }
+
+    expect(
+      evaluateOsControlAction({
+        action: "close_app",
+        targetApp: "Notes",
+        policy: askPolicy,
+      }),
+    ).toMatchObject({ decision: "ask", riskTier: "mutate" });
+
+    expect(
+      evaluateOsControlAction({
+        action: "close_app",
+        targetApp: "Safari",
+        policy: autoPolicy,
+      }),
+    ).toMatchObject({ decision: "allow", riskTier: "mutate" });
+  });
+
+  it("requires allowPowerActions and explicit confirmPowerAction for device power actions", () => {
+    const powerActions = [
+      "lock_screen",
+      "sleep_device",
+      "shutdown_device",
+      "restart_device",
+    ] as const;
+
+    for (const action of powerActions) {
+      expect(
+        evaluateOsControlAction({
+          action,
+          confirmPowerAction: true,
+          policy: makeOsPolicy({ allowPowerActions: false, autoApproveSafeMutations: true }),
+        }),
+      ).toMatchObject({ decision: "deny", riskTier: "mutate" });
+
+      expect(
+        evaluateOsControlAction({
+          action,
+          policy: makeOsPolicy({ allowPowerActions: true, autoApproveSafeMutations: true }),
+        }),
+      ).toMatchObject({ decision: "ask", riskTier: "mutate" });
+
+      expect(
+        evaluateOsControlAction({
+          action,
+          confirmPowerAction: true,
+          policy: makeOsPolicy({ allowPowerActions: true, autoApproveSafeMutations: false }),
+        }),
+      ).toMatchObject({ decision: "allow", riskTier: "mutate" });
+
+      expect(
+        evaluateOsControlAction({
+          action,
+          confirmPowerAction: true,
+          isRemote: true,
+          policy: makeOsPolicy({ allowPowerActions: true, allowRemoteTrigger: false }),
+        }),
+      ).toMatchObject({ decision: "deny", riskTier: "mutate" });
+    }
   });
 
   it("asks for mutations by default and auto-approves only local non-terminal mutations when enabled", () => {

@@ -3,6 +3,7 @@ import Layout from "../../layouts/Layout.astro";
 import DocsSearch from "./DocsSearch.astro";
 import { DOCS_CATEGORIES, DOCS_PAGES, type DocPage } from "../../data/docs";
 import { breadcrumbJsonLd } from "../../lib/seo";
+import { withBase } from "../../lib/site";
 
 interface Props {
   readonly page: DocPage;
@@ -23,7 +24,9 @@ const groupedPages = DOCS_CATEGORIES.map((category) => ({
 const PATH_PATTERN =
   /(\/docs\/[a-z0-9-]+|\/papers\/[A-Za-z0-9._-]+|\/download(?:#[a-z-]+)?|\/paper|\/privacy-policy|\/security-policy)/g;
 
-type TextToken = { readonly type: "text"; readonly value: string } | { readonly type: "link"; readonly href: string };
+type TextToken =
+  | { readonly type: "text"; readonly value: string }
+  | { readonly type: "link"; readonly href: string; readonly label: string };
 
 function tokenizeText(text: string): ReadonlyArray<TextToken> {
   const tokens: TextToken[] = [];
@@ -33,7 +36,7 @@ function tokenizeText(text: string): ReadonlyArray<TextToken> {
     if (idx > lastIndex) {
       tokens.push({ type: "text", value: text.slice(lastIndex, idx) });
     }
-    tokens.push({ type: "link", href: match[0] });
+    tokens.push({ type: "link", href: withBase(match[0]), label: match[0] });
     lastIndex = idx + match[0].length;
   }
   if (lastIndex < text.length) {
@@ -44,9 +47,9 @@ function tokenizeText(text: string): ReadonlyArray<TextToken> {
 
 const jsonLd = [
   breadcrumbJsonLd([
-    { name: "Orbis", path: "/" },
-    { name: "Docs", path: "/docs" },
-    { name: page.title, path: `/docs/${page.slug}` },
+    { name: "Orbis", path: withBase("/") },
+    { name: "Docs", path: withBase("/docs") },
+    { name: page.title, path: withBase(`/docs/${page.slug}`) },
   ]),
 ];
 ---
@@ -145,7 +148,7 @@ const jsonLd = [
                   return (
                     <li>
                       <a
-                        href={`/docs/${entry.slug}`}
+                        href={withBase(`/docs/${entry.slug}`)}
                         class="docs-nav-link"
                         aria-current={isActive ? "page" : undefined}
                       >
@@ -163,13 +166,13 @@ const jsonLd = [
           <p class="eyebrow docs-nav-heading">Resources</p>
           <ul class="docs-nav-list">
             <li>
-              <a href="/paper" class="docs-nav-link docs-nav-link--resource">
+              <a href={withBase("/paper")} class="docs-nav-link docs-nav-link--resource">
                 <span>Research Paper</span>
                 <span aria-hidden="true">↗</span>
               </a>
             </li>
             <li>
-              <a href="/download" class="docs-nav-link docs-nav-link--resource">
+              <a href={withBase("/download")} class="docs-nav-link docs-nav-link--resource">
                 <span>Download Orbis</span>
                 <span aria-hidden="true">↗</span>
               </a>
@@ -180,7 +183,7 @@ const jsonLd = [
 
       <article class="docs-article">
         <nav class="docs-breadcrumb" aria-label="Breadcrumb">
-          <a href="/docs">Docs</a>
+          <a href={withBase("/docs")}>Docs</a>
           <span aria-hidden="true">/</span>
           <span>{page.category}</span>
           <span aria-hidden="true">/</span>
@@ -215,10 +218,10 @@ const jsonLd = [
                       <a
                         href={token.href}
                         class="docs-inline-link"
-                        target={token.href.endsWith(".pdf") ? "_blank" : undefined}
-                        rel={token.href.endsWith(".pdf") ? "noopener noreferrer" : undefined}
+                        target={token.label.endsWith(".pdf") ? "_blank" : undefined}
+                        rel={token.label.endsWith(".pdf") ? "noopener noreferrer" : undefined}
                       >
-                        {token.href}
+                        {token.label}
                       </a>
                     ),
                   )}
@@ -234,7 +237,7 @@ const jsonLd = [
                           token.value
                         ) : (
                           <a href={token.href} class="docs-inline-link">
-                            {token.href}
+                            {token.label}
                           </a>
                         ),
                       )}
@@ -324,10 +327,10 @@ const jsonLd = [
                         <a
                           href={token.href}
                           class="docs-inline-link"
-                          target={token.href.endsWith(".pdf") ? "_blank" : undefined}
-                          rel={token.href.endsWith(".pdf") ? "noopener noreferrer" : undefined}
+                          target={token.label.endsWith(".pdf") ? "_blank" : undefined}
+                          rel={token.label.endsWith(".pdf") ? "noopener noreferrer" : undefined}
                         >
-                          {token.href}
+                          {token.label}
                         </a>
                       ),
                     )}
@@ -340,7 +343,7 @@ const jsonLd = [
 
         <nav class="docs-pager" aria-label="Guide navigation">
           {prevPage ? (
-            <a href={`/docs/${prevPage.slug}`} class="hairline-card docs-pager-link docs-pager-link--prev">
+            <a href={withBase(`/docs/${prevPage.slug}`)} class="hairline-card docs-pager-link docs-pager-link--prev">
               <span class="eyebrow">Previous</span>
               <span class="docs-pager-title">← {prevPage.shortTitle}</span>
             </a>
@@ -349,7 +352,7 @@ const jsonLd = [
           )}
 
           {nextPage ? (
-            <a href={`/docs/${nextPage.slug}`} class="hairline-card docs-pager-link docs-pager-link--next">
+            <a href={withBase(`/docs/${nextPage.slug}`)} class="hairline-card docs-pager-link docs-pager-link--next">
               <span class="eyebrow">Next</span>
               <span class="docs-pager-title">{nextPage.shortTitle} →</span>
             </a>

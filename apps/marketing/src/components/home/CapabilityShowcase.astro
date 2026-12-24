@@ -1,5 +1,6 @@
 ---
 import type { Messages } from "../../i18n/en";
+import { withBase } from "../../lib/site";
 
 interface Props {
   t: Messages["home"];
@@ -11,31 +12,31 @@ const providers = [
   {
     name: "Claude Code",
     auth: "claude auth",
-    icon: "/harnesses/claude-ai-icon.svg",
+    icon: withBase("/harnesses/claude-ai-icon.svg"),
     adaptiveLight: false,
   },
   {
     name: "Codex CLI",
     auth: "codex login",
-    icon: "/harnesses/openai_dark.svg",
+    icon: withBase("/harnesses/openai_dark.svg"),
     adaptiveLight: true,
   },
   {
     name: "Antigravity",
     auth: "Google OAuth",
-    icon: "/harnesses/antigravity.svg",
+    icon: withBase("/harnesses/antigravity.svg"),
     adaptiveLight: false,
   },
   {
     name: "OpenCode",
     auth: "opencode auth",
-    icon: "/harnesses/opencode-dark.svg",
+    icon: withBase("/harnesses/opencode-dark.svg"),
     adaptiveLight: true,
   },
   {
     name: "Grok Build",
     auth: "BYO key",
-    icon: "/harnesses/grok-build-light.svg",
+    icon: withBase("/harnesses/grok-build-light.svg"),
     adaptiveLight: true,
   },
 ] as const;

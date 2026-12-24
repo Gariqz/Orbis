@@ -5,7 +5,7 @@ import {
   TRAY_AUTO_UNLOAD_SERIES,
   type BenchmarkSource,
 } from "../../lib/benchmarks";
-import { ORBIS_PAPER_PDF_URL } from "../../lib/site";
+import { ORBIS_PAPER_PDF_URL, withBase } from "../../lib/site";
 
 interface Props {
   t: Messages["home"];
@@ -243,7 +243,7 @@ const thresholdX = Number(xForSec(180).toFixed(1));
 
       <div class="bench-footer">
         <div class="bench-ctas">
-          <a href="/paper" class="btn btn-primary">
+          <a href={withBase("/paper")} class="btn btn-primary">
             <span>Read Full Research Paper (US Letter)</span>
           </a>
           <a href={ORBIS_PAPER_PDF_URL} class="btn btn-secondary" download>

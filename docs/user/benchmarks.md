@@ -2,6 +2,20 @@
 
 Companion summary to the formal US-Letter technical report [`docs/benchmarks/Orbis-Systems-Benchmark-2026.pdf`](../benchmarks/Orbis-Systems-Benchmark-2026.pdf) (`ORBIS-TR-2026-01`), the interactive web paper (`/paper`), and the reproducible measurement harness [`scripts/bench-orbis.sh`](../../scripts/bench-orbis.sh).
 
+<p align="center">
+  <a href="https://gariqz.github.io/Orbis/#benchmarks"><strong>▶ Open Interactive Benchmark Studio</strong></a> &nbsp;·&nbsp;
+  <a href="https://gariqz.github.io/Orbis/paper"><strong>Read Formal Research Paper</strong></a> &nbsp;·&nbsp;
+  <a href="../benchmarks/Orbis-Systems-Benchmark-2026.pdf"><strong>Download US-Letter PDF</strong></a>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../../.github/readme/benchmarks/bench-kpi-strip-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="../../.github/readme/benchmarks/bench-kpi-strip-light.svg" />
+    <img src="../../.github/readme/benchmarks/bench-kpi-strip-light.svg" width="100%" alt="Orbis v0.5.1 key performance indicators: 68.5 MiB Rust shell, 217.3 MiB settled standby, 0 MiB UI WebView in tray, 804 ms warm cold start, 170.4 MiB macOS arm64 DMG" />
+  </picture>
+</p>
+
 ---
 
 ## Hardware &amp; Runtime Configuration
@@ -17,6 +31,14 @@ Companion summary to the formal US-Letter technical report [`docs/benchmarks/Orb
 ---
 
 ## Cross-Platform Footprint &amp; Startup Comparison
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../../.github/readme/benchmarks/bench-memory-comparison-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="../../.github/readme/benchmarks/bench-memory-comparison-light.svg" />
+    <img src="../../.github/readme/benchmarks/bench-memory-comparison-light.svg" width="100%" alt="Orbis Rust Tauri v2 vs Electron AI coding workstations memory comparison on macOS Apple Silicon M4 and Windows 11" />
+  </picture>
+</p>
 
 **Source Classification:**
 
@@ -49,6 +71,14 @@ Companion summary to the formal US-Letter technical report [`docs/benchmarks/Orb
 
 ## Voice Pipeline Latency &amp; Standby Egress
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../../.github/readme/benchmarks/bench-installer-voice-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="../../.github/readme/benchmarks/bench-installer-voice-light.svg" />
+    <img src="../../.github/readme/benchmarks/bench-installer-voice-light.svg" width="100%" alt="Orbis installer artifact sizes across macOS arm64 DMG and Windows arm64/x64 NSIS alongside hands-free voice pipeline latency and standby egress" />
+  </picture>
+</p>
+
 | Platform Path                                 | Speech Engine &amp; AEC                                                                              | Model Download                                                                | Wake Latency                          | Standby Network Egress                    | Notes                                                                                                                                    |
 | --------------------------------------------- | ---------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------- | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | **macOS Desktop (`v0.5.0+`)**                 | In-process Objective-C `SFSpeechRecognizer` + `AVAudioEngine` hardware AEC                           | **`0 MB`**                                                                    | **`<150 ms`**                         | **`0 bytes`**                             | On-device `"Orbis"` wake word (`en-US`), hardware barge-in, automatic mic teardown when muted or locked, `0%` idle GPU Orb HUD           |
@@ -68,6 +98,14 @@ Each run boots the bundled Node `v26.13.1` orchestrator against an isolated temp
 | **Batch 2** | Post-rebuild cold V8 code cache |        `5` |    **`1,015 ms`** |       `145 ms` | `893 ms` / `1,038 ms` | `851 ms` / `1,066 ms` | **`432.2–432.4 MiB`** (`0.27–0.69 MiB`) |              `2.43%–2.45%` |
 
 ### Live `/Applications/Orbis.app` Process Snapshots
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../../.github/readme/benchmarks/bench-tray-unload-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="../../.github/readme/benchmarks/bench-tray-unload-light.svg" />
+    <img src="../../.github/readme/benchmarks/bench-tray-unload-light.svg" width="100%" alt="Orbis 180-second tray auto-unload memory curve showing UI WebView eviction to 0 MiB while keeping the Rust shell, Node orchestrator, and voice daemon alive" />
+  </picture>
+</p>
 
 | Workload State                      | Rust Tauri v2 Shell                      | Node Orchestrator (`v26.13.1`)             | Core Combined RSS | UI WebView (`WKWebView`)                 | Notes                                                                      |
 | ----------------------------------- | ---------------------------------------- | ------------------------------------------ | ----------------: | ---------------------------------------- | -------------------------------------------------------------------------- |

@@ -2,7 +2,7 @@
 import { getImage } from "astro:assets";
 import socialCard from "../assets/social-card.webp";
 import "../styles/apple.css";
-import { GITHUB_REPOSITORY_URL } from "../lib/site";
+import { GITHUB_REPOSITORY_URL, withBase } from "../lib/site";
 import { type JsonLd, jsonLdGraph, organizationJsonLd, websiteJsonLd } from "../lib/seo";
 import { messagesFor } from "../i18n";
 import {
@@ -64,9 +64,12 @@ const {
 
 const currentLocale = localeInfo(locale);
 const homeHref = localizedHref(locale, "/");
-const benchmarksHref = homeHref === "/" ? "/#benchmarks" : `${homeHref}#benchmarks`;
-const paperHref = "/paper";
-const docsHref = "/docs";
+const benchmarksHref = `${homeHref.endsWith("/") ? homeHref : `${homeHref}/`}#benchmarks`;
+const paperHref = withBase("/paper");
+const docsHref = withBase("/docs");
+const privacyHref = withBase("/privacy-policy");
+const termsHref = withBase("/terms-of-service");
+const securityHref = withBase("/security-policy");
 const downloadHref = localizedHref(locale, "/download");
 
 const navItems = [
@@ -96,7 +99,7 @@ const socialImage = await getImage({
 const socialImageUrl = new URL(socialImage.src, Astro.site);
 const socialImageAlt =
   t.socialImageAlt ?? "Orbis: the native Rust desktop control plane for coding agents.";
-const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
+const canonicalUrl = new URL(Astro.url.pathname, Astro.site).href;
 ---
 
 <html
@@ -133,12 +136,12 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
     <meta name="twitter:description" content={description} />
     <meta name="twitter:image" content={socialImageUrl} />
     <meta name="twitter:image:alt" content={socialImageAlt} />
-    <link rel="icon" href="/orbis-logo.svg" type="image/svg+xml" />
-    <link rel="icon" href="/favicon.ico" sizes="48x48" />
-    <link rel="icon" type="image/png" href="/favicon-32x32.png" sizes="32x32" />
-    <link rel="icon" type="image/png" href="/favicon-16x16.png" sizes="16x16" />
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <link rel="sitemap" type="application/xml" href="/sitemap.xml" />
+    <link rel="icon" href={withBase("/orbis-logo.svg")} type="image/svg+xml" />
+    <link rel="icon" href={withBase("/favicon.ico")} sizes="48x48" />
+    <link rel="icon" type="image/png" href={withBase("/favicon-32x32.png")} sizes="32x32" />
+    <link rel="icon" type="image/png" href={withBase("/favicon-16x16.png")} sizes="16x16" />
+    <link rel="apple-touch-icon" href={withBase("/apple-touch-icon.png")} />
+    <link rel="sitemap" type="application/xml" href={withBase("/sitemap.xml")} />
     {!noindex && (
       <>
         {alternates.map((entry) => <link rel="alternate" hreflang={entry.hreflang} href={entry.href} />)}
@@ -153,7 +156,7 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
       <header class="nav" data-nav>
         <div class="nav-inner">
           <a href={homeHref} class="nav-brand" aria-label={t.homeLabel ?? "Orbis home"}>
-            <img src="/orbis-logo.svg" alt="" width="20" height="20" class="nav-brand-mark" />
+            <img src={withBase("/orbis-logo.svg")} alt="" width="20" height="20" class="nav-brand-mark" />
             <span class="nav-brand-name">Orbis</span>
           </a>
 
@@ -336,7 +339,7 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
         <div class="footer-inner">
           <div class="footer-brand">
             <img
-              src="/orbis-logo.svg"
+              src={withBase("/orbis-logo.svg")}
               alt=""
               width="18"
               height="18"
@@ -354,9 +357,9 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
             <a href={GITHUB_REPOSITORY_URL} target="_blank" rel="noopener noreferrer">
               {t.github ?? "GitHub"}
             </a>
-            <a href="/privacy-policy">{t.privacy ?? "Privacy"}</a>
-            <a href="/terms-of-service">{t.terms ?? "Terms"}</a>
-            <a href="/security-policy">{t.security ?? "Security"}</a>
+            <a href={privacyHref}>{t.privacy ?? "Privacy"}</a>
+            <a href={termsHref}>{t.terms ?? "Terms"}</a>
+            <a href={securityHref}>{t.security ?? "Security"}</a>
           </div>
         </div>
       </footer>

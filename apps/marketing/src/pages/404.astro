@@ -1,5 +1,6 @@
 ---
 import Layout from "../layouts/Layout.astro";
+import { withBase } from "../lib/site";
 ---
 
 <Layout title="Page not found | Orbis" description="This page does not exist on orbis.pages.dev." noindex>
@@ -11,8 +12,8 @@ import Layout from "../layouts/Layout.astro";
       the documentation.
     </p>
     <div class="not-found-actions">
-      <a class="btn btn-primary btn-lg" href="/">Back to Orbis</a>
-      <a class="btn btn-ghost btn-lg" href="/docs">Read Docs</a>
+      <a class="btn btn-primary btn-lg" href={withBase("/")}>Back to Orbis</a>
+      <a class="btn btn-ghost btn-lg" href={withBase("/docs")}>Read Docs</a>
     </div>
   </section>
 </Layout>

@@ -1,6 +1,6 @@
-import { GITHUB_REPOSITORY_URL, ORBIS_SITE_ORIGIN, RELEASES_URL } from "./site";
+import { GITHUB_REPOSITORY_URL, RELEASES_URL, withBase } from "./site";
 
-export const SITE_ORIGIN = ORBIS_SITE_ORIGIN;
+export const SITE_ORIGIN = "https://gariqz.github.io";
 export const SITE_NAME = "Orbis";
 export const SITE_TAGLINE = "The native Rust control plane for coding agents";
 export const ORGANIZATION_NAME = "Orbis";
@@ -13,7 +13,8 @@ const ORGANIZATION_ID = `${SITE_ORIGIN}/#organization`;
 const WEBSITE_ID = `${SITE_ORIGIN}/#website`;
 const SOFTWARE_ID = `${SITE_ORIGIN}/#software`;
 
-export const absoluteUrl = (pathname: string): string => new URL(pathname, SITE_ORIGIN).href;
+export const absoluteUrl = (pathname: string): string =>
+  new URL(withBase(pathname), SITE_ORIGIN).href;
 
 export const organizationJsonLd = (): JsonLd => ({
   "@type": "Organization",

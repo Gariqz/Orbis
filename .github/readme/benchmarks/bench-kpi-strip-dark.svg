@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="148" viewBox="0 0 1120 148" role="img" aria-label="Orbis verified key performance metrics">
+  <rect x="0.5" y="0.5" width="1119" height="147" rx="18" fill="#0D1117" stroke="#30363D" stroke-width="1"/>
+  <rect x="17" y="16" width="206" height="116" rx="12" fill="#161B22" stroke="#30363D" stroke-width="1"/>
+  <rect x="32" y="29" width="24" height="3" rx="1.5" fill="#2997FF"/>
+  <text x="32" y="63" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="27" font-weight="700" letter-spacing="-0.6" fill="#F0F6FC">68.5 MiB</text>
+  <text x="32" y="89" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#F0F6FC">Rust Shell (Tray)</text>
+  <text x="32" y="110" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.75" font-weight="400" fill="#8B949E">0.0% quiet idle CPU</text>
+  <rect x="237" y="16" width="206" height="116" rx="12" fill="#161B22" stroke="#30363D" stroke-width="1"/>
+  <rect x="252" y="29" width="24" height="3" rx="1.5" fill="#2997FF"/>
+  <text x="252" y="63" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="27" font-weight="700" letter-spacing="-0.6" fill="#F0F6FC">217.3 MiB</text>
+  <text x="252" y="89" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#F0F6FC">Settled Standby</text>
+  <text x="252" y="110" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.75" font-weight="400" fill="#8B949E">Shell + orchestrator · 0.1% CPU</text>
+  <rect x="457" y="16" width="206" height="116" rx="12" fill="#161B22" stroke="#30363D" stroke-width="1"/>
+  <rect x="472" y="29" width="24" height="3" rx="1.5" fill="#3FB950"/>
+  <text x="472" y="63" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="27" font-weight="700" letter-spacing="-0.6" fill="#3FB950">0 MiB</text>
+  <text x="472" y="89" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#F0F6FC">UI WebView in Tray</text>
+  <text x="472" y="110" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.75" font-weight="400" fill="#8B949E">Evicted at 180s auto-unload</text>
+  <rect x="677" y="16" width="206" height="116" rx="12" fill="#161B22" stroke="#30363D" stroke-width="1"/>
+  <rect x="692" y="29" width="24" height="3" rx="1.5" fill="#2997FF"/>
+  <text x="692" y="63" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="27" font-weight="700" letter-spacing="-0.6" fill="#F0F6FC">804 ms</text>
+  <text x="692" y="89" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#F0F6FC">Cold Start Median</text>
+  <text x="692" y="110" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.75" font-weight="400" fill="#8B949E">Warm FS N=5 · 131 migrations</text>
+  <rect x="897" y="16" width="206" height="116" rx="12" fill="#161B22" stroke="#30363D" stroke-width="1"/>
+  <rect x="912" y="29" width="24" height="3" rx="1.5" fill="#2997FF"/>
+  <text x="912" y="63" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="27" font-weight="700" letter-spacing="-0.6" fill="#F0F6FC">170.4 MiB</text>
+  <text x="912" y="89" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#F0F6FC">macOS arm64 DMG</text>
+  <text x="912" y="110" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.75" font-weight="400" fill="#8B949E">Win NSIS 158.4 / 185.7 MiB</text>
+</svg>

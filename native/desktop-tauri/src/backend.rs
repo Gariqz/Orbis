@@ -32,8 +32,17 @@ const BEARER_RETRY_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_RECENT_STDERR_LINES: usize = 40;
 const STDERR_EXCERPT_LINES: usize = 6;
 const MAX_LOG_FILE_BYTES: u64 = 2 * 1024 * 1024;
+const DEFAULT_NODE_MAX_OLD_SPACE_MB: u32 = 768;
+const MIN_NODE_MAX_OLD_SPACE_MB: u32 = 256;
+const MAX_NODE_MAX_OLD_SPACE_MB: u32 = 8192;
 const QUARANTINE_CHECK_TIMEOUT: Duration = Duration::from_secs(3);
 const QUARANTINE_ERROR_PREFIX: &str = "[ORBIS_MACOS_QUARANTINE]";
+
+pub fn resolve_node_max_old_space_mb(raw: Option<&str>) -> u32 {
+    raw.and_then(|value| value.trim().parse::<u32>().ok())
+        .map(|mb| mb.clamp(MIN_NODE_MAX_OLD_SPACE_MB, MAX_NODE_MAX_OLD_SPACE_MB))
+        .unwrap_or(DEFAULT_NODE_MAX_OLD_SPACE_MB)
+}
 
 pub fn backend_log_path(paths: &T3Paths) -> PathBuf {
     let state_dir = paths
@@ -515,8 +524,14 @@ impl BackendManager {
             msg
         })?;
 
+        let max_old_space_mb = resolve_node_max_old_space_mb(
+            std::env::var("ORBIS_SERVER_MAX_OLD_SPACE_MB")
+                .ok()
+                .as_deref(),
+        );
         let mut cmd = Command::new(&node_bin);
-        cmd.arg(&server_entry)
+        cmd.arg(format!("--max-old-space-size={max_old_space_mb}"))
+            .arg(&server_entry)
             .arg("--bootstrap-fd")
             .arg("0")
             .current_dir(&server_cwd)
@@ -532,6 +547,10 @@ impl BackendManager {
             .env_remove("T3CODE_BOOTSTRAP_FD")
             .env_remove("ORBIS_OS_CONTROL_PORT")
             .env_remove("ORBIS_OS_CONTROL_SECRET");
+
+        if std::env::var_os("UV_THREADPOOL_SIZE").is_none() {
+            cmd.env("UV_THREADPOOL_SIZE", "4");
+        }
 
         if let Some(cfg) = os_control.filter(|c| c.port > 0 && !c.secret.is_empty()) {
             cmd.env("ORBIS_OS_CONTROL_PORT", cfg.port.to_string())
@@ -553,7 +572,7 @@ impl BackendManager {
                 )
             } else {
                 format!(
-                    "Failed to spawn T3 server (`{}` `{}`): {err}",
+                    "Failed to spawn Orbis server (`{}` `{}`): {err}",
                     node_bin.display(),
                     server_entry.display()
                 )
@@ -588,7 +607,7 @@ impl BackendManager {
                         append_log_line(&stdout_log, "stdout", &line);
                     }
                     if cfg!(debug_assertions) {
-                        eprintln!("[t3-server] {line}");
+                        eprintln!("[orbis-server] {line}");
                     }
                 }
             });
@@ -599,7 +618,7 @@ impl BackendManager {
             tokio::spawn(async move {
                 let mut lines = BufReader::new(stderr).lines();
                 while let Ok(Some(line)) = lines.next_line().await {
-                    eprintln!("[t3-server:err] {line}");
+                    eprintln!("[orbis-server:err] {line}");
                     push_recent_stderr(&stderr_buf, line.clone());
                     append_log_line(&stderr_log, "stderr", &line);
                 }
@@ -1084,5 +1103,16 @@ mod tests {
         assert!(msg.contains("Recent stderr:"));
         assert!(msg.contains("err-49"));
         assert!(!msg.contains("err-10"));
+    }
+
+    #[test]
+    fn resolve_node_max_old_space_mb_defaults_clamps_and_handles_invalid() {
+        assert_eq!(resolve_node_max_old_space_mb(None), 768);
+        assert_eq!(resolve_node_max_old_space_mb(Some("1024")), 1024);
+        assert_eq!(resolve_node_max_old_space_mb(Some("  1536  ")), 1536);
+        assert_eq!(resolve_node_max_old_space_mb(Some("64")), 256);
+        assert_eq!(resolve_node_max_old_space_mb(Some("16384")), 8192);
+        assert_eq!(resolve_node_max_old_space_mb(Some("not-a-number")), 768);
+        assert_eq!(resolve_node_max_old_space_mb(Some("")), 768);
     }
 }

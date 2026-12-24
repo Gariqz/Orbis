@@ -1,7 +1,11 @@
-export const GITHUB_REPOSITORY_URL = "https://github.com/pingdotgg/t3code";
+export const GITHUB_REPO = "Gariqz/Orbis";
+export const GITHUB_REPOSITORY_URL = "https://github.com/Gariqz/Orbis";
+export const RELEASES_URL = "https://github.com/Gariqz/Orbis/releases";
+export const RELEASES_LATEST_URL = "https://github.com/Gariqz/Orbis/releases/latest";
 
-export const IOS_APP_STORE_URL =
-  "https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824";
+export const MACOS_INSTALL_CMD =
+  "curl -fsSL https://raw.githubusercontent.com/Gariqz/Orbis/main/scripts/install-macos.sh | bash";
 
-export const ANDROID_PLAY_STORE_URL =
-  "https://play.google.com/store/apps/details?id=com.t3tools.t3code";
+export const ORBIS_PAPER_PDF_URL = "/papers/Orbis-Systems-Benchmark-2026.pdf";
+export const ORBIS_RELEASE_FALLBACK_VERSION = "v0.5.1";
+export const ORBIS_SITE_ORIGIN = "https://orbis.pages.dev";

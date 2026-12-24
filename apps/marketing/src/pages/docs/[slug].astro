@@ -1,0 +1,19 @@
+---
+import DocsLayout from "../../components/docs/DocsLayout.astro";
+import { DOCS_PAGES, type DocPage } from "../../data/docs";
+
+export function getStaticPaths() {
+  return DOCS_PAGES.map((page) => ({
+    params: { slug: page.slug },
+    props: { page },
+  }));
+}
+
+interface Props {
+  readonly page: DocPage;
+}
+
+const { page } = Astro.props;
+---
+
+<DocsLayout page={page} />

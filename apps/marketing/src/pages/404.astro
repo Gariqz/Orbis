@@ -2,31 +2,35 @@
 import Layout from "../layouts/Layout.astro";
 ---
 
-<Layout title="Page not found | T3 Code" description="This page does not exist on t3.codes." noindex>
+<Layout title="Page not found | Orbis" description="This page does not exist on orbis.pages.dev." noindex>
   <section class="not-found container">
     <p class="eyebrow">404</p>
-    <h1 class="display">This page does not exist.</h1>
+    <h1 class="display">Page not found.</h1>
     <p class="not-found-lede">
-      t3.codes is the only official T3 Code website. Download builds from this site, GitHub releases,
-      or the app stores.
+      The page you requested does not exist on <code>orbis.pages.dev</code>. Return home or browse
+      the documentation.
     </p>
     <div class="not-found-actions">
-      <a class="btn btn-primary btn-lg" href="/download">Download T3 Code</a>
-      <a class="btn btn-ghost btn-lg" href="/">Home</a>
+      <a class="btn btn-primary btn-lg" href="/">Back to Orbis</a>
+      <a class="btn btn-ghost btn-lg" href="/docs">Read Docs</a>
     </div>
   </section>
 </Layout>
 
 <style>
   .not-found {
-    padding-top: 18vh;
-    padding-bottom: 18vh;
-    max-width: 720px;
+    margin: 0 auto;
+    padding: clamp(96px, 18vh, 180px) 24px;
+    max-width: 640px;
+    text-align: center;
+    color: var(--fg);
   }
 
   .not-found h1 {
     margin: 14px 0 18px;
+    color: var(--fg);
     font-size: clamp(2.25rem, 5vw, 3.5rem);
+    letter-spacing: -0.03em;
   }
 
   .not-found-lede {
@@ -35,9 +39,16 @@ import Layout from "../layouts/Layout.astro";
     line-height: 1.7;
   }
 
+  .not-found-lede code {
+    color: var(--fg);
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 0.92em;
+  }
+
   .not-found-actions {
     display: flex;
     flex-wrap: wrap;
+    justify-content: center;
     gap: 12px;
     margin-top: 32px;
   }

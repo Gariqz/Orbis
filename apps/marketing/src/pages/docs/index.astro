@@ -1,0 +1,267 @@
+---
+import Layout from "../../layouts/Layout.astro";
+import DocsSearch from "../../components/docs/DocsSearch.astro";
+import { DOCS_CATEGORIES, DOCS_PAGES } from "../../data/docs";
+import { breadcrumbJsonLd } from "../../lib/seo";
+
+const groupedPages = DOCS_CATEGORIES.map((category) => ({
+  category,
+  pages: DOCS_PAGES.filter((page) => page.category === category),
+}));
+
+const jsonLd = [
+  breadcrumbJsonLd([
+    { name: "Orbis", path: "/" },
+    { name: "Docs", path: "/docs" },
+  ]),
+];
+---
+
+<Layout
+  title="Documentation | Orbis"
+  description="Guides for installing Orbis, using Orbis Live Voice, Plan → Build workflows, verification gates, remote pairing, Privacy Firewall, and benchmark reproducibility."
+  jsonLd={jsonLd}
+  smoothScroll={false}
+>
+  <div class="docs-hub container">
+    <header class="docs-hub-hero">
+      <p class="eyebrow">Orbis Documentation</p>
+      <h1 class="display-lg docs-hub-title">Clear guides for every workflow.</h1>
+      <p class="lead docs-hub-lead">
+        Install Orbis in one command, speak hands-free with zero-byte standby, enforce server-side
+        verification gates, and reproduce our Apple M4 systems benchmarks.
+      </p>
+
+      <div class="docs-hub-actions">
+        <button
+          type="button"
+          class="docs-hub-search"
+          data-docs-search-trigger
+          aria-label="Search all documentation guides (Command K)"
+        >
+          <span class="docs-hub-search-left">
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="11" cy="11" r="7.5" />
+              <path d="m20 20-3.8-3.8" />
+            </svg>
+            <span>Search all 8 guides…</span>
+          </span>
+          <kbd>⌘K</kbd>
+        </button>
+
+        <div class="docs-hub-jump">
+          <a href="/docs/quick-start" class="btn btn-primary btn-sm">Quick Start</a>
+          <a href="/download" class="btn btn-secondary btn-sm">Download</a>
+          <a href="/paper" class="btn btn-ghost btn-sm">Research Paper</a>
+        </div>
+      </div>
+    </header>
+
+    <div class="docs-hub-categories">
+      {groupedPages.map((group) => (
+        <section class="docs-hub-group" aria-labelledby={`cat-${group.category.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}>
+          <div class="docs-hub-group-head">
+            <h2
+              id={`cat-${group.category.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}
+              class="docs-hub-group-title"
+            >
+              {group.category}
+            </h2>
+            <span class="pill-badge">{group.pages.length} {group.pages.length === 1 ? "guide" : "guides"}</span>
+          </div>
+
+          <div class="docs-hub-cards">
+            {group.pages.map((page) => (
+              <a href={`/docs/${page.slug}`} class="hairline-card docs-hub-card">
+                <div class="docs-hub-card-top">
+                  <span class="eyebrow">{page.readTime}</span>
+                  <span class="docs-hub-card-arrow" aria-hidden="true">→</span>
+                </div>
+                <h3 class="docs-hub-card-title">{page.title}</h3>
+                <p class="docs-hub-card-summary">{page.summary}</p>
+                <p class="docs-hub-card-meta">
+                  {page.sections.length} sections
+                </p>
+              </a>
+            ))}
+          </div>
+        </section>
+      ))}
+    </div>
+  </div>
+
+  <DocsSearch />
+</Layout>
+
+<style>
+  .docs-hub {
+    padding-top: clamp(40px, 6vw, 72px);
+    padding-bottom: 96px;
+  }
+
+  .docs-hub-hero {
+    max-width: 720px;
+    padding-bottom: 40px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .docs-hub-title {
+    margin-top: 12px;
+  }
+
+  .docs-hub-lead {
+    margin-top: 16px;
+  }
+
+  .docs-hub-actions {
+    margin-top: 28px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .docs-hub-search {
+    flex: 1 1 280px;
+    max-width: 380px;
+    height: 42px;
+    padding: 0 14px;
+    border-radius: 999px;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-elev);
+    color: var(--fg-muted);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 14px;
+    box-shadow: var(--shadow-sm);
+    transition: border-color 0.16s ease, color 0.16s ease;
+  }
+
+  .docs-hub-search:hover {
+    color: var(--fg);
+    border-color: var(--accent);
+  }
+
+  .docs-hub-search-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .docs-hub-search kbd {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 22px;
+    padding: 0 7px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--bg-soft);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--fg-subtle);
+  }
+
+  .docs-hub-jump {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .docs-hub-categories {
+    margin-top: 44px;
+    display: grid;
+    gap: 44px;
+  }
+
+  .docs-hub-group-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+
+  .docs-hub-group-title {
+    font-size: 1.25rem;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    color: var(--fg);
+  }
+
+  .docs-hub-cards {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+
+  .docs-hub-card {
+    padding: 20px 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    transition: border-color 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease;
+  }
+
+  .docs-hub-card:hover {
+    border-color: var(--border-strong);
+    box-shadow: var(--shadow-md);
+    transform: translateY(-2px);
+  }
+
+  .docs-hub-card-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .docs-hub-card-arrow {
+    color: var(--fg-subtle);
+    transition: color 0.16s ease, transform 0.16s ease;
+  }
+
+  .docs-hub-card:hover .docs-hub-card-arrow {
+    color: var(--accent);
+    transform: translateX(2px);
+  }
+
+  .docs-hub-card-title {
+    font-size: 1.05rem;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    color: var(--fg);
+  }
+
+  .docs-hub-card-summary {
+    font-size: 14px;
+    line-height: 1.55;
+    color: var(--fg-muted);
+  }
+
+  .docs-hub-card-meta {
+    margin-top: auto;
+    padding-top: 6px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--fg-subtle);
+  }
+
+  @media (max-width: 760px) {
+    .docs-hub-cards {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>

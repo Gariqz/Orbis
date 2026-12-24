@@ -1,0 +1,521 @@
+---
+import type { Messages } from "../../i18n/en";
+
+interface Props {
+  t: Messages["home"];
+}
+
+const { t } = Astro.props;
+
+const providers = [
+  {
+    name: "Claude Code",
+    auth: "claude auth",
+    icon: "/harnesses/claude-ai-icon.svg",
+    adaptiveLight: false,
+  },
+  {
+    name: "Codex CLI",
+    auth: "codex login",
+    icon: "/harnesses/openai_dark.svg",
+    adaptiveLight: true,
+  },
+  {
+    name: "Antigravity",
+    auth: "Google OAuth",
+    icon: "/harnesses/antigravity.svg",
+    adaptiveLight: false,
+  },
+  {
+    name: "OpenCode",
+    auth: "opencode auth",
+    icon: "/harnesses/opencode-dark.svg",
+    adaptiveLight: true,
+  },
+  {
+    name: "Grok Build",
+    auth: "BYO key",
+    icon: "/harnesses/grok-build-light.svg",
+    adaptiveLight: true,
+  },
+] as const;
+
+const extraProviders = ["Cursor", "Kiro", "Pi", "Muse"] as const;
+const gateways = ["Telegram", "Discord", "Slack", "WhatsApp"] as const;
+---
+
+<section class="cap-section surface-soft">
+  <div class="container">
+    <div class="cap-stack" data-stagger>
+      <!-- Beat 1: BYO Subscriptions & Zero Lock-In -->
+      <article class="cap-beat hairline-card" data-stagger-item>
+        <div class="cap-copy">
+          <span class="eyebrow">{t.capabilities[0]?.eyebrow}</span>
+          <h2 class="display-md cap-title">{t.capabilities[0]?.title}</h2>
+          <p class="cap-body">{t.capabilities[0]?.body}</p>
+        </div>
+
+        <div class="cap-visual">
+          <div class="provider-grid">
+            {providers.map((provider) => (
+              <div class="provider-tile">
+                <span class="provider-mark" aria-hidden="true">
+                  <img
+                    src={provider.icon}
+                    alt=""
+                    width="22"
+                    height="22"
+                    loading="lazy"
+                    decoding="async"
+                    class:list={[provider.adaptiveLight && "provider-icon--adaptive"]}
+                  />
+                </span>
+                <span class="provider-meta">
+                  <span class="provider-name">{provider.name}</span>
+                  <span class="provider-auth mono-num">{provider.auth}</span>
+                </span>
+              </div>
+            ))}
+          </div>
+
+          <div class="provider-chips">
+            {extraProviders.map((name) => (
+              <span class="pill-badge provider-chip">{name}</span>
+            ))}
+            <span class="pill-badge provider-chip provider-chip--accent">Auto-failover</span>
+          </div>
+        </div>
+      </article>
+
+      <!-- Beat 2: Strict Plan -> Build & Isolated Worktrees -->
+      <article class="cap-beat hairline-card" data-stagger-item data-workflow-demo>
+        <div class="cap-copy">
+          <span class="eyebrow">{t.capabilities[1]?.eyebrow}</span>
+          <h2 class="display-md cap-title">{t.capabilities[1]?.title}</h2>
+          <p class="cap-body">{t.capabilities[1]?.body}</p>
+
+          <div class="workflow-controls">
+            <div class="segmented" role="tablist" aria-label="Execution mode preview">
+              <button
+                type="button"
+                role="tab"
+                aria-selected="true"
+                data-wf-tab="plan"
+              >
+                Plan (Read-Only)
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected="false"
+                data-wf-tab="build"
+              >
+                Build (Worktree + Gates)
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="cap-visual">
+          <div class="wf-card" data-wf-panel="plan">
+            <div class="wf-head">
+              <span class="wf-pill wf-pill--plan">Read-Only Inspection</span>
+              <span class="mono-num wf-meta">0 files mutated</span>
+            </div>
+            <ul class="wf-rows">
+              <li>
+                <span class="wf-key">Scope</span>
+                <span class="mono-num wf-val">apps/server · packages/contracts</span>
+              </li>
+              <li>
+                <span class="wf-key">Write lock</span>
+                <span class="mono-num wf-val wf-val--ok">Enforced before approval</span>
+              </li>
+              <li>
+                <span class="wf-key">Plan steps</span>
+                <span class="mono-num wf-val">3 steps awaiting sign-off</span>
+              </li>
+            </ul>
+          </div>
+
+          <div class="wf-card" data-wf-panel="build" hidden>
+            <div class="wf-head">
+              <span class="wf-pill wf-pill--build">Isolated Worktree</span>
+              <span class="mono-num wf-meta">wt/feat-auth-gates</span>
+            </div>
+            <ul class="wf-rows">
+              <li>
+                <span class="wf-key">vp run typecheck</span>
+                <span class="mono-num wf-val wf-val--ok">PASS · 0 errors</span>
+              </li>
+              <li>
+                <span class="wf-key">vp test run</span>
+                <span class="mono-num wf-val wf-val--ok">140 / 140 passed</span>
+              </li>
+              <li>
+                <span class="wf-key">Pixel-diff gate</span>
+                <span class="mono-num wf-val wf-val--ok">0.00% delta</span>
+              </li>
+            </ul>
+          </div>
+        </div>
+      </article>
+
+      <!-- Beat 3: Instant 10s QR Mobile & Gateways -->
+      <article class="cap-beat hairline-card" data-stagger-item>
+        <div class="cap-copy">
+          <span class="eyebrow">{t.capabilities[2]?.eyebrow}</span>
+          <h2 class="display-md cap-title">{t.capabilities[2]?.title}</h2>
+          <p class="cap-body">{t.capabilities[2]?.body}</p>
+        </div>
+
+        <div class="cap-visual">
+          <div class="remote-card">
+            <div class="remote-qr-row">
+              <div class="qr-box" aria-hidden="true">
+                <svg width="48" height="48" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M3 3h7v7H3V3zm2 2v3h3V5H5zm9-2h7v7h-7V3zm2 2v3h3V5h-3zM3 14h7v7H3v-7zm2 2v3h3v-3H5zm10-2h2v2h-2v-2zm3 0h3v2h-3v-2zm-3 3h2v4h-2v-4zm3 2h3v2h-3v-2zm0-2h1v1h-1v-1zm2 0h1v1h-1v-1z" />
+                </svg>
+              </div>
+              <div class="remote-pair-meta">
+                <div class="remote-pair-title">10s QR Pair</div>
+                <div class="remote-pair-sub">iOS 16.4+ &amp; Android PWA · Encrypted relay</div>
+              </div>
+              <span class="pill-badge remote-live">
+                <span class="remote-dot" aria-hidden="true"></span>
+                Ready
+              </span>
+            </div>
+
+            <div class="gateway-row">
+              {gateways.map((gw) => (
+                <span class="gateway-chip">
+                  <span class="gateway-dot" aria-hidden="true"></span>
+                  <span>{gw}</span>
+                </span>
+              ))}
+            </div>
+          </div>
+        </div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<script>
+  function initCapabilityWorkflow() {
+    const root = document.querySelector<HTMLElement>("[data-workflow-demo]");
+    if (!root) return;
+    const tabs = Array.from(root.querySelectorAll<HTMLButtonElement>("[data-wf-tab]"));
+    const panels = Array.from(root.querySelectorAll<HTMLElement>("[data-wf-panel]"));
+
+    const select = (mode: string, moveFocus = false) => {
+      tabs.forEach((tab) => {
+        const active = tab.dataset.wfTab === mode;
+        tab.setAttribute("aria-selected", String(active));
+        tab.tabIndex = active ? 0 : -1;
+        if (active && moveFocus) tab.focus();
+      });
+      panels.forEach((panel) => {
+        panel.hidden = panel.dataset.wfPanel !== mode;
+      });
+    };
+
+    tabs.forEach((tab, idx) => {
+      tab.addEventListener("click", () => {
+        if (tab.dataset.wfTab) select(tab.dataset.wfTab, false);
+      });
+      tab.addEventListener("keydown", (event) => {
+        if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+          event.preventDefault();
+          const next = tabs[(idx + 1) % tabs.length];
+          if (next?.dataset.wfTab) select(next.dataset.wfTab, true);
+        }
+      });
+    });
+  }
+
+  initCapabilityWorkflow();
+</script>
+
+<style>
+  .cap-section {
+    padding: clamp(72px, 9vw, 120px) 0;
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .cap-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+  }
+
+  .cap-beat {
+    display: grid;
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+    gap: clamp(24px, 4vw, 48px);
+    align-items: center;
+    padding: clamp(24px, 3.6vw, 40px);
+  }
+
+  .cap-copy {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+  }
+
+  .cap-title {
+    text-wrap: balance;
+  }
+
+  .cap-body {
+    color: var(--fg-muted);
+    font-size: 15.5px;
+    line-height: 1.55;
+    max-width: 48ch;
+  }
+
+  .workflow-controls {
+    margin-top: 8px;
+  }
+
+  /* Provider Strip */
+  .provider-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .provider-tile {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--bg-soft);
+  }
+
+  .provider-mark {
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    background: var(--bg-elev);
+    border: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+
+  .provider-mark img {
+    width: 20px;
+    height: 20px;
+    object-fit: contain;
+  }
+
+  .provider-icon--adaptive {
+    filter: brightness(0) opacity(0.86);
+  }
+
+  :global(:root[data-theme="dark"]) .provider-icon--adaptive {
+    filter: none;
+    opacity: 0.92;
+  }
+
+  .provider-meta {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .provider-name {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--fg);
+    line-height: 1.25;
+  }
+
+  .provider-auth {
+    font-size: 11px;
+    color: var(--fg-subtle);
+  }
+
+  .provider-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 12px;
+  }
+
+  .provider-chip--accent {
+    color: var(--accent);
+    border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+    background: var(--accent-soft);
+  }
+
+  /* Plan -> Build Card */
+  .wf-card,
+  .remote-card {
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--bg-soft);
+    padding: 18px;
+  }
+
+  .wf-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+
+  .wf-pill {
+    display: inline-flex;
+    align-items: center;
+    height: 24px;
+    padding: 0 10px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 600;
+  }
+
+  .wf-pill--plan {
+    background: var(--bg-elev);
+    color: var(--fg);
+    border: 1px solid var(--border-strong);
+  }
+
+  .wf-pill--build {
+    background: var(--accent-soft);
+    color: var(--accent);
+    border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  }
+
+  .wf-meta {
+    font-size: 11.5px;
+    color: var(--fg-subtle);
+  }
+
+  .wf-rows {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .wf-rows li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 9px 12px;
+    border-radius: 8px;
+    background: var(--bg-elev);
+    border: 1px solid var(--border);
+    font-size: 12.5px;
+  }
+
+  .wf-key {
+    color: var(--fg-muted);
+    font-weight: 500;
+  }
+
+  .wf-val {
+    color: var(--fg);
+    text-align: right;
+  }
+
+  .wf-val--ok {
+    color: var(--ok);
+  }
+
+  /* QR & Gateways */
+  .remote-qr-row {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-bottom: 14px;
+  }
+
+  .qr-box {
+    width: 58px;
+    height: 58px;
+    display: grid;
+    place-items: center;
+    border-radius: 12px;
+    background: var(--bg-elev);
+    border: 1px solid var(--border);
+    color: var(--fg);
+    flex-shrink: 0;
+  }
+
+  .remote-pair-meta {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .remote-pair-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--fg);
+  }
+
+  .remote-pair-sub {
+    font-size: 12.5px;
+    color: var(--fg-muted);
+  }
+
+  .remote-live {
+    background: var(--bg-elev);
+    color: var(--ok);
+  }
+
+  .remote-dot,
+  .gateway-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--ok);
+    flex-shrink: 0;
+  }
+
+  .gateway-row {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .gateway-chip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 8px;
+    border-radius: 8px;
+    background: var(--bg-elev);
+    border: 1px solid var(--border);
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--fg);
+  }
+
+  @media (max-width: 860px) {
+    .cap-beat {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  @media (max-width: 520px) {
+    .provider-grid {
+      grid-template-columns: 1fr;
+    }
+
+    .gateway-row {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+</style>

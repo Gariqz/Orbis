@@ -11,7 +11,8 @@
 <p align="center">
   <a href="#download">Download</a> ·
   <a href="#benchmarks">Benchmarks</a> ·
-  <a href="./docs/benchmarks/Orbis-Systems-Benchmark-2026.pdf">Research Paper</a> ·
+  <a href="./docs/benchmarks/Orbis-Systems-Benchmark-2026.pdf">Research Paper (PDF)</a> ·
+  <a href="./docs/user/benchmarks.md">Methodology</a> ·
   <a href="#why-orbis">Why Orbis</a> ·
   <a href="#capabilities">Capabilities</a> ·
   <a href="#interface-showcase">Showcase</a> ·
@@ -42,6 +43,7 @@ Prebuilt desktop installers and release checksums are published on [GitHub Relea
 - **Windows (`x64` &amp; `arm64`, No-UAC `.exe`):** `Orbis-Rust-0.4.2-x64-setup.exe` (`185.7 MiB`) and `Orbis-Rust-0.4.2-arm64-setup.exe` (`158.4 MiB`) — per-user NSIS installers with self-contained Node.js and shared WebView2 support (no Node.js pre-install or admin UAC prompt; unsigned builds may show Windows SmartScreen **More info → Run anyway**).
 - **Mobile &amp; Web (iOS `16.4+` / iPhone 11+ &amp; Android):** Scan the **Instant 10-second QR PWA** in **Settings** or onboarding (no App Store install required), or install the prebuilt **Android `.apk`** from [GitHub Releases](https://github.com/Gariqz/Orbis/releases/latest) over **Orbis Tunnel / Tailscale / LAN**.
 - **Interactive In-App Updater:** Polls `Gariqz/Orbis` releases every 30 minutes (plus focus checks with a 15-minute cooldown) with a floating update toast, changelog modal, live download progress, **Remind in 24h** / **Skip version** controls, **Settings → About**, **`Cmd+K` → Check for Updates**, and fail-closed `SHA256SUMS.txt` verification.
+- **`v0.5.2` Runtime &amp; CI Hardening:** Ships default `auto-unload` (`180s`), bounded V8 (`768 MiB`) &amp; SQLite (`32 MiB` WAL / `8 MiB` cache) ceilings, and hardened cross-platform CI (macOS, Windows `x64`/`arm64`, Linux, Android).
 
 ---
 
@@ -87,7 +89,7 @@ Measured on **Orbis `v0.5.1`** running on an **Apple M4 (`arm64`, 10-core, `16 G
 
 - **Formal US-Letter Research Paper (PDF):** [`docs/benchmarks/Orbis-Systems-Benchmark-2026.pdf`](./docs/benchmarks/Orbis-Systems-Benchmark-2026.pdf) (`ORBIS-TR-2026-01`)
 - **Methodology &amp; Raw Summary:** [`docs/user/benchmarks.md`](./docs/user/benchmarks.md)
-- **Reproduce Locally:** `bash scripts/bench-orbis.sh` (or `bash scripts/bench-orbis.sh --json`)
+- **Reproduce Locally:** `bash scripts/bench-orbis.sh` (or `bash scripts/bench-orbis.sh --json`) on macOS/Linux, or `pwsh -File scripts/bench-orbis.ps1` on Windows
 
 ---
 

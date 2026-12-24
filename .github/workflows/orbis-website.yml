@@ -1,0 +1,62 @@
+name: Orbis Website
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "apps/marketing/**"
+      - "docs/benchmarks/Orbis-Systems-Benchmark-2026.pdf"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-website:
+    name: Build & Deploy Website
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Build marketing site
+        shell: bash
+        run: vp run --filter @t3tools/marketing build
+
+      - name: Check Cloudflare Pages credentials
+        id: cf
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${CLOUDFLARE_API_TOKEN:-}" && -n "${CLOUDFLARE_ACCOUNT_ID:-}" ]]; then
+            echo "has_cf_creds=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_cf_creds=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Deploy to Cloudflare Pages
+        if: steps.cf.outputs.has_cf_creds == 'true'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy apps/marketing/dist --project-name=orbis --branch=main
+
+      - name: Notice when Cloudflare Pages secrets are unset
+        if: steps.cf.outputs.has_cf_creds != 'true'
+        shell: bash
+        run: echo "Cloudflare Pages secrets not configured; build verified without deploying."

@@ -98,6 +98,8 @@ Each run boots the bundled Node `v26.13.1` orchestrator against an isolated temp
 
 Run the read-only benchmark suite from the repository root:
 
+**macOS / Linux:**
+
 ```bash
 # Human-readable Markdown summary
 bash scripts/bench-orbis.sh
@@ -107,3 +109,15 @@ bash scripts/bench-orbis.sh --json
 ```
 
 Optional flag: `--runs N` adjusts the number of isolated cold-start iterations (default: `5`).
+
+**Windows 11 (`x64` &amp; `arm64`, PowerShell):**
+
+```powershell
+# Human-readable Markdown summary
+powershell -ExecutionPolicy Bypass -File scripts/bench-orbis.ps1
+
+# Machine-readable JSON output
+pwsh -File scripts/bench-orbis.ps1 -Json
+```
+
+Because the Windows 11 runtime figures above are currently estimated shared-WebView2 ranges (`Est. Shared-WebView2 Range`), contributors on Windows 11 can use `scripts/bench-orbis.ps1` to capture and submit physical measurements.

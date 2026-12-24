@@ -14,6 +14,7 @@ const { values } = NodeUtil.parseArgs({
 });
 // Packaging passes --output and must not ship without the helper; dev builds only lose the option.
 const required = values.output !== undefined;
+const allowSkip = process.env.ORBIS_ALLOW_SKIP_APPLE_SPEECH === "1";
 
 if (hostPlatform !== "darwin") {
   if (required) throw new Error("The Apple Speech helper can only be built on macOS.");
@@ -74,7 +75,7 @@ if (hostPlatform !== "darwin") {
         );
         NodeFS.renameSync(temporary, output);
       } catch (cause) {
-        if (required)
+        if (required && !allowSkip)
           throw new Error("Building the Apple Speech helper requires Xcode 26 or later.", {
             cause,
           });

@@ -29,7 +29,29 @@ export const APP_STAGE_LABEL =
 export const APP_DISPLAY_NAME =
   injectedDesktopAppBranding?.displayName ??
   formatAppDisplayName({ baseName: APP_BASE_NAME, stageLabel: APP_STAGE_LABEL });
-export const APP_VERSION = import.meta.env.APP_VERSION || "0.0.0";
+interface TauriInitWindow extends Window {
+  __T3_TAURI_INIT__?: {
+    readonly appVersion?: unknown;
+  };
+}
+
+export function resolveAppVersion(
+  win: Pick<TauriInitWindow, "__T3_TAURI_INIT__"> | undefined = typeof window === "undefined"
+    ? undefined
+    : (window as TauriInitWindow),
+  envVersion: string | undefined = import.meta.env.APP_VERSION,
+): string {
+  const tauriVersion = win?.__T3_TAURI_INIT__?.appVersion;
+  if (typeof tauriVersion === "string") {
+    const trimmed = tauriVersion.trim();
+    if (trimmed.length > 0) {
+      return trimmed;
+    }
+  }
+  return envVersion?.trim() || "0.0.0";
+}
+
+export const APP_VERSION = resolveAppVersion();
 export const DESKTOP_DOWNLOAD_URL = "https://github.com/Gariqz/Orbis/releases";
 // Points to the latest Orbis release page for mobile app and Android APK downloads.
 export const MOBILE_APP_URL = "https://github.com/Gariqz/Orbis/releases/latest";

@@ -319,7 +319,11 @@ it.effect(
   "bestAvailableProvider returns null when no keys exist and respects reuseProviderCredentials",
   () =>
     Effect.gen(function* () {
-      const emptyService = yield* buildBestAvailableService();
+      const emptyService = yield* buildBestAvailableService({
+        orbisVoice: {
+          relaySttUrl: "off",
+        } as ServerSettingsContract["orbisVoice"],
+      });
       expect(yield* emptyService.bestAvailableProvider()).toBeNull();
       expect(
         yield* emptyService.bestAvailableProvider({ reuseProviderCredentials: false }),
@@ -331,7 +335,13 @@ it.effect(
         ),
       ).toBeNull();
 
+      const defaultRelayService = yield* buildBestAvailableService();
+      expect(yield* defaultRelayService.bestAvailableProvider()).toBe("relay");
+
       const reusedOnlyService = yield* buildBestAvailableService({
+        orbisVoice: {
+          relaySttUrl: "off",
+        } as ServerSettingsContract["orbisVoice"],
         messagingGateways: {
           imageGeneration: {
             geminiApiKey: "gem-only-key",
@@ -704,16 +714,29 @@ it.effect(
       expect(upstream.mock.calls.length).toBe(callsBeforeByo + 1);
       expect(String(upstream.mock.calls[callsBeforeByo]![0])).toContain("api.groq.com");
 
-      // hasAvailableStt helper checks BYO and valid relay URLs
+      // hasAvailableStt helper checks BYO, built-in relay fallback, and explicit disable/validation
       const baseSettings = yield* ServerSettings.ServerSettingsService.pipe(
         Effect.flatMap((s) => s.getSettings),
         Effect.provide(ServerSettings.ServerSettingsService.layerTest()),
       );
-      expect(CloudSpeech.hasAvailableStt(baseSettings)).toBe(false);
+      expect(CloudSpeech.hasAvailableStt(baseSettings)).toBe(true);
+      expect(
+        CloudSpeech.hasAvailableStt({
+          ...baseSettings,
+          orbisVoice: { ...baseSettings.orbisVoice, relaySttUrl: "off" },
+        }),
+      ).toBe(false);
+      expect(
+        CloudSpeech.hasAvailableStt({
+          ...baseSettings,
+          orbisVoice: { ...baseSettings.orbisVoice, relaySttUrl: "none" },
+        }),
+      ).toBe(false);
       expect(
         CloudSpeech.hasAvailableStt({
           ...baseSettings,
           cloudSpeechCredentials: { ...baseSettings.cloudSpeechCredentials, groq: "gsk-123" },
+          orbisVoice: { ...baseSettings.orbisVoice, relaySttUrl: "off" },
         }),
       ).toBe(true);
       expect(

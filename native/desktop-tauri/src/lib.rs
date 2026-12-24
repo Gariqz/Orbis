@@ -218,6 +218,11 @@ fn build_voice_hud_init_script() -> String {
     format!(
         r##"(() => {{
   if (typeof window === "undefined") return;
+  window.__ORBIS_VOICE_HUD__ = true;
+  try {{
+    document.documentElement.style.background = "transparent";
+    document.documentElement.style.backgroundColor = "transparent";
+  }} catch {{}}
   try {{ window.history.replaceState(null, "", "/voice-hud"); }} catch {{}}
   window.location.hash = "#/voice-hud";
   if (window.desktopBridge) return;
@@ -1840,6 +1845,8 @@ mod tests {
     #[test]
     fn voice_hud_init_script_exposes_minimal_hud_bridge_and_route() {
         let script = build_voice_hud_init_script();
+        assert!(script.contains("window.__ORBIS_VOICE_HUD__ = true"));
+        assert!(script.contains("document.documentElement.style.background = \"transparent\""));
         assert!(script.contains("/voice-hud"));
         assert!(script.contains("#/voice-hud"));
         assert!(script.contains("getVoiceHudState"));

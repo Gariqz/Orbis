@@ -16,6 +16,32 @@ use crate::voice_daemon::{DaemonPhase, VoiceDaemonConfig, VoiceDaemonHandle, Voi
 
 pub const DEFAULT_VOICE_HOTKEY: &str = "CmdOrCtrl+Shift+O";
 pub const VOICE_CAPTURE_EVENT: &str = "orbis:voice-capture-trigger";
+const MIC_PERMISSION_DENIED_HUD_MESSAGE: &str =
+    "Microphone access denied — click Orb to open macOS Privacy Settings";
+
+fn microphone_denied_hud_snapshot() -> VoiceHudSnapshot {
+    let mut snapshot = VoiceHudSnapshot::hidden(DaemonPhase::Error.as_str(), false);
+    snapshot.visible = true;
+    snapshot.error_message = Some(MIC_PERMISSION_DENIED_HUD_MESSAGE.to_string());
+    snapshot
+}
+
+fn resolve_error_permission_pane(
+    daemon_state: DaemonPhase,
+    mic_status: &str,
+    speech_status: &str,
+) -> Option<&'static str> {
+    if daemon_state != DaemonPhase::Error {
+        return None;
+    }
+    if mic_status == "denied" {
+        Some("microphone")
+    } else if speech_status == "denied" {
+        Some("speech-recognition")
+    } else {
+        None
+    }
+}
 
 pub fn resolve_kws_binary_path(state_dir: &Path) -> PathBuf {
     let bin_name = if cfg!(target_os = "windows") {
@@ -422,6 +448,20 @@ impl VoiceController {
         if crate::os_control::microphone_permission_status() == "not_determined" {
             let _ = crate::os_control::request_microphone_permission();
         }
+        if crate::os_control::microphone_permission_status() == "denied" {
+            let snapshot = microphone_denied_hud_snapshot();
+            if let Ok(mut guard) = self.inner.lock() {
+                guard.daemon_is_one_shot = false;
+                guard.daemon_state = DaemonPhase::Error;
+                guard.daemon_error = snapshot.error_message.clone();
+                guard.engine_kind = "none".to_string();
+                guard.kws_running = false;
+                guard.latest_hud_snapshot = snapshot.clone();
+            }
+            crate::update_voice_hud(app, snapshot);
+            crate::update_tray_voice_status(app, DaemonPhase::Error, false);
+            return true;
+        }
         if crate::os_control::speech_recognition_permission_status() == "not_determined" {
             let _ = crate::os_control::request_speech_recognition_permission();
         }
@@ -713,12 +753,24 @@ impl VoiceController {
                 });
             }
             "dismiss" => {
-                let guard = match self.inner.lock() {
-                    Ok(guard) => guard,
-                    Err(poisoned) => poisoned.into_inner(),
+                let hidden_snapshot = {
+                    let mut guard = match self.inner.lock() {
+                        Ok(guard) => guard,
+                        Err(poisoned) => poisoned.into_inner(),
+                    };
+                    if let Some(ref daemon) = guard.daemon {
+                        daemon.dismiss_hud();
+                        None
+                    } else {
+                        let muted = guard.muted_until_instant.is_some()
+                            || guard.daemon_state == DaemonPhase::Muted;
+                        let hidden = VoiceHudSnapshot::hidden(guard.daemon_state.as_str(), muted);
+                        guard.latest_hud_snapshot = hidden.clone();
+                        Some(hidden)
+                    }
                 };
-                if let Some(ref daemon) = guard.daemon {
-                    daemon.dismiss_hud();
+                if let Some(snapshot) = hidden_snapshot {
+                    crate::update_voice_hud(app, snapshot);
                 }
             }
             "mute" => {
@@ -732,16 +784,42 @@ impl VoiceController {
                 }
             }
             "expand" => {
-                {
-                    let guard = match self.inner.lock() {
+                let (daemon_state, hidden_snapshot) = {
+                    let mut guard = match self.inner.lock() {
                         Ok(guard) => guard,
                         Err(poisoned) => poisoned.into_inner(),
                     };
                     if let Some(ref daemon) = guard.daemon {
+                        let phase = daemon.current_phase();
                         daemon.dismiss_hud();
+                        (phase, None)
+                    } else {
+                        let phase = guard.daemon_state;
+                        let muted =
+                            guard.muted_until_instant.is_some() || phase == DaemonPhase::Muted;
+                        let hidden = VoiceHudSnapshot::hidden(phase.as_str(), muted);
+                        guard.latest_hud_snapshot = hidden.clone();
+                        (phase, Some(hidden))
                     }
+                };
+                if let Some(snapshot) = hidden_snapshot {
+                    crate::update_voice_hud(app, snapshot);
                 }
-                trigger_capture(app, "wake-word");
+                let mic_status = crate::os_control::microphone_permission_status();
+                let speech_status = crate::os_control::speech_recognition_permission_status();
+                if let Some(pane) =
+                    resolve_error_permission_pane(daemon_state, mic_status, speech_status)
+                {
+                    let app_for_main = app.clone();
+                    let _ = app.run_on_main_thread(move || {
+                        crate::reveal_main_window_to_route(&app_for_main, "/settings/voice");
+                    });
+                    std::thread::spawn(move || {
+                        let _ = crate::os_control::open_permission_pane(pane);
+                    });
+                } else {
+                    trigger_capture(app, "wake-word");
+                }
             }
             _ => {}
         }
@@ -1154,5 +1232,37 @@ mod tests {
         assert_eq!(&iso[10..11], "T");
         assert_eq!(&iso[13..14], ":");
         assert_eq!(&iso[16..17], ":");
+    }
+
+    #[test]
+    fn microphone_denied_hud_snapshot_and_expand_pane_resolution() {
+        let snapshot = microphone_denied_hud_snapshot();
+        assert!(snapshot.visible);
+        assert_eq!(snapshot.phase, "error");
+        assert_eq!(
+            snapshot.error_message.as_deref(),
+            Some(MIC_PERMISSION_DENIED_HUD_MESSAGE)
+        );
+
+        assert_eq!(
+            resolve_error_permission_pane(DaemonPhase::Error, "denied", "granted"),
+            Some("microphone")
+        );
+        assert_eq!(
+            resolve_error_permission_pane(DaemonPhase::Error, "granted", "denied"),
+            Some("speech-recognition")
+        );
+        assert_eq!(
+            resolve_error_permission_pane(DaemonPhase::Error, "denied", "denied"),
+            Some("microphone")
+        );
+        assert_eq!(
+            resolve_error_permission_pane(DaemonPhase::Error, "granted", "granted"),
+            None
+        );
+        assert_eq!(
+            resolve_error_permission_pane(DaemonPhase::Standby, "denied", "denied"),
+            None
+        );
     }
 }

@@ -261,15 +261,32 @@ export function OrbisVoiceHudPill() {
                       {trimmedUserSubtitle}
                     </p>
                   ) : null}
-                  <p
-                    aria-live="polite"
-                    className={cn(
-                      "line-clamp-2 text-sm leading-snug font-medium tracking-tight text-error",
-                      floatingTextShadow,
-                    )}
-                  >
-                    {trimmedError}
-                  </p>
+                  {hasErrorAction ? (
+                    <button
+                      type="button"
+                      tabIndex={hud.visible ? 0 : -1}
+                      disabled={!hud.visible}
+                      onClick={() => sendAction("expand")}
+                      className={cn(
+                        "cursor-pointer rounded-sm border-0 bg-transparent p-0 text-center text-sm leading-snug font-medium tracking-tight text-error hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/60",
+                        floatingTextShadow,
+                      )}
+                    >
+                      <span aria-live="polite" className="line-clamp-2">
+                        {trimmedError}
+                      </span>
+                    </button>
+                  ) : (
+                    <p
+                      aria-live="polite"
+                      className={cn(
+                        "line-clamp-2 text-sm leading-snug font-medium tracking-tight text-error",
+                        floatingTextShadow,
+                      )}
+                    >
+                      {trimmedError}
+                    </p>
+                  )}
                 </>
               ) : pendingApproval !== null ? (
                 <>
@@ -397,6 +414,21 @@ export function OrbisVoiceHudPill() {
                     {trimmedInterimSubtitle}
                   </p>
                 )
+              ) : hud.phase === "error" && activeToolLabel.length === 0 ? (
+                <button
+                  type="button"
+                  tabIndex={hud.visible ? 0 : -1}
+                  disabled={!hud.visible}
+                  onClick={() => sendAction("expand")}
+                  className={cn(
+                    "max-w-[290px] cursor-pointer rounded-sm border-0 bg-transparent p-0 text-center text-sm leading-snug font-medium tracking-tight text-error hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/60",
+                    floatingTextShadow,
+                  )}
+                >
+                  <span aria-live="polite" className="block truncate">
+                    {statusText}
+                  </span>
+                </button>
               ) : (
                 <p
                   aria-live="polite"

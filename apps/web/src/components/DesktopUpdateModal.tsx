@@ -536,6 +536,7 @@ export function DesktopUpdateModal() {
   const handleOpenModalEvent = useEffectEvent((options?: OpenDesktopUpdateModalOptions) => {
     setModalOpen(true);
     if (!options?.checkIfIdle) return;
+    if (state && !state.enabled) return;
     const status = state?.status;
     if (status !== "idle" && status !== "up-to-date" && status !== "error") return;
     const currentBridge = getDesktopUpdateBridge();
@@ -714,6 +715,7 @@ export function DesktopUpdateModal() {
       state.status === "downloaded" ||
       (state.status === "error" &&
         (state.errorContext === "download" || state.errorContext === "install")));
+  const isChecking = state?.status === "checking" || (actionBusy && !hasActionableUpdate);
   const showProgressBytes =
     state?.downloadedBytes !== null &&
     state?.downloadedBytes !== undefined &&
@@ -975,10 +977,10 @@ export function DesktopUpdateModal() {
                 </div>
               ) : (
                 <p className="rounded-xl border border-border/60 bg-background/40 p-3.5 text-xs text-muted-foreground">
-                  {state?.status === "up-to-date" ? (
-                    <T>You are running the latest version of Orbis.</T>
-                  ) : state?.status === "checking" ? (
+                  {isChecking ? (
                     <T>Checking GitHub Releases for updates…</T>
+                  ) : state?.status === "up-to-date" ? (
+                    <T>You are running the latest version of Orbis.</T>
                   ) : targetVersion ? (
                     <T>No release notes were included with this release.</T>
                   ) : (
@@ -1003,6 +1005,7 @@ export function DesktopUpdateModal() {
               ) : null}
               {hasActionableUpdate &&
               targetVersion &&
+              state?.skippedVersion?.trim() !== targetVersion &&
               typeof bridge.skipUpdateVersion === "function" ? (
                 <Button
                   size="sm"
@@ -1036,7 +1039,7 @@ export function DesktopUpdateModal() {
                   onClick={handleCheckNow}
                 >
                   <RefreshCwIcon aria-hidden />
-                  {state?.status === "checking" ? <T>Checking…</T> : <T>Check now</T>}
+                  {isChecking ? <T>Checking…</T> : <T>Check now</T>}
                 </DialogAction>
               )}
             </div>

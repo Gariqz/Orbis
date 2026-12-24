@@ -711,6 +711,7 @@ pub struct DaemonStateMachine {
     pending_follow_up_ms: Option<u64>,
     turn_done_received: bool,
     error_message: Option<String>,
+    error_visible: bool,
     pending_approval: Option<HudApprovalPrompt>,
     active_thread: Option<HudActiveThread>,
 }
@@ -735,6 +736,7 @@ impl DaemonStateMachine {
             pending_follow_up_ms: None,
             turn_done_received: false,
             error_message: None,
+            error_visible: false,
             pending_approval: None,
             active_thread: None,
         }
@@ -767,15 +769,15 @@ impl DaemonStateMachine {
     }
 
     pub fn snapshot(&self, rms_level: f32) -> VoiceHudSnapshot {
-        let visible = matches!(
-            self.phase,
+        let visible = match self.phase {
             DaemonPhase::Armed
-                | DaemonPhase::Capturing
-                | DaemonPhase::Thinking
-                | DaemonPhase::Speaking
-                | DaemonPhase::FollowUp
-                | DaemonPhase::Error
-        );
+            | DaemonPhase::Capturing
+            | DaemonPhase::Thinking
+            | DaemonPhase::Speaking
+            | DaemonPhase::FollowUp => true,
+            DaemonPhase::Error => self.error_visible,
+            DaemonPhase::Off | DaemonPhase::Standby | DaemonPhase::Muted => false,
+        };
         if !visible {
             return VoiceHudSnapshot::hidden(self.phase.as_str(), self.muted);
         }
@@ -816,6 +818,8 @@ impl DaemonStateMachine {
         self.interim_subtitle.clear();
         self.assistant_subtitle.clear();
         self.tool_pills.clear();
+        self.error_message = None;
+        self.error_visible = false;
         self.pending_approval = None;
         self.active_thread = None;
         vec![
@@ -841,6 +845,7 @@ impl DaemonStateMachine {
         self.assistant_subtitle.clear();
         self.tool_pills.clear();
         self.error_message = None;
+        self.error_visible = false;
         self.pending_approval = None;
         self.active_thread = None;
 
@@ -896,6 +901,18 @@ impl DaemonStateMachine {
     pub fn set_error(&mut self, message: Option<String>) -> Vec<StateEffect> {
         match message {
             Some(msg) => {
+                let was_user_active = matches!(
+                    self.phase,
+                    DaemonPhase::Armed
+                        | DaemonPhase::Capturing
+                        | DaemonPhase::Thinking
+                        | DaemonPhase::Speaking
+                        | DaemonPhase::FollowUp
+                );
+                self.error_visible = match self.phase {
+                    DaemonPhase::Error => self.error_visible,
+                    _ => was_user_active,
+                };
                 self.phase = DaemonPhase::Error;
                 self.error_message = Some(msg);
                 vec![
@@ -905,6 +922,7 @@ impl DaemonStateMachine {
                 ]
             }
             None => {
+                self.error_visible = false;
                 self.error_message = None;
                 if self.phase == DaemonPhase::Error {
                     self.enter_standby()
@@ -3786,5 +3804,46 @@ mod tests {
         assert!(is_voice_barge_in_transcript("hold on"));
         assert!(!is_voice_barge_in_transcript(""));
         assert!(!is_voice_barge_in_transcript("um"));
+    }
+
+    #[test]
+    fn background_standby_errors_stay_hidden_while_armed_errors_show_hud() {
+        let now = Instant::now();
+        let mut sm = DaemonStateMachine::new("hud-pill".to_string(), 6);
+
+        // Background standby error keeps HUD hidden while still reporting DaemonPhase::Error
+        let standby_err_effects = sm.set_error(Some("background capture failed".to_string()));
+        assert!(standby_err_effects.contains(&StateEffect::NotifyStateChanged));
+        assert!(standby_err_effects.contains(&StateEffect::NotifyHudChanged));
+        assert_eq!(sm.phase(), DaemonPhase::Error);
+        assert_eq!(
+            sm.error_message().as_deref(),
+            Some("background capture failed")
+        );
+        let standby_snap = sm.snapshot(0.0);
+        assert_eq!(standby_snap.phase, "error");
+        assert!(!standby_snap.visible);
+        assert_eq!(standby_snap.error_message, None);
+
+        // User-triggered armed turn that hits an error shows the HUD error
+        sm.on_arm_now(now);
+        assert_eq!(sm.phase(), DaemonPhase::Armed);
+        assert!(sm.snapshot(0.0).visible);
+
+        sm.set_error(Some("microphone unavailable".to_string()));
+        assert_eq!(sm.phase(), DaemonPhase::Error);
+        let armed_snap = sm.snapshot(0.0);
+        assert_eq!(armed_snap.phase, "error");
+        assert!(armed_snap.visible);
+        assert_eq!(
+            armed_snap.error_message.as_deref(),
+            Some("microphone unavailable")
+        );
+
+        // Dismissing returns to Standby and hides HUD + clears error
+        sm.on_barge_in(false, now);
+        assert_eq!(sm.phase(), DaemonPhase::Standby);
+        assert!(!sm.snapshot(0.0).visible);
+        assert_eq!(sm.error_message(), None);
     }
 }

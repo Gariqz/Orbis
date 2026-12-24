@@ -43,6 +43,71 @@ const KNOWN_NON_RUNTIME_DIRS = [
   ["playwright-core", "types"],
 ];
 
+const MANIFEST_PARITY_TARGETS = [
+  { relativePath: "apps/web/package.json", kind: "json" },
+  { relativePath: "packages/contracts/package.json", kind: "json" },
+  { relativePath: "apps/desktop/package.json", kind: "json" },
+  { relativePath: "apps/server/package.json", kind: "json" },
+  { relativePath: "native/desktop-tauri/tauri.conf.json", kind: "json" },
+  { relativePath: "native/desktop-tauri/Cargo.toml", kind: "cargo" },
+];
+
+function readCargoPackageVersion(cargoPath) {
+  const cargoToml = NodeFS.readFileSync(cargoPath, "utf8");
+  let inPackageSection = false;
+
+  for (const rawLine of cargoToml.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (trimmed === "" || trimmed.startsWith("#")) {
+      continue;
+    }
+
+    const sectionMatch = /^\[([^\]]+)\](?:\s*#.*)?$/.exec(trimmed);
+    if (sectionMatch) {
+      inPackageSection = sectionMatch[1].trim() === "package";
+      continue;
+    }
+
+    if (!inPackageSection) {
+      continue;
+    }
+
+    const versionMatch = /^version\s*=\s*["']([^"']+)["'](?:\s*#.*)?$/.exec(trimmed);
+    if (versionMatch) {
+      return versionMatch[1].trim();
+    }
+  }
+
+  throw new Error(`Missing [package] version in ${cargoPath}`);
+}
+
+function readJsonManifestVersion(manifestPath) {
+  const parsed = JSON.parse(NodeFS.readFileSync(manifestPath, "utf8"));
+  if (typeof parsed.version !== "string" || parsed.version.trim().length === 0) {
+    throw new Error(`Missing version string in ${manifestPath}`);
+  }
+  return parsed.version.trim();
+}
+
+export function verifyManifestVersionParity(targetRepoRoot = repoRoot) {
+  const manifests = MANIFEST_PARITY_TARGETS.map(({ relativePath, kind }) => {
+    const fullPath = NodePath.join(targetRepoRoot, relativePath);
+    const version =
+      kind === "cargo" ? readCargoPackageVersion(fullPath) : readJsonManifestVersion(fullPath);
+    return { relativePath, version };
+  });
+
+  const uniqueVersions = new Set(manifests.map((entry) => entry.version));
+  if (uniqueVersions.size !== 1) {
+    const summary = manifests
+      .map((entry) => `  - ${entry.relativePath}: ${entry.version}`)
+      .join("\n");
+    throw new Error(`Manifest version mismatch across release manifests:\n${summary}`);
+  }
+
+  return manifests[0].version;
+}
+
 export function defaultTargetArch(hostArch) {
   return hostArch === "x64" ? "x64" : "arm64";
 }
@@ -641,6 +706,8 @@ function main() {
     fallbackArch,
   );
   const bundleNode = shouldBundleNode(platform, { bundleNodeFlag, noBundleNodeFlag });
+
+  verifyManifestVersionParity(repoRoot);
 
   if (!skipBuild) {
     if (!devOnly) {

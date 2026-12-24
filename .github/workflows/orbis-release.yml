@@ -298,7 +298,13 @@ jobs:
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-        run: vp run dist:tauri:dmg:arm64
+        run: |
+          set -euo pipefail
+          [[ -z "${APPLE_SIGNING_IDENTITY:-}" ]] && unset APPLE_SIGNING_IDENTITY
+          [[ -z "${APPLE_API_KEY:-}" ]] && unset APPLE_API_KEY
+          [[ -z "${APPLE_API_KEY_ID:-}" ]] && unset APPLE_API_KEY_ID
+          [[ -z "${APPLE_API_ISSUER:-}" ]] && unset APPLE_API_ISSUER
+          vp run dist:tauri:dmg:arm64
 
       - name: Build Tauri bundles (Linux)
         if: matrix.target == 'linux-x64'

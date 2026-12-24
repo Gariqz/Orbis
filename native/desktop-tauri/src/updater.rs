@@ -148,9 +148,22 @@ impl TauriUpdaterRuntime {
         self.state.skipped_version = skipped_version
             .map(|v| normalize_version(&v))
             .filter(|v| !v.is_empty());
+        self.clear_stale_skipped_version();
         self.state.snoozed_until = snoozed_until
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
+    }
+
+    fn clear_stale_skipped_version(&mut self) {
+        if let Some(skipped) = self.state.skipped_version.as_deref()
+            && let (Some(current_semver), Some(skipped_semver)) = (
+                parse_semver(&self.state.current_version),
+                parse_semver(skipped),
+            )
+            && current_semver >= skipped_semver
+        {
+            self.state.skipped_version = None;
+        }
     }
 
     pub fn skip_version(&mut self, version: &str) -> TauriUpdateState {
@@ -160,6 +173,7 @@ impl TauriUpdaterRuntime {
         } else {
             Some(normalized)
         };
+        self.clear_stale_skipped_version();
         self.state.clone()
     }
 
@@ -216,6 +230,7 @@ impl TauriUpdaterRuntime {
                 self.state.message = None;
                 self.state.error_context = None;
                 self.state.can_retry = false;
+                self.clear_stale_skipped_version();
                 self.state.clone()
             }
             GitHubReleaseCheckOutcome::Updated {
@@ -312,6 +327,7 @@ impl TauriUpdaterRuntime {
             }
         }
 
+        self.clear_stale_skipped_version();
         self.state.clone()
     }
 
@@ -3195,5 +3211,35 @@ mod tests {
         let snooze_iso = compute_snooze_until_iso_from(UNIX_EPOCH, 24);
         assert_eq!(snooze_iso, "1970-01-02T00:00:00Z");
         assert_eq!(parse_iso8601_utc_secs(&snooze_iso), Some(86_400));
+    }
+
+    #[test]
+    fn stale_skipped_version_auto_clears_on_init_and_check_result() {
+        // Equal version on init clears skipped_version
+        let mut equal_runtime = TauriUpdaterRuntime::initial("0.5.1", "arm64");
+        equal_runtime.set_skip_snooze_preferences(Some("v0.5.1".to_string()), None);
+        assert_eq!(equal_runtime.state.skipped_version, None);
+
+        // Older skipped_version on init clears skipped_version
+        let mut newer_runtime = TauriUpdaterRuntime::initial("0.5.2", "arm64");
+        newer_runtime.set_skip_snooze_preferences(Some("0.5.1".to_string()), None);
+        assert_eq!(newer_runtime.state.skipped_version, None);
+
+        // Future skipped_version stays set on init and across check results when current < skipped
+        let mut future_runtime = TauriUpdaterRuntime::initial("0.5.0", "arm64");
+        future_runtime.set_skip_snooze_preferences(Some("v0.5.2".to_string()), None);
+        assert_eq!(future_runtime.state.skipped_version.as_deref(), Some("0.5.2"));
+
+        let mut next = TauriUpdateState::initial("0.5.0", "arm64");
+        next.status = "available".to_string();
+        next.available_version = Some("0.5.2".to_string());
+        let applied = future_runtime.apply_check_result(next, Some(make_asset("Orbis-Rust-0.5.2-arm64.dmg")));
+        assert_eq!(applied.skipped_version.as_deref(), Some("0.5.2"));
+
+        // Applying a check result whose current_version >= skipped_version clears stale skipped_version
+        let mut stale_next = TauriUpdateState::up_to_date("0.5.2", "arm64", None);
+        stale_next.skipped_version = Some("0.5.2".to_string());
+        let cleared = future_runtime.apply_check_result(stale_next, None);
+        assert_eq!(cleared.skipped_version, None);
     }
 }

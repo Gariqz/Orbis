@@ -142,6 +142,7 @@ jobs:
       - name: Build Electron macOS arm64 DMG and ZIP
         shell: bash
         env:
+          ORBIS_ALLOW_SKIP_APPLE_SPEECH: "1"
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
@@ -216,7 +217,7 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJson(needs.prepare.outputs.tauri_matrix) }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -238,6 +239,7 @@ jobs:
             build-essential \
             curl \
             file \
+            libasound2-dev \
             libayatana-appindicator3-dev \
             libgtk-3-dev \
             librsvg2-dev \
@@ -541,7 +543,7 @@ jobs:
       - build-electron-windows
       - build-tauri-matrix
       - build-android-apk
-    if: always() && needs.prepare.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+    if: always() && needs.prepare.result == 'success' && (needs.build-tauri-matrix.result != 'skipped' || needs.build-electron-macos.result != 'skipped' || needs.build-electron-windows.result != 'skipped' || needs.build-android-apk.result != 'skipped')
     runs-on: ubuntu-latest
     permissions:
       contents: write

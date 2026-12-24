@@ -9,7 +9,8 @@ import { LOCALES } from "./src/i18n/locales.ts";
 delete process.env.VP_RUN_NODE_CLIENT_PATH;
 
 export default defineConfig({
-  site: process.env.ORBIS_SITE_URL || "https://orbis.pages.dev",
+  site: process.env.ORBIS_SITE_URL || "https://gariqz.github.io",
+  base: process.env.ORBIS_BASE_PATH || "/",
   // Hosting normalizes trailing slashes, so every internal link and canonical uses one form.
   trailingSlash: "never",
   // English stays unprefixed at `/`; see src/i18n/locales.ts for each locale's URL segment.

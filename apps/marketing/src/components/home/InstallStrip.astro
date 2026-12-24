@@ -5,6 +5,7 @@ import {
   MACOS_INSTALL_CMD,
   ORBIS_RELEASE_FALLBACK_VERSION,
   RELEASES_LATEST_URL,
+  withBase,
 } from "../../lib/site";
 import { MARKETING_STATS } from "../../lib/stats";
 
@@ -120,7 +121,7 @@ const winVerifyCmd = "Get-FileHash .\\Orbis-Rust-setup.exe -Algorithm SHA256";
           All platforms &amp; Linux packages
           <span aria-hidden="true">&rarr;</span>
         </a>
-        <a href="/docs" class="install-text-link">
+        <a href={withBase("/docs")} class="install-text-link">
           Documentation
           <span aria-hidden="true">&rarr;</span>
         </a>

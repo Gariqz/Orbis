@@ -1,5 +1,6 @@
 ---
 import Layout from "../layouts/Layout.astro";
+import { withBase } from "../lib/site";
 
 const documents = [
   {
@@ -7,21 +8,21 @@ const documents = [
     title: "Privacy Policy",
     description:
       "Local-first storage, the deterministic Privacy Firewall scrubber, and opt-in speech relay disclosure.",
-    href: "/privacy-policy",
+    href: withBase("/privacy-policy"),
   },
   {
     number: "02",
     title: "Terms of Service",
     description:
       "MIT License terms, BYO provider responsibility, and official Orbis distribution channels.",
-    href: "/terms-of-service",
+    href: withBase("/terms-of-service"),
   },
   {
     number: "03",
     title: "Security Policy",
     description:
       "GitHub Security Advisories reporting, SHA256SUMS.txt verification, and workspace guardrails.",
-    href: "/security-policy",
+    href: withBase("/security-policy"),
   },
 ] as const;
 ---

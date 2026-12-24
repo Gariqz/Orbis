@@ -1,3 +1,5 @@
+import { withBase } from "../lib/site";
+
 // `code` is Astro's locale code and the BCP 47 tag for `<html lang>` and hreflang. `path` is the URL
 // segment. pt-BR lives at `/pt-br`: lowercase like every other path on the site, with the region
 // kept so a future pt-PT can sit beside it. zh is Simplified Chinese.
@@ -31,8 +33,8 @@ export const localeInfo = (locale: Locale) => LOCALES.find((entry) => entry.code
 
 export const localizedHref = (locale: Locale, path: LocalizedPath): string => {
   const prefix = localeInfo(locale).path;
-  if (!prefix) return path;
-  return path === "/" ? `/${prefix}` : `/${prefix}${path}`;
+  const relative = !prefix ? path : path === "/" ? `/${prefix}` : `/${prefix}${path}`;
+  return withBase(relative);
 };
 
 /** `getStaticPaths` entries for a `[...locale]` route: English at the root, the rest prefixed. */

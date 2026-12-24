@@ -1,8 +1,10 @@
 ---
 import { DOCS_PAGES } from "../../data/docs";
+import { withBase } from "../../lib/site";
 
 interface SearchItem {
   readonly slug: string;
+  readonly href: string;
   readonly category: string;
   readonly title: string;
   readonly shortTitle: string;
@@ -10,24 +12,30 @@ interface SearchItem {
   readonly keywords: string;
   readonly sections: ReadonlyArray<{
     readonly id: string;
+    readonly href: string;
     readonly heading: string;
     readonly snippet: string;
   }>;
 }
 
-const searchIndex: ReadonlyArray<SearchItem> = DOCS_PAGES.map((page) => ({
-  slug: page.slug,
-  category: page.category,
-  title: page.title,
-  shortTitle: page.shortTitle,
-  summary: page.summary,
-  keywords: page.keywords.join(" "),
-  sections: page.sections.map((section) => ({
-    id: section.id,
-    heading: section.heading,
-    snippet: section.paragraphs[0] ?? section.callout?.body ?? "",
-  })),
-}));
+const searchIndex: ReadonlyArray<SearchItem> = DOCS_PAGES.map((page) => {
+  const pageHref = withBase(`/docs/${page.slug}`);
+  return {
+    slug: page.slug,
+    href: pageHref,
+    category: page.category,
+    title: page.title,
+    shortTitle: page.shortTitle,
+    summary: page.summary,
+    keywords: page.keywords.join(" "),
+    sections: page.sections.map((section) => ({
+      id: section.id,
+      href: `${pageHref}#${section.id}`,
+      heading: section.heading,
+      snippet: section.paragraphs[0] ?? section.callout?.body ?? "",
+    })),
+  };
+});
 
 const serializedSearchIndex = JSON.stringify(searchIndex).replace(/</g, "\\u003c");
 ---
@@ -90,12 +98,14 @@ const serializedSearchIndex = JSON.stringify(searchIndex).replace(/</g, "\\u003c
 <script>
   interface SearchSection {
     id: string;
+    href: string;
     heading: string;
     snippet: string;
   }
 
   interface SearchEntry {
     slug: string;
+    href: string;
     category: string;
     title: string;
     shortTitle: string;
@@ -134,7 +144,7 @@ const serializedSearchIndex = JSON.stringify(searchIndex).replace(/</g, "\\u003c
       const q = query.trim().toLowerCase();
       if (!q) {
         return entries.map((entry) => ({
-          href: `/docs/${entry.slug}`,
+          href: entry.href,
           category: entry.category,
           title: entry.title,
           subtitle: entry.summary,
@@ -206,7 +216,7 @@ const serializedSearchIndex = JSON.stringify(searchIndex).replace(/</g, "\\u003c
         if (allTermsHitPage || bestSection) {
           if (bestSection && bestSectionScore >= pageScore) {
             matches.push({
-              href: `/docs/${entry.slug}#${bestSection.id}`,
+              href: bestSection.href,
               category: `${entry.category} · ${entry.shortTitle}`,
               title: bestSection.heading,
               subtitle: bestSection.snippet,
@@ -214,7 +224,7 @@ const serializedSearchIndex = JSON.stringify(searchIndex).replace(/</g, "\\u003c
             });
           } else {
             matches.push({
-              href: `/docs/${entry.slug}`,
+              href: entry.href,
               category: entry.category,
               title: entry.title,
               subtitle: entry.summary,

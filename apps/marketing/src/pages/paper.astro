@@ -1,5 +1,6 @@
 ---
 import Layout from "../layouts/Layout.astro";
+import { withBase } from "../lib/site";
 
 const bibtexEntry = `@techreport{orbis2026tr01,
   author      = {{Orbis Systems Engineering}},
@@ -80,7 +81,7 @@ const bibtexEntry = `@techreport{orbis2026tr01,
 
         <a
           class="btn btn-primary btn-sm"
-          href="/papers/Orbis-Systems-Benchmark-2026.pdf"
+          href={withBase("/papers/Orbis-Systems-Benchmark-2026.pdf")}
           download="Orbis-Systems-Benchmark-2026.pdf"
         >
           <svg

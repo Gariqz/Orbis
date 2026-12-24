@@ -7,14 +7,21 @@ on:
     paths:
       - "apps/marketing/**"
       - "docs/benchmarks/Orbis-Systems-Benchmark-2026.pdf"
+      - ".github/workflows/orbis-website.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
 
 jobs:
-  deploy-website:
-    name: Build & Deploy Website
+  build:
+    name: Build Website
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -30,33 +37,29 @@ jobs:
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
 
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
       - name: Build marketing site
         shell: bash
+        env:
+          ORBIS_SITE_URL: "https://gariqz.github.io"
+          ORBIS_BASE_PATH: "/Orbis"
         run: vp run --filter @t3tools/marketing build
 
-      - name: Check Cloudflare Pages credentials
-        id: cf
-        shell: bash
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          set -euo pipefail
-          if [[ -n "${CLOUDFLARE_API_TOKEN:-}" && -n "${CLOUDFLARE_ACCOUNT_ID:-}" ]]; then
-            echo "has_cf_creds=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_cf_creds=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Deploy to Cloudflare Pages
-        if: steps.cf.outputs.has_cf_creds == 'true'
-        uses: cloudflare/wrangler-action@v3
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
         with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy apps/marketing/dist --project-name=orbis --branch=main
+          path: apps/marketing/dist
 
-      - name: Notice when Cloudflare Pages secrets are unset
-        if: steps.cf.outputs.has_cf_creds != 'true'
-        shell: bash
-        run: echo "Cloudflare Pages secrets not configured; build verified without deploying."
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

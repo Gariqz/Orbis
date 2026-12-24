@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="286" viewBox="0 0 1120 286" role="img" aria-label="Orbis installer and disk footprint comparison alongside hands-free Orbis voice pipeline options">
+  <rect x="0.5" y="0.5" width="1119" height="285" rx="18" fill="#FFFFFF" stroke="#E5E5EA" stroke-width="1"/>
+  <rect x="16" y="16" width="548" height="254" rx="14" fill="#F5F5F7" stroke="#E5E5EA" stroke-width="1"/>
+  <text x="34" y="44" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#1D1D1F">Installer &amp; Disk Footprint</text>
+  <text x="546" y="44" text-anchor="end" font-family="'SF Mono', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" fill="#86868B">0 – 1,250 MiB</text>
+  <line x1="34" y1="56" x2="546" y2="56" stroke="#E5E5EA" stroke-width="1"/>
+  <text x="34" y="85" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#1D1D1F">Orbis Win arm64 (.exe, no UAC)</text>
+  <rect x="236" y="74" width="180" height="14" rx="4" fill="#E8E8ED"/>
+  <rect x="236" y="74" width="22.8" height="14" rx="4" fill="#0071E3"/>
+  <text x="546" y="79" text-anchor="end" font-family="'SF Mono', ui-monospace, Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#1D1D1F">158.4 MiB</text>
+  <text x="546" y="91" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.5" fill="#6E6E73">CI Artifact</text>
+  <line x1="34" y1="98" x2="546" y2="98" stroke="#E5E5EA" stroke-opacity="0.55" stroke-width="1"/>
+  <text x="34" y="119" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#1D1D1F">Orbis macOS arm64 (.dmg)</text>
+  <rect x="236" y="108" width="180" height="14" rx="4" fill="#E8E8ED"/>
+  <rect x="236" y="108" width="24.5" height="14" rx="4" fill="#0071E3"/>
+  <text x="546" y="113" text-anchor="end" font-family="'SF Mono', ui-monospace, Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#1D1D1F">170.4 MiB</text>
+  <text x="546" y="125" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.5" fill="#6E6E73">v0.5.1 DMG</text>
+  <line x1="34" y1="132" x2="546" y2="132" stroke="#E5E5EA" stroke-opacity="0.55" stroke-width="1"/>
+  <text x="34" y="153" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#1D1D1F">Orbis Win x64 (.exe, no UAC)</text>
+  <rect x="236" y="142" width="180" height="14" rx="4" fill="#E8E8ED"/>
+  <rect x="236" y="142" width="26.7" height="14" rx="4" fill="#0071E3"/>
+  <text x="546" y="147" text-anchor="end" font-family="'SF Mono', ui-monospace, Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#1D1D1F">185.7 MiB</text>
+  <text x="546" y="159" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.5" fill="#6E6E73">CI Artifact</text>
+  <line x1="34" y1="166" x2="546" y2="166" stroke="#E5E5EA" stroke-opacity="0.55" stroke-width="1"/>
+  <text x="34" y="187" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#1D1D1F">Orbis Installed (/Applications)</text>
+  <rect x="236" y="176" width="180" height="14" rx="4" fill="#E8E8ED"/>
+  <rect x="236" y="176" width="49.5" height="14" rx="4" fill="#1D7A36"/>
+  <text x="546" y="181" text-anchor="end" font-family="'SF Mono', ui-monospace, Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#1D1D1F">344 MiB</text>
+  <text x="546" y="193" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.5" fill="#6E6E73">Self-contained Node</text>
+  <line x1="34" y1="200" x2="546" y2="200" stroke="#E5E5EA" stroke-opacity="0.55" stroke-width="1"/>
+  <text x="34" y="221" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#1D1D1F">Electron IDEs On Disk</text>
+  <rect x="236" y="210" width="180" height="14" rx="4" fill="#E8E8ED"/>
+  <rect x="236" y="210" width="172.8" height="14" rx="4" fill="#D1D1D6"/>
+  <rect x="236" y="210" width="93.6" height="14" rx="4" fill="#AEAEB2"/>
+  <text x="546" y="215" text-anchor="end" font-family="'SF Mono', ui-monospace, Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#1D1D1F">650–1,200 MiB</text>
+  <text x="546" y="227" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.5" fill="#6E6E73">Typical Range</text>
+  <text x="236.0" y="253" text-anchor="middle" font-family="'SF Mono', ui-monospace, Menlo, Consolas, monospace" font-size="9.5" fill="#86868B">0</text>
+  <text x="326.0" y="253" text-anchor="middle" font-family="'SF Mono', ui-monospace, Menlo, Consolas, monospace" font-size="9.5" fill="#86868B">625</text>
+  <text x="416.0" y="253" text-anchor="middle" font-family="'SF Mono', ui-monospace, Menlo, Consolas, monospace" font-size="9.5" fill="#86868B">1,250 MiB</text>
+  <rect x="576" y="16" width="528" height="254" rx="14" fill="#F5F5F7" stroke="#E5E5EA" stroke-width="1"/>
+  <text x="594" y="44" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#1D1D1F">Hands-Free &quot;Orbis&quot; Voice Pipeline</text>
+  <line x1="594" y1="56" x2="1086" y2="56" stroke="#E5E5EA" stroke-width="1"/>
+  <rect x="594" y="68" width="492" height="56" rx="10" fill="#FFFFFF" stroke="#E5E5EA" stroke-width="1"/>
+  <circle cx="615" cy="96" r="9" fill="#E8F5EC"/>
+  <circle cx="615" cy="96" r="4.5" fill="#1D7A36"/>
+  <text x="634" y="90" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#1D1D1F">macOS Native Speech (AEC)</text>
+  <rect x="634" y="97" width="286" height="19" rx="5" fill="#E8E8ED"/>
+  <text x="642" y="110" font-family="'SF Mono', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" font-weight="500" fill="#6E6E73">0 MB download · &lt;150 ms wake · 0 B standby</text>
+  <rect x="594" y="132" width="492" height="56" rx="10" fill="#FFFFFF" stroke="#E5E5EA" stroke-width="1"/>
+  <circle cx="615" cy="160" r="9" fill="#E5F1FD"/>
+  <circle cx="615" cy="160" r="4.5" fill="#0071E3"/>
+  <text x="634" y="154" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#1D1D1F">Zero-Key Cloud Relay</text>
+  <rect x="634" y="161" width="318" height="19" rx="5" fill="#E8E8ED"/>
+  <text x="642" y="174" font-family="'SF Mono', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" font-weight="500" fill="#6E6E73">0 MB local · Windows / Web / iOS 16.4+ / Android</text>
+  <rect x="594" y="196" width="492" height="56" rx="10" fill="#FFFFFF" stroke="#E5E5EA" stroke-width="1"/>
+  <circle cx="615" cy="224" r="9" fill="#E8F5EC"/>
+  <circle cx="615" cy="224" r="4.5" fill="#1D7A36"/>
+  <text x="634" y="218" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#1D1D1F">Optional Offline ASR</text>
+  <rect x="634" y="225" width="299" height="19" rx="5" fill="#E8E8ED"/>
+  <text x="642" y="238" font-family="'SF Mono', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" font-weight="500" fill="#6E6E73">Qwen3-ASR-0.6B / Whisper Small · 100% offline</text>
+</svg>

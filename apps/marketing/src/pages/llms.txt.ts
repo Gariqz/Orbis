@@ -12,14 +12,14 @@ export const GET: APIRoute = () => {
 
 Orbis is free, MIT-licensed open-source software. It orchestrates Claude Code, Codex, Antigravity, OpenCode, Cursor, Kiro, Pi, Muse, and fx from one unified local-first control plane.
 
-The official website is https://orbis.pages.dev and the canonical source repository is ${REPO_URL}. Official builds are distributed from ${absoluteUrl("/download")} and ${REPO_URL}/releases with fail-closed SHA256SUMS.txt verification.
+The official website is ${absoluteUrl("/")} and the canonical source repository is ${REPO_URL}. Official builds are distributed from ${absoluteUrl("/download")} and ${REPO_URL}/releases with fail-closed SHA256SUMS.txt verification.
 
 ## Official links
 
 - [Home](${absoluteUrl("/")})
 - [Download Orbis](${absoluteUrl("/download")}): macOS, Windows, Linux installers and Android APK / iOS QR PWA pairing
 - [Documentation](${absoluteUrl("/docs")}): architecture, verification gates, voice orb, and privacy firewall
-- [Benchmark Paper](${absoluteUrl("/paper")}): reproducible 16-run systems benchmark
+- [Benchmark Paper](${absoluteUrl("/paper")}): reproducible macOS and Windows systems benchmark
 - [Benchmark Paper PDF](${absoluteUrl("/papers/Orbis-Systems-Benchmark-2026.pdf")}): full PDF paper
 - [Source code](${REPO_URL}): MIT-licensed repository
 - [Releases](${REPO_URL}/releases): release builds and SHA256SUMS.txt checksums

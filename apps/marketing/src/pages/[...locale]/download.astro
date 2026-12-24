@@ -7,6 +7,7 @@ import {
   MACOS_INSTALL_CMD,
   ORBIS_RELEASE_FALLBACK_VERSION,
   RELEASES_LATEST_URL,
+  withBase,
 } from "../../lib/site";
 import { breadcrumbJsonLd, softwareJsonLd } from "../../lib/seo";
 import { messagesFor } from "../../i18n";
@@ -16,7 +17,7 @@ export const getStaticPaths = localeStaticPaths;
 
 const { locale } = Astro.props;
 const t = messagesFor(locale).download;
-const docsHref = "/docs/installation";
+const docsHref = withBase("/docs/installation");
 ---
 
 <Layout

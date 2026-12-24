@@ -9,16 +9,16 @@
 </p>
 
 <p align="center">
+  <a href="https://gariqz.github.io/Orbis">Website</a> ·
+  <a href="https://gariqz.github.io/Orbis/#benchmarks">Benchmark Lab</a> ·
+  <a href="https://gariqz.github.io/Orbis/docs">Docs</a> ·
+  <a href="https://gariqz.github.io/Orbis/paper">Research Paper</a> ·
   <a href="#download">Download</a> ·
   <a href="#benchmarks">Benchmarks</a> ·
-  <a href="./docs/benchmarks/Orbis-Systems-Benchmark-2026.pdf">Research Paper (PDF)</a> ·
-  <a href="./docs/user/benchmarks.md">Methodology</a> ·
   <a href="#why-orbis">Why Orbis</a> ·
   <a href="#capabilities">Capabilities</a> ·
   <a href="#interface-showcase">Showcase</a> ·
-  <a href="#architecture">Architecture</a> ·
-  <a href="#development">Development</a> ·
-  <a href="#packaging">Packaging</a>
+  <a href="#architecture">Architecture</a>
 </p>
 
 <p align="center">
@@ -63,11 +63,27 @@ Prebuilt desktop installers and release checksums are published on [GitHub Relea
 
 ## Performance Benchmarks (macOS &amp; Windows)
 
+<p align="center"><a href="https://gariqz.github.io/Orbis/#benchmarks"><strong>▶ Open Interactive Benchmark Studio (macOS / Windows + 180s Tray Simulator)</strong></a> &nbsp;·&nbsp; <a href="https://gariqz.github.io/Orbis/paper"><strong>Read Formal Research Paper</strong></a> &nbsp;·&nbsp; <a href="./docs/benchmarks/Orbis-Systems-Benchmark-2026.pdf"><strong>Download US-Letter PDF</strong></a> &nbsp;·&nbsp; <a href="./docs/user/benchmarks.md"><strong>Methodology</strong></a></p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./.github/readme/benchmarks/bench-kpi-strip-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="./.github/readme/benchmarks/bench-kpi-strip-light.svg" />
+    <img src="./.github/readme/benchmarks/bench-kpi-strip-light.svg" width="100%" alt="Orbis v0.5.1 key performance indicators: 68.5 MiB Rust shell, 217.3 MiB settled standby, 0 MiB UI WebView in tray, 804 ms warm cold start, 170.4 MiB macOS arm64 DMG" />
+  </picture>
+</p>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./.github/readme/benchmarks/bench-memory-comparison-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="./.github/readme/benchmarks/bench-memory-comparison-light.svg" />
+    <img src="./.github/readme/benchmarks/bench-memory-comparison-light.svg" width="100%" alt="Orbis Rust Tauri v2 vs Electron AI coding workstations memory comparison on macOS Apple Silicon M4 and Windows 11" />
+  </picture>
+</p>
+
+<details open>
+<summary><strong>macOS (Apple Silicon M4) — Full Measured Breakdown &amp; Competitor Comparison</strong></summary>
+
 Measured on **Orbis `v0.5.1`** running on an **Apple M4 (`arm64`, 10-core, `16 GiB` RAM, `macOS 27.2.1 (26B131)`, bundled Node `v26.13.1`)** with default Wave 1 runtime bounds (`--max-old-space-size=768`, `UV_THREADPOOL_SIZE=4`, SQLite `8 MiB` page cache / `32 MiB` WAL cap, `tray_sleep_mode = "auto-unload"` at `180s`, and lazy-loaded workspace search index &amp; Claude Agent SDK).
-
-**Source legend:** `[Measured]` = empirical Apple M4 measurement via `scripts/bench-orbis.sh` · `[Artifact]` = exact `Gariqz/Orbis` release binary size · `[Est. WebView2]` = estimated shared-WebView2 Windows range · `[Electron Range]` = typical published/observed multi-process Electron range (not measured simultaneously on this M4 snapshot).
-
-### macOS Apple Silicon (`arm64`)
 
 | Application        | Runtime                         | Installer / DMG                     | Idle / Background RSS                                     | Active Session RSS                                           | Cold Start (Ready)                        | Tray Standby UI                     | Source                      |
 | ------------------ | ------------------------------- | ----------------------------------- | --------------------------------------------------------- | ------------------------------------------------------------ | ----------------------------------------- | ----------------------------------- | --------------------------- |
@@ -77,7 +93,10 @@ Measured on **Orbis `v0.5.1`** running on an **Apple M4 (`arm64`, 10-core, `16 G
 | VS Code + AI       | Electron + Extension Host       | `210–245 MiB`                       | `460–720 MiB`                                             | `0.95–2.0 GiB`                                               | `1,100–2,100 ms`                          | Full Chromium resident              | `[Electron Range]`          |
 | Claude Desktop     | Electron (Chromium + Node)      | `190–235 MiB`                       | `380–620 MiB`                                             | `0.70–1.3 GiB`                                               | `1,200–2,200 ms`                          | Full Chromium resident              | `[Electron Range]`          |
 
-### Windows 11 (`x64` &amp; `arm64`)
+</details>
+
+<details>
+<summary><strong>Windows 11 (x64 &amp; arm64) — Per-User No-UAC Installers &amp; Shared-WebView2 Comparison</strong></summary>
 
 | Application               | Runtime                    | Installer (`.exe`)                                          | Idle / Background RSS | Active Session RSS | Cold Start (Ready) | Tray Standby UI                     | Source                           |
 | ------------------------- | -------------------------- | ----------------------------------------------------------- | --------------------- | ------------------ | ------------------ | ----------------------------------- | -------------------------------- |
@@ -87,9 +106,52 @@ Measured on **Orbis `v0.5.1`** running on an **Apple M4 (`arm64`, 10-core, `16 G
 | VS Code + AI              | Electron + Extension Host  | `160–205 MiB`                                               | `480–750 MiB`         | `0.98–2.1 GiB`     | `1,200–2,200 ms`   | Full Chromium resident              | `[Electron Range]`               |
 | Claude Desktop            | Electron (Chromium + Node) | `150–195 MiB`                                               | `410–650 MiB`         | `0.72–1.35 GiB`    | `1,300–2,300 ms`   | Full Chromium resident              | `[Electron Range]`               |
 
-- **Formal US-Letter Research Paper (PDF):** [`docs/benchmarks/Orbis-Systems-Benchmark-2026.pdf`](./docs/benchmarks/Orbis-Systems-Benchmark-2026.pdf) (`ORBIS-TR-2026-01`)
-- **Methodology &amp; Raw Summary:** [`docs/user/benchmarks.md`](./docs/user/benchmarks.md)
-- **Reproduce Locally:** `bash scripts/bench-orbis.sh` (or `bash scripts/bench-orbis.sh --json`) on macOS/Linux, or `pwsh -File scripts/bench-orbis.ps1` on Windows
+> **Windows Range Note:** Orbis Windows `.exe` installer sizes (`158.4 MiB` `arm64`, `185.7 MiB` `x64`) are exact `Gariqz/Orbis` CI artifacts. Windows runtime RSS and startup ranges (`[Est. WebView2]`) are projected shared-WebView2 estimates combined with typical published/observed multi-process Electron ranges; capture physical Windows 11 measurements locally with `scripts/bench-orbis.ps1`.
+
+</details>
+
+<details>
+<summary><strong>180s Tray Auto-Unload Curve, Installer Sizes &amp; Hands-Free Voice Pipeline</strong></summary>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./.github/readme/benchmarks/bench-tray-unload-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="./.github/readme/benchmarks/bench-tray-unload-light.svg" />
+    <img src="./.github/readme/benchmarks/bench-tray-unload-light.svg" width="100%" alt="Orbis 180-second tray auto-unload memory curve showing UI WebView eviction to 0 MiB while keeping the Rust shell, Node orchestrator, and voice daemon alive" />
+  </picture>
+</p>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./.github/readme/benchmarks/bench-installer-voice-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="./.github/readme/benchmarks/bench-installer-voice-light.svg" />
+    <img src="./.github/readme/benchmarks/bench-installer-voice-light.svg" width="100%" alt="Orbis installer artifact sizes across macOS arm64 DMG and Windows arm64/x64 NSIS alongside hands-free voice pipeline latency and standby egress" />
+  </picture>
+</p>
+
+- **180s Tray Auto-Unload (`tray_sleep_mode = "auto-unload"`):** Evicts `WKWebView` / `WebView2` to **`0 MiB` UI RAM** after 180 seconds in the tray while keeping the `68.5 MiB` Rust shell, `148.8 MiB` settled Node orchestrator, and voice wake daemon active.
+- **Compact Native Installers:** `170.4 MiB` macOS `arm64` DMG (`344 MiB` installed with bundled Node `v26.13.1`) and per-user no-UAC Windows NSIS installers (`158.4 MiB` `arm64`, `185.7 MiB` `x64`).
+- **`0 MB` Native Voice &amp; Zero-Key Relay:** On-device macOS `SFSpeechRecognizer` + `AVAudioEngine` hardware AEC (`<150 ms` wake, `0 bytes` standby egress, `0%` idle GPU Orb HUD), paired with a zero-key Cloudflare Workers AI relay (`<400 ms`) for Windows, Web, iOS `16.4+` PWA, and Android.
+
+</details>
+
+<details>
+<summary><strong>Reproduce Locally (macOS/Linux &amp; Windows PowerShell) + Provenance Notes</strong></summary>
+
+```bash
+# macOS / Linux (isolated temp workspace, ephemeral localhost port, JSON output)
+bash scripts/bench-orbis.sh --json
+```
+
+```powershell
+# Windows 11 x64 / arm64 (isolated temp workspace, PowerShell JSON output)
+pwsh -File scripts/bench-orbis.ps1 -Json
+```
+
+- **Source legend:** `[Measured]` = empirical Apple M4 measurement via `scripts/bench-orbis.sh` · `[Artifact]` = exact `Gariqz/Orbis` release binary size · `[Est. WebView2]` = estimated shared-WebView2 Windows range · `[Electron Range]` = typical published/observed multi-process Electron range (not measured simultaneously on this M4 snapshot).
+- **Pre-GC vs. Steady-State &amp; Child Bridges:** Isolated cold-start runs sample `2s` post-boot pre-GC RSS (`432.2–432.4 MiB` across `131` SQLite migrations), whereas settled `/Applications/Orbis.app` background usage drops to **`217.3 MiB`** (`68.5` shell + `148.8` Node); active core RSS (`446.5 MiB`) excludes `3` external user-launched ACP child bridges (`216.8 MiB`).
+- **Full Technical Report:** Read [`docs/benchmarks/Orbis-Systems-Benchmark-2026.pdf`](./docs/benchmarks/Orbis-Systems-Benchmark-2026.pdf) (`ORBIS-TR-2026-01`), the [web research paper](https://gariqz.github.io/Orbis/paper), or [`docs/user/benchmarks.md`](./docs/user/benchmarks.md).
+
+</details>
 
 ---
 

@@ -1,17 +1,11 @@
-import { ANDROID_PLAY_STORE_URL, GITHUB_REPOSITORY_URL, IOS_APP_STORE_URL } from "./site";
+import { GITHUB_REPOSITORY_URL, ORBIS_SITE_ORIGIN, RELEASES_URL } from "./site";
 
-export const SITE_ORIGIN = "https://t3.codes";
-export const SITE_NAME = "T3 Code";
-export const SITE_TAGLINE = "The open-source control plane for coding agents";
+export const SITE_ORIGIN = ORBIS_SITE_ORIGIN;
+export const SITE_NAME = "Orbis";
+export const SITE_TAGLINE = "The native Rust control plane for coding agents";
+export const ORGANIZATION_NAME = "Orbis";
 
-// The canonical set of official properties. Search engines and AI answer engines read `sameAs`
-// to tie an entity to its real homes, which is the signal a look-alike domain cannot copy.
-export const OFFICIAL_PROFILES = [
-  GITHUB_REPOSITORY_URL,
-  IOS_APP_STORE_URL,
-  ANDROID_PLAY_STORE_URL,
-  "https://discord.gg/jn4EGJjrvv",
-] as const;
+export const OFFICIAL_PROFILES = [GITHUB_REPOSITORY_URL, RELEASES_URL] as const;
 
 export type JsonLd = Record<string, unknown>;
 
@@ -24,10 +18,10 @@ export const absoluteUrl = (pathname: string): string => new URL(pathname, SITE_
 export const organizationJsonLd = (): JsonLd => ({
   "@type": "Organization",
   "@id": ORGANIZATION_ID,
-  name: "T3 Tools Inc",
+  name: ORGANIZATION_NAME,
   url: SITE_ORIGIN,
-  logo: absoluteUrl("/apple-touch-icon.png"),
-  sameAs: ["https://github.com/pingdotgg"],
+  logo: absoluteUrl("/orbis-logo.svg"),
+  sameAs: [GITHUB_REPOSITORY_URL],
 });
 
 export const websiteJsonLd = (): JsonLd => ({
@@ -46,7 +40,7 @@ export const softwareJsonLd = (description: string): JsonLd => ({
   url: SITE_ORIGIN,
   downloadUrl: absoluteUrl("/download"),
   applicationCategory: "DeveloperApplication",
-  operatingSystem: "macOS, Windows, Linux, iOS, Android",
+  operatingSystem: "macOS, Windows, Linux, Android",
   license: "https://opensource.org/license/mit",
   isAccessibleForFree: true,
   offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
@@ -68,10 +62,11 @@ export const jsonLdGraph = (nodes: ReadonlyArray<JsonLd>): string =>
   // `<` is escaped so page text inside the graph can never close the script tag.
   JSON.stringify({ "@context": "https://schema.org", "@graph": nodes }).replace(/</g, "\\u003c");
 
-// Indexable static pages. The 404 (noindex) and the /95 easter egg stay out of the sitemap.
 export const STATIC_PAGES = [
   { path: "/", priority: "1.0" },
   { path: "/download", priority: "0.9" },
+  { path: "/docs", priority: "0.8" },
+  { path: "/paper", priority: "0.8" },
   { path: "/legal", priority: "0.3" },
   { path: "/privacy-policy", priority: "0.3" },
   { path: "/security-policy", priority: "0.3" },

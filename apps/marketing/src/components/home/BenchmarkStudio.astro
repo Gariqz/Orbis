@@ -1,0 +1,730 @@
+---
+import type { Messages } from "../../i18n/en";
+import {
+  MACOS_BENCHMARKS,
+  TRAY_AUTO_UNLOAD_SERIES,
+  type BenchmarkSource,
+} from "../../lib/benchmarks";
+import { ORBIS_PAPER_PDF_URL } from "../../lib/site";
+
+interface Props {
+  t: Messages["home"];
+}
+
+const { t } = Astro.props;
+
+const kpis = [
+  { value: "68.5 MiB", label: "Rust shell (tray)" },
+  { value: "217.3 MiB", label: "Settled standby" },
+  { value: "0 MiB", label: "UI WebView in tray" },
+  { value: "804 ms", label: "Warm cold-start" },
+  { value: "170.4 MiB", label: "macOS arm64 DMG" },
+] as const;
+
+const SOURCE_LABELS: Record<BenchmarkSource, string> = {
+  measured: "Measured",
+  "ci-artifact": "CI Artifact",
+  "typical-range": "Typical Range",
+};
+
+const initialMetric = "idleRss" as const;
+const initialRows = MACOS_BENCHMARKS.rows;
+const maxInitial = Math.max(...initialRows.map((r) => r[initialMetric].numericValue ?? 0), 1);
+
+// SVG geometry for TRAY_AUTO_UNLOAD_SERIES (x: 0..240s, y: 0..500 MiB)
+const svgWidth = 640;
+const svgHeight = 200;
+const padLeft = 44;
+const padRight = 18;
+const padTop = 18;
+const padBottom = 30;
+const plotW = svgWidth - padLeft - padRight;
+const plotH = svgHeight - padTop - padBottom;
+
+const xForSec = (s: number) => padLeft + (s / 240) * plotW;
+const yForMib = (mib: number) => padTop + (1 - mib / 500) * plotH;
+
+const seriesPoints = TRAY_AUTO_UNLOAD_SERIES.map((pt) => ({
+  ...pt,
+  x: Number(xForSec(pt.tSeconds).toFixed(1)),
+  y: Number(yForMib(pt.rssMib).toFixed(1)),
+}));
+
+const linePath = seriesPoints
+  .map((pt, idx) => `${idx === 0 ? "M" : "L"}${pt.x} ${pt.y}`)
+  .join(" ");
+
+const areaPath = `${linePath} L${seriesPoints[seriesPoints.length - 1]?.x ?? padLeft} ${padTop + plotH} L${seriesPoints[0]?.x ?? padLeft} ${padTop + plotH} Z`;
+const thresholdX = Number(xForSec(180).toFixed(1));
+---
+
+<section id="benchmarks" class="bench-section surface-soft">
+  <div class="container">
+    <div class="bench-header" data-reveal>
+      <span class="eyebrow">Systems Telemetry &amp; Benchmarks</span>
+      <h2 class="display-lg bench-title">{t.benchTitle}</h2>
+      <p class="lead bench-sub">{t.benchSub}</p>
+    </div>
+
+    <div class="kpi-strip" data-stagger>
+      {kpis.map((kpi) => (
+        <div class="kpi-tile hairline-card" data-stagger-item>
+          <div class="mono-num kpi-value">{kpi.value}</div>
+          <div class="kpi-label">{kpi.label}</div>
+        </div>
+      ))}
+    </div>
+
+    <div class="bench-studio hairline-card" data-bench-studio>
+      <div class="bench-controls">
+        <div class="segmented" role="tablist" aria-label="Benchmark operating system">
+          <button type="button" role="tab" aria-selected="true" data-bench-os="macos">
+            macOS (Apple Silicon)
+          </button>
+          <button type="button" role="tab" aria-selected="false" data-bench-os="windows">
+            Windows 11
+          </button>
+        </div>
+
+        <div class="segmented bench-metrics-tabs" role="tablist" aria-label="Benchmark metric">
+          <button type="button" role="tab" aria-selected="true" data-bench-metric="idleRss">
+            Settled Idle RAM
+          </button>
+          <button type="button" role="tab" aria-selected="false" data-bench-metric="activeRss">
+            Active Multi-Agent RAM
+          </button>
+          <button type="button" role="tab" aria-selected="false" data-bench-metric="coldStart">
+            Cold Start
+          </button>
+          <button type="button" role="tab" aria-selected="false" data-bench-metric="installerSize">
+            Installer Size
+          </button>
+        </div>
+      </div>
+
+      <div class="bench-spec-row">
+        <span class="mono-num bench-hw-spec" data-bench-hw>{MACOS_BENCHMARKS.hardwareSpec}</span>
+        <span class="bench-lower-better">Lower is better</span>
+      </div>
+
+      <div class="bench-chart" role="region" aria-label="Comparison chart">
+        {initialRows.map((row) => {
+          const reading = row[initialMetric];
+          const ratio = Math.max(0.04, (reading.numericValue ?? 0) / maxInitial);
+          return (
+            <div class:list={["bench-row", row.isOrbis && "is-orbis"]} data-bench-row={row.id}>
+              <div class="bench-row-label">
+                <span class="bench-row-name">{row.name}</span>
+                <span class="bench-row-runtime">{row.runtime}</span>
+              </div>
+
+              <div class="bench-bar-track">
+                <div
+                  class="bench-bar-fill"
+                  data-bench-bar={row.id}
+                  style={`transform: scaleX(${ratio.toFixed(4)})`}
+                ></div>
+              </div>
+
+              <div class="bench-row-val">
+                <span class="mono-num bench-val-text" data-bench-val={row.id}>
+                  {reading.display}
+                </span>
+                <span class="bench-source-tag" data-bench-src={row.id} data-source={reading.source}>
+                  {SOURCE_LABELS[reading.source]}
+                </span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      <!-- 180s Tray Auto-Unload Simulator -->
+      <div class="tray-sim" data-tray-sim>
+        <div class="tray-sim-head">
+          <div class="tray-sim-copy">
+            <h3 class="tray-sim-title">180s Tray Auto-Unload Timeline</h3>
+            <p class="tray-sim-readout mono-num" data-tray-readout>
+              t = 0s · 446.5 MiB Active · Active multi-agent workspace (shell + orchestrator)
+            </p>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked="false"
+            class="tray-switch"
+            data-tray-toggle
+          >
+            <span class="tray-switch-track" aria-hidden="true">
+              <span class="tray-switch-thumb"></span>
+            </span>
+            <span>Simulate 180s Tray Idle</span>
+          </button>
+        </div>
+
+        <div class="tray-chart-wrap">
+          <svg
+            class="tray-svg"
+            viewBox={`0 0 ${svgWidth} ${svgHeight}`}
+            role="img"
+            aria-label="Memory footprint over 240 seconds showing 180s tray auto-unload"
+          >
+            <defs>
+              <linearGradient id="orbis-tray-fill" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="currentColor" stop-opacity="0.16" />
+                <stop offset="100%" stop-color="currentColor" stop-opacity="0.01" />
+              </linearGradient>
+            </defs>
+
+            <!-- Grace zone shading (0..180s) -->
+            <rect
+              x={padLeft}
+              y={padTop}
+              width={thresholdX - padLeft}
+              height={plotH}
+              class="tray-grace-rect"
+            />
+
+            <!-- Horizontal gridlines: 0, 250, 500 MiB -->
+            {[0, 250, 500].map((mib) => {
+              const y = Number(yForMib(mib).toFixed(1));
+              return (
+                <g>
+                  <line x1={padLeft} y1={y} x2={svgWidth - padRight} y2={y} class="tray-grid-line" />
+                  <text x={padLeft - 8} y={y + 3.5} text-anchor="end" class="tray-axis-text">
+                    {mib}
+                  </text>
+                </g>
+              );
+            })}
+
+            <!-- X axis ticks -->
+            {[0, 90, 180, 240].map((sec) => {
+              const x = Number(xForSec(sec).toFixed(1));
+              return (
+                <text x={x} y={svgHeight - 8} text-anchor="middle" class="tray-axis-text">
+                  {sec}s
+                </text>
+              );
+            })}
+
+            <!-- 180s threshold dashed marker -->
+            <line
+              x1={thresholdX}
+              y1={padTop}
+              x2={thresholdX}
+              y2={padTop + plotH}
+              class="tray-threshold-line"
+            />
+            <text x={thresholdX + 6} y={padTop + 12} class="tray-threshold-label">
+              180s WebView evicted
+            </text>
+
+            <path d={areaPath} class="tray-area" />
+            <path d={linePath} fill="none" class="tray-line" />
+
+            {seriesPoints.map((pt, idx) => (
+              <circle
+                cx={pt.x}
+                cy={pt.y}
+                r={idx === 0 ? 5 : 3.5}
+                class:list={["tray-point", idx === 0 && "is-selected"]}
+                data-tray-point={idx}
+                data-sec={pt.tSeconds}
+                data-mib={pt.rssMib}
+                data-label={pt.label}
+                data-phase={pt.phase}
+              />
+            ))}
+          </svg>
+        </div>
+      </div>
+
+      <div class="bench-footer">
+        <div class="bench-ctas">
+          <a href="/paper" class="btn btn-primary">
+            <span>Read Full Research Paper (US Letter)</span>
+          </a>
+          <a href={ORBIS_PAPER_PDF_URL} class="btn btn-secondary" download>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3v12m0 0l-4-4m4 4l4-4M4 19h16" />
+            </svg>
+            <span>Download PDF</span>
+          </a>
+        </div>
+        <p class="bench-methodology" data-bench-method>
+          {MACOS_BENCHMARKS.methodologyNote}
+        </p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script>
+  import {
+    MACOS_BENCHMARKS,
+    WINDOWS_BENCHMARKS,
+    type BenchmarkSource,
+    type PlatformBenchmarkDataset,
+  } from "../../lib/benchmarks";
+
+  type BenchMetricKey = "idleRss" | "activeRss" | "coldStart" | "installerSize";
+
+  const SOURCE_LABELS: Record<BenchmarkSource, string> = {
+    measured: "Measured",
+    "ci-artifact": "CI Artifact",
+    "typical-range": "Typical Range",
+  };
+
+  function initBenchmarkStudio() {
+    const studio = document.querySelector<HTMLElement>("[data-bench-studio]");
+    if (!studio) return;
+
+    const osTabs = Array.from(studio.querySelectorAll<HTMLButtonElement>("[data-bench-os]"));
+    const metricTabs = Array.from(studio.querySelectorAll<HTMLButtonElement>("[data-bench-metric]"));
+    const hwEl = studio.querySelector<HTMLElement>("[data-bench-hw]");
+    const methodEl = studio.querySelector<HTMLElement>("[data-bench-method]");
+
+    let currentOs: "macos" | "windows" = "macos";
+    let currentMetric: BenchMetricKey = "idleRss";
+
+    const datasets: Record<"macos" | "windows", PlatformBenchmarkDataset> = {
+      macos: MACOS_BENCHMARKS,
+      windows: WINDOWS_BENCHMARKS,
+    };
+
+    const renderChart = () => {
+      const ds = datasets[currentOs];
+      if (hwEl) hwEl.textContent = ds.hardwareSpec;
+      if (methodEl) methodEl.textContent = ds.methodologyNote;
+
+      const maxVal = Math.max(...ds.rows.map((r) => r[currentMetric].numericValue ?? 0), 1);
+
+      for (const row of ds.rows) {
+        const reading = row[currentMetric];
+        const ratio = Math.max(0.04, (reading.numericValue ?? 0) / maxVal);
+        const bar = studio.querySelector<HTMLElement>(`[data-bench-bar="${row.id}"]`);
+        const val = studio.querySelector<HTMLElement>(`[data-bench-val="${row.id}"]`);
+        const src = studio.querySelector<HTMLElement>(`[data-bench-src="${row.id}"]`);
+
+        if (bar) bar.style.transform = `scaleX(${ratio.toFixed(4)})`;
+        if (val) val.textContent = reading.display;
+        if (src) {
+          src.textContent = SOURCE_LABELS[reading.source];
+          src.dataset.source = reading.source;
+        }
+      }
+    };
+
+    osTabs.forEach((tab) => {
+      tab.addEventListener("click", () => {
+        const next = tab.dataset.benchOs === "windows" ? "windows" : "macos";
+        currentOs = next;
+        osTabs.forEach((t) => t.setAttribute("aria-selected", String(t === tab)));
+        renderChart();
+      });
+    });
+
+    metricTabs.forEach((tab) => {
+      tab.addEventListener("click", () => {
+        const next = tab.dataset.benchMetric as BenchMetricKey | undefined;
+        if (!next) return;
+        currentMetric = next;
+        metricTabs.forEach((t) => t.setAttribute("aria-selected", String(t === tab)));
+        renderChart();
+      });
+    });
+
+    // 180s Tray Auto-Unload Simulator
+    const trayToggle = studio.querySelector<HTMLButtonElement>("[data-tray-toggle]");
+    const trayReadout = studio.querySelector<HTMLElement>("[data-tray-readout]");
+    const trayPoints = Array.from(studio.querySelectorAll<SVGCircleElement>("[data-tray-point]"));
+
+    const selectPoint = (idx: number, isUnloadedSummary = false) => {
+      trayPoints.forEach((pt, i) => {
+        const active = i === idx;
+        pt.classList.toggle("is-selected", active);
+        pt.setAttribute("r", active ? "5.5" : "3.5");
+      });
+      const pt = trayPoints[idx];
+      if (!pt || !trayReadout) return;
+      const sec = pt.dataset.sec ?? "0";
+      const mib = pt.dataset.mib ?? "446.5";
+      const label = pt.dataset.label ?? "";
+      if (isUnloadedSummary) {
+        trayReadout.textContent = `217.3 MiB Standby · 0 MiB UI WebView · 0.1% CPU (evicted at t = 180s)`;
+      } else {
+        trayReadout.textContent = `t = ${sec}s · ${mib} MiB · ${label}`;
+      }
+    };
+
+    trayToggle?.addEventListener("click", () => {
+      const next = trayToggle.getAttribute("aria-checked") !== "true";
+      trayToggle.setAttribute("aria-checked", String(next));
+      if (next) {
+        selectPoint(trayPoints.length - 1, true);
+      } else {
+        selectPoint(0, false);
+      }
+    });
+
+    trayPoints.forEach((pt, idx) => {
+      pt.addEventListener("click", () => {
+        const unloaded = idx >= 4;
+        trayToggle?.setAttribute("aria-checked", String(unloaded));
+        selectPoint(idx, unloaded && idx === trayPoints.length - 1);
+      });
+    });
+  }
+
+  initBenchmarkStudio();
+</script>
+
+<style>
+  .bench-section {
+    padding: clamp(72px, 9vw, 120px) 0;
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .bench-header {
+    text-align: center;
+    max-width: 680px;
+    margin: 0 auto clamp(32px, 5vw, 44px);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+  }
+
+  .kpi-strip {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 12px;
+    margin-bottom: 20px;
+  }
+
+  .kpi-tile {
+    padding: 16px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .kpi-value {
+    font-size: clamp(1.15rem, 2vw, 1.5rem);
+    font-weight: 600;
+    color: var(--fg);
+    letter-spacing: -0.02em;
+  }
+
+  .kpi-label {
+    font-size: 12.5px;
+    color: var(--fg-muted);
+  }
+
+  .bench-studio {
+    padding: clamp(20px, 3.2vw, 34px);
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+  }
+
+  .bench-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .bench-metrics-tabs {
+    overflow-x: auto;
+    max-width: 100%;
+  }
+
+  .bench-spec-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .bench-hw-spec {
+    font-size: 12px;
+    color: var(--fg-muted);
+  }
+
+  .bench-lower-better {
+    font-size: 12px;
+    color: var(--fg-subtle);
+  }
+
+  .bench-chart {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .bench-row {
+    display: grid;
+    grid-template-columns: 220px minmax(0, 1fr) 210px;
+    align-items: center;
+    gap: 16px;
+  }
+
+  .bench-row-label {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .bench-row-name {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--fg);
+  }
+
+  .bench-row.is-orbis .bench-row-name {
+    color: var(--accent);
+  }
+
+  .bench-row-runtime {
+    font-size: 12px;
+    color: var(--fg-subtle);
+  }
+
+  .bench-bar-track {
+    height: 12px;
+    border-radius: 999px;
+    background: var(--bg-soft);
+    border: 1px solid var(--border);
+    overflow: hidden;
+  }
+
+  .bench-bar-fill {
+    width: 100%;
+    height: 100%;
+    border-radius: 999px;
+    transform-origin: left center;
+    background: color-mix(in srgb, var(--fg-subtle) 55%, transparent);
+    transition: transform 0.42s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .bench-row.is-orbis .bench-bar-fill {
+    background: var(--accent);
+  }
+
+  .bench-row-val {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+
+  .bench-val-text {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--fg);
+    white-space: nowrap;
+  }
+
+  .bench-source-tag {
+    display: inline-flex;
+    align-items: center;
+    height: 20px;
+    padding: 0 7px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 500;
+    border: 1px solid var(--border);
+    color: var(--fg-muted);
+    background: var(--bg-soft);
+    white-space: nowrap;
+  }
+
+  .bench-source-tag[data-source="measured"] {
+    color: var(--ok);
+    border-color: color-mix(in srgb, var(--ok) 30%, transparent);
+  }
+
+  .bench-source-tag[data-source="ci-artifact"] {
+    color: var(--accent);
+    border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+  }
+
+  /* Tray Auto-Unload Simulator */
+  .tray-sim {
+    padding: 18px 20px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-soft);
+    border: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .tray-sim-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .tray-sim-title {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--fg);
+    margin-bottom: 4px;
+  }
+
+  .tray-sim-readout {
+    font-size: 12.5px;
+    color: var(--fg-muted);
+  }
+
+  .tray-switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 12px 6px 8px;
+    border-radius: 999px;
+    background: var(--bg-elev);
+    border: 1px solid var(--border);
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--fg);
+  }
+
+  .tray-switch-track {
+    position: relative;
+    width: 36px;
+    height: 20px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--fg-subtle) 35%, transparent);
+    transition: background-color 0.2s ease;
+  }
+
+  .tray-switch-thumb {
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: #ffffff;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+    transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .tray-switch[aria-checked="true"] .tray-switch-track {
+    background: var(--ok);
+  }
+
+  .tray-switch[aria-checked="true"] .tray-switch-thumb {
+    transform: translateX(16px);
+  }
+
+  .tray-chart-wrap {
+    width: 100%;
+    overflow: hidden;
+  }
+
+  .tray-svg {
+    width: 100%;
+    height: auto;
+    color: var(--accent);
+  }
+
+  .tray-grace-rect {
+    fill: color-mix(in srgb, var(--fg-subtle) 6%, transparent);
+  }
+
+  .tray-grid-line {
+    stroke: var(--border);
+    stroke-width: 1;
+  }
+
+  .tray-axis-text {
+    fill: var(--fg-subtle);
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+  }
+
+  .tray-threshold-line {
+    stroke: var(--ok);
+    stroke-width: 1.25;
+    stroke-dasharray: 4 4;
+  }
+
+  .tray-threshold-label {
+    fill: var(--ok);
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 600;
+  }
+
+  .tray-area {
+    fill: url(#orbis-tray-fill);
+  }
+
+  .tray-line {
+    stroke: var(--accent);
+    stroke-width: 2.25;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .tray-point {
+    fill: var(--bg-elev);
+    stroke: var(--accent);
+    stroke-width: 2;
+    cursor: pointer;
+    transition: fill 0.15s ease, stroke 0.15s ease;
+  }
+
+  .tray-point.is-selected {
+    fill: var(--accent);
+    stroke: var(--bg-elev);
+  }
+
+  .bench-footer {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
+  }
+
+  .bench-ctas {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .bench-methodology {
+    font-size: 12.5px;
+    line-height: 1.55;
+    color: var(--fg-subtle);
+  }
+
+  @media (max-width: 900px) {
+    .kpi-strip {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .bench-row {
+      grid-template-columns: 1fr;
+      gap: 6px;
+    }
+
+    .bench-row-val {
+      justify-content: flex-start;
+    }
+  }
+</style>

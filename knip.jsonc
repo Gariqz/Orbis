@@ -118,6 +118,8 @@
     },
     "apps/marketing": {
       // `astro check` runs from the typecheck task in vite.config.ts, which knip does not read.
+      // Knip skips <script> imports in Layout.astro, so declare smoothScroll.ts to trace gsap/lenis.
+      "entry": ["src/lib/smoothScroll.ts"],
       "ignoreDependencies": ["@astrojs/check"],
     },
     "apps/mobile": {

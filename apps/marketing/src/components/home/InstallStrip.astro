@@ -1,0 +1,353 @@
+---
+import type { Messages } from "../../i18n/en";
+import { localizedHref, type Locale } from "../../i18n/locales";
+import {
+  MACOS_INSTALL_CMD,
+  ORBIS_RELEASE_FALLBACK_VERSION,
+  RELEASES_LATEST_URL,
+} from "../../lib/site";
+import { MARKETING_STATS } from "../../lib/stats";
+
+interface Props {
+  locale: Locale;
+  t: Messages["home"];
+}
+
+const { locale, t } = Astro.props;
+const downloadHref = localizedHref(locale, "/download");
+const initialVersion = MARKETING_STATS.latestTag || ORBIS_RELEASE_FALLBACK_VERSION;
+const winVerifyCmd = "Get-FileHash .\\Orbis-Rust-setup.exe -Algorithm SHA256";
+---
+
+<section class="install-section surface-soft">
+  <div class="container">
+    <div class="install-card hairline-card" data-install-strip>
+      <div class="install-head">
+        <div class="install-badges">
+          <span class="pill-badge">
+            <span>Latest release</span>
+            <span class="mono-num" data-install-version>{initialVersion}</span>
+          </span>
+        </div>
+
+        <h2 class="display-lg install-title">{t.installTitle}</h2>
+        <p class="lead install-sub">{t.installSub}</p>
+
+        <div class="segmented" role="tablist" aria-label="Platform installer options">
+          <button type="button" role="tab" aria-selected="true" data-install-tab="mac">
+            macOS
+          </button>
+          <button type="button" role="tab" aria-selected="false" data-install-tab="win">
+            Windows
+          </button>
+          <button type="button" role="tab" aria-selected="false" data-install-tab="mobile">
+            iPhone &amp; Android
+          </button>
+        </div>
+      </div>
+
+      <!-- macOS Panel -->
+      <div class="install-panel" data-install-panel="mac">
+        <div class="install-actions">
+          <a href={RELEASES_LATEST_URL} class="btn btn-primary btn-lg" data-install-mac-btn>
+            <span>{t.downloadForMac}</span>
+            <span class="mono-num install-size" data-install-mac-size>170.4 MiB</span>
+          </a>
+          <a href={RELEASES_LATEST_URL} class="btn btn-secondary btn-lg" data-checksums-link>
+            SHA256SUMS.txt
+          </a>
+        </div>
+
+        <div class="install-cmd-box">
+          <code class="mono-num">{MACOS_INSTALL_CMD}</code>
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm"
+            data-install-copy={MACOS_INSTALL_CMD}
+            data-copy-label={t.copyCmdLabel}
+            data-copied-label={t.copiedLabel}
+          >
+            {t.copyCmdLabel}
+          </button>
+        </div>
+      </div>
+
+      <!-- Windows Panel -->
+      <div class="install-panel" data-install-panel="win" hidden>
+        <div class="install-actions">
+          <a href={RELEASES_LATEST_URL} class="btn btn-primary btn-lg" data-install-win-btn>
+            <span>{t.downloadForWindows}</span>
+            <span class="mono-num install-size" data-install-win-size>NSIS .exe</span>
+          </a>
+          <a href={RELEASES_LATEST_URL} class="btn btn-secondary btn-lg" data-checksums-link>
+            SHA256SUMS.txt
+          </a>
+        </div>
+
+        <div class="install-cmd-box">
+          <code class="mono-num">{winVerifyCmd}</code>
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm"
+            data-install-copy={winVerifyCmd}
+            data-copy-label={t.copyCmdLabel}
+            data-copied-label={t.copiedLabel}
+          >
+            {t.copyCmdLabel}
+          </button>
+        </div>
+      </div>
+
+      <!-- Mobile Panel -->
+      <div class="install-panel" data-install-panel="mobile" hidden>
+        <div class="install-actions">
+          <a href={downloadHref} class="btn btn-primary btn-lg">
+            <span>iOS 16.4+ Safari PWA &amp; QR Pair</span>
+          </a>
+          <a href={RELEASES_LATEST_URL} class="btn btn-secondary btn-lg" data-install-apk-btn>
+            <span>Android APK</span>
+            <span class="mono-num install-size" data-install-apk-size></span>
+          </a>
+        </div>
+
+        <p class="install-mobile-note">
+          Pair directly from Orbis Desktop in 10 seconds via QR, or approve runs from Telegram, Discord, Slack, and WhatsApp.
+        </p>
+      </div>
+
+      <div class="install-footer-links">
+        <a href={downloadHref} class="install-text-link">
+          All platforms &amp; Linux packages
+          <span aria-hidden="true">&rarr;</span>
+        </a>
+        <a href="/docs" class="install-text-link">
+          Documentation
+          <span aria-hidden="true">&rarr;</span>
+        </a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script>
+  import { detectArch, detectPlatform } from "../../lib/platform";
+  import { fetchLatestRelease, findReleaseAsset, formatBytes } from "../../lib/releases";
+
+  async function initInstallStrip() {
+    const root = document.querySelector<HTMLElement>("[data-install-strip]");
+    if (!root) return;
+
+    const tabs = Array.from(root.querySelectorAll<HTMLButtonElement>("[data-install-tab]"));
+    const panels = Array.from(root.querySelectorAll<HTMLElement>("[data-install-panel]"));
+
+    const selectTab = (key: "mac" | "win" | "mobile", moveFocus = false) => {
+      tabs.forEach((tab) => {
+        const active = tab.dataset.installTab === key;
+        tab.setAttribute("aria-selected", String(active));
+        tab.tabIndex = active ? 0 : -1;
+        if (active && moveFocus) tab.focus();
+      });
+      panels.forEach((panel) => {
+        panel.hidden = panel.dataset.installPanel !== key;
+      });
+    };
+
+    tabs.forEach((tab, idx) => {
+      tab.addEventListener("click", () => {
+        const key = tab.dataset.installTab as "mac" | "win" | "mobile" | undefined;
+        if (key) selectTab(key, false);
+      });
+      tab.addEventListener("keydown", (event) => {
+        if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+          event.preventDefault();
+          const dir = event.key === "ArrowRight" ? 1 : -1;
+          const next = tabs[(idx + dir + tabs.length) % tabs.length];
+          const key = next?.dataset.installTab as "mac" | "win" | "mobile" | undefined;
+          if (key) selectTab(key, true);
+        }
+      });
+    });
+
+    // Auto-select detected platform initially
+    const platform = detectPlatform(navigator.userAgent, navigator.maxTouchPoints);
+    const arch = detectArch(navigator.userAgent);
+    if (platform === "win") selectTab("win");
+    else if (platform === "ios" || platform === "android") selectTab("mobile");
+    else selectTab("mac");
+
+    // Copy buttons
+    const copyBtns = Array.from(root.querySelectorAll<HTMLButtonElement>("[data-install-copy]"));
+    copyBtns.forEach((btn) => {
+      let timer: number | undefined;
+      btn.addEventListener("click", async () => {
+        const cmd = btn.dataset.installCopy ?? "";
+        if (!cmd) return;
+        try {
+          await navigator.clipboard?.writeText(cmd);
+        } catch {
+          // Clipboard permission denied; visual feedback still confirms interaction.
+        }
+        btn.textContent = btn.dataset.copiedLabel ?? "Copied";
+        window.clearTimeout(timer);
+        timer = window.setTimeout(() => {
+          btn.textContent = btn.dataset.copyLabel ?? "Copy install command";
+        }, 1800);
+      });
+    });
+
+    // Live release links
+    try {
+      const release = await fetchLatestRelease("stable");
+      const versionEl = root.querySelector<HTMLElement>("[data-install-version]");
+      if (release.tag_name && versionEl) {
+        versionEl.textContent = release.tag_name;
+      }
+
+      const assets = release.assets ?? [];
+      const macAsset = findReleaseAsset(assets, "mac-arm64");
+      const winAsset = findReleaseAsset(assets, arch === "arm64" ? "win-arm64" : "win-x64");
+      const apkAsset = findReleaseAsset(assets, "android-apk");
+      const checksumAsset = findReleaseAsset(assets, "checksums");
+
+      const macBtn = root.querySelector<HTMLAnchorElement>("[data-install-mac-btn]");
+      const macSize = root.querySelector<HTMLElement>("[data-install-mac-size]");
+      if (macAsset && macBtn) {
+        macBtn.href = macAsset.browser_download_url;
+        const formatted = formatBytes(macAsset.size);
+        if (formatted && macSize) macSize.textContent = formatted;
+      }
+
+      const winBtn = root.querySelector<HTMLAnchorElement>("[data-install-win-btn]");
+      const winSize = root.querySelector<HTMLElement>("[data-install-win-size]");
+      if (winAsset && winBtn) {
+        winBtn.href = winAsset.browser_download_url;
+        const formatted = formatBytes(winAsset.size);
+        if (formatted && winSize) winSize.textContent = formatted;
+      }
+
+      const apkBtn = root.querySelector<HTMLAnchorElement>("[data-install-apk-btn]");
+      const apkSize = root.querySelector<HTMLElement>("[data-install-apk-size]");
+      if (apkAsset && apkBtn) {
+        apkBtn.href = apkAsset.browser_download_url;
+        const formatted = formatBytes(apkAsset.size);
+        if (formatted && apkSize) apkSize.textContent = formatted;
+      }
+
+      if (checksumAsset) {
+        root.querySelectorAll<HTMLAnchorElement>("[data-checksums-link]").forEach((el) => {
+          el.href = checksumAsset.browser_download_url;
+        });
+      }
+    } catch {
+      // Keep fallback release URLs
+    }
+  }
+
+  initInstallStrip();
+</script>
+
+<style>
+  .install-section {
+    padding: clamp(72px, 9vw, 120px) 0;
+    border-top: 1px solid var(--border);
+  }
+
+  .install-card {
+    padding: clamp(28px, 4.5vw, 52px);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 24px;
+  }
+
+  .install-head {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+    max-width: 640px;
+  }
+
+  .install-title {
+    text-wrap: balance;
+  }
+
+  .install-sub {
+    text-wrap: balance;
+  }
+
+  .install-panel {
+    width: 100%;
+    max-width: 680px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+  }
+
+  .install-panel[hidden] {
+    display: none;
+  }
+
+  .install-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 10px;
+  }
+
+  .install-size {
+    font-size: 12px;
+    opacity: 0.85;
+  }
+
+  .install-cmd-box {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 10px 8px 16px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-soft);
+    border: 1px solid var(--border);
+    text-align: left;
+  }
+
+  .install-cmd-box code {
+    font-size: 12px;
+    color: var(--fg-muted);
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+
+  .install-mobile-note {
+    font-size: 14px;
+    color: var(--fg-muted);
+    max-width: 52ch;
+    line-height: 1.5;
+  }
+
+  .install-footer-links {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 20px;
+    padding-top: 8px;
+  }
+
+  .install-text-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13.5px;
+    font-weight: 500;
+    color: var(--accent);
+    transition: opacity 0.16s ease;
+  }
+
+  .install-text-link:hover {
+    opacity: 0.8;
+  }
+</style>

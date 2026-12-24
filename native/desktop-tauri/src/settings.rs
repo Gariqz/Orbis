@@ -84,7 +84,7 @@ fn default_quit_shortcut_mode() -> String {
 }
 
 fn default_tray_sleep_mode() -> String {
-    "pause".to_string()
+    "auto-unload".to_string()
 }
 
 fn default_voice_hands_free_mode() -> String {
@@ -156,9 +156,9 @@ pub fn normalize_voice_hotkey(raw: &str) -> String {
 
 pub fn normalize_tray_sleep_mode(raw: &str) -> &'static str {
     match raw.trim() {
+        "pause" => "pause",
         "unload-webview" => "unload-webview",
-        "auto-unload" => "auto-unload",
-        _ => "pause",
+        _ => "auto-unload",
     }
 }
 
@@ -570,7 +570,7 @@ mod tests {
         assert!(!defaults.tailscale_serve_enabled);
         assert_eq!(defaults.tailscale_serve_port, 443);
         assert_eq!(defaults.quit_shortcut_mode, "hold");
-        assert_eq!(defaults.tray_sleep_mode, "pause");
+        assert_eq!(defaults.tray_sleep_mode, "auto-unload");
         assert!(!defaults.launch_at_login);
         assert!(!defaults.automations_paused);
         assert_eq!(defaults.voice_hands_free_mode, "ptt");
@@ -585,7 +585,7 @@ mod tests {
         assert!(!legacy.local_environment_enabled);
         assert!(legacy.close_to_tray);
         assert_eq!(legacy.server_exposure_mode, "local-only");
-        assert_eq!(legacy.tray_sleep_mode, "pause");
+        assert_eq!(legacy.tray_sleep_mode, "auto-unload");
         assert!(!legacy.launch_at_login);
         assert!(!legacy.automations_paused);
         assert_eq!(legacy.voice_hands_free_mode, "ptt");
@@ -636,14 +636,14 @@ mod tests {
         assert!(updated.launch_at_login);
         assert!(updated.automations_paused);
 
-        // Invalid traySleepMode normalizes to "pause"
+        // Invalid traySleepMode normalizes to "auto-unload"
         fs::write(
             &paths.desktop_settings_path,
             r#"{"traySleepMode":"invalid-mode","launchAtLogin":true}"#,
         )
         .unwrap();
         let normalized = read_desktop_settings(&paths);
-        assert_eq!(normalized.tray_sleep_mode, "pause");
+        assert_eq!(normalized.tray_sleep_mode, "auto-unload");
         assert!(normalized.launch_at_login);
         assert_eq!(
             updated.main_window_bounds,
@@ -785,12 +785,14 @@ mod tests {
     }
 
     #[test]
-    fn normalize_tray_sleep_mode_supports_auto_unload_and_defaults_to_pause() {
+    fn normalize_tray_sleep_mode_supports_all_modes_and_defaults_to_auto_unload() {
         assert_eq!(normalize_tray_sleep_mode("pause"), "pause");
+        assert_eq!(normalize_tray_sleep_mode("  pause  "), "pause");
         assert_eq!(normalize_tray_sleep_mode("unload-webview"), "unload-webview");
+        assert_eq!(normalize_tray_sleep_mode("  unload-webview  "), "unload-webview");
         assert_eq!(normalize_tray_sleep_mode("auto-unload"), "auto-unload");
         assert_eq!(normalize_tray_sleep_mode("  auto-unload  "), "auto-unload");
-        assert_eq!(normalize_tray_sleep_mode("unknown"), "pause");
+        assert_eq!(normalize_tray_sleep_mode("unknown"), "auto-unload");
     }
 
     #[test]

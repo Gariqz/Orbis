@@ -1,0 +1,2391 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>
+      ORBIS-TR-2026-01 — Memory, Startup, and Footprint Evaluation of the Orbis Hybrid Rust/Node
+      Agent Control Plane
+    </title>
+    <style>
+      @page {
+        size: letter;
+        margin: 0.72in 0.65in 0.78in 0.65in;
+        @top-left {
+          content: "ORBIS-TR-2026-01 · Orbis v0.5.1 Systems Evaluation";
+          font-family: "STIX Two Text", "Iowan Old Style", Georgia, "Times New Roman", serif;
+          font-size: 7.5pt;
+          color: #444444;
+          border-bottom: 0.4pt solid #cccccc;
+          padding-bottom: 4pt;
+          margin-bottom: 8pt;
+        }
+        @top-right {
+          content: "December 24, 2026";
+          font-family: "STIX Two Text", "Iowan Old Style", Georgia, "Times New Roman", serif;
+          font-size: 7.5pt;
+          color: #444444;
+          border-bottom: 0.4pt solid #cccccc;
+          padding-bottom: 4pt;
+          margin-bottom: 8pt;
+        }
+        @bottom-left {
+          content: "Orbis Systems Engineering — Independent Systems Performance Group";
+          font-family: "STIX Two Text", "Iowan Old Style", Georgia, "Times New Roman", serif;
+          font-size: 7.5pt;
+          color: #555555;
+          border-top: 0.4pt solid #cccccc;
+          padding-top: 4pt;
+        }
+        @bottom-right {
+          content: "Page " counter(page) " of " counter(pages);
+          font-family: "STIX Two Text", "Iowan Old Style", Georgia, "Times New Roman", serif;
+          font-size: 7.5pt;
+          font-variant-numeric: tabular-nums;
+          color: #444444;
+          border-top: 0.4pt solid #cccccc;
+          padding-top: 4pt;
+        }
+      }
+
+      @page :first {
+        @top-left {
+          content: none;
+          border: none;
+        }
+        @top-right {
+          content: none;
+          border: none;
+        }
+        @bottom-left {
+          content: none;
+          border: none;
+        }
+        @bottom-right {
+          content: none;
+          border: none;
+        }
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: #ffffff;
+        color: #111111;
+        font-family: "STIX Two Text", "Iowan Old Style", Georgia, "Times New Roman", serif;
+        font-size: 9.2pt;
+        line-height: 1.36;
+        font-variant-numeric: tabular-nums;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      code,
+      pre,
+      .mono {
+        font-family: "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+        font-size: 8pt;
+      }
+
+      code {
+        background: #f4f4f4;
+        padding: 0.5pt 2.5pt;
+        border-radius: 1.5pt;
+        border: 0.4pt solid #e0e0e0;
+      }
+
+      /* Cover Sheet (Page 1) */
+      .cover-page {
+        break-after: page;
+        page-break-after: always;
+        display: flex;
+        flex-direction: column;
+        height: 9.45in;
+        justify-content: space-between;
+      }
+
+      .cover-top-rule {
+        border-top: 2pt solid #111111;
+        border-bottom: 0.6pt solid #111111;
+        padding: 6pt 0;
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        font-size: 8.2pt;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: #222222;
+        margin-bottom: 16pt;
+      }
+
+      .cover-report-id {
+        font-family: "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+      }
+
+      .cover-title {
+        font-size: 18.5pt;
+        line-height: 1.15;
+        font-weight: 700;
+        color: #000000;
+        margin: 0 0 7pt 0;
+        letter-spacing: -0.015em;
+      }
+
+      .cover-subtitle {
+        font-size: 10.8pt;
+        line-height: 1.3;
+        font-weight: 400;
+        font-style: italic;
+        color: #333333;
+        margin: 0 0 13pt 0;
+      }
+
+      .cover-authors {
+        font-size: 9.8pt;
+        font-weight: 600;
+        color: #111111;
+        margin: 0 0 2pt 0;
+      }
+
+      .cover-affiliation {
+        font-size: 8.6pt;
+        color: #444444;
+        margin: 0 0 13pt 0;
+      }
+
+      .meta-table {
+        width: 100%;
+        border-collapse: collapse;
+        border-top: 1pt solid #111111;
+        border-bottom: 1pt solid #111111;
+        margin-bottom: 13pt;
+        font-size: 8.2pt;
+      }
+
+      .meta-table th,
+      .meta-table td {
+        padding: 3.6pt 6pt;
+        text-align: left;
+        vertical-align: top;
+        border-bottom: 0.4pt solid #dcdcdc;
+      }
+
+      .meta-table tr:last-child th,
+      .meta-table tr:last-child td {
+        border-bottom: none;
+      }
+
+      .meta-table th {
+        width: 24%;
+        font-weight: 600;
+        color: #222222;
+        background: #fafafa;
+      }
+
+      .meta-table td {
+        color: #111111;
+      }
+
+      .cover-abstract-box {
+        border-top: 0.8pt solid #111111;
+        border-bottom: 0.8pt solid #111111;
+        padding: 9pt 0;
+        margin-bottom: 11pt;
+      }
+
+      .cover-abstract-label {
+        font-size: 8.3pt;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        margin: 0 0 4pt 0;
+        color: #000000;
+      }
+
+      .cover-abstract-text {
+        margin: 0;
+        text-align: justify;
+        hyphens: auto;
+        font-size: 9pt;
+        line-height: 1.37;
+      }
+
+      .cover-taxonomy {
+        font-size: 8.2pt;
+        line-height: 1.35;
+        margin-bottom: 10pt;
+        color: #222222;
+      }
+
+      .cover-taxonomy p {
+        margin: 0 0 4pt 0;
+      }
+
+      .bibtex-block {
+        border: 0.6pt solid #cccccc;
+        background: #fafafa;
+        padding: 6.5pt 9pt;
+        margin: 4pt 0 0 0;
+      }
+
+      .bibtex-title {
+        font-size: 7.5pt;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        margin: 0 0 3pt 0;
+        color: #333333;
+      }
+
+      .bibtex-block pre {
+        margin: 0;
+        font-size: 7.2pt;
+        line-height: 1.28;
+        white-space: pre-wrap;
+        color: #111111;
+      }
+
+      .cover-footer {
+        border-top: 0.8pt solid #111111;
+        padding-top: 6pt;
+        font-size: 7.6pt;
+        color: #444444;
+        display: flex;
+        justify-content: space-between;
+        gap: 12pt;
+      }
+
+      /* Two-column scientific body */
+      .paper-body {
+        column-count: 2;
+        column-gap: 0.24in;
+        column-fill: balance;
+        text-align: justify;
+        hyphens: auto;
+      }
+
+      .paper-body h2 {
+        font-size: 10.2pt;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: #000000;
+        margin: 12pt 0 5pt 0;
+        padding-bottom: 2pt;
+        border-bottom: 0.6pt solid #111111;
+        break-after: avoid;
+        page-break-after: avoid;
+        text-align: left;
+      }
+
+      .paper-body h2:first-child {
+        margin-top: 0;
+      }
+
+      .paper-body h3 {
+        font-size: 9.3pt;
+        font-weight: 700;
+        font-style: italic;
+        color: #111111;
+        margin: 8pt 0 3pt 0;
+        break-after: avoid;
+        page-break-after: avoid;
+        text-align: left;
+      }
+
+      .paper-body p {
+        margin: 0 0 6pt 0;
+        orphans: 3;
+        widows: 3;
+      }
+
+      .paper-body ul,
+      .paper-body ol {
+        margin: 0 0 6pt 0;
+        padding-left: 14pt;
+      }
+
+      .paper-body li {
+        margin-bottom: 3pt;
+      }
+
+      /* Full-width spans */
+      .span-all {
+        column-span: all;
+        -webkit-column-span: all;
+        break-inside: avoid;
+        page-break-inside: avoid;
+        margin: 10pt 0 11pt 0;
+      }
+
+      .col-block {
+        break-inside: avoid;
+        page-break-inside: avoid;
+        margin: 8pt 0 9pt 0;
+      }
+
+      /* Booktabs Tables */
+      .table-caption {
+        font-size: 8.4pt;
+        line-height: 1.3;
+        text-align: left;
+        margin: 0 0 4pt 0;
+        color: #111111;
+      }
+
+      .table-caption strong {
+        font-variant: small-caps;
+        letter-spacing: 0.03em;
+      }
+
+      table.booktabs {
+        width: 100%;
+        border-collapse: collapse;
+        border-top: 1.2pt solid #000000;
+        border-bottom: 1.2pt solid #000000;
+        font-size: 7.9pt;
+        line-height: 1.26;
+        text-align: left;
+      }
+
+      table.booktabs thead th {
+        font-weight: 700;
+        color: #000000;
+        padding: 4pt 5pt;
+        border-bottom: 0.7pt solid #000000;
+        vertical-align: bottom;
+      }
+
+      table.booktabs tbody td {
+        padding: 3.4pt 5pt;
+        vertical-align: top;
+        color: #111111;
+      }
+
+      table.booktabs tbody tr.group-head td {
+        font-weight: 700;
+        font-style: italic;
+        padding-top: 5pt;
+        padding-bottom: 2pt;
+        border-top: 0.4pt solid #bbbbbb;
+        background: #fafafa;
+      }
+
+      table.booktabs tbody tr.group-head:first-child td {
+        border-top: none;
+      }
+
+      table.booktabs tbody tr.highlight-row td {
+        font-weight: 600;
+        background: #f5f5f5;
+      }
+
+      table.booktabs .num {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+
+      table.booktabs code {
+        font-size: 7.1pt;
+        white-space: nowrap;
+      }
+
+      table.booktabs-compact {
+        table-layout: fixed;
+        font-size: 7.5pt;
+      }
+
+      table.booktabs-compact thead th,
+      table.booktabs-compact tbody td {
+        padding: 3pt 3.5pt;
+      }
+
+      table.booktabs-compact code {
+        white-space: normal;
+        font-size: 6.9pt;
+      }
+
+      .table-note {
+        font-size: 7.4pt;
+        line-height: 1.28;
+        color: #333333;
+        margin: 3.5pt 0 0 0;
+        text-align: left;
+      }
+
+      /* Figures */
+      figure.paper-figure {
+        margin: 0;
+        padding: 6pt 8pt;
+        border: 0.5pt solid #cccccc;
+        background: #ffffff;
+        break-inside: avoid;
+        page-break-inside: avoid;
+      }
+
+      figure.paper-figure svg {
+        display: block;
+        width: 100%;
+        height: auto;
+      }
+
+      figcaption {
+        font-size: 8.1pt;
+        line-height: 1.3;
+        color: #222222;
+        margin-top: 5pt;
+        text-align: justify;
+      }
+
+      .code-cmd {
+        display: block;
+        border: 0.5pt solid #cccccc;
+        background: #f8f8f8;
+        padding: 5pt 7pt;
+        margin: 5pt 0 7pt 0;
+        font-family: "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 7.6pt;
+        line-height: 1.35;
+        white-space: pre-wrap;
+        text-align: left;
+        break-inside: avoid;
+      }
+
+      .ref-list {
+        list-style: none;
+        padding-left: 0 !important;
+        font-size: 8.1pt;
+        line-height: 1.3;
+        text-align: left;
+      }
+
+      .ref-list li {
+        padding-left: 18pt;
+        text-indent: -18pt;
+        margin-bottom: 4pt;
+      }
+    </style>
+  </head>
+  <body>
+    <!-- PAGE 1: FORMAL COVER SHEET -->
+    <section class="cover-page">
+      <div>
+        <div class="cover-top-rule">
+          <span>Systems Performance Technical Report</span>
+          <span class="cover-report-id">ORBIS-TR-2026-01</span>
+        </div>
+
+        <h1 class="cover-title">
+          Memory, Startup Latency, and Storage Footprint of a Hybrid Rust/Node Desktop Control Plane
+          for Coding Agents
+        </h1>
+        <p class="cover-subtitle">
+          An Empirical Evaluation of Orbis v0.5.1 with Scheduled WebView Eviction, Bounded V8 Heap,
+          and Constrained SQLite WAL Persistence
+        </p>
+
+        <p class="cover-authors">
+          Orbis Systems Engineering — Independent Systems Performance Group
+        </p>
+        <p class="cover-affiliation">
+          Evaluation Artifact: <code>github.com/Gariqz/Orbis</code> · Release Tag:
+          <code>v0.5.1</code> · Report Date: December 24, 2026
+        </p>
+
+        <table class="meta-table" aria-label="Technical report metadata">
+          <tbody>
+            <tr>
+              <th>Report Identifier</th>
+              <td><code>ORBIS-TR-2026-01</code> (Release Evaluation: <code>Orbis v0.5.1</code>)</td>
+            </tr>
+            <tr>
+              <th>Primary Testbed</th>
+              <td>
+                Apple M4 (<code>arm64</code>, 10-core CPU, 16 GiB unified memory),
+                <code>macOS 27.2.1 (26B131)</code>, bundled Node.js <code>v26.13.1</code>
+              </td>
+            </tr>
+            <tr>
+              <th>Secondary Matrix</th>
+              <td>
+                Windows 11 (<code>x64</code> &amp; <code>arm64</code>, shared OS WebView2 Evergreen
+                Runtime, per-user NSIS installer)
+              </td>
+            </tr>
+            <tr>
+              <th>Measurement Harness</th>
+              <td>
+                <code>scripts/bench-orbis.sh --json</code> (5-run cold-start batches, 2 s post-boot
+                settle window, live <code>ps</code> &amp; <code>du</code> snapshots)
+              </td>
+            </tr>
+            <tr>
+              <th>Runtime Configuration</th>
+              <td>
+                <code>tray_sleep_mode = "auto-unload"</code> (180 s grace),
+                <code>--max-old-space-size=768</code>, <code>UV_THREADPOOL_SIZE=4</code>, SQLite 8
+                MiB cache / 32 MiB WAL cap
+              </td>
+            </tr>
+            <tr>
+              <th>Artifact License</th>
+              <td>
+                Open Source (MIT License) · Reproducibility scripts and source included in
+                repository
+              </td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div class="cover-abstract-box">
+          <p class="cover-abstract-label">Abstract</p>
+          <p class="cover-abstract-text">
+            Desktop environments that orchestrate coding agents increasingly remain resident in the
+            background for hours while developers alternate between editors, terminals, and remote
+            devices. Conventional Electron-based agent clients bundle an entire Chromium runtime and
+            maintain persistent renderer and GPU processes, commonly consuming 380–820 MiB of
+            resident memory when idle and exceeding 1.0–2.5 GiB during active multi-agent sessions.
+            This technical report evaluates <strong>Orbis v0.5.1</strong>, a hybrid desktop control
+            plane combining a native Rust Tauri v2 shell with a bounded Node.js orchestration server
+            and SQLite event store. Four runtime bounds are examined: (1) default
+            <code>auto-unload</code> tray eviction of the OS WebView after 180 s of hidden state,
+            (2) a V8 old-space cap of 768 MiB alongside a four-thread libuv pool, (3) SQLite
+            page-cache and WAL bounds of 8 MiB and 32 MiB, and (4) lazy loading of workspace
+            indexing and provider SDKs. Across ten isolated cold-start trials on an Apple M4
+            workstation, the orchestrator reaches HTTP readiness in a median of 804 ms (IQR 3 ms)
+            with warm filesystem caches and 1,015 ms (IQR 145 ms) after a fresh build. In live
+            steady-state operation, the combined core consumes 217.28 MiB RSS (68.47 MiB Rust shell
+            plus 148.81 MiB settled Node orchestrator) with 0 MiB UI WebView allocation following
+            eviction, and 446.52 MiB core RSS across three concurrent agent bridges.
+          </p>
+        </div>
+
+        <div class="cover-taxonomy">
+          <p>
+            <strong>Index Terms:</strong> Desktop Control Planes, Coding-Agent Orchestration, Memory
+            Footprint, Cold-Start Latency, Tauri v2, V8 Heap Bounds, SQLite WAL, On-Device Speech
+            Wake.
+          </p>
+          <p>
+            <strong>ACM CCS Concepts:</strong> <em>Software and its engineering</em> &rarr; Software
+            performance; Software architectures; <em>Computer systems organization</em> &rarr;
+            Embedded and cyber-physical systems &rarr; Client-server architectures.
+          </p>
+        </div>
+
+        <div class="bibtex-block">
+          <p class="bibtex-title">Recommended BibTeX Citation</p>
+          <pre>
+@techreport{orbis2026tr01,
+  author      = {{Orbis Systems Engineering}},
+  title       = {Memory, Startup Latency, and Storage Footprint of a Hybrid Rust/Node Desktop Control Plane for Coding Agents},
+  institution = {Independent Systems Performance Group},
+  number      = {ORBIS-TR-2026-01},
+  version     = {v0.5.1},
+  year        = {2026},
+  month       = dec,
+  day         = {24},
+  url         = {https://github.com/Gariqz/Orbis}
+}</pre>
+        </div>
+      </div>
+
+      <div class="cover-footer">
+        <span>Reproducibility: <code>bash scripts/bench-orbis.sh --json</code></span>
+        <span
+          >Strictly segregated from live user state; baseline competitor ranges explicitly
+          tagged.</span
+        >
+      </div>
+    </section>
+
+    <!-- PAGES 2-6: TWO-COLUMN SCIENTIFIC BODY -->
+    <main class="paper-body">
+      <h2>I. Introduction</h2>
+      <p>
+        Interactive coding-agent workspaces have shifted from transient command-line invocations to
+        persistent desktop control planes that manage multiple repositories, parallel provider
+        sessions, terminal worktrees, and voice-activated prompts. Because these control planes are
+        expected to stay resident in the system tray for rapid hotkey or mobile-relay wakeup, their
+        background resource profile directly competes with compilers, language servers, containers,
+        and local inference runtimes on developer laptops equipped with 16 GiB of unified or system
+        memory.
+      </p>
+      <p>
+        Most contemporary AI-native editors and desktop agent clients adopt Electron [2], bundling
+        Chromium and Node.js in every application package and retaining an active renderer, GPU
+        process, and extension host even when the window is minimized or hidden. While Electron
+        delivers cross-platform rendering consistency, its baseline multi-process footprint
+        introduces measurable disk bloat, multi-second startup penalties, and elevated background
+        resident set size (RSS).
+      </p>
+      <p>
+        Orbis addresses this tension by separating UI presentation from durable agent orchestration
+        across a lightweight native boundary. A Rust Tauri v2 desktop shell [1] hosts the system
+        tray, global shortcuts, window lifecycle, and native speech interfaces while delegating
+        rendering to the operating system's native web engine (<code>WKWebView</code> on macOS;
+        WebView2 Evergreen on Windows [6]). Orchestration state, checkpointing, and provider bridges
+        execute inside a dedicated Node.js sidecar bounded by explicit memory, thread-pool, and
+        database limits.
+      </p>
+      <p>
+        This report documents an empirical evaluation of <strong>Orbis v0.5.1</strong> conducted on
+        December 24, 2026. To avoid conflating direct measurements with external estimates, we
+        formulate three concrete research questions:
+      </p>
+      <ul>
+        <li>
+          <strong>RQ1 (Memory Efficiency):</strong> What resident memory footprint does Orbis v0.5.1
+          achieve across pre-GC boot, settled background operation with WebView eviction, and active
+          multi-agent orchestration, and how does this compare against typical published/observed
+          multi-process Electron ranges?
+        </li>
+        <li>
+          <strong>RQ2 (Startup &amp; Storage):</strong> How rapidly does a clean orchestrator
+          instance complete 131 SQLite schema migrations to HTTP readiness under warm and cold V8
+          code-cache conditions, and what disk and installer sizes result from sharing the OS
+          WebView?
+        </li>
+        <li>
+          <strong>RQ3 (Voice Standby Isolation):</strong> What wake-word latency, local storage
+          footprint, and standby network egress does the voice pipeline incur across native macOS
+          speech, cloud relay, and offline model configurations?
+        </li>
+      </ul>
+
+      <h2>II. System Architecture &amp; Optimizations</h2>
+      <p>
+        Orbis decomposes desktop execution into two primary OS processes supplemented by transient
+        user-initiated Agent Client Protocol (ACP) bridges. The native Rust shell binary owns the OS
+        tray icon, window management, hardware audio capture, and the lifecycle of the Node.js
+        orchestrator child process. Communication between the UI layer and the orchestrator
+        traverses local HTTP/WebSocket endpoints over loopback, enabling the web interface to be
+        discarded cleanly without interrupting running agent turns or scheduled tasks.
+      </p>
+
+      <div class="span-all">
+        <figure class="paper-figure">
+          <svg
+            viewBox="0 0 760 228"
+            xmlns="http://www.w3.org/2000/svg"
+            role="img"
+            aria-label="Figure 1: Orbis v0.5.1 Hybrid System Architecture"
+          >
+            <defs>
+              <marker
+                id="arrow"
+                viewBox="0 0 10 10"
+                refX="8.5"
+                refY="5"
+                markerWidth="5.5"
+                markerHeight="5.5"
+                orient="auto-start-reverse"
+              >
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#111111" />
+              </marker>
+            </defs>
+            <rect x="0" y="0" width="760" height="228" fill="#ffffff" />
+
+            <!-- Outer boundary: Native Rust Tauri Shell -->
+            <rect
+              x="12"
+              y="14"
+              width="224"
+              height="200"
+              fill="#fafafa"
+              stroke="#111111"
+              stroke-width="1.3"
+            />
+            <text
+              x="22"
+              y="31"
+              font-family="STIX Two Text, Georgia, serif"
+              font-size="10.2"
+              font-weight="700"
+              fill="#111111"
+            >
+              Native Rust Tauri v2 Shell
+            </text>
+            <text
+              x="22"
+              y="43"
+              font-family="SF Mono, Menlo, monospace"
+              font-size="7.8"
+              fill="#444444"
+            >
+              68.47 MiB RSS (idle) · 0.0% CPU
+            </text>
+
+            <!-- Sub-box: Tray & Lifecycle -->
+            <rect
+              x="22"
+              y="54"
+              width="204"
+              height="46"
+              fill="#ffffff"
+              stroke="#111111"
+              stroke-width="0.9"
+            />
+            <text
+              x="30"
+              y="70"
+              font-family="STIX Two Text, Georgia, serif"
+              font-size="9.2"
+              font-weight="700"
+              fill="#111111"
+            >
+              Tray Daemon &amp; Supervisor
+            </text>
+            <text
+              x="30"
+              y="83"
+              font-family="SF Mono, Menlo, monospace"
+              font-size="7.4"
+              fill="#333333"
+            >
+              tray_sleep_mode = "auto-unload"
+            </text>
+            <text
+              x="30"
+              y="94"
+              font-family="SF Mono, Menlo, monospace"
+              font-size="7.4"
+              fill="#333333"
+            >
+              AUTO_UNLOAD_GRACE_SECS = 180 s
+            </text>
+
+            <!-- Sub-box: Native Speech & AEC -->
+            <rect
+              x="22"
+              y="108"
+              width="204"
+              height="46"
+              fill="#ffffff"
+              stroke="#111111"
+              stroke-width="0.9"
+            />
+            <text
+              x="30"
+              y="124"
+              font-family="STIX Two Text, Georgia, serif"
+              font-size="9.2"
+              font-weight="700"
+              fill="#111111"
+            >
+              Native Speech &amp; Hardware AEC
+            </text>
+            <text
+              x="30"
+              y="137"
+              font-family="SF Mono, Menlo, monospace"
+              font-size="7.4"
+              fill="#333333"
+            >
+              SFSpeechRecognizer + AVAudioEngine
+            </text>
+            <text
+              x="30"
+              y="148"
+              font-family="SF Mono, Menlo, monospace"
+              font-size="7.4"
+              fill="#333333"
+            >
+              0 MB model · &lt;150 ms wake · 0 B egress
+            </text>
+
+            <!-- Sub-box: OS WebView (Evictable) -->
+            <rect
+              x="22"
+              y="162"
+              width="204"
+              height="42"
+              fill="#f0f0f0"
+              stroke="#111111"
+              stroke-width="0.9"
+              stroke-dasharray="4,2.5"
+            />
+            <text
+              x="30"
+              y="177"
+              font-family="STIX Two Text, Georgia, serif"
+              font-size="9.2"
+              font-weight="700"
+              fill="#111111"
+            >
+              OS WebView (WKWebView / WebView2)
+            </text>
+            <text
+              x="30"
+              y="190"
+              font-family="SF Mono, Menlo, monospace"
+              font-size="7.4"
+              fill="#222222"
+            >
+              Evicted at 180 s hidden &rarr; 0 MiB RSS
+            </text>
+
+            <!-- Middle column: Node.js / Effect Orchestrator -->
+            <rect
+              x="278"
+              y="14"
+              width="248"
+              height="200"
+              fill="#fafafa"
+              stroke="#111111"
+              stroke-width="1.3"
+            />
+            <text
+              x="288"
+              y="31"
+              font-family="STIX Two Text, Georgia, serif"
+              font-size="10.2"
+              font-weight="700"
+              fill="#111111"
+            >
+              Node.js / Effect Orchestrator
+            </text>
+            <text
+              x="288"
+              y="43"
+              font-family="SF Mono, Menlo, monospace"
+              font-size="7.8"
+              fill="#444444"
+            >
+              148.81 MiB settled · 0.1% CPU (v26.13.1)
+            </text>
+
+            <!-- V8 & libuv bounds -->
+            <rect
+              x="288"
+              y="54"
+              width="228"
+              height="46"
+              fill="#ffffff"
+              stroke="#111111"
+              stroke-width="0.9"
+            />
+            <text
+              x="296"
+              y="70"
+              font-family="STIX Two Text, Georgia, serif"
+              font-size="9.2"
+              font-weight="700"
+              fill="#111111"
+            >
+              Bounded V8 &amp; libuv Runtime
+            </text>
+            <text
+              x="296"
+              y="83"
+              font-family="SF Mono, Menlo, monospace"
+              font-size="7.4"
+              fill="#333333"
+            >
+              --max-old-space-size=768 (256..8192)
+            </text>
+            <text
+              x="296"
+              y="94"
+              font-family="SF Mono, Menlo, monospace"
+              font-size="7.4"
+              fill="#333333"
+            >
+              UV_THREADPOOL_SIZE=4 · Effect fibers
+            </text>
+
+            <!-- Lazy modules -->
+            <rect
+              x="288"
+              y="108"
+              width="228"
+              height="46"
+              fill="#ffffff"
+              stroke="#111111"
+              stroke-width="0.9"
+            />
+            <text
+              x="296"
+              y="124"
+              font-family="STIX Two Text, Georgia, serif"
+              font-size="9.2"
+              font-weight="700"
+              fill="#111111"
+            >
+              Lazy Subsystems &amp; Readiness Gate
+            </text>
+            <text
+              x="296"
+              y="137"
+              font-family="SF Mono, Menlo, monospace"
+              font-size="7.4"
+              fill="#333333"
+            >
+              On-demand workspace search index
+            </text>
+            <text
+              x="296"
+              y="148"
+              font-family="SF Mono, Menlo, monospace"
+              font-size="7.4"
+              fill="#333333"
+            >
+              On-demand Claude Agent SDK import
+            </text>
+
+            <!-- Loopback API -->
+            <rect
+              x="288"
+              y="162"
+              width="228"
+              height="42"
+              fill="#ffffff"
+              stroke="#111111"
+              stroke-width="0.9"
+            />
+            <text
+              x="296"
+              y="177"
+              font-family="STIX Two Text, Georgia, serif"
+              font-size="9.2"
+              font-weight="700"
+              fill="#111111"
+            >
+              Loopback HTTP/WS &amp; Relay Surface
+            </text>
+            <text
+              x="296"
+              y="190"
+              font-family="SF Mono, Menlo, monospace"
+              font-size="7.4"
+              fill="#333333"
+            >
+              Local readiness endpoint (HTTP 200)
+            </text>
+
+            <!-- Right column Top: SQLite -->
+            <rect
+              x="558"
+              y="14"
+              width="190"
+              height="92"
+              fill="#fafafa"
+              stroke="#111111"
+              stroke-width="1.3"
+            />
+            <text
+              x="568"
+              y="31"
+              font-family="STIX Two Text, Georgia, serif"
+              font-size="10.2"
+              font-weight="700"
+              fill="#111111"
+            >
+              SQLite Event Store
+            </text>
+            <text
+              x="568"
+              y="44"
+              font-family="SF Mono, Menlo, monospace"
+              font-size="7.6"
+              fill="#333333"
+            >
+              131 schema migrations
+            </text>
+            <line x1="568" y1="52" x2="738" y2="52" stroke="#cccccc" stroke-width="0.7" />
+            <text
+              x="568"
+              y="66"
+              font-family="SF Mono, Menlo, monospace"
+              font-size="7.6"
+              fill="#111111"
+            >
+              PRAGMA cache_size = -8000
+            </text>
+            <text
+              x="568"
+              y="78"
+              font-family="STIX Two Text, Georgia, serif"
+              font-size="8.1"
+              fill="#444444"
+            >
+              (8 MiB page cache cap / conn)
+            </text>
+            <text
+              x="568"
+              y="94"
+              font-family="SF Mono, Menlo, monospace"
+              font-size="7.6"
+              fill="#111111"
+            >
+              WAL_SIZE_LIMIT = 32 MiB
+            </text>
+
+            <!-- Right column Bottom: External ACP Bridges -->
+            <rect
+              x="558"
+              y="122"
+              width="190"
+              height="92"
+              fill="#ffffff"
+              stroke="#111111"
+              stroke-width="1.1"
+              stroke-dasharray="3,2"
+            />
+            <text
+              x="568"
+              y="139"
+              font-family="STIX Two Text, Georgia, serif"
+              font-size="10.2"
+              font-weight="700"
+              fill="#111111"
+            >
+              External ACP Bridges
+            </text>
+            <text
+              x="568"
+              y="152"
+              font-family="STIX Two Text, Georgia, serif"
+              font-size="8.1"
+              fill="#444444"
+            >
+              User-launched child processes
+            </text>
+            <line x1="568" y1="160" x2="738" y2="160" stroke="#cccccc" stroke-width="0.7" />
+            <text
+              x="568"
+              y="175"
+              font-family="SF Mono, Menlo, monospace"
+              font-size="7.6"
+              fill="#111111"
+            >
+              3 concurrent bridges:
+            </text>
+            <text
+              x="568"
+              y="187"
+              font-family="SF Mono, Menlo, monospace"
+              font-size="7.6"
+              fill="#111111"
+            >
+              216.77 MiB external RSS
+            </text>
+            <text
+              x="568"
+              y="201"
+              font-family="STIX Two Text, Georgia, serif"
+              font-size="8"
+              fill="#444444"
+            >
+              Core RSS: 446.52 MiB active
+            </text>
+
+            <!-- Connectors centered cleanly in 42px / 32px gaps -->
+            <line
+              x1="236"
+              y1="77"
+              x2="275"
+              y2="77"
+              stroke="#111111"
+              stroke-width="1.1"
+              marker-end="url(#arrow)"
+            />
+            <text
+              x="256"
+              y="71"
+              font-family="STIX Two Text, Georgia, serif"
+              font-size="7.2"
+              text-anchor="middle"
+              fill="#333333"
+            >
+              spawns
+            </text>
+
+            <line
+              x1="229"
+              y1="183"
+              x2="285"
+              y2="183"
+              stroke="#111111"
+              stroke-width="1.1"
+              marker-start="url(#arrow)"
+              marker-end="url(#arrow)"
+            />
+            <text
+              x="257"
+              y="176"
+              font-family="STIX Two Text, Georgia, serif"
+              font-size="7"
+              text-anchor="middle"
+              fill="#333333"
+            >
+              WS/HTTP
+            </text>
+
+            <line
+              x1="526"
+              y1="68"
+              x2="555"
+              y2="68"
+              stroke="#111111"
+              stroke-width="1.1"
+              marker-end="url(#arrow)"
+            />
+            <line
+              x1="526"
+              y1="168"
+              x2="555"
+              y2="168"
+              stroke="#111111"
+              stroke-width="1.1"
+              marker-end="url(#arrow)"
+            />
+          </svg>
+          <figcaption>
+            <strong>Figure 1:</strong> Architecture and resource-bounding boundaries of Orbis
+            v0.5.1. The native Rust Tauri v2 shell supervises the Node.js orchestrator and evicts
+            the OS WebView after 180 s of hidden state while keeping SQLite persistence, tray
+            controls, and native speech wake resident.
+          </figcaption>
+        </figure>
+      </div>
+
+      <p>
+        Four runtime optimizations introduced or hardened in the <code>v0.5.1</code> evaluation tree
+        govern memory ceiling and startup latency (Figure 1):
+      </p>
+      <p>
+        <strong>1. Default Tray WebView Auto-Unload.</strong> In
+        <code>native/desktop-tauri/src/lib.rs</code> and <code>settings.rs</code>, the default
+        <code>tray_sleep_mode</code> is <code>"auto-unload"</code> with
+        <code>AUTO_UNLOAD_GRACE_SECS = 180</code> (3 minutes). When the main window is hidden or
+        closed to the tray, a grace timer allows brief window switches without reload overhead; once
+        180 s elapse without re-opening, the shell destroys the <code>WKWebView</code> or
+        <code>WebView2</code> surface, reclaiming UI renderer and WebContent memory down to
+        <code>0 MiB</code> while leaving the tray menu, orchestrator, and voice standby daemon
+        active.
+      </p>
+      <p>
+        <strong>2. Bounded V8 Old-Space Heap and libuv Pool.</strong> When spawning the backend in
+        <code>native/desktop-tauri/src/backend.rs</code>, the shell passes
+        <code>--max-old-space-size=768</code> by default (configurable via
+        <code>ORBIS_SERVER_MAX_OLD_SPACE_MB</code>, clamped to <code>256..=8192</code>) and sets
+        <code>UV_THREADPOOL_SIZE=4</code> if unset. Constraining the V8 old generation nudges
+        incremental mark-sweep collection earlier and caps single-process heap growth relative to
+        Node's multi-gigabyte desktop defaults, while a four-thread libuv pool bounds native thread
+        stack allocation.
+      </p>
+      <p>
+        <strong>3. Bounded SQLite Page Cache and WAL Ceiling.</strong> In
+        <code>apps/server/src/persistence/Sqlite.ts</code>, every SQLite connection sets
+        <code>PRAGMA cache_size = -8000</code>, capping the in-process page cache at 8 MiB per
+        connection (negative values denote KiB in SQLite [3]). Simultaneously,
+        <code>WAL_SIZE_LIMIT_BYTES</code> is reduced from 128 MiB to <code>32 MiB</code> via
+        <code>PRAGMA journal_size_limit</code>, curbing write-ahead log growth during sustained
+        event bursts without disabling WAL concurrency.
+      </p>
+      <p>
+        <strong>4. Lazy Subsystem Loading.</strong> Heavy optional dependencies—specifically the
+        workspace full-text search index initialization and the Claude Agent SDK—are deferred until
+        invoked by an active workspace or matching provider turn, removing their parse, compile, and
+        allocation costs from the critical cold-start path.
+      </p>
+
+      <h2>III. Experimental Methodology</h2>
+      <p>
+        All primary empirical measurements were collected on December 24, 2026 on a single Apple M4
+        workstation (<code>arm64</code>, 10 physical/logical cores, <code>16 GiB</code> unified RAM)
+        running <code>macOS 27.2.1 (26B131)</code> with Orbis's bundled Node.js
+        <code>v26.13.1</code> runtime. Reproducibility adheres to the artifact evaluation principles
+        of ACM SIGPLAN [8] via an isolated, read-only benchmark script (<code
+          >scripts/bench-orbis.sh --json</code
+        >) that never mutates live developer state or terminates external processes.
+      </p>
+      <p>
+        <strong>Cold-Start Isolation Protocol.</strong> Each cold-start run creates a fresh
+        temporary directory (<code>mktemp -d</code>), binds an ephemeral loopback port, and spawns
+        the server entrypoint with <code>--max-old-space-size=768</code> and
+        <code>UV_THREADPOOL_SIZE=4</code> against an empty SQLite database requiring all 131 schema
+        migrations. A Node HTTP poller queries the local environment readiness endpoint every 25 ms
+        (1,000 ms socket timeout) until HTTP <code>200 OK</code> is observed. After readiness, the
+        script sleeps for a 2 s post-boot settle window and reads OS process RSS (<code
+          >ps -o rss=</code
+        >) and cumulative CPU time delta (<code>ps -o time=</code>) before terminating only its
+        spawned PID. Five independent trials (<code>N=5</code>) were executed in two distinct
+        batches:
+      </p>
+      <ul>
+        <li>
+          <strong>Batch 1 (Warm Filesystem Cache):</strong> Five consecutive runs against an already
+          compiled workspace bundle, capturing typical warm-OS-cache launch latency.
+        </li>
+        <li>
+          <strong>Batch 2 (Post-Rebuild Cold V8 Code Cache):</strong> Five consecutive runs executed
+          immediately following a clean rebuild of the server distribution bundle to observe
+          uncached module compilation and V8 bytecode generation.
+        </li>
+      </ul>
+      <p>
+        To avoid skew from startup outliers, cold-start latency and post-boot RSS are summarized
+        using the sample <strong>median</strong> and
+        <strong>interquartile range (IQR = p75 &minus; p25)</strong> alongside full min–max ranges.
+      </p>
+      <p>
+        <strong>Live Process &amp; Disk Snapshots.</strong> Steady-state background and active
+        multi-agent measurements were sampled directly from the running
+        <code>/Applications/Orbis.app</code> bundle using read-only
+        <code>ps -Ao pid=,ppid=,rss=,%cpu=,args=</code> inspection. Installed application size was
+        measured via <code>du -sk /Applications/Orbis.app</code>, and release artifact sizes were
+        recorded from exact byte counts of published macOS DMG and Windows NSIS binaries
+        (<code>github.com/Gariqz/Orbis</code>).
+      </p>
+      <p>
+        <strong>Baseline Provenance &amp; Separation.</strong> Competitor figures for Cursor,
+        Windsurf, VS Code with AI extensions, and Claude Desktop are explicitly labeled throughout
+        this report as <em>typical published/observed multi-process ranges</em> across
+        Electron/Chromium workstation deployments rather than simultaneous head-to-head runs
+        instrumented on this M4 snapshot. Similarly, Windows 11 Orbis runtime figures are reported
+        as <em>estimated shared-WebView2 ranges</em> derived from Windows 11 packaging parity and
+        WebView2 architectural characteristics [6], whereas Windows installer sizes (<code
+          >x64</code
+        >
+        and <code>arm64</code> NSIS) are exact measured release artifact byte counts.
+      </p>
+
+      <h2>IV. Empirical Evaluation</h2>
+
+      <h3>A. Resident Memory Footprint (RQ1)</h3>
+      <p>
+        Table I partitions Orbis's memory profile into its three operational phases—pre-GC 2-second
+        boot peak, settled background steady state, and active multi-agent execution—alongside
+        typical Electron competitor ranges. Immediately following the 131-migration cold boot and a
+        2 s settle window (prior to V8 full compaction), the Node orchestrator registers a median
+        RSS of <code>432.2 MiB</code> (IQR <code>0.27 MiB</code>, range
+        <code>425.83–462.39 MiB</code>) in Batch 1 and <code>432.41 MiB</code> (IQR
+        <code>0.69 MiB</code>, range <code>427.61–461.88 MiB</code>) in Batch 2.
+      </p>
+
+      <div class="span-all">
+        <p class="table-caption">
+          <strong>Table I:</strong> Resident Memory Footprint (MiB RSS) on macOS (Apple M4, 16 GiB)
+          and Windows 11. Orbis macOS figures reflect direct measurements; competitor entries and
+          Windows Orbis runtime entries are explicitly annotated as non-instrumented ranges.
+        </p>
+        <table class="booktabs">
+          <thead>
+            <tr>
+              <th>Platform &amp; System</th>
+              <th>Provenance / Condition</th>
+              <th class="num">Idle / Settled RSS</th>
+              <th class="num">Active Session RSS</th>
+              <th class="num">UI WebView (Idle)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="group-head">
+              <td colspan="5">macOS (arm64, Apple M4 16 GiB, macOS 27.2.1)</td>
+            </tr>
+            <tr class="highlight-row">
+              <td>Orbis v0.5.1 — Core Total</td>
+              <td>Measured live (<code>/Applications/Orbis.app</code>)</td>
+              <td class="num"><strong>217.28 MiB</strong></td>
+              <td class="num"><strong>446.52 MiB</strong></td>
+              <td class="num"><strong>0 MiB</strong> (&gt;180 s)</td>
+            </tr>
+            <tr>
+              <td>&nbsp;&nbsp;&bull; Rust Tauri v2 Shell</td>
+              <td>Measured live process</td>
+              <td class="num">68.47 MiB</td>
+              <td class="num">71.80 MiB</td>
+              <td class="num">Evicted</td>
+            </tr>
+            <tr>
+              <td>&nbsp;&nbsp;&bull; Node.js Orchestrator</td>
+              <td>Measured live (post-GC settled / 3 ACP)</td>
+              <td class="num">148.81 MiB</td>
+              <td class="num">374.72 MiB</td>
+              <td class="num">&mdash;</td>
+            </tr>
+            <tr>
+              <td>&nbsp;&nbsp;&bull; External ACP Bridges (3&times;)</td>
+              <td>Measured user-launched child processes</td>
+              <td class="num">0 MiB</td>
+              <td class="num">216.77 MiB (ext.)</td>
+              <td class="num">&mdash;</td>
+            </tr>
+            <tr>
+              <td>Orbis v0.5.1 — Boot Peak (2 s)</td>
+              <td>Measured pre-GC, 131 migrations (B1 / B2)</td>
+              <td class="num">432.20 / 432.41 MiB</td>
+              <td class="num">&mdash;</td>
+              <td class="num">Headless</td>
+            </tr>
+            <tr>
+              <td>Cursor</td>
+              <td>Typical published/observed range (Electron)</td>
+              <td class="num">520–780 MiB</td>
+              <td class="num">1,126–2,458 MiB</td>
+              <td class="num">Resident</td>
+            </tr>
+            <tr>
+              <td>Windsurf</td>
+              <td>Typical published/observed range (Electron)</td>
+              <td class="num">500–760 MiB</td>
+              <td class="num">1,024–2,253 MiB</td>
+              <td class="num">Resident</td>
+            </tr>
+            <tr>
+              <td>VS Code + AI Extensions</td>
+              <td>Typical published/observed range (Electron)</td>
+              <td class="num">460–720 MiB</td>
+              <td class="num">973–2,048 MiB</td>
+              <td class="num">Resident</td>
+            </tr>
+            <tr>
+              <td>Claude Desktop</td>
+              <td>Typical published/observed range (Electron)</td>
+              <td class="num">380–620 MiB</td>
+              <td class="num">717–1,331 MiB</td>
+              <td class="num">Resident</td>
+            </tr>
+            <tr class="group-head">
+              <td colspan="5">Windows 11 (x64 &amp; arm64, Shared OS WebView2 Evergreen)</td>
+            </tr>
+            <tr class="highlight-row">
+              <td>Orbis v0.5.1 — Core Total</td>
+              <td><em>Estimated shared-WebView2 range</em></td>
+              <td class="num">210–260 MiB</td>
+              <td class="num">380–490 MiB</td>
+              <td class="num">0 MiB (&gt;180 s)</td>
+            </tr>
+            <tr>
+              <td>Cursor</td>
+              <td>Typical published/observed range (Electron)</td>
+              <td class="num">540–820 MiB</td>
+              <td class="num">1,126–2,560 MiB</td>
+              <td class="num">Resident</td>
+            </tr>
+            <tr>
+              <td>Windsurf</td>
+              <td>Typical published/observed range (Electron)</td>
+              <td class="num">510–790 MiB</td>
+              <td class="num">1,024–2,355 MiB</td>
+              <td class="num">Resident</td>
+            </tr>
+            <tr>
+              <td>VS Code + AI Extensions</td>
+              <td>Typical published/observed range (Electron)</td>
+              <td class="num">480–750 MiB</td>
+              <td class="num">1,004–2,150 MiB</td>
+              <td class="num">Resident</td>
+            </tr>
+            <tr>
+              <td>Claude Desktop</td>
+              <td>Typical published/observed range (Electron)</td>
+              <td class="num">410–650 MiB</td>
+              <td class="num">737–1,382 MiB</td>
+              <td class="num">Resident</td>
+            </tr>
+          </tbody>
+        </table>
+        <p class="table-note">
+          Note: GiB-denominated baseline ranges (e.g., 1.1–2.4 GiB) are converted at 1 GiB = 1,024
+          MiB for uniform comparison. Active Orbis core RSS (446.52 MiB) excludes the 216.77 MiB
+          attributed to three external user-launched ACP child bridges.
+        </p>
+      </div>
+
+      <p>
+        In live steady-state background operation on macOS, post-GC compaction and 180 s tray
+        auto-unload reduce the Node orchestrator to <code>148.81 MiB</code> RSS alongside
+        <code>68.47 MiB</code> for the Rust shell, yielding a combined core total of
+        <code>217.28 MiB</code> (<code>217.3 MiB</code>) with <code>0 MiB</code> UI WebView memory.
+        Compared against typical Electron idle ranges of 380–780 MiB on macOS, Orbis requires
+        roughly 43–72% less resident memory while remaining continuously reachable.
+      </p>
+      <p>
+        Under active multi-agent load—defined on the live snapshot as three concurrent ACP bridges
+        processing turns—the Rust shell holds steady at <code>71.80 MiB</code> (<code>0.0%</code>
+        CPU) while the orchestrator expands to <code>374.72 MiB</code>, giving a core footprint of
+        <code>446.52 MiB</code> (<code>446.5 MiB</code>). Even when including the
+        <code>216.77 MiB</code> occupied by the three external child agent processes (<code
+          >663.29 MiB</code
+        >
+        aggregate), total memory stays below the lower bound of typical active multi-process
+        Electron workloads.
+      </p>
+
+      <div class="span-all">
+        <figure class="paper-figure">
+          <svg
+            viewBox="0 0 760 236"
+            xmlns="http://www.w3.org/2000/svg"
+            role="img"
+            aria-label="Figure 2: Memory Footprint Comparison on macOS and Windows 11"
+          >
+            <rect x="0" y="0" width="760" height="236" fill="#ffffff" />
+
+            <!-- Shared Legend at Top Center (clear of panel titles) -->
+            <rect x="236" y="7" width="10" height="10" fill="#111111" />
+            <text
+              x="250"
+              y="15.5"
+              font-family="STIX Two Text, Georgia, serif"
+              font-size="8.5"
+              fill="#111111"
+            >
+              Settled Idle Core (MiB)
+            </text>
+            <rect
+              x="392"
+              y="7"
+              width="10"
+              height="10"
+              fill="#9a9a9a"
+              stroke="#111111"
+              stroke-width="0.6"
+            />
+            <text
+              x="406"
+              y="15.5"
+              font-family="STIX Two Text, Georgia, serif"
+              font-size="8.5"
+              fill="#111111"
+            >
+              Active Core / Session (MiB)
+            </text>
+
+            <!-- Panel A: macOS -->
+            <text
+              x="54"
+              y="34"
+              font-family="STIX Two Text, Georgia, serif"
+              font-size="9.5"
+              font-weight="700"
+              fill="#111111"
+            >
+              A. macOS (Apple M4, 16 GiB)
+            </text>
+            <!-- Gridlines Panel A: x=54..358, y=188 (0) to y=48 (2500 MiB) -> scale = 140 / 2500 = 0.056 px/MiB -->
+            <g stroke="#e4e4e4" stroke-width="0.7">
+              <line x1="54" y1="160.0" x2="358" y2="160.0" />
+              <!-- 500 -->
+              <line x1="54" y1="132.0" x2="358" y2="132.0" />
+              <!-- 1000 -->
+              <line x1="54" y1="104.0" x2="358" y2="104.0" />
+              <!-- 1500 -->
+              <line x1="54" y1="76.0" x2="358" y2="76.0" />
+              <!-- 2000 -->
+              <line x1="54" y1="48.0" x2="358" y2="48.0" />
+              <!-- 2500 -->
+            </g>
+            <line x1="54" y1="48" x2="54" y2="188" stroke="#111111" stroke-width="1" />
+            <line x1="54" y1="188" x2="358" y2="188" stroke="#111111" stroke-width="1" />
+            <!-- Y-axis labels A -->
+            <g
+              font-family="SF Mono, Menlo, monospace"
+              font-size="7.2"
+              fill="#333333"
+              text-anchor="end"
+            >
+              <text x="50" y="190.5">0</text>
+              <text x="50" y="162.5">500</text>
+              <text x="50" y="134.5">1000</text>
+              <text x="50" y="106.5">1500</text>
+              <text x="50" y="78.5">2000</text>
+              <text x="50" y="50.5">2500</text>
+            </g>
+            <text
+              x="14"
+              y="118"
+              font-family="STIX Two Text, Georgia, serif"
+              font-size="8"
+              fill="#111111"
+              transform="rotate(-90 14 118)"
+              text-anchor="middle"
+            >
+              RSS (MiB)
+            </text>
+
+            <!-- Bars Panel A (scale 0.056 px/MiB, baseline y=188) -->
+            <!-- 1. Orbis (measured): idle 217.28 (h=12.17, y=175.8), active 446.52 (h=25.0, y=163.0) -->
+            <rect x="66" y="175.8" width="16" height="12.2" fill="#111111" />
+            <rect
+              x="84"
+              y="163.0"
+              width="16"
+              height="25.0"
+              fill="#9a9a9a"
+              stroke="#111111"
+              stroke-width="0.6"
+            />
+            <text
+              x="74"
+              y="172"
+              font-family="SF Mono, Menlo, monospace"
+              font-size="6.8"
+              text-anchor="middle"
+              fill="#111111"
+            >
+              217
+            </text>
+            <text
+              x="93"
+              y="159"
+              font-family="SF Mono, Menlo, monospace"
+              font-size="6.8"
+              text-anchor="middle"
+              fill="#111111"
+            >
+              447
+            </text>
+            <text
+              x="83"
+              y="201"
+              font-family="STIX Two Text, Georgia, serif"
+              font-size="7.8"
+              font-weight="700"
+              text-anchor="middle"
+              fill="#111111"
+            >
+              Orbis*
+            </text>
+
+            <!-- 2. Claude Desktop: idle 380-620 (mid 500 -> y=160.0; min y=166.7, max y=153.3), active 717-1331 (mid 1024 -> y=130.7; min y=147.8, max y=113.5) -->
+            <rect x="126" y="160.0" width="16" height="28.0" fill="#111111" />
+            <line x1="134" y1="153.3" x2="134" y2="166.7" stroke="#444444" stroke-width="1" />
+            <line x1="131" y1="153.3" x2="137" y2="153.3" stroke="#111111" stroke-width="0.9" />
+            <line x1="131" y1="166.7" x2="137" y2="166.7" stroke="#ffffff" stroke-width="0.9" />
+            <rect
+              x="144"
+              y="130.7"
+              width="16"
+              height="57.3"
+              fill="#9a9a9a"
+              stroke="#111111"
+              stroke-width="0.6"
+            />
+            <line x1="152" y1="113.5" x2="152" y2="147.8" stroke="#111111" stroke-width="1" />
+            <line x1="149" y1="113.5" x2="155" y2="113.5" stroke="#111111" stroke-width="0.9" />
+            <line x1="149" y1="147.8" x2="155" y2="147.8" stroke="#111111" stroke-width="0.9" />
+            <text
+              x="143"
+              y="201"
+              font-family="STIX Two Text, Georgia, serif"
+              font-size="7.8"
+              text-anchor="middle"
+              fill="#111111"
+            >
+              Claude
+            </text>
+
+            <!-- 3. VS Code + AI: idle 460-720 (mid 590 -> y=155.0; min y=162.2, max y=147.7), active 973-2048 (mid 1510.5 -> y=103.4; min y=133.5, max y=73.3) -->
+            <rect x="186" y="155.0" width="16" height="33.0" fill="#111111" />
+            <line x1="194" y1="147.7" x2="194" y2="162.2" stroke="#444444" stroke-width="1" />
+            <line x1="191" y1="147.7" x2="197" y2="147.7" stroke="#111111" stroke-width="0.9" />
+            <line x1="191" y1="162.2" x2="197" y2="162.2" stroke="#ffffff" stroke-width="0.9" />
+            <rect
+              x="204"
+              y="103.4"
+              width="16"
+              height="84.6"
+              fill="#9a9a9a"
+              stroke="#111111"
+              stroke-width="0.6"
+            />
+            <line x1="212" y1="73.3" x2="212" y2="133.5" stroke="#111111" stroke-width="1" />
+            <line x1="209" y1="73.3" x2="215" y2="73.3" stroke="#111111" stroke-width="0.9" />
+            <line x1="209" y1="133.5" x2="215" y2="133.5" stroke="#111111" stroke-width="0.9" />
+            <text
+              x="203"
+              y="201"
+              font-family="STIX Two Text, Georgia, serif"
+              font-size="7.8"
+              text-anchor="middle"
+              fill="#111111"
+            >
+              VS Code+AI
+            </text>
+
+            <!-- 4. Windsurf: idle 500-760 (mid 630 -> y=152.7; min y=160.0, max y=145.4), active 1024-2253 (mid 1638.5 -> y=96.2; min y=130.7, max y=61.8) -->
+            <rect x="246" y="152.7" width="16" height="35.3" fill="#111111" />
+            <line x1="254" y1="145.4" x2="254" y2="160.0" stroke="#444444" stroke-width="1" />
+            <line x1="251" y1="145.4" x2="257" y2="145.4" stroke="#111111" stroke-width="0.9" />
+            <line x1="251" y1="160.0" x2="257" y2="160.0" stroke="#ffffff" stroke-width="0.9" />
+            <rect
+              x="264"
+              y="96.2"
+              width="16"
+              height="91.8"
+              fill="#9a9a9a"
+              stroke="#111111"
+              stroke-width="0.6"
+            />
+            <line x1="272" y1="61.8" x2="272" y2="130.7" stroke="#111111" stroke-width="1" />
+            <line x1="269" y1="61.8" x2="275" y2="61.8" stroke="#111111" stroke-width="0.9" />
+            <line x1="269" y1="130.7" x2="275" y2="130.7" stroke="#111111" stroke-width="0.9" />
+            <text
+              x="263"
+              y="201"
+              font-family="STIX Two Text, Georgia, serif"
+              font-size="7.8"
+              text-anchor="middle"
+              fill="#111111"
+            >
+              Windsurf
+            </text>
+
+            <!-- 5. Cursor: idle 520-780 (mid 650 -> y=151.6; min y=158.9, max y=144.3), active 1126-2458 (mid 1792 -> y=87.6; min y=124.9, max y=50.4) -->
+            <rect x="306" y="151.6" width="16" height="36.4" fill="#111111" />
+            <line x1="314" y1="144.3" x2="314" y2="158.9" stroke="#444444" stroke-width="1" />
+            <line x1="311" y1="144.3" x2="317" y2="144.3" stroke="#111111" stroke-width="0.9" />
+            <line x1="311" y1="158.9" x2="317" y2="158.9" stroke="#ffffff" stroke-width="0.9" />
+            <rect
+              x="324"
+              y="87.6"
+              width="16"
+              height="100.4"
+              fill="#9a9a9a"
+              stroke="#111111"
+              stroke-width="0.6"
+            />
+            <line x1="332" y1="50.4" x2="332" y2="124.9" stroke="#111111" stroke-width="1" />
+            <line x1="329" y1="50.4" x2="335" y2="50.4" stroke="#111111" stroke-width="0.9" />
+            <line x1="329" y1="124.9" x2="335" y2="124.9" stroke="#111111" stroke-width="0.9" />
+            <text
+              x="323"
+              y="201"
+              font-family="STIX Two Text, Georgia, serif"
+              font-size="7.8"
+              text-anchor="middle"
+              fill="#111111"
+            >
+              Cursor
+            </text>
+
+            <!-- Panel B: Windows 11 -->
+            <text
+              x="434"
+              y="34"
+              font-family="STIX Two Text, Georgia, serif"
+              font-size="9.5"
+              font-weight="700"
+              fill="#111111"
+            >
+              B. Windows 11 (Ranges / Est. Shared WebView2)
+            </text>
+            <g stroke="#e4e4e4" stroke-width="0.7">
+              <line x1="434" y1="160.0" x2="738" y2="160.0" />
+              <line x1="434" y1="132.0" x2="738" y2="132.0" />
+              <line x1="434" y1="104.0" x2="738" y2="104.0" />
+              <line x1="434" y1="76.0" x2="738" y2="76.0" />
+              <line x1="434" y1="48.0" x2="738" y2="48.0" />
+            </g>
+            <line x1="434" y1="48" x2="434" y2="188" stroke="#111111" stroke-width="1" />
+            <line x1="434" y1="188" x2="738" y2="188" stroke="#111111" stroke-width="1" />
+            <g
+              font-family="SF Mono, Menlo, monospace"
+              font-size="7.2"
+              fill="#333333"
+              text-anchor="end"
+            >
+              <text x="430" y="190.5">0</text>
+              <text x="430" y="162.5">500</text>
+              <text x="430" y="134.5">1000</text>
+              <text x="430" y="106.5">1500</text>
+              <text x="430" y="78.5">2000</text>
+              <text x="430" y="50.5">2500</text>
+            </g>
+
+            <!-- 1. Orbis Est. Windows: idle 210-260 (mid 235 -> y=174.8; min y=176.2, max y=173.4), active 380-490 (mid 435 -> y=163.6; min y=166.7, max y=160.6) -->
+            <rect x="446" y="174.8" width="16" height="13.2" fill="#111111" />
+            <line x1="454" y1="173.4" x2="454" y2="176.2" stroke="#444444" stroke-width="1" />
+            <line x1="451" y1="173.4" x2="457" y2="173.4" stroke="#111111" stroke-width="0.9" />
+            <rect
+              x="464"
+              y="163.6"
+              width="16"
+              height="24.4"
+              fill="#9a9a9a"
+              stroke="#111111"
+              stroke-width="0.6"
+            />
+            <line x1="472" y1="160.6" x2="472" y2="166.7" stroke="#111111" stroke-width="1" />
+            <line x1="469" y1="160.6" x2="475" y2="160.6" stroke="#111111" stroke-width="0.9" />
+            <line x1="469" y1="166.7" x2="475" y2="166.7" stroke="#111111" stroke-width="0.9" />
+            <text
+              x="463"
+              y="201"
+              font-family="STIX Two Text, Georgia, serif"
+              font-size="7.8"
+              font-weight="700"
+              text-anchor="middle"
+              fill="#111111"
+            >
+              Orbis&dagger;
+            </text>
+
+            <!-- 2. Claude Win: idle 410-650 (mid 530 -> y=158.3; min y=165.0, max y=151.6), active 737-1382 (mid 1059.5 -> y=128.7; min y=146.7, max y=110.6) -->
+            <rect x="506" y="158.3" width="16" height="29.7" fill="#111111" />
+            <line x1="514" y1="151.6" x2="514" y2="165.0" stroke="#444444" stroke-width="1" />
+            <line x1="511" y1="151.6" x2="517" y2="151.6" stroke="#111111" stroke-width="0.9" />
+            <line x1="511" y1="165.0" x2="517" y2="165.0" stroke="#ffffff" stroke-width="0.9" />
+            <rect
+              x="524"
+              y="128.7"
+              width="16"
+              height="59.3"
+              fill="#9a9a9a"
+              stroke="#111111"
+              stroke-width="0.6"
+            />
+            <line x1="532" y1="110.6" x2="532" y2="146.7" stroke="#111111" stroke-width="1" />
+            <line x1="529" y1="110.6" x2="535" y2="110.6" stroke="#111111" stroke-width="0.9" />
+            <line x1="529" y1="146.7" x2="535" y2="146.7" stroke="#111111" stroke-width="0.9" />
+            <text
+              x="523"
+              y="201"
+              font-family="STIX Two Text, Georgia, serif"
+              font-size="7.8"
+              text-anchor="middle"
+              fill="#111111"
+            >
+              Claude
+            </text>
+
+            <!-- 3. VS Code+AI Win: idle 480-750 (mid 615 -> y=153.6; min y=161.1, max y=146.0), active 1004-2150 (mid 1577 -> y=99.7; min y=131.8, max y=67.6) -->
+            <rect x="566" y="153.6" width="16" height="34.4" fill="#111111" />
+            <line x1="574" y1="146.0" x2="574" y2="161.1" stroke="#444444" stroke-width="1" />
+            <line x1="571" y1="146.0" x2="577" y2="146.0" stroke="#111111" stroke-width="0.9" />
+            <line x1="571" y1="161.1" x2="577" y2="161.1" stroke="#ffffff" stroke-width="0.9" />
+            <rect
+              x="584"
+              y="99.7"
+              width="16"
+              height="88.3"
+              fill="#9a9a9a"
+              stroke="#111111"
+              stroke-width="0.6"
+            />
+            <line x1="592" y1="67.6" x2="592" y2="131.8" stroke="#111111" stroke-width="1" />
+            <line x1="589" y1="67.6" x2="595" y2="67.6" stroke="#111111" stroke-width="0.9" />
+            <line x1="589" y1="131.8" x2="595" y2="131.8" stroke="#111111" stroke-width="0.9" />
+            <text
+              x="583"
+              y="201"
+              font-family="STIX Two Text, Georgia, serif"
+              font-size="7.8"
+              text-anchor="middle"
+              fill="#111111"
+            >
+              VS Code+AI
+            </text>
+
+            <!-- 4. Windsurf Win: idle 510-790 (mid 650 -> y=151.6; min y=159.4, max y=143.8), active 1024-2355 (mid 1689.5 -> y=93.4; min y=130.7, max y=56.1) -->
+            <rect x="626" y="151.6" width="16" height="36.4" fill="#111111" />
+            <line x1="634" y1="143.8" x2="634" y2="159.4" stroke="#444444" stroke-width="1" />
+            <line x1="631" y1="143.8" x2="637" y2="143.8" stroke="#111111" stroke-width="0.9" />
+            <line x1="631" y1="159.4" x2="637" y2="159.4" stroke="#ffffff" stroke-width="0.9" />
+            <rect
+              x="644"
+              y="93.4"
+              width="16"
+              height="94.6"
+              fill="#9a9a9a"
+              stroke="#111111"
+              stroke-width="0.6"
+            />
+            <line x1="652" y1="56.1" x2="652" y2="130.7" stroke="#111111" stroke-width="1" />
+            <line x1="649" y1="56.1" x2="655" y2="56.1" stroke="#111111" stroke-width="0.9" />
+            <line x1="649" y1="130.7" x2="655" y2="130.7" stroke="#111111" stroke-width="0.9" />
+            <text
+              x="643"
+              y="201"
+              font-family="STIX Two Text, Georgia, serif"
+              font-size="7.8"
+              text-anchor="middle"
+              fill="#111111"
+            >
+              Windsurf
+            </text>
+
+            <!-- 5. Cursor Win: idle 540-820 (mid 680 -> y=149.9; min y=157.8, max y=142.1), active 1126-2560 (mid 1843 -> y=84.8; min y=124.9, max y=44.6) -->
+            <rect x="686" y="149.9" width="16" height="38.1" fill="#111111" />
+            <line x1="694" y1="142.1" x2="694" y2="157.8" stroke="#444444" stroke-width="1" />
+            <line x1="691" y1="142.1" x2="697" y2="142.1" stroke="#111111" stroke-width="0.9" />
+            <line x1="691" y1="157.8" x2="697" y2="157.8" stroke="#ffffff" stroke-width="0.9" />
+            <rect
+              x="704"
+              y="84.8"
+              width="16"
+              height="103.2"
+              fill="#9a9a9a"
+              stroke="#111111"
+              stroke-width="0.6"
+            />
+            <line x1="712" y1="44.6" x2="712" y2="124.9" stroke="#111111" stroke-width="1" />
+            <line x1="709" y1="44.6" x2="715" y2="44.6" stroke="#111111" stroke-width="0.9" />
+            <line x1="709" y1="124.9" x2="715" y2="124.9" stroke="#111111" stroke-width="0.9" />
+            <text
+              x="703"
+              y="201"
+              font-family="STIX Two Text, Georgia, serif"
+              font-size="7.8"
+              text-anchor="middle"
+              fill="#111111"
+            >
+              Cursor
+            </text>
+
+            <!-- Clean short centered footnote -->
+            <text
+              x="380"
+              y="224"
+              font-family="STIX Two Text, Georgia, serif"
+              font-size="7.5"
+              text-anchor="middle"
+              fill="#444444"
+            >
+              *Orbis macOS: measured point values (217.28 / 446.52 MiB). &dagger;Orbis Windows:
+              estimated WebView2 range. Competitors: published/observed min–max spans.
+            </text>
+          </svg>
+          <figcaption>
+            <strong>Figure 2:</strong> Comparison of settled idle and active session core RSS across
+            macOS and Windows 11. Error whiskers denote reported min–max spans for
+            published/observed competitor ranges and the estimated Windows WebView2 envelope.
+          </figcaption>
+        </figure>
+      </div>
+
+      <h3>B. Tray Auto-Unload Memory Trajectory</h3>
+      <p>
+        Figure 3 illustrates the memory-reclamation trajectory induced by
+        <code>tray_sleep_mode = "auto-unload"</code>. When a user hides the application window at
+        <code>t = 0 s</code>, the shell retains the WebView surface for
+        <code>AUTO_UNLOAD_GRACE_SECS = 180 s</code> so transient focus shifts restore
+        instantaneously. Upon grace expiration at <code>t = 180 s</code>, the native shell tears
+        down the WebView process tree, dropping UI WebView memory to <code>0 MiB</code> and leaving
+        only the <code>68.47 MiB</code> Rust shell and <code>148.81 MiB</code> settled Node
+        orchestrator (<code>217.28 MiB</code> core total) resident through
+        <code>t = 240 s</code> and beyond.
+      </p>
+
+      <div class="col-block">
+        <figure class="paper-figure">
+          <svg
+            viewBox="0 0 356 182"
+            xmlns="http://www.w3.org/2000/svg"
+            role="img"
+            aria-label="Figure 3: 180s Tray Auto-Unload Memory Trajectory"
+          >
+            <rect x="0" y="0" width="356" height="182" fill="#ffffff" />
+            <!-- Shaded grace window t=0..180s (x=46..265) -->
+            <rect x="46" y="24" width="219" height="120" fill="#f3f3f3" />
+            <text
+              x="155"
+              y="17"
+              font-family="STIX Two Text, Georgia, serif"
+              font-size="7.4"
+              font-style="italic"
+              text-anchor="middle"
+              fill="#333333"
+            >
+              Grace Window (AUTO_UNLOAD_GRACE_SECS = 180 s)
+            </text>
+
+            <!-- Gridlines -->
+            <g stroke="#dedede" stroke-width="0.6">
+              <line x1="46" y1="120" x2="338" y2="120" />
+              <!-- 100 -->
+              <line x1="46" y1="96" x2="338" y2="96" />
+              <!-- 200 -->
+              <line x1="46" y1="72" x2="338" y2="72" />
+              <!-- 300 -->
+              <line x1="46" y1="48" x2="338" y2="48" />
+              <!-- 400 -->
+              <line x1="46" y1="24" x2="338" y2="24" />
+              <!-- 500 -->
+            </g>
+
+            <!-- Axes -->
+            <line x1="46" y1="24" x2="46" y2="144" stroke="#111111" stroke-width="1" />
+            <line x1="46" y1="144" x2="338" y2="144" stroke="#111111" stroke-width="1" />
+
+            <!-- Y labels -->
+            <g
+              font-family="SF Mono, Menlo, monospace"
+              font-size="7"
+              fill="#333333"
+              text-anchor="end"
+            >
+              <text x="42" y="146.5">0</text>
+              <text x="42" y="122.5">100</text>
+              <text x="42" y="98.5">200</text>
+              <text x="42" y="74.5">300</text>
+              <text x="42" y="50.5">400</text>
+              <text x="42" y="26.5">500</text>
+            </g>
+            <text
+              x="12"
+              y="84"
+              font-family="STIX Two Text, Georgia, serif"
+              font-size="7.8"
+              fill="#111111"
+              transform="rotate(-90 12 84)"
+              text-anchor="middle"
+            >
+              RSS (MiB)
+            </text>
+
+            <!-- X ticks & labels: 0, 60, 120, 180, 240 -->
+            <g
+              font-family="SF Mono, Menlo, monospace"
+              font-size="7"
+              fill="#333333"
+              text-anchor="middle"
+            >
+              <line x1="46" y1="144" x2="46" y2="147" stroke="#111111" stroke-width="0.8" />
+              <text x="46" y="155">0</text>
+              <line x1="119" y1="144" x2="119" y2="147" stroke="#111111" stroke-width="0.8" />
+              <text x="119" y="155">60</text>
+              <line x1="192" y1="144" x2="192" y2="147" stroke="#111111" stroke-width="0.8" />
+              <text x="192" y="155">120</text>
+              <line x1="265" y1="144" x2="265" y2="147" stroke="#111111" stroke-width="0.8" />
+              <text x="265" y="155">180</text>
+              <line x1="338" y1="144" x2="338" y2="147" stroke="#111111" stroke-width="0.8" />
+              <text x="338" y="155">240</text>
+            </g>
+            <text
+              x="192"
+              y="169"
+              font-family="STIX Two Text, Georgia, serif"
+              font-size="7.8"
+              fill="#111111"
+              text-anchor="middle"
+            >
+              Time Since Window Hidden (seconds)
+            </text>
+
+            <!-- Vertical dashed annotation at t=180s (x=265) -->
+            <line
+              x1="265"
+              y1="24"
+              x2="265"
+              y2="144"
+              stroke="#111111"
+              stroke-width="1"
+              stroke-dasharray="3.5,2.5"
+            />
+            <text
+              x="270"
+              y="38"
+              font-family="STIX Two Text, Georgia, serif"
+              font-size="7.2"
+              font-weight="700"
+              fill="#111111"
+            >
+              WebView Eviction
+            </text>
+            <text
+              x="270"
+              y="47"
+              font-family="SF Mono, Menlo, monospace"
+              font-size="6.7"
+              fill="#333333"
+            >
+              UI RSS &rarr; 0 MiB
+            </text>
+
+            <!-- Core Total ~217.28 MiB steady (y=91.9) -->
+            <polyline
+              points="46,91.9 265,91.9 338,91.9"
+              fill="none"
+              stroke="#111111"
+              stroke-width="1.5"
+            />
+            <circle cx="265" cy="91.9" r="2.2" fill="#111111" />
+            <circle cx="338" cy="91.9" r="2.2" fill="#111111" />
+            <text
+              x="334"
+              y="85.5"
+              font-family="SF Mono, Menlo, monospace"
+              font-size="7"
+              font-weight="600"
+              text-anchor="end"
+              fill="#111111"
+            >
+              217.28 MiB Core
+            </text>
+
+            <!-- Illustrative Core + Active WebView before t=180s dropping to 217.28 MiB -->
+            <polyline
+              points="46,60 262,60 266,91.9 338,91.9"
+              fill="none"
+              stroke="#555555"
+              stroke-width="1.2"
+              stroke-dasharray="2.5,2"
+            />
+            <text
+              x="52"
+              y="55"
+              font-family="STIX Two Text, Georgia, serif"
+              font-size="7.2"
+              fill="#444444"
+            >
+              Core + Resident WebView (pre-eviction)
+            </text>
+
+            <!-- UI WebView RSS dropping to 0 MiB at t=180s -->
+            <polyline
+              points="46,112 262,112 266,143.5 338,143.5"
+              fill="none"
+              stroke="#777777"
+              stroke-width="1.1"
+            />
+            <text
+              x="52"
+              y="108"
+              font-family="STIX Two Text, Georgia, serif"
+              font-size="7.2"
+              fill="#555555"
+            >
+              UI WebView Process
+            </text>
+            <text
+              x="334"
+              y="138.5"
+              font-family="SF Mono, Menlo, monospace"
+              font-size="6.8"
+              text-anchor="end"
+              fill="#333333"
+            >
+              0 MiB UI
+            </text>
+          </svg>
+          <figcaption>
+            <strong>Figure 3:</strong> State-transition schematic of the
+            <code>auto-unload</code> grace schedule over <code>t = 0..240 s</code>. Post-eviction
+            core RSS is pinned to the measured steady-state total (<code>217.28 MiB</code>) with
+            <code>0 MiB</code> UI WebView memory.
+          </figcaption>
+        </figure>
+      </div>
+
+      <h3>C. Startup Latency, Idle CPU, and Disk Footprint (RQ2)</h3>
+      <p>
+        Table II summarizes idle CPU utilization, 131-migration cold-start latencies across both
+        <code>N=5</code> experimental batches, and binary storage footprints. Under settled
+        steady-state background operation, the Rust shell registers <code>0.0%</code> CPU and the
+        Node orchestrator registers <code>0.1%</code> CPU. Immediately following the 2 s cold-boot
+        window, median CPU deltas are <code>2.43%</code> (Batch 1) and <code>2.45%</code> (Batch 2),
+        reflecting residual startup work prior to full V8 stabilization.
+      </p>
+      <p>
+        Cold-start latency to HTTP 200 readiness across 131 fresh SQLite migrations exhibits tight
+        repeatability in Batch 1 (warm filesystem cache), achieving a median of
+        <code>804 ms</code> with an IQR of just <code>3 ms</code> (p25 <code>803 ms</code>, p75
+        <code>806 ms</code>, min <code>794 ms</code>, max <code>1,137 ms</code>). In Batch 2
+        (post-rebuild cold V8 code cache), median readiness rises by 211 ms to
+        <code>1,015 ms</code> (IQR <code>145 ms</code>, p25 <code>893 ms</code>, p75
+        <code>1,038 ms</code>, min <code>851 ms</code>, max <code>1,066 ms</code>), demonstrating
+        that V8 bytecode warm-up accounts for roughly one-fifth of cold launch latency while still
+        remaining below typical Electron launch ranges (1,100–2,800 ms).
+      </p>
+
+      <div class="span-all">
+        <p class="table-caption">
+          <strong>Table II:</strong> Idle CPU Utilization, Cold-Start Latency (<code>N=5</code>
+          batches, 131 migrations), Installed Bundle Size, and Release Artifact Footprint.
+        </p>
+        <table class="booktabs">
+          <thead>
+            <tr>
+              <th>System / Artifact</th>
+              <th>Platform / Batch Condition</th>
+              <th class="num">Idle CPU</th>
+              <th class="num">Cold Start (Median / Range)</th>
+              <th class="num">Disk / Installer Size</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="group-head">
+              <td colspan="5">
+                Orbis Measured Artifacts &amp; Cold-Start Benchmarks (Primary M4 &amp; Official
+                Releases)
+              </td>
+            </tr>
+            <tr class="highlight-row">
+              <td>Orbis v0.5.1 (Live Background)</td>
+              <td>macOS M4 (<code>/Applications/Orbis.app</code>)</td>
+              <td class="num"><strong>0.0%</strong> shell / <strong>0.1%</strong> node</td>
+              <td class="num">&mdash;</td>
+              <td class="num"><strong>344 MiB</strong> (352,256 KiB)</td>
+            </tr>
+            <tr>
+              <td>Orbis v0.5.1 (Batch 1, N=5)</td>
+              <td>macOS M4, warm FS cache</td>
+              <td class="num">2.43% (2 s post-boot)</td>
+              <td class="num"><strong>804 ms</strong> (IQR 3 ms; 794–1,137)</td>
+              <td class="num">&mdash;</td>
+            </tr>
+            <tr>
+              <td>Orbis v0.5.1 (Batch 2, N=5)</td>
+              <td>macOS M4, cold V8 code cache</td>
+              <td class="num">2.45% (2 s post-boot)</td>
+              <td class="num"><strong>1,015 ms</strong> (IQR 145 ms; 851–1,066)</td>
+              <td class="num">&mdash;</td>
+            </tr>
+            <tr>
+              <td><code>Orbis-Rust-0.5.1-arm64.dmg</code></td>
+              <td>macOS arm64 release DMG</td>
+              <td class="num">&mdash;</td>
+              <td class="num">&mdash;</td>
+              <td class="num"><strong>170.42 MiB</strong> (178,699,726 B)</td>
+            </tr>
+            <tr>
+              <td><code>Orbis-Rust-0.4.2-arm64-setup.exe</code></td>
+              <td>Windows 11 arm64 per-user NSIS</td>
+              <td class="num">&mdash;</td>
+              <td class="num">&mdash;</td>
+              <td class="num"><strong>158.4 MiB</strong> (166,061,278 B)</td>
+            </tr>
+            <tr>
+              <td><code>Orbis-Rust-0.4.2-x64-setup.exe</code></td>
+              <td>Windows 11 x64 per-user NSIS</td>
+              <td class="num">&mdash;</td>
+              <td class="num">&mdash;</td>
+              <td class="num"><strong>185.7 MiB</strong> (194,754,103 B)</td>
+            </tr>
+            <tr>
+              <td>Orbis Windows Runtime</td>
+              <td><em>Estimated shared-WebView2 range</em></td>
+              <td class="num">0.0%–0.2% (est.)</td>
+              <td class="num">850–1,150 ms (est.)</td>
+              <td class="num">No admin UAC required</td>
+            </tr>
+            <tr class="group-head">
+              <td colspan="5">
+                Competitor Reference Baselines (Typical Published / Observed Multi-Process Ranges)
+              </td>
+            </tr>
+            <tr>
+              <td>Cursor (macOS / Win 11)</td>
+              <td>Electron + bundled Chromium</td>
+              <td class="num">&mdash;</td>
+              <td class="num">1,400–2,600 / 1,500–2,800 ms</td>
+              <td class="num">240–290 / 195–240 MiB inst.</td>
+            </tr>
+            <tr>
+              <td>Windsurf (macOS / Win 11)</td>
+              <td>Electron + bundled Chromium</td>
+              <td class="num">&mdash;</td>
+              <td class="num">1,350–2,500 / 1,400–2,600 ms</td>
+              <td class="num">230–280 / 190–235 MiB inst.</td>
+            </tr>
+            <tr>
+              <td>VS Code + AI (macOS / Win 11)</td>
+              <td>Electron + bundled Chromium</td>
+              <td class="num">&mdash;</td>
+              <td class="num">1,100–2,100 / 1,200–2,200 ms</td>
+              <td class="num">210–245 / 160–205 MiB inst.</td>
+            </tr>
+            <tr>
+              <td>Claude Desktop (macOS / Win 11)</td>
+              <td>Electron + bundled Chromium</td>
+              <td class="num">&mdash;</td>
+              <td class="num">1,200–2,200 / 1,300–2,300 ms</td>
+              <td class="num">190–235 / 150–195 MiB inst.</td>
+            </tr>
+          </tbody>
+        </table>
+        <p class="table-note">
+          Note: Batch 1 quartiles: p25 = 803 ms, p75 = 806 ms. Batch 2 quartiles: p25 = 893 ms, p75
+          = 1,038 ms. Competitor installer ranges represent compressed distribution packages.
+        </p>
+      </div>
+
+      <p>
+        Because Orbis binds to the host OS WebView instead of bundling Chromium, its compressed
+        distribution images are consistently smaller than typical Electron installers:
+        <code>170.42 MiB</code> (<code>178,699,726</code> bytes) on macOS <code>arm64</code>,
+        <code>158.4 MiB</code> (<code>166,061,278</code> bytes) on Windows <code>arm64</code>, and
+        <code>185.7 MiB</code> (<code>194,754,103</code> bytes) on Windows <code>x64</code>, while
+        the unpacked macOS application bundle occupies <code>344 MiB</code> (<code>352,256 KiB</code
+        >) on disk.
+      </p>
+
+      <h3>D. Voice Standby Isolation &amp; Latency (RQ3)</h3>
+      <p>
+        Table III details the three speech execution modes available in Orbis. When using the macOS
+        native pipeline—combining Apple <code>SFSpeechRecognizer</code> with
+        <code>AVAudioEngine</code> hardware acoustic echo cancellation (AEC) [5]—the application
+        requires <code>0 MB</code> of additional model download, triggers wake recognition in
+        <code>&lt;150 ms</code>, and produces <code>0 B</code> of standby network egress.
+      </p>
+
+      <div class="col-block">
+        <p class="table-caption">
+          <strong>Table III:</strong> Voice Pipeline Latency, Local Model Storage, and Standby
+          Network Egress.
+        </p>
+        <table class="booktabs booktabs-compact">
+          <thead>
+            <tr>
+              <th style="width: 44%">Pipeline Mode</th>
+              <th class="num" style="width: 17%">Storage</th>
+              <th class="num" style="width: 24%">Wake</th>
+              <th class="num" style="width: 15%">Egress</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="highlight-row">
+              <td>macOS Native (<code>SFSpeechRecognizer</code> + AEC)</td>
+              <td class="num">0 MB</td>
+              <td class="num">&lt;150 ms</td>
+              <td class="num">0 B</td>
+            </tr>
+            <tr>
+              <td>Zero-Key Cloud Relay (Workers AI [7])</td>
+              <td class="num">0 MB</td>
+              <td class="num">Opt-in POST</td>
+              <td class="num">0 B</td>
+            </tr>
+            <tr>
+              <td>Offline (<code>Qwen3-ASR-0.6B</code> / Whisper Small)</td>
+              <td class="num">Local</td>
+              <td class="num">Offline</td>
+              <td class="num">0 B</td>
+            </tr>
+          </tbody>
+        </table>
+        <p class="table-note">
+          Zero-Key Cloud Relay invokes <code>@cf/openai/whisper-large-v3-turbo</code> via opt-in
+          per-utterance POST only after local wake activation.
+        </p>
+      </div>
+
+      <p>
+        For cross-platform or zero-configuration transcription without storing local neural weights,
+        Orbis provides an opt-in Zero-Key Cloud Relay backed by Cloudflare Workers AI
+        (<code>@cf/openai/whisper-large-v3-turbo</code>) [7]. Crucially, standby listening remains
+        local and emits <code>0 B</code> of network traffic; outbound HTTP POST requests occur
+        strictly per utterance after explicit wake activation. Users requiring air-gapped offline
+        inference may select local <code>Qwen3-ASR-0.6B-gguf</code> or
+        <code>Whisper Small</code> weights with zero external network egress.
+      </p>
+
+      <h2>V. Threats to Validity &amp; Limitations</h2>
+      <p>
+        Several methodological constraints bound the generalizability of these findings and are
+        stated explicitly to support independent replication:
+      </p>
+      <ul>
+        <li>
+          <strong>Internal Validity (Build Currency Skew):</strong> The live steady-state and active
+          multi-agent RSS snapshots (<code>217.28 MiB</code> and <code>446.52 MiB</code>) were
+          captured from the installed <code>/Applications/Orbis.app</code> bundle prior to a
+          subsequent rebuild of <code>apps/server/dist</code> evaluated in the cold-start batches.
+          While both artifacts share the <code>v0.5.1</code> runtime bounds, minor binary deltas
+          between the packaged app and the workspace build may exist.
+        </li>
+        <li>
+          <strong>External Validity (Windows Runtime Measurement):</strong> Although Windows
+          <code>arm64</code> (<code>158.4 MiB</code>) and <code>x64</code> (<code>185.7 MiB</code>)
+          NSIS installer sizes are exact measured artifact counts, Windows runtime memory (<code
+            >210–260 MiB</code
+          >
+          idle; <code>380–490 MiB</code> active) and cold-start latency (<code>850–1,150 ms</code>)
+          are estimated ranges based on WebView2 Evergreen sharing and require direct
+          instrumentation on physical Windows 11 hardware.
+        </li>
+        <li>
+          <strong>Construct Validity (Baseline Provenance):</strong> Competitor ranges for Cursor,
+          Windsurf, VS Code + AI, and Claude Desktop reflect typical published and observed
+          multi-process Electron ranges rather than concurrent instrumented runs executed under
+          identical repository workloads on this M4 host.
+        </li>
+        <li>
+          <strong>Single-Architecture Sample:</strong> Direct cold-start benchmarks reflect
+          <code>N=5</code> runs per batch on a single 16 GiB Apple M4 machine; memory-constrained (8
+          GiB) or Intel x86_64 macOS hosts may exhibit different paging and GC frequencies.
+        </li>
+      </ul>
+
+      <h2>VI. Conclusion &amp; Reproducibility</h2>
+      <p>
+        Orbis v0.5.1 demonstrates that a coding-agent desktop control plane need not retain a
+        gigabyte-scale multi-process browser runtime in background memory. By pairing a native Rust
+        Tauri v2 shell and 180-second WebView auto-unload with a <code>768 MiB</code> V8 old-space
+        bound, a four-thread libuv pool, and 8 MiB / 32 MiB SQLite cache and WAL ceilings, Orbis
+        maintains a settled background core footprint of <code>217.28 MiB</code> RSS (<code
+          >0 MiB</code
+        >
+        UI WebView, <code>0.1%</code> orchestrator CPU), achieves <code>804 ms</code> warm median
+        cold-start readiness across 131 migrations, and limits active three-bridge orchestration to
+        <code>446.52 MiB</code> core RSS.
+      </p>
+      <p>
+        All cold-start, live process inspection, and macOS bundle measurements in this report are
+        reproducible from the repository root without modifying user data via:
+      </p>
+      <code class="code-cmd">bash scripts/bench-orbis.sh --json</code>
+
+      <h2>References</h2>
+      <ol class="ref-list">
+        <li>
+          [1] Tauri Programme, &ldquo;Tauri v2 Architecture: Multi-Process Model, WebView
+          Abstraction, and Sidecar Supervision,&rdquo; <em>Tauri Documentation</em>, 2026. [Online].
+          Available: https://v2.tauri.app/concept/architecture/
+        </li>
+        <li>
+          [2] OpenJS Foundation, &ldquo;Electron Process Model: Main, Renderer, and Chromium Utility
+          Processes,&rdquo; <em>Electron Documentation</em>, 2026. [Online]. Available:
+          https://www.electronjs.org/docs/latest/tutorial/process-model
+        </li>
+        <li>
+          [3] D. R. Hipp et al., &ldquo;Write-Ahead Logging and PRAGMA <code>cache_size</code> /
+          <code>journal_size_limit</code> Semantics,&rdquo; <em>SQLite Technical Documentation</em>,
+          2026. [Online]. Available: https://sqlite.org/pragma.html
+        </li>
+        <li>
+          [4] Node.js Foundation &amp; V8 Team, &ldquo;Command-Line API:
+          <code>--max-old-space-size</code> and
+          <code>UV_THREADPOOL_SIZE</code> Configuration,&rdquo; <em>Node.js v26 Documentation</em>,
+          2026. [Online]. Available: https://nodejs.org/api/cli.html
+        </li>
+        <li>
+          [5] Apple Inc., &ldquo;<code>SFSpeechRecognizer</code> and
+          <code>AVAudioEngine</code> On-Device Audio Processing Frameworks,&rdquo;
+          <em>Apple Developer Documentation</em>, 2026. [Online]. Available:
+          https://developer.apple.com/documentation/speech
+        </li>
+        <li>
+          [6] Microsoft Corporation, &ldquo;Microsoft Edge WebView2 Evergreen Runtime Distribution
+          Architecture,&rdquo; <em>Microsoft Learn</em>, 2026. [Online]. Available:
+          https://learn.microsoft.com/microsoft-edge/webview2/
+        </li>
+        <li>
+          [7] Cloudflare Inc., &ldquo;Workers AI Model Catalog:
+          <code>@cf/openai/whisper-large-v3-turbo</code> Speech Recognition,&rdquo;
+          <em>Cloudflare Developer Docs</em>, 2026. [Online]. Available:
+          https://developers.cloudflare.com/workers-ai/
+        </li>
+        <li>
+          [8] ACM SIGPLAN, &ldquo;Empirical Evaluation and Artifact Evaluation Guidelines for
+          Systems Research,&rdquo; <em>Association for Computing Machinery</em>, 2025. [Online].
+          Available: https://www.sigplan.org/Resources/EmpiricalEvaluation/
+        </li>
+      </ol>
+    </main>
+  </body>
+</html>

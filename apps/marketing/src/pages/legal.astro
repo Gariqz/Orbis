@@ -5,34 +5,37 @@ const documents = [
   {
     number: "01",
     title: "Privacy Policy",
-    description: "How T3 Code handles information, connected services, and your privacy choices.",
+    description:
+      "Local-first storage, the deterministic Privacy Firewall scrubber, and opt-in speech relay disclosure.",
     href: "/privacy-policy",
   },
   {
     number: "02",
     title: "Terms of Service",
-    description: "The terms that govern your use of T3 Code and T3 Tools-operated services.",
+    description:
+      "MIT License terms, BYO provider responsibility, and official Orbis distribution channels.",
     href: "/terms-of-service",
   },
   {
     number: "03",
     title: "Security Policy",
-    description: "Our security practices, responsible disclosure process, and shared responsibilities.",
+    description:
+      "GitHub Security Advisories reporting, SHA256SUMS.txt verification, and workspace guardrails.",
     href: "/security-policy",
   },
 ] as const;
 ---
 
 <Layout
-  title="Legal | T3 Code"
-  description="Privacy, terms, and security documents for T3 Code."
+  title="Legal | Orbis"
+  description="Privacy, terms, and security documents for Orbis."
   pageClass="legal-document-page"
 >
   <div class="legal-index">
     <header class="legal-index-hero">
-      <p class="eyebrow">T3 Tools, Inc. / Legal</p>
+      <p class="eyebrow">Orbis / Legal</p>
       <h1>Legal</h1>
-      <p>Policies and terms for T3 Code, collected in one place.</p>
+      <p>Privacy, security, and MIT-licensed terms for Orbis, collected in one place.</p>
     </header>
 
     <nav class="document-list" aria-label="Legal documents">
@@ -55,31 +58,32 @@ const documents = [
     width: min(960px, calc(100% - 64px));
     margin: 0 auto;
     padding: clamp(72px, 10vw, 132px) 0 112px;
+    color: var(--fg);
   }
 
   .legal-index-hero {
     max-width: 680px;
-    animation: fade-in 0.7s ease-out both;
   }
 
   .legal-index h1 {
     margin-top: 18px;
-    font-size: clamp(4rem, 10vw, 7.4rem);
-    font-weight: 500;
+    color: var(--fg);
+    font-size: clamp(3.5rem, 9vw, 6.2rem);
+    font-weight: 600;
     letter-spacing: -0.04em;
-    line-height: 0.9;
+    line-height: 0.94;
   }
 
   .legal-index-hero > p:last-child {
-    margin-top: 30px;
+    margin-top: 26px;
     color: var(--fg-muted);
-    font-size: clamp(1.05rem, 2vw, 1.3rem);
+    font-size: clamp(1.05rem, 2vw, 1.25rem);
     line-height: 1.65;
   }
 
   .document-list {
     display: grid;
-    margin-top: clamp(64px, 9vw, 96px);
+    margin-top: clamp(56px, 8vw, 84px);
     border-top: 1px solid var(--border);
   }
 
@@ -88,38 +92,38 @@ const documents = [
     grid-template-columns: 42px minmax(0, 1fr) auto;
     gap: 24px;
     align-items: center;
-    padding: 30px 8px;
+    padding: 28px 10px;
     border-bottom: 1px solid var(--border);
     transition: background-color 0.18s ease, padding 0.18s ease;
   }
 
   .document-number {
     color: var(--accent);
-    font-family: var(--font-mono);
-    font-size: 0.7rem;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 0.72rem;
     letter-spacing: 0.1em;
   }
 
   .document-copy {
     display: grid;
-    gap: 7px;
+    gap: 6px;
   }
 
   .document-copy strong {
     color: var(--fg);
     font-size: 1.2rem;
-    font-weight: 500;
+    font-weight: 600;
     letter-spacing: -0.02em;
   }
 
   .document-copy > span {
-    color: var(--fg-dim);
-    font-size: 0.9rem;
+    color: var(--fg-muted);
+    font-size: 0.92rem;
     line-height: 1.55;
   }
 
   .document-arrow {
-    color: var(--fg-dim);
+    color: var(--fg-muted);
     font-size: 1.25rem;
     transition: color 0.18s ease, transform 0.18s ease;
   }
@@ -128,11 +132,11 @@ const documents = [
     .document-card:hover {
       padding-left: 16px;
       padding-right: 16px;
-      background: rgba(255, 255, 255, 0.025);
+      background: color-mix(in srgb, var(--fg) 4%, transparent);
     }
 
     .document-card:hover .document-arrow {
-      color: var(--fg);
+      color: var(--accent);
       transform: translate(2px, -2px);
     }
   }
@@ -158,15 +162,7 @@ const documents = [
     }
 
     .legal-index h1 {
-      font-size: 4.4rem;
-    }
-
-    .document-copy strong {
-      font-size: 1.08rem;
-    }
-
-    .document-copy > span {
-      font-size: 0.84rem;
+      font-size: 3.6rem;
     }
   }
 </style>

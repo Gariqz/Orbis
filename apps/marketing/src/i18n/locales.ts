@@ -3,6 +3,7 @@
 // kept so a future pt-PT can sit beside it. zh is Simplified Chinese.
 export const LOCALES = [
   { code: "en", path: "", name: "English" },
+  { code: "id", path: "id", name: "Bahasa Indonesia" },
   { code: "es", path: "es", name: "Español" },
   { code: "zh-Hans", path: "zh", name: "简体中文" },
   { code: "pt-BR", path: "pt-br", name: "Português (Brasil)" },
@@ -18,7 +19,7 @@ export type Locale = (typeof LOCALES)[number]["code"];
 
 export const DEFAULT_LOCALE: Locale = "en";
 
-/** Pages that exist in every locale. Legal pages, the 404, and /95 stay English-only. */
+/** Pages that exist in every locale. Legal pages, 404, /docs, and /paper stay English-only. */
 export const LOCALIZED_PATHS = ["/", "/download"] as const;
 
 export type LocalizedPath = (typeof LOCALIZED_PATHS)[number];

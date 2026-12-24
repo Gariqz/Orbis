@@ -186,7 +186,9 @@ describe("orbis-voice-relay", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("Cache-Control")).toBe("no-store");
     expect(run).toHaveBeenCalledWith(WHISPER_MODEL, {
-      audio: [10, 20, 30, 40],
+      audio: btoa(String.fromCharCode(10, 20, 30, 40)),
+      task: "transcribe",
+      vad_filter: true,
       language: "id",
     });
     expect(await res.json()).toEqual({

@@ -6,8 +6,21 @@ export const RATE_LIMIT_WINDOW_MS = 60_000;
 export const RATE_LIMIT_MAX_ENTRIES = 4096;
 
 export interface WhisperRunInput {
-  readonly audio: Array<number>;
+  readonly audio: string;
+  readonly task?: "transcribe" | "translate";
+  readonly vad_filter?: boolean;
   readonly language?: string;
+}
+
+const BASE64_CHUNK_SIZE = 32_768;
+
+function bytesToBase64(bytes: Uint8Array): string {
+  const parts: Array<string> = [];
+  for (let offset = 0; offset < bytes.length; offset += BASE64_CHUNK_SIZE) {
+    const slice = bytes.subarray(offset, offset + BASE64_CHUNK_SIZE);
+    parts.push(String.fromCharCode(...slice));
+  }
+  return btoa(parts.join(""));
 }
 
 export interface WhisperRunResult {
@@ -261,7 +274,9 @@ export function createRelayHandler(
     const language = resolveLanguage(request);
     try {
       const aiResult = await env.AI.run(WHISPER_MODEL, {
-        audio: Array.from(audio.bytes),
+        audio: bytesToBase64(audio.bytes),
+        task: "transcribe",
+        vad_filter: true,
         ...(language ? { language } : {}),
       });
       const text = typeof aiResult?.text === "string" ? aiResult.text.trim() : "";

@@ -15,6 +15,7 @@ import {
   readPeMachine,
   resolveCatalogDependencies,
   shouldBundleNode,
+  verifyManifestVersionParity,
   verifyStagedSpeechRuntime,
 } from "./stage-resources.mjs";
 
@@ -476,6 +477,61 @@ NodeTest.describe("verifyStagedSpeechRuntime", () => {
       NodeAssert.throws(
         () => verifyStagedSpeechRuntime(tempDir, process.execPath),
         /Expected getAvailableBackends\(\) to return an array/,
+      );
+    } finally {
+      NodeFS.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+});
+
+NodeTest.describe("verifyManifestVersionParity", () => {
+  function writeManifestFixture(rootDir, overrides = {}) {
+    const versions = {
+      "apps/web/package.json": "0.5.1",
+      "packages/contracts/package.json": "0.5.1",
+      "apps/desktop/package.json": "0.5.1",
+      "apps/server/package.json": "0.5.1",
+      "native/desktop-tauri/tauri.conf.json": "0.5.1",
+      "native/desktop-tauri/Cargo.toml": "0.5.1",
+      ...overrides,
+    };
+
+    for (const [relPath, version] of Object.entries(versions)) {
+      const fullPath = NodePath.join(rootDir, relPath);
+      NodeFS.mkdirSync(NodePath.dirname(fullPath), { recursive: true });
+      if (relPath.endsWith(".toml")) {
+        NodeFS.writeFileSync(
+          fullPath,
+          `[package]\nname = "t3-code-tauri"\nversion = "${version}"\nedition = "2024"\n\n[dependencies]\nserde = { version = "1" }\n`,
+        );
+      } else {
+        NodeFS.writeFileSync(fullPath, `${JSON.stringify({ name: relPath, version }, null, 2)}\n`);
+      }
+    }
+  }
+
+  NodeTest.it("returns the common version when all manifests match", () => {
+    const tempDir = makeTempDir("stage-res-parity-ok-");
+    try {
+      writeManifestFixture(tempDir);
+      NodeAssert.equal(verifyManifestVersionParity(tempDir), "0.5.1");
+    } finally {
+      NodeFS.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  NodeTest.it("throws an error listing mismatched manifests when versions disagree", () => {
+    const tempDir = makeTempDir("stage-res-parity-mismatch-");
+    try {
+      writeManifestFixture(tempDir, { "apps/web/package.json": "0.4.2" });
+      NodeAssert.throws(
+        () => verifyManifestVersionParity(tempDir),
+        (error) => {
+          NodeAssert.match(error.message, /apps\/web\/package\.json: 0\.4\.2/);
+          NodeAssert.match(error.message, /packages\/contracts\/package\.json: 0\.5\.1/);
+          NodeAssert.match(error.message, /native\/desktop-tauri\/Cargo\.toml: 0\.5\.1/);
+          return true;
+        },
       );
     } finally {
       NodeFS.rmSync(tempDir, { recursive: true, force: true });

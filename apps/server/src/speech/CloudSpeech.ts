@@ -29,7 +29,11 @@ import { applySpeechAliases, speechRecognitionWords } from "./customWords.ts";
 import { removeSpeechFillerWords } from "./fillerWords.ts";
 import { decodeSpeechPcm, SpeechInvalidAudioError } from "./SpeechService.ts";
 
-const DEFAULT_ORBIS_VOICE_RELAY_URL = process.env.ORBIS_VOICE_RELAY_URL?.trim() ?? "";
+const BUILTIN_ORBIS_VOICE_RELAY_URL = "https://orbis-voice-relay.ghassanariq7.workers.dev";
+const DEFAULT_ORBIS_VOICE_RELAY_URL =
+  process.env.ORBIS_VOICE_RELAY_URL !== undefined
+    ? process.env.ORBIS_VOICE_RELAY_URL.trim()
+    : BUILTIN_ORBIS_VOICE_RELAY_URL;
 
 export type EffectiveCloudSpeechProvider =
   | "groq"
@@ -66,7 +70,7 @@ const endpoints = {
 const GEMINI_TRANSCRIBE_URL =
   "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent";
 const GEMINI_TIMEOUT = "12 seconds";
-const RELAY_TIMEOUT = "12 seconds";
+const RELAY_TIMEOUT = "8 seconds";
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001F\u007F]/u;
 const GEMINI_TRANSCRIBE_PROMPT =
   "Transcribe this audio verbatim in its spoken language (Indonesian or English). Output ONLY the exact spoken words with normal punctuation, no commentary, no markdown, no translation. If the audio is silent or has no intelligible speech, output an empty string.";
@@ -342,11 +346,17 @@ function validateOrbisRelayUrl(rawUrl: string | undefined): string | null {
 
 function resolveOrbisRelaySttUrl(settings: ServerSettingsContract): string | null {
   const explicitSetting = settings.orbisVoice?.relaySttUrl?.trim() ?? "";
-  const candidate =
-    explicitSetting.length > 0
-      ? explicitSetting
-      : process.env.ORBIS_VOICE_RELAY_URL?.trim() || DEFAULT_ORBIS_VOICE_RELAY_URL;
-  return validateOrbisRelayUrl(candidate);
+  const lower = explicitSetting.toLowerCase();
+  if (lower === "off" || lower === "none") {
+    return null;
+  }
+  if (explicitSetting.length > 0) {
+    return validateOrbisRelayUrl(explicitSetting);
+  }
+  if (process.env.ORBIS_VOICE_RELAY_URL !== undefined) {
+    return validateOrbisRelayUrl(process.env.ORBIS_VOICE_RELAY_URL);
+  }
+  return validateOrbisRelayUrl(DEFAULT_ORBIS_VOICE_RELAY_URL);
 }
 
 function hasConfiguredSecretCandidate(candidate: SettingsSecretValue): boolean {

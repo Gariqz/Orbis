@@ -25,7 +25,7 @@
   <img src="./.github/readme/hero.webp" width="100%" alt="Orbis workstation showing the frosted custom backdrop, active timeline, and working companion strip" />
 </p>
 
-**Orbis `v0.6.0`** is an open, BYO-subscription coding-agent workstation built on a Rust **Tauri v2** shell and an Effect/WebSocket orchestrator. It runs Antigravity, Claude Code, Codex, OpenCode, Cursor, Kiro, Pi, Muse, and fx side-by-side with zero-Docker DAG automations, SkillForge (`agentskills.io`), WhatsApp AI drafting, and lazy `node:tls` email from one control plane across desktop, web, and mobile.
+**Orbis `v0.6.1`** is an open, BYO-subscription coding-agent workstation built on a Rust **Tauri v2** shell and an Effect/WebSocket orchestrator. It runs Antigravity, Claude Code, Codex, OpenCode, Cursor, Kiro, Pi, Muse, and fx side-by-side with zero-Docker DAG automations, SkillForge (`agentskills.io`), WhatsApp AI drafting, and lazy `node:tls` email from one control plane across desktop, web, and mobile.
 
 ---
 
@@ -33,15 +33,16 @@
 
 ## Download
 
-Live `v0.6.0` builds, checksums, and release notes publish via [GitHub Releases](https://github.com/Gariqz/Orbis/releases/latest) and [gariqz.github.io/Orbis/download](https://gariqz.github.io/Orbis/download):
+Live `v0.6.1` builds, checksums, and release notes publish via [GitHub Releases](https://github.com/Gariqz/Orbis/releases/latest) and [gariqz.github.io/Orbis/download](https://gariqz.github.io/Orbis/download):
 
-- **macOS (Apple Silicon, `macOS 13.5+`):** `Orbis-Rust-<version>-arm64.dmg` (`172.1 MiB` in verified `v0.5.2` CI artifacts) — Tauri v2 shell with bundled Node `v26.13.1`.
+- **macOS (Apple Silicon, `macOS 13.5+`):** `Orbis-Rust-<version>-arm64.dmg` (`172.3 MiB` in verified `v0.6.0` CI artifacts) — Tauri v2 shell with bundled Node `v26.13.1`.
   ```bash
   curl -fsSL https://raw.githubusercontent.com/Gariqz/Orbis/main/scripts/install-macos.sh | bash
   ```
   Verifies `SHA256SUMS.txt` fail-closed, backs up `statev2.sqlite`, atomically swaps `/Applications/Orbis.app`, strips quarantine attributes, and launches Orbis. For manual unsigned DMG installs, run `xattr -cr /Applications/Orbis.app && open /Applications/Orbis.app` or allow it in _System Settings → Privacy &amp; Security → Open Anyway_.
-- **Windows (`x64` &amp; `arm64`, No-UAC `.exe`):** `Orbis-Rust-<version>-x64-setup.exe` (`185.8 MiB` in `v0.5.2`) and `Orbis-Rust-<version>-arm64-setup.exe` (`158.4 MiB` in `v0.5.2`) — per-user NSIS installers with bundled Node.js and shared WebView2 (no admin prompt; unsigned builds may show Windows SmartScreen **More info → Run anyway**).
-- **Android &amp; Mobile Web (iOS `16.4+` / iPhone 11+ &amp; Android):** Install `Orbis-<version>-android.apk` (`145.2 MiB` in `v0.5.2`) from [GitHub Releases](https://github.com/Gariqz/Orbis/releases/latest), or scan the **10-second QR PWA** in **Settings** over **Orbis Tunnel / Tailscale / LAN**.
+- **Windows (`x64` &amp; `arm64`, No-UAC `.exe`):** `Orbis-Rust-<version>-x64-setup.exe` (`186.0 MiB` in `v0.6.0`) and `Orbis-Rust-<version>-arm64-setup.exe` (`158.6 MiB` in `v0.6.0`) — per-user NSIS installers with bundled Node.js and shared WebView2 (no admin prompt; unsigned builds may show Windows SmartScreen **More info → Run anyway**).
+- **Android &amp; Mobile Web (iOS `16.4+` / iPhone 11+ &amp; Android):** Install `Orbis-<version>-android.apk` (`145.4 MiB` in `v0.6.0`) from [GitHub Releases](https://github.com/Gariqz/Orbis/releases/latest), or scan the **10-second QR PWA** in **Settings** over **Orbis Tunnel / Tailscale / LAN**.
+- **Seamless T3 Code Upgrade (`v0.6.1+`):** Orbis migrations run in an isolated `10001+` namespace with automatic pre-migration backup (`statev2.sqlite.bak.1`) and a built-in single-instance guard, preserving 100% of existing projects, conversations, threads, and memory when upgrading from T3 Code (quit any old tray instance first).
 - **In-App Updater:** Polls `Gariqz/Orbis` every 30 minutes (plus focus checks with a 15-minute cooldown), displays live progress and release notes, supports **Remind in 24h** / **Skip version** / `Cmd+K` → **Check for Updates**, and verifies `SHA256SUMS.txt` before applying.
 
 ---

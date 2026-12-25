@@ -53,11 +53,11 @@ export const MACOS_BENCHMARKS: PlatformBenchmarkDataset = {
       runtime: "Rust + WKWebView",
       isOrbis: true,
       installerSize: {
-        display: "172.1 MiB",
-        numericValue: 172.1,
+        display: "172.3 MiB",
+        numericValue: 172.3,
         unit: "MiB",
         source: "ci-artifact",
-        note: "Orbis-Rust-0.5.2-arm64.dmg (344 MiB installed on disk)",
+        note: "Orbis-Rust-0.6.0-arm64.dmg (180,633,134 B; 344 MiB installed on disk in v0.5.1)",
       },
       idleRss: {
         display: "217.3 MiB",
@@ -216,7 +216,7 @@ export const WINDOWS_BENCHMARKS: PlatformBenchmarkDataset = {
   title: "Windows 11 (x64 & arm64)",
   hardwareSpec: "Windows 11 · Shared OS WebView2 Evergreen Runtime · Per-User NSIS (No UAC)",
   methodologyNote:
-    "Windows installer sizes are exact CI release artifacts (158.4 MiB arm64, 185.8 MiB x64). Windows runtime memory ranges reflect shared WebView2 + bounded Node orchestrator (--max-old-space-size=768) with default 180s tray auto-unload; Electron peers reflect typical published footprints.",
+    "Windows installer sizes are exact verified v0.6.0 CI release artifacts (158.6 MiB arm64, 186.0 MiB x64). Windows runtime memory ranges reflect shared WebView2 + bounded Node orchestrator (--max-old-space-size=768) with default 180s tray auto-unload; Electron peers reflect typical published footprints.",
   empiricalStatus: "verified",
   rows: [
     {
@@ -225,11 +225,11 @@ export const WINDOWS_BENCHMARKS: PlatformBenchmarkDataset = {
       runtime: "Rust + WebView2",
       isOrbis: true,
       installerSize: {
-        display: "158.4 / 185.8 MiB",
-        numericValue: 158.4,
+        display: "158.6 / 186.0 MiB",
+        numericValue: 158.6,
         unit: "MiB",
         source: "ci-artifact",
-        note: "CI NSIS (no admin UAC): 158.4 MiB arm64 · 185.8 MiB x64",
+        note: "CI NSIS v0.6.0 (no admin UAC): 158.6 MiB arm64 · 186.0 MiB x64",
       },
       idleRss: {
         display: "210–260 MiB",
@@ -493,20 +493,20 @@ export const TURBO_V060_COMPARISON: ReadonlyArray<TurboSeriesSummary> = [
 ];
 
 export const VERIFIED_RELEASE_ARTIFACTS = {
-  macArm64Dmg: { version: "v0.5.2", size: "172.1 MiB", filename: "Orbis-Rust-0.5.2-arm64.dmg" },
+  macArm64Dmg: { version: "v0.6.0", size: "172.3 MiB", filename: "Orbis-Rust-0.6.0-arm64.dmg" },
   winArm64Nsis: {
-    version: "v0.5.2",
-    size: "158.4 MiB",
-    filename: "Orbis-Rust-0.5.2-arm64-setup.exe",
+    version: "v0.6.0",
+    size: "158.6 MiB",
+    filename: "Orbis-Rust-0.6.0-arm64-setup.exe",
   },
   winX64Nsis: {
-    version: "v0.5.2",
-    size: "185.8 MiB",
-    filename: "Orbis-Rust-0.5.2-x64-setup.exe",
+    version: "v0.6.0",
+    size: "186.0 MiB",
+    filename: "Orbis-Rust-0.6.0-x64-setup.exe",
   },
   androidApk: {
-    version: "v0.5.2",
-    size: "145.2 MiB",
-    filename: "orbis-0.5.2-arm64.apk",
+    version: "v0.6.0",
+    size: "145.4 MiB",
+    filename: "Orbis-0.6.0-android.apk",
   },
 } as const;

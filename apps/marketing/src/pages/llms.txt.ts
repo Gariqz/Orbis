@@ -6,11 +6,11 @@ const REPO_URL = "https://github.com/Gariqz/Orbis";
 
 // https://llmstxt.org: plain index describing official Orbis domains, docs, and downloads.
 export const GET: APIRoute = () => {
-  const body = `# Orbis v0.6.0
+  const body = `# Orbis v0.6.1
 
 > Local-first coding agent workstation and autonomous engineering harness for macOS, Windows, Linux, web, and mobile.
 
-Orbis v0.6.0 is free, MIT-licensed open-source software. It orchestrates Claude Code, Codex, Antigravity, OpenCode, Cursor, Kiro, Pi, Muse, and fx from one unified local-first control plane.
+Orbis v0.6.1 is free, MIT-licensed open-source software. It orchestrates Claude Code, Codex, Antigravity, OpenCode, Cursor, Kiro, Pi, Muse, and fx from one unified local-first control plane.
 
 The official website is ${absoluteUrl("/")} and the canonical source repository is ${REPO_URL}. Official builds are distributed from ${absoluteUrl("/download")} and ${REPO_URL}/releases with fail-closed SHA256SUMS.txt verification.
 

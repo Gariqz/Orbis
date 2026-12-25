@@ -4,12 +4,14 @@ import {
   fetchLatestRelease,
   findReleaseAsset,
   formatBytes,
+  RELEASE_CACHE_TTL_MS,
   RELEASES_URL,
   type ReleaseAsset,
 } from "./releases";
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe("releases repository config", () => {
@@ -19,17 +21,20 @@ describe("releases repository config", () => {
 });
 
 describe("fetchLatestRelease", () => {
-  it("requests the Gariqz/Orbis latest release endpoint and caches under orbis-*", async () => {
+  it("requests the Gariqz/Orbis latest release endpoint and caches with TTL envelope", async () => {
+    vi.useFakeTimers();
+    const now = new Date("2026-12-25T06:00:00Z").getTime();
+    vi.setSystemTime(now);
     const release = {
-      tag_name: "v0.5.1",
-      html_url: "https://github.com/Gariqz/Orbis/releases/tag/v0.5.1",
-      published_at: "2026-12-01T00:00:00Z",
+      tag_name: "v0.6.1",
+      html_url: "https://github.com/Gariqz/Orbis/releases/tag/v0.6.1",
+      published_at: "2026-12-25T06:00:00Z",
       assets: [
         {
-          name: "Orbis-Rust-0.5.1-arm64.dmg",
+          name: "Orbis-Rust-0.6.1-arm64.dmg",
           browser_download_url:
-            "https://github.com/Gariqz/Orbis/releases/download/v0.5.1/Orbis-Rust-0.5.1-arm64.dmg",
-          size: 178_677_350,
+            "https://github.com/Gariqz/Orbis/releases/download/v0.6.1/Orbis-Rust-0.6.1-arm64.dmg",
+          size: 180_633_134,
         },
       ],
     };
@@ -43,7 +48,51 @@ describe("fetchLatestRelease", () => {
     expect(fetchMock).toHaveBeenCalledWith(
       "https://api.github.com/repos/Gariqz/Orbis/releases/latest",
     );
-    expect(setItem).toHaveBeenCalledWith("orbis-stable-release", JSON.stringify(release));
+    expect(setItem).toHaveBeenCalledWith(
+      "orbis-stable-release",
+      JSON.stringify({ fetchedAt: now, data: release }),
+    );
+  });
+
+  it("reuses a fresh TTL cache entry and refetches when expired or legacy-format", async () => {
+    vi.useFakeTimers();
+    const baseTime = new Date("2026-12-25T06:00:00Z").getTime();
+    vi.setSystemTime(baseTime);
+    const cachedRelease = {
+      tag_name: "v0.6.0",
+      html_url: "https://github.com/Gariqz/Orbis/releases/tag/v0.6.0",
+      published_at: "2026-12-25T03:24:13Z",
+      assets: [],
+    };
+    const freshRelease = {
+      tag_name: "v0.6.1",
+      html_url: "https://github.com/Gariqz/Orbis/releases/tag/v0.6.1",
+      published_at: "2026-12-25T06:05:00Z",
+      assets: [],
+    };
+    const store = new Map<string, string>();
+    store.set(
+      "orbis-stable-release",
+      JSON.stringify({ fetchedAt: baseTime - RELEASE_CACHE_TTL_MS + 1000, data: cachedRelease }),
+    );
+    const fetchMock = vi.fn(async () => Response.json(freshRelease));
+    vi.stubGlobal("sessionStorage", {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => store.set(key, value),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(fetchLatestRelease("stable")).resolves.toEqual(cachedRelease);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    vi.setSystemTime(baseTime + 2000);
+    await expect(fetchLatestRelease("stable")).resolves.toEqual(freshRelease);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Legacy un-timestamped cache entries must be ignored and refetched.
+    store.set("orbis-stable-release", JSON.stringify(cachedRelease));
+    await expect(fetchLatestRelease("stable")).resolves.toEqual(freshRelease);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("rejects a GitHub API error response instead of returning it as a release", async () => {
@@ -126,49 +175,49 @@ describe("findReleaseAsset", () => {
     );
   });
 
-  it("matches v0.6.0 release assets across desktop, Linux, Android, and SHA256SUMS", () => {
+  it("matches v0.6.0 / v0.6.1 release assets including Orbis-<ver>-android.apk", () => {
     const v060Assets: ReleaseAsset[] = [
       {
-        name: "Orbis-Rust-0.6.0-arm64.dmg.sig",
-        browser_download_url: "https://example.com/0.6.0.dmg.sig",
+        name: "Orbis-Rust-0.6.1-arm64.dmg.sig",
+        browser_download_url: "https://example.com/0.6.1.dmg.sig",
       },
       {
-        name: "Orbis-Rust-0.6.0-arm64.dmg",
-        browser_download_url: "https://example.com/0.6.0.dmg",
+        name: "Orbis-Rust-0.6.1-arm64.dmg",
+        browser_download_url: "https://example.com/0.6.1.dmg",
       },
       {
-        name: "Orbis-Rust-0.6.0-x64-setup.exe",
-        browser_download_url: "https://example.com/0.6.0-x64.exe",
+        name: "Orbis-Rust-0.6.1-x64-setup.exe",
+        browser_download_url: "https://example.com/0.6.1-x64.exe",
       },
       {
-        name: "Orbis-Rust-0.6.0-arm64-setup.exe",
-        browser_download_url: "https://example.com/0.6.0-arm64.exe",
+        name: "Orbis-Rust-0.6.1-arm64-setup.exe",
+        browser_download_url: "https://example.com/0.6.1-arm64.exe",
       },
       {
-        name: "Orbis-0.6.0-amd64.AppImage",
-        browser_download_url: "https://example.com/0.6.0.AppImage",
+        name: "Orbis-0.6.1-amd64.AppImage",
+        browser_download_url: "https://example.com/0.6.1.AppImage",
       },
       {
-        name: "Orbis-0.6.0-amd64.deb",
-        browser_download_url: "https://example.com/0.6.0.deb",
+        name: "Orbis-0.6.1-amd64.deb",
+        browser_download_url: "https://example.com/0.6.1.deb",
       },
       {
-        name: "orbis-0.6.0-arm64.apk",
-        browser_download_url: "https://example.com/0.6.0.apk",
+        name: "Orbis-0.6.0-android.apk",
+        browser_download_url: "https://example.com/0.6.0-android.apk",
       },
       {
         name: "SHA256SUMS.txt",
         browser_download_url: "https://example.com/SHA256SUMS.txt",
       },
     ];
-    expect(findReleaseAsset(v060Assets, "mac-arm64")?.name).toBe("Orbis-Rust-0.6.0-arm64.dmg");
-    expect(findReleaseAsset(v060Assets, "win-x64")?.name).toBe("Orbis-Rust-0.6.0-x64-setup.exe");
+    expect(findReleaseAsset(v060Assets, "mac-arm64")?.name).toBe("Orbis-Rust-0.6.1-arm64.dmg");
+    expect(findReleaseAsset(v060Assets, "win-x64")?.name).toBe("Orbis-Rust-0.6.1-x64-setup.exe");
     expect(findReleaseAsset(v060Assets, "win-arm64")?.name).toBe(
-      "Orbis-Rust-0.6.0-arm64-setup.exe",
+      "Orbis-Rust-0.6.1-arm64-setup.exe",
     );
-    expect(findReleaseAsset(v060Assets, "linux-appimage")?.name).toBe("Orbis-0.6.0-amd64.AppImage");
-    expect(findReleaseAsset(v060Assets, "linux-deb")?.name).toBe("Orbis-0.6.0-amd64.deb");
-    expect(findReleaseAsset(v060Assets, "android-apk")?.name).toBe("orbis-0.6.0-arm64.apk");
+    expect(findReleaseAsset(v060Assets, "linux-appimage")?.name).toBe("Orbis-0.6.1-amd64.AppImage");
+    expect(findReleaseAsset(v060Assets, "linux-deb")?.name).toBe("Orbis-0.6.1-amd64.deb");
+    expect(findReleaseAsset(v060Assets, "android-apk")?.name).toBe("Orbis-0.6.0-android.apk");
     expect(findReleaseAsset(v060Assets, "checksums")?.name).toBe("SHA256SUMS.txt");
   });
 });

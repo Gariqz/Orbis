@@ -114,7 +114,7 @@ export const DOCS_PAGES: ReadonlyArray<DocPage> = [
     title: "Installation (macOS, Windows, Linux & Mobile)",
     shortTitle: "Installation",
     summary:
-      "Platform requirements, verified v0.5.2 CI artifact sizes, v0.6.0 runtime defaults, SHA-256 verification, and 10-second mobile pairing.",
+      "Platform requirements, verified v0.6.0 CI artifact sizes, seamless T3 Code upgrade, v0.6.x runtime defaults, SHA-256 verification, and 10-second mobile pairing.",
     readTime: "4 min read",
     keywords: [
       "install",
@@ -128,8 +128,9 @@ export const DOCS_PAGES: ReadonlyArray<DocPage> = [
       "gatekeeper",
       "smartscreen",
       "sha256",
-      "v0.5.2",
       "v0.6.0",
+      "v0.6.1",
+      "upgrade",
       "NODE_COMPILE_CACHE",
       "auto-unload",
     ],
@@ -139,27 +140,27 @@ export const DOCS_PAGES: ReadonlyArray<DocPage> = [
         heading: "Supported platforms and artifacts",
         paragraphs: [
           "Every official build is published on GitHub Releases and linked dynamically from /download with matching SHA256SUMS.txt manifests.",
-          "Reference installer sizes below reflect verified v0.5.2 CI release artifacts across macOS, Windows, and Android.",
+          "Reference installer sizes below reflect exact verified v0.6.0 CI release artifacts across macOS, Windows, and Android.",
         ],
         table: {
-          headers: ["Platform", "Artifact", "Size (v0.5.2 CI)", "Requirements"],
+          headers: ["Platform", "Artifact", "Size (v0.6.0 CI)", "Requirements"],
           rows: [
-            ["macOS (Apple Silicon)", "Orbis-Rust-*-arm64.dmg", "172.1 MiB", "macOS 13.5+ (arm64)"],
+            ["macOS (Apple Silicon)", "Orbis-Rust-*-arm64.dmg", "172.3 MiB", "macOS 13.5+ (arm64)"],
             [
               "Windows x64",
               "Orbis-Rust-*-x64-setup.exe",
-              "185.8 MiB",
+              "186.0 MiB",
               "Windows 10/11, per-user NSIS (no UAC)",
             ],
             [
               "Windows ARM64",
               "Orbis-Rust-*-arm64-setup.exe",
-              "158.4 MiB",
+              "158.6 MiB",
               "Windows 11 on ARM, per-user NSIS",
             ],
             ["Linux", ".AppImage / .deb", "Release asset", "x86_64 or arm64 desktop Linux"],
             ["iPhone & iPad", "Instant QR PWA", "0 MiB install", "iOS 16.4+ (iPhone 11+), Safari"],
-            ["Android", "orbis-*-arm64.apk or QR PWA", "145.2 MiB (APK)", "Android 10+"],
+            ["Android", "Orbis-*-android.apk or QR PWA", "145.4 MiB (APK)", "Android 10+"],
           ],
         },
       },
@@ -209,12 +210,24 @@ export const DOCS_PAGES: ReadonlyArray<DocPage> = [
         heading: "Mobile setup in 10 seconds (iPhone & Android)",
         paragraphs: [
           "You do not need an App Store build to drive Orbis from your phone. Open Settings → Mobile inside desktop Orbis to display a paired QR code.",
-          "Scan the QR code with iPhone Camera (iOS 16.4+, Safari) or Android Chrome, then tap Add to Home Screen. Android users who prefer a native APK can also install the signed 145.2 MiB release package directly from /download#mobile.",
+          "Scan the QR code with iPhone Camera (iOS 16.4+, Safari) or Android Chrome, then tap Add to Home Screen. Android users who prefer a native APK can also install the signed 145.4 MiB release package directly from /download#mobile.",
+        ],
+      },
+      {
+        id: "upgrading-from-t3-code",
+        heading: "Upgrading from T3 Code (v0.6.1+)",
+        paragraphs: [
+          "Starting with Orbis v0.6.1, Orbis-specific SQLite migrations live in an isolated 10001+ namespace. Existing T3 Code databases upgrade in place with zero data loss, keeping all conversation history, projects, threads, and memory intact.",
+        ],
+        bullets: [
+          "Quit any running T3 Code or older Orbis tray instance before running the new installer.",
+          "Before applying migrations, Orbis automatically writes a rolling backup (statev2.sqlite.bak.1) alongside your database.",
+          "A built-in single-instance guard focuses your existing window instead of launching a conflicting second server process.",
         ],
       },
       {
         id: "v060-runtime-defaults",
-        heading: "Orbis v0.6.0 runtime defaults",
+        heading: "Orbis v0.6.x runtime defaults",
         paragraphs: [
           "Orbis v0.6.0 ships tuned for sub-second startup and low idle memory right out of the box without manual environment tweaks.",
         ],

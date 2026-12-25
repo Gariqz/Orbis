@@ -33,8 +33,36 @@ export interface Release {
   assets: ReleaseAsset[];
 }
 
+export const RELEASE_CACHE_TTL_MS = 2 * 60 * 1000;
+
+interface CachedReleaseEnvelope {
+  fetchedAt: number;
+  data: Release;
+}
+
 function cacheKey(channel: ReleaseChannel) {
   return `orbis-${channel}-release`;
+}
+
+function readCachedRelease(key: string, nowMs: number): Release | null {
+  try {
+    const raw = sessionStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CachedReleaseEnvelope>;
+    if (
+      typeof parsed?.fetchedAt === "number" &&
+      Number.isFinite(parsed.fetchedAt) &&
+      nowMs - parsed.fetchedAt >= 0 &&
+      nowMs - parsed.fetchedAt < RELEASE_CACHE_TTL_MS &&
+      parsed.data &&
+      Array.isArray(parsed.data.assets)
+    ) {
+      return parsed.data;
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 async function fetchJson<T>(url: string): Promise<T> {
@@ -58,21 +86,16 @@ async function fetchNightly(): Promise<Release> {
 
 export async function fetchLatestRelease(channel: ReleaseChannel = "stable"): Promise<Release> {
   const key = cacheKey(channel);
-  let cached: string | null = null;
-  try {
-    cached = sessionStorage.getItem(key);
-  } catch {}
-  if (cached) {
-    try {
-      return JSON.parse(cached) as Release;
-    } catch {}
-  }
+  const nowMs = Date.now();
+  const cached = readCachedRelease(key, nowMs);
+  if (cached) return cached;
 
   const data = channel === "nightly" ? await fetchNightly() : await fetchStable();
 
   if (data?.assets) {
     try {
-      sessionStorage.setItem(key, JSON.stringify(data));
+      const envelope: CachedReleaseEnvelope = { fetchedAt: nowMs, data };
+      sessionStorage.setItem(key, JSON.stringify(envelope));
     } catch {}
   }
 

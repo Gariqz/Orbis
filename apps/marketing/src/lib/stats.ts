@@ -1,7 +1,22 @@
-import { GITHUB_REPO, ORBIS_RELEASE_FALLBACK_VERSION } from "./site";
+import type { ReleaseAsset } from "./releases";
+import { GITHUB_REPO, ORBIS_RELEASE_FALLBACK_VERSION, RELEASES_LATEST_URL } from "./site";
 
 const REPO_API_URL = `https://api.github.com/repos/${GITHUB_REPO}`;
 const LATEST_RELEASE_API_URL = `${REPO_API_URL}/releases/latest`;
+
+interface LatestReleaseInfo {
+  readonly tagName: string;
+  readonly htmlUrl: string;
+  readonly publishedAt: string | null;
+  readonly assets: ReadonlyArray<ReleaseAsset>;
+}
+
+const FALLBACK_LATEST_RELEASE: LatestReleaseInfo = {
+  tagName: ORBIS_RELEASE_FALLBACK_VERSION,
+  htmlUrl: RELEASES_LATEST_URL,
+  publishedAt: null,
+  assets: [],
+};
 
 function githubHeaders(): Record<string, string> {
   const token = process.env.GITHUB_TOKEN;
@@ -41,28 +56,65 @@ async function fetchRepoStats(): Promise<{ githubStars: string; starCount: numbe
   }
 }
 
-async function fetchLatestTag(): Promise<string> {
+async function fetchLatestReleaseInfo(): Promise<LatestReleaseInfo> {
   try {
     const response = await fetch(LATEST_RELEASE_API_URL, {
       headers: githubHeaders(),
       signal: AbortSignal.timeout(4000),
     });
     if (!response.ok) throw new Error(`GitHub API responded ${response.status}`);
-    const data = (await response.json()) as { tag_name?: unknown };
-    if (typeof data.tag_name === "string" && data.tag_name.trim().length > 0) {
-      return data.tag_name.trim();
-    }
-    return ORBIS_RELEASE_FALLBACK_VERSION;
+    const data = (await response.json()) as {
+      tag_name?: unknown;
+      html_url?: unknown;
+      published_at?: unknown;
+      assets?: unknown;
+    };
+    const tagName =
+      typeof data.tag_name === "string" && data.tag_name.trim().length > 0
+        ? data.tag_name.trim()
+        : ORBIS_RELEASE_FALLBACK_VERSION;
+    const htmlUrl =
+      typeof data.html_url === "string" && data.html_url.trim().length > 0
+        ? data.html_url.trim()
+        : RELEASES_LATEST_URL;
+    const publishedAt =
+      typeof data.published_at === "string" && data.published_at.trim().length > 0
+        ? data.published_at.trim()
+        : null;
+    const assets: ReleaseAsset[] = Array.isArray(data.assets)
+      ? data.assets.flatMap((item) => {
+          if (!item || typeof item !== "object") return [];
+          const entry = item as {
+            name?: unknown;
+            browser_download_url?: unknown;
+            size?: unknown;
+          };
+          if (typeof entry.name !== "string" || typeof entry.browser_download_url !== "string") {
+            return [];
+          }
+          return [
+            {
+              name: entry.name,
+              browser_download_url: entry.browser_download_url,
+              ...(typeof entry.size === "number" ? { size: entry.size } : {}),
+            },
+          ];
+        })
+      : [];
+    return { tagName, htmlUrl, publishedAt, assets };
   } catch (error) {
-    console.warn("Could not fetch Orbis latest release tag; using fallback", error);
-    return ORBIS_RELEASE_FALLBACK_VERSION;
+    console.warn("Could not fetch Orbis latest release metadata; using fallback", error);
+    return FALLBACK_LATEST_RELEASE;
   }
 }
 
-const [repoStats, latestTag] = await Promise.all([fetchRepoStats(), fetchLatestTag()]);
+const [repoStats, latestRelease] = await Promise.all([fetchRepoStats(), fetchLatestReleaseInfo()]);
 
 export const MARKETING_STATS = {
   githubStars: repoStats.githubStars,
   starCount: repoStats.starCount,
-  latestTag,
+  latestTag: latestRelease.tagName,
+  latestReleaseUrl: latestRelease.htmlUrl,
+  latestPublishedAt: latestRelease.publishedAt,
+  latestAssets: latestRelease.assets,
 } as const;

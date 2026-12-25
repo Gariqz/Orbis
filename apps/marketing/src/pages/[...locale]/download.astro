@@ -3,12 +3,14 @@ import { Image } from "astro:assets";
 import iconStable from "../../assets/icon.webp";
 import Layout from "../../layouts/Layout.astro";
 import { VERIFIED_RELEASE_ARTIFACTS } from "../../lib/benchmarks";
+import { findReleaseAsset, formatBytes, type ReleaseAssetKind } from "../../lib/releases";
 import {
   MACOS_INSTALL_CMD,
   ORBIS_RELEASE_FALLBACK_VERSION,
   RELEASES_LATEST_URL,
   withBase,
 } from "../../lib/site";
+import { MARKETING_STATS } from "../../lib/stats";
 import { breadcrumbJsonLd, softwareJsonLd } from "../../lib/seo";
 import { messagesFor } from "../../i18n";
 import { localeStaticPaths, localizedHref } from "../../i18n/locales";
@@ -18,6 +20,55 @@ export const getStaticPaths = localeStaticPaths;
 const { locale } = Astro.props;
 const t = messagesFor(locale).download;
 const docsHref = withBase("/docs/installation");
+
+const initialTag = MARKETING_STATS.latestTag || ORBIS_RELEASE_FALLBACK_VERSION;
+const initialReleaseUrl = MARKETING_STATS.latestReleaseUrl || RELEASES_LATEST_URL;
+const initialAssets = MARKETING_STATS.latestAssets;
+
+function resolveInitialAsset(
+  kind: ReleaseAssetKind,
+  fallbackName: string,
+  fallbackSize: string,
+) {
+  const asset = findReleaseAsset(initialAssets, kind);
+  return {
+    href: asset?.browser_download_url ?? initialReleaseUrl,
+    name: asset?.name ?? fallbackName,
+    size: asset ? (formatBytes(asset.size) ?? fallbackSize) : fallbackSize,
+  };
+}
+
+const macArm64Asset = resolveInitialAsset(
+  "mac-arm64",
+  "Orbis-Rust-*-arm64.dmg",
+  VERIFIED_RELEASE_ARTIFACTS.macArm64Dmg.size,
+);
+const winX64Asset = resolveInitialAsset(
+  "win-x64",
+  "Orbis-Rust-*-x64-setup.exe",
+  VERIFIED_RELEASE_ARTIFACTS.winX64Nsis.size,
+);
+const winArm64Asset = resolveInitialAsset(
+  "win-arm64",
+  "Orbis-Rust-*-arm64-setup.exe",
+  VERIFIED_RELEASE_ARTIFACTS.winArm64Nsis.size,
+);
+const linuxAppImageAsset = resolveInitialAsset(
+  "linux-appimage",
+  ".AppImage",
+  initialAssets.length > 0 ? "See releases" : "Release asset",
+);
+const linuxDebAsset = resolveInitialAsset(
+  "linux-deb",
+  ".deb",
+  initialAssets.length > 0 ? "See releases" : "Release asset",
+);
+const androidApkAsset = resolveInitialAsset(
+  "android-apk",
+  "Orbis-*-android.apk",
+  VERIFIED_RELEASE_ARTIFACTS.androidApk.size,
+);
+const checksumsAsset = resolveInitialAsset("checksums", "SHA256SUMS.txt", "");
 ---
 
 <Layout
@@ -57,13 +108,13 @@ const docsHref = withBase("/docs/installation");
       <div class="dl-hero-meta">
         <a
           id="release-badge"
-          href={RELEASES_LATEST_URL}
+          href={initialReleaseUrl}
           target="_blank"
           rel="noopener noreferrer"
           class="pill-badge dl-release-badge"
         >
           <span class="dl-badge-dot" aria-hidden="true"></span>
-          <span class="mono-num" data-release-tag>{ORBIS_RELEASE_FALLBACK_VERSION}</span>
+          <span class="mono-num" data-release-tag>{initialTag}</span>
           <span class="dl-badge-sep" aria-hidden="true">&middot;</span>
           <span data-release-date>Latest stable release</span>
         </a>
@@ -86,7 +137,7 @@ const docsHref = withBase("/docs/installation");
         <div class="dl-rec-action">
           <a
             id="recommended-download-btn"
-            href={RELEASES_LATEST_URL}
+            href={macArm64Asset.href}
             class="btn btn-primary btn-lg dl-rec-btn"
             data-asset-kind="mac-arm64"
           >
@@ -106,7 +157,7 @@ const docsHref = withBase("/docs/installation");
               <path d="M5 20h14" />
             </svg>
             <span data-rec-btn-label>Download .dmg</span>
-            <span class="mono-num dl-btn-size" data-rec-size>{VERIFIED_RELEASE_ARTIFACTS.macArm64Dmg.size}</span>
+            <span class="mono-num dl-btn-size" data-rec-size>{macArm64Asset.size}</span>
           </a>
         </div>
       </div>
@@ -161,28 +212,28 @@ const docsHref = withBase("/docs/installation");
 
     <section class="hairline-card dl-whats-new" aria-labelledby="whats-new-heading">
       <div class="dl-whats-new-copy">
-        <p class="eyebrow">Release Highlights · v0.6.0</p>
-        <h2 id="whats-new-heading" class="dl-whats-new-title">What's new in v0.6.0</h2>
+        <p class="eyebrow">Release Highlights · v0.6.1</p>
+        <h2 id="whats-new-heading" class="dl-whats-new-title">What's new in v0.6.1</h2>
         <p class="dl-whats-new-body">
-          Orbis v0.6.0 cuts cold-start jitter by 39.7x (15 ms IQR) and trims 2s server RSS by 22.43 MiB via compiled module caching and inline SQLite reads, while adding four local-first subsystems across desktop, web, and mobile.
+          Orbis v0.6.1 adds zero-data-loss in-place upgrades from T3 Code (isolated 10001+ migration namespace and automatic backups), a single-instance focus guard, and clearer startup diagnostics—on top of the v0.6.0 Turbo engine and four local-first subsystems.
         </p>
       </div>
-      <ul class="dl-whats-new-pills" aria-label="v0.6.0 highlights">
+      <ul class="dl-whats-new-pills" aria-label="v0.6.1 highlights">
+        <li class="dl-feature-pill">
+          <span class="dl-feature-name">Zero-Data-Loss T3 Code Upgrade</span>
+          <span class="dl-feature-meta">10001+ migration namespace + auto backup</span>
+        </li>
+        <li class="dl-feature-pill">
+          <span class="dl-feature-name">Single-Instance Guard</span>
+          <span class="dl-feature-meta">Clean focus handoff + real startup diagnostics</span>
+        </li>
         <li class="dl-feature-pill">
           <span class="dl-feature-name">Orbis Turbo</span>
           <span class="dl-feature-meta mono-num">812 ms boot · -31.2% mean</span>
         </li>
         <li class="dl-feature-pill">
-          <span class="dl-feature-name">WhatsApp AI Bot</span>
-          <span class="dl-feature-meta">QR-paired Baileys bridge</span>
-        </li>
-        <li class="dl-feature-pill">
-          <span class="dl-feature-name">Zero-Docker DAG Studio</span>
-          <span class="dl-feature-meta">Parallel graph workflows</span>
-        </li>
-        <li class="dl-feature-pill">
-          <span class="dl-feature-name">SkillForge &amp; Lazy TLS Email</span>
-          <span class="dl-feature-meta">Self-authoring skills + IMAP/SMTP</span>
+          <span class="dl-feature-name">WhatsApp Bot, DAGs, SkillForge &amp; Email</span>
+          <span class="dl-feature-meta">All 4 local-first subsystems from v0.6.0</span>
         </li>
       </ul>
     </section>
@@ -216,13 +267,13 @@ const docsHref = withBase("/docs/installation");
           </p>
 
           <div class="dl-asset-list">
-            <a href={RELEASES_LATEST_URL} class="dl-asset-row" data-asset-kind="mac-arm64">
+            <a href={macArm64Asset.href} class="dl-asset-row" data-asset-kind="mac-arm64">
               <div class="dl-asset-info">
-                <span class="dl-asset-name">Orbis-Rust-*-arm64.dmg</span>
+                <span class="dl-asset-name" data-asset-name>{macArm64Asset.name}</span>
                 <span class="dl-asset-meta">Apple Silicon (arm64) disk image</span>
               </div>
               <span class="dl-asset-right">
-                <span class="mono-num dl-asset-size" data-asset-size>{VERIFIED_RELEASE_ARTIFACTS.macArm64Dmg.size}</span>
+                <span class="mono-num dl-asset-size" data-asset-size>{macArm64Asset.size}</span>
                 <span class="dl-asset-arrow" aria-hidden="true">↓</span>
               </span>
             </a>
@@ -294,24 +345,24 @@ const docsHref = withBase("/docs/installation");
           </p>
 
           <div class="dl-asset-list">
-            <a href={RELEASES_LATEST_URL} class="dl-asset-row" data-asset-kind="win-x64">
+            <a href={winX64Asset.href} class="dl-asset-row" data-asset-kind="win-x64">
               <div class="dl-asset-info">
-                <span class="dl-asset-name">x64-setup.exe</span>
+                <span class="dl-asset-name" data-asset-name>{winX64Asset.name}</span>
                 <span class="dl-asset-meta">Windows 10 / 11 (x64) per-user NSIS</span>
               </div>
               <span class="dl-asset-right">
-                <span class="mono-num dl-asset-size" data-asset-size>{VERIFIED_RELEASE_ARTIFACTS.winX64Nsis.size}</span>
+                <span class="mono-num dl-asset-size" data-asset-size>{winX64Asset.size}</span>
                 <span class="dl-asset-arrow" aria-hidden="true">↓</span>
               </span>
             </a>
 
-            <a href={RELEASES_LATEST_URL} class="dl-asset-row" data-asset-kind="win-arm64">
+            <a href={winArm64Asset.href} class="dl-asset-row" data-asset-kind="win-arm64">
               <div class="dl-asset-info">
-                <span class="dl-asset-name">arm64-setup.exe</span>
+                <span class="dl-asset-name" data-asset-name>{winArm64Asset.name}</span>
                 <span class="dl-asset-meta">Windows 11 on ARM (arm64) per-user NSIS</span>
               </div>
               <span class="dl-asset-right">
-                <span class="mono-num dl-asset-size" data-asset-size>{VERIFIED_RELEASE_ARTIFACTS.winArm64Nsis.size}</span>
+                <span class="mono-num dl-asset-size" data-asset-size>{winArm64Asset.size}</span>
                 <span class="dl-asset-arrow" aria-hidden="true">↓</span>
               </span>
             </a>
@@ -335,24 +386,24 @@ const docsHref = withBase("/docs/installation");
           </p>
 
           <div class="dl-asset-list">
-            <a href={RELEASES_LATEST_URL} class="dl-asset-row" data-asset-kind="linux-appimage">
+            <a href={linuxAppImageAsset.href} class="dl-asset-row" data-asset-kind="linux-appimage">
               <div class="dl-asset-info">
-                <span class="dl-asset-name">.AppImage</span>
+                <span class="dl-asset-name" data-asset-name>{linuxAppImageAsset.name}</span>
                 <span class="dl-asset-meta">Portable Linux executable</span>
               </div>
               <span class="dl-asset-right">
-                <span class="mono-num dl-asset-size" data-asset-size>{VERIFIED_RELEASE_ARTIFACTS.androidApk.size}</span>
+                <span class="mono-num dl-asset-size" data-asset-size>{linuxAppImageAsset.size}</span>
                 <span class="dl-asset-arrow" aria-hidden="true">↓</span>
               </span>
             </a>
 
-            <a href={RELEASES_LATEST_URL} class="dl-asset-row" data-asset-kind="linux-deb">
+            <a href={linuxDebAsset.href} class="dl-asset-row" data-asset-kind="linux-deb">
               <div class="dl-asset-info">
-                <span class="dl-asset-name">.deb</span>
+                <span class="dl-asset-name" data-asset-name>{linuxDebAsset.name}</span>
                 <span class="dl-asset-meta">Debian / Ubuntu package</span>
               </div>
               <span class="dl-asset-right">
-                <span class="mono-num dl-asset-size" data-asset-size>{VERIFIED_RELEASE_ARTIFACTS.androidApk.size}</span>
+                <span class="mono-num dl-asset-size" data-asset-size>{linuxDebAsset.size}</span>
                 <span class="dl-asset-arrow" aria-hidden="true">↓</span>
               </span>
             </a>
@@ -387,13 +438,13 @@ const docsHref = withBase("/docs/installation");
               </p>
             </div>
 
-            <a href={RELEASES_LATEST_URL} class="dl-asset-row" data-asset-kind="android-apk">
+            <a href={androidApkAsset.href} class="dl-asset-row" data-asset-kind="android-apk">
               <div class="dl-asset-info">
-                <span class="dl-asset-name">Android .apk</span>
+                <span class="dl-asset-name" data-asset-name>{androidApkAsset.name}</span>
                 <span class="dl-asset-meta">Direct signed Android release package</span>
               </div>
               <span class="dl-asset-right">
-                <span class="mono-num dl-asset-size" data-asset-size>{VERIFIED_RELEASE_ARTIFACTS.androidApk.size}</span>
+                <span class="mono-num dl-asset-size" data-asset-size>{androidApkAsset.size}</span>
                 <span class="dl-asset-arrow" aria-hidden="true">↓</span>
               </span>
             </a>
@@ -413,7 +464,7 @@ const docsHref = withBase("/docs/installation");
 
         <div class="dl-integrity-actions">
           <a
-            href={RELEASES_LATEST_URL}
+            href={checksumsAsset.href}
             class="btn btn-secondary btn-sm"
             data-asset-kind="checksums"
           >
@@ -421,7 +472,7 @@ const docsHref = withBase("/docs/installation");
           </a>
           <a
             id="release-notes-link"
-            href={RELEASES_LATEST_URL}
+            href={initialReleaseUrl}
             target="_blank"
             rel="noopener noreferrer"
             class="btn btn-ghost btn-sm"
@@ -682,15 +733,21 @@ const docsHref = withBase("/docs/installation");
         const kind = anchor.dataset.assetKind as ReleaseAssetKind | undefined;
         if (!kind) return;
         const asset = findReleaseAsset(assets, kind);
-        if (!asset) return;
+        const sizeEl =
+          anchor.querySelector<HTMLElement>("[data-asset-size]") ??
+          anchor.querySelector<HTMLElement>("[data-rec-size]");
+        if (!asset) {
+          anchor.href = release.html_url || RELEASES_LATEST_URL;
+          if (sizeEl) sizeEl.textContent = "See releases";
+          return;
+        }
 
         anchor.href = asset.browser_download_url;
+        const nameEl = anchor.querySelector<HTMLElement>("[data-asset-name]");
+        if (nameEl) nameEl.textContent = asset.name;
         const formatted = formatBytes(asset.size);
-        if (formatted) {
-          const sizeEl =
-            anchor.querySelector<HTMLElement>("[data-asset-size]") ??
-            anchor.querySelector<HTMLElement>("[data-rec-size]");
-          if (sizeEl) sizeEl.textContent = formatted;
+        if (formatted && sizeEl) {
+          sizeEl.textContent = formatted;
         }
       });
     } catch {

@@ -8,6 +8,9 @@ on:
       - "apps/marketing/**"
       - "docs/benchmarks/Orbis-Systems-Benchmark-2026.pdf"
       - ".github/workflows/orbis-website.yml"
+  release:
+    types:
+      - published
   workflow_dispatch:
 
 permissions:

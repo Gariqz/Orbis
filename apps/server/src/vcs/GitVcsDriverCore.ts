@@ -31,7 +31,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import {
   GitCommandError,
   type GitCommandFailureReason,
-  T3_PROJECT_FILE_NAME,
+  PROJECT_FILE_NAMES,
   type ReviewBranchCommitsInput,
   type ReviewDiffChangeType,
   type ReviewDiffFileContentsInput,
@@ -6495,25 +6495,45 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     },
   );
 
-  // A new worktree has no files yet, so t3.json and its pattern file come from the ref itself.
+  const readProjectFileFromRef = Effect.fnUntraced(function* (
+    cwd: string,
+    ref: string,
+    invalidMessage: (fileName: string) => string,
+    logContext: Record<string, unknown>,
+  ) {
+    for (const fileName of PROJECT_FILE_NAMES) {
+      const projectFile = yield* executeGit(
+        "GitVcsDriver.createWorktree.readProjectFile",
+        cwd,
+        ["show", `${ref}:${fileName}`],
+        { allowNonZeroExit: true },
+      );
+      if (projectFile.exitCode !== 0) continue;
+      const file = parseT3ProjectFile(projectFile.stdout);
+      if (file === null) {
+        yield* Effect.logWarning(invalidMessage(fileName), logContext);
+        return null;
+      }
+      return { fileName, file };
+    }
+    return null;
+  });
+
+  // A new worktree has no files yet, so orbis.json (or t3.json) and its pattern file come from the ref itself.
   const readWorktreeSparsePatterns = Effect.fn("readWorktreeSparsePatterns")(function* (
     cwd: string,
     refName: string,
   ) {
     // `git show` does not read a lone - as the previous checkout either.
     const ref = refName === "-" ? "@{-1}" : refName;
-    const projectFile = yield* executeGit(
-      "GitVcsDriver.createWorktree.readProjectFile",
+    const loaded = yield* readProjectFileFromRef(
       cwd,
-      ["show", `${ref}:${T3_PROJECT_FILE_NAME}`],
-      { allowNonZeroExit: true },
+      ref,
+      (fileName) => `${fileName} is invalid; checking out the full worktree`,
+      { cwd, ref },
     );
-    if (projectFile.exitCode !== 0) return null;
-    const file = parseT3ProjectFile(projectFile.stdout);
-    if (file === null) {
-      yield* Effect.logWarning("t3.json is invalid; checking out the full worktree", { cwd, ref });
-      return null;
-    }
+    if (loaded === null) return null;
+    const { fileName, file } = loaded;
     if (file.worktreeSparsePatternsPath === undefined) return null;
     // Git reads <ref>:./path from the working directory, so keep the path repository-relative.
     const patternsPath = file.worktreeSparsePatternsPath.replace(/^(?:\.\/)+/, "");
@@ -6530,7 +6550,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         operation: "GitVcsDriver.createWorktree",
         command: "git worktree add",
         cwd,
-        detail: `t3.json names the sparse-checkout pattern file "${file.worktreeSparsePatternsPath}", which is not a file in ${refName}.`,
+        detail: `${fileName} names the sparse-checkout pattern file "${file.worktreeSparsePatternsPath}", which is not a file in ${refName}.`,
       });
     }
     return patterns.stdout;
@@ -6930,22 +6950,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           options?.submodules ?? null,
           options?.submodules != null
             ? null
-            : // Read HEAD for the same reason: sparse patterns can leave t3.json out too.
-              yield* executeGit(
-                "GitVcsDriver.createWorktree.readProjectFile",
+            : // Read HEAD for the same reason: sparse patterns can leave orbis.json/t3.json out too.
+              yield* readProjectFileFromRef(
                 worktreePath,
-                ["show", `HEAD:${T3_PROJECT_FILE_NAME}`],
-                { allowNonZeroExit: true },
+                "HEAD",
+                (fileName) => `${fileName} is invalid; initializing submodules recursively`,
+                { worktreePath },
               ).pipe(
-                Effect.flatMap((result) => {
-                  if (result.exitCode !== 0) return Effect.succeed(null);
-                  const file = parseT3ProjectFile(result.stdout);
-                  return file === null
-                    ? Effect.logWarning("t3.json is invalid; initializing submodules recursively", {
-                        worktreePath,
-                      }).pipe(Effect.as(null))
-                    : Effect.succeed(file);
-                }),
+                Effect.map((loaded) => loaded?.file ?? null),
                 Effect.orElseSucceed(() => null),
               ),
         );

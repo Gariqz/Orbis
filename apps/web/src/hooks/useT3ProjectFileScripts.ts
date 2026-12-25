@@ -1,4 +1,5 @@
 import {
+  ORBIS_PROJECT_FILE_NAME,
   T3_PROJECT_FILE_NAME,
   type EnvironmentId,
   type T3ProjectFile,
@@ -17,14 +18,11 @@ export interface T3ProjectFileState {
   refresh: () => void;
 }
 
-export function useT3ProjectFileState(
-  environmentId: EnvironmentId,
-  cwd: string | null,
+function resolveProjectFileState(
+  contents: string | null,
+  isPending: boolean,
+  refresh: () => void,
 ): T3ProjectFileState {
-  const query = useProjectFileQuery(environmentId, cwd ?? "", T3_PROJECT_FILE_NAME, cwd !== null);
-  const contents = query.data && !query.data.truncated ? query.data.contents : null;
-  const isPending = query.isPending;
-  const refresh = query.refresh;
   if (contents === null) {
     return {
       status: isPending ? "loading" : "missing",
@@ -38,4 +36,44 @@ export function useT3ProjectFileState(
     return { status: "invalid", file: null, scripts: NO_SCRIPTS, refresh } as const;
   }
   return { status: "valid", file, scripts: file.scripts ?? NO_SCRIPTS, refresh } as const;
+}
+
+export function useT3ProjectFileState(
+  environmentId: EnvironmentId,
+  cwd: string | null,
+): T3ProjectFileState {
+  const orbisQuery = useProjectFileQuery(
+    environmentId,
+    cwd ?? "",
+    ORBIS_PROJECT_FILE_NAME,
+    cwd !== null,
+  );
+  const orbisExists = orbisQuery.data !== null;
+  const shouldCheckLegacy = cwd !== null && !orbisQuery.isPending && !orbisExists;
+  const t3Query = useProjectFileQuery(
+    environmentId,
+    cwd ?? "",
+    T3_PROJECT_FILE_NAME,
+    shouldCheckLegacy,
+  );
+  const refresh = () => {
+    orbisQuery.refresh();
+    t3Query.refresh();
+  };
+
+  if (orbisExists) {
+    return resolveProjectFileState(
+      !orbisQuery.data.truncated ? orbisQuery.data.contents : null,
+      orbisQuery.isPending,
+      refresh,
+    );
+  }
+  if (cwd !== null && orbisQuery.isPending) {
+    return resolveProjectFileState(null, true, refresh);
+  }
+  return resolveProjectFileState(
+    t3Query.data && !t3Query.data.truncated ? t3Query.data.contents : null,
+    t3Query.isPending,
+    refresh,
+  );
 }

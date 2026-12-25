@@ -8732,6 +8732,57 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }).pipe(withGitFileProtocol),
     );
 
+    it.effect("prefers orbis.json over t3.json for sparse patterns and submodule mode", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const pathService = yield* Path.Path;
+        const submoduleRepo = yield* makeTmpDir("git-submodule-");
+        yield* initRepoWithCommit(submoduleRepo);
+        yield* writeTextFile(submoduleRepo, "SHARED.md", "# shared\n");
+        yield* git(submoduleRepo, ["add", "."]);
+        yield* git(submoduleRepo, ["commit", "-m", "shared"]);
+
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        yield* git(cwd, ["submodule", "add", NodeURL.pathToFileURL(submoduleRepo).href, "shared"]);
+        yield* writeTextFile(cwd, "orbis-patterns.txt", "/shared/\n");
+        yield* writeTextFile(cwd, "t3-patterns.txt", "/missing/\n");
+        yield* writeTextFile(
+          cwd,
+          "t3.json",
+          JSON.stringify({
+            worktreeSparsePatternsPath: "t3-patterns.txt",
+            worktreeSubmodules: "recursive",
+          }),
+        );
+        yield* writeTextFile(
+          cwd,
+          "orbis.json",
+          JSON.stringify({
+            worktreeSparsePatternsPath: "orbis-patterns.txt",
+            worktreeSubmodules: "none",
+          }),
+        );
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "orbis overrides t3"]);
+
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const worktrees = yield* makeTmpDir("git-worktrees-");
+        const worktreePath = pathService.join(worktrees, "orbis-precedence");
+        const disabled = yield* Ref.make<"settings" | "t3.json" | false>(false);
+        yield* driver.createWorktree(
+          { cwd, path: worktreePath, refName: initialBranch, newRefName: "feature/orbis" },
+          { progress: { onSubmodulesDisabled: ({ source }) => Ref.set(disabled, source) } },
+        );
+
+        assert.equal(yield* Ref.get(disabled), "t3.json");
+        assert.isFalse(
+          yield* fileSystem.exists(pathService.join(worktreePath, "shared", "SHARED.md")),
+        );
+        assert.equal(yield* git(worktreePath, ["sparse-checkout", "list"]), "/shared/");
+      }).pipe(withGitFileProtocol),
+    );
+
     it.effect("checks out only the t3.json sparse patterns in a new worktree", () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;

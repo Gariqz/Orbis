@@ -43,7 +43,7 @@ Install the [iOS](https://apps.apple.com/us/app/t3-code-remote-claude-more/id678
 
 ## Why does T3 Connect keep disconnecting?
 
-Open **Settings → Environments**, select the machine, and choose **Details**—the first failed check identifies the cause. See [T3 Connect troubleshooting](./t3-connect-troubleshooting.md). Tailscale also works great as a direct fallback.
+Open **Settings → Environments**, select the machine, and choose **Details**—the first failed check identifies the cause. See [Orbis Tunnel troubleshooting](./orbis-tunnel-troubleshooting.md). Tailscale also works great as a direct fallback.
 
 ## Will I get banned for using my subscription?
 

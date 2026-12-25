@@ -4,9 +4,23 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { it as effectIt } from "@effect/vitest";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
-import { type CliShimTarget, renderCliShim } from "./DesktopCliShim.ts";
+import {
+  type CliShimTarget,
+  LEGACY_MARKER,
+  MARKER,
+  install,
+  renderCliShim,
+} from "./DesktopCliShim.ts";
+import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 
 const directories: Array<string> = [];
 afterEach(() => {
@@ -217,6 +231,55 @@ describe("renderCliShim", () => {
       (line) => line.includes("whoami") && !/"[^"]*whoami[^"]*"/.test(line),
     );
     expect(bare).toEqual([]);
+    expect(lines).toContain(`rem ${MARKER}`);
+    expect(lines).toContain(
+      "echo Orbis has moved or been removed. Open the app once to update this command. 1>&2",
+    );
     expect(lines).toContain('set "T3CODE_CLI_PATH=C:\\Users\\José\\.t3\\bin\\t3.cmd"');
   });
+});
+
+effectIt.layer(NodeServices.layer)("DesktopCliShim.install", (it) => {
+  it.effect(
+    "recognizes and upgrades a legacy T3 Code shim while leaving foreign shims untouched",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const platform = HostProcess.Platform.defaultValue();
+        const root = yield* fs.makeTempDirectoryScoped();
+        const shimName = platform === "win32" ? "t3.cmd" : "t3";
+        const shimPath = path.join(root, "bin", shimName);
+        yield* fs.makeDirectory(path.dirname(shimPath), { recursive: true });
+        yield* fs.writeFileString(shimPath, `#!/bin/sh\n# ${LEGACY_MARKER}\necho old\n`, {
+          mode: 0o755,
+        });
+
+        const runInstall = install.pipe(
+          Effect.provideService(
+            DesktopEnvironment.DesktopEnvironment,
+            DesktopEnvironment.DesktopEnvironment.of({
+              path,
+              platform,
+              isPackaged: true,
+              homeDirectory: root,
+              baseDir: root,
+              stateDir: path.join(root, "userdata"),
+              desktopSettingsPath: path.join(root, "userdata", "desktop-settings.json"),
+              serverRoot: path.join(root, "resources"),
+              appImagePath: Option.none(),
+            } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]),
+          ),
+        );
+
+        expect(Option.getOrUndefined(yield* runInstall)).toBe(shimPath);
+        const upgraded = yield* fs.readFileString(shimPath);
+        expect(upgraded).toContain(MARKER);
+        expect(upgraded).not.toContain(LEGACY_MARKER);
+
+        yield* fs.writeFileString(shimPath, "#!/bin/sh\necho third-party\n", { mode: 0o755 });
+        expect(Option.isNone(yield* runInstall)).toBe(true);
+        expect(yield* fs.readFileString(shimPath)).toBe("#!/bin/sh\necho third-party\n");
+      }),
+  );
 });

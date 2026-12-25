@@ -129,7 +129,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       yield* Effect.all([command.addToPath, command.addToPath], { concurrency: "unbounded" });
       expect((yield* command.addToPath).pathSetup).toEqual({ file: "~/.zshrc", added: true });
       expect(yield* fs.readFileString(zshrc)).toBe(
-        '# mine\n# Added by T3 Code\nexport PATH="$PATH:$HOME/.local/bin"\n',
+        '# mine\n# Added by Orbis\nexport PATH="$PATH:$HOME/.local/bin"\n',
       );
 
       expect((yield* command.uninstall).installedPath).toBeNull();
@@ -259,6 +259,23 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       );
       expect(yield* fs.exists(path.join(home, ".local", "bin", "t3"))).toBe(false);
       expect(yield* fs.readFileString(path.join(home, "bin", "t3.staging"))).toBe("mine");
+
+      // Legacy shims marked by T3 Code are still recognized as ours and upgraded on install.
+      const legacyHome = yield* fs.makeTempDirectoryScoped();
+      const legacyCommand = yield* commandIn({ home: legacyHome, env });
+      const legacyLauncher = path.join(legacyHome, ".t3", "bin", "t3");
+      const legacyLink = path.join(legacyHome, ".local", "bin", "t3");
+      yield* fs.makeDirectory(path.dirname(legacyLauncher), { recursive: true });
+      yield* fs.makeDirectory(path.dirname(legacyLink), { recursive: true });
+      yield* fs.writeFileString(legacyLauncher, `#!/bin/sh\n# ${DesktopCliShim.LEGACY_MARKER}\n`, {
+        mode: 0o755,
+      });
+      yield* fs.symlink(legacyLauncher, legacyLink);
+      expect((yield* legacyCommand.state).installedPath).toBe(legacyLink);
+      yield* legacyCommand.install;
+      expect(yield* fs.readFileString(legacyLauncher)).toContain(DesktopCliShim.MARKER);
+      yield* legacyCommand.uninstall;
+      expect(yield* fs.exists(legacyLink)).toBe(false);
     }),
   );
 

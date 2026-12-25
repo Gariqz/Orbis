@@ -96,7 +96,7 @@ export function formatBytes(bytes?: number): string | null {
 }
 
 const ASSET_MATCHERS: Record<ReleaseAssetKind, ReadonlyArray<RegExp>> = {
-  "mac-arm64": [/^Orbis-Rust-.*-arm64\.dmg$/i, /-arm64\.dmg$/i],
+  "mac-arm64": [/^Orbis-Rust-.*-arm64\.dmg$/i, /-arm64\.dmg$/i, /[_-]aarch64\.dmg$/i],
   "win-x64": [/^Orbis-Rust-.*-x64-setup\.exe$/i, /-x64.*\.exe$/i],
   "win-arm64": [/^Orbis-Rust-.*-arm64-setup\.exe$/i, /-arm64.*\.exe$/i],
   "linux-appimage": [/\.AppImage$/i],

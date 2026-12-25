@@ -242,3 +242,83 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig",
     }).pipe(Effect.scoped, Effect.provide(layerT3Home)),
   );
 });
+
+it("resolves reader worker setting from environment", () => {
+  vi.stubEnv("ORBIS_SQLITE_READER_WORKER", undefined);
+  try {
+    assert.isTrue(SqlitePersistence.resolveReaderWorkerEnabled());
+  } finally {
+    vi.unstubAllEnvs();
+  }
+  assert.isTrue(SqlitePersistence.resolveReaderWorkerEnabled({}));
+  assert.isFalse(SqlitePersistence.resolveReaderWorkerEnabled({ ORBIS_SQLITE_READER_WORKER: "0" }));
+  assert.isFalse(
+    SqlitePersistence.resolveReaderWorkerEnabled({ ORBIS_SQLITE_READER_WORKER: "false" }),
+  );
+  assert.isFalse(
+    SqlitePersistence.resolveReaderWorkerEnabled({ ORBIS_SQLITE_READER_WORKER: " FALSE " }),
+  );
+  assert.isTrue(SqlitePersistence.resolveReaderWorkerEnabled({ ORBIS_SQLITE_READER_WORKER: "1" }));
+  assert.isTrue(
+    SqlitePersistence.resolveReaderWorkerEnabled({ ORBIS_SQLITE_READER_WORKER: "true" }),
+  );
+});
+
+it.effect("runs migrations, WAL writes, and concurrent reads with reader worker disabled", () => {
+  const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-sqlite-noreader-"));
+  const dbPath = NodePath.join(tempDir, "state.sqlite");
+  vi.stubEnv("ORBIS_SQLITE_READER_WORKER", "0");
+  const startedBefore = workerData.length;
+
+  return Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const journalMode = yield* sql<{ readonly journal_mode: string }>`PRAGMA journal_mode`;
+    assert.equal(journalMode[0]?.journal_mode, "wal");
+
+    const migrations = yield* sql<{ readonly migration_id: number; readonly name: string }>`
+      SELECT migration_id, name FROM effect_sql_migrations ORDER BY migration_id
+    `;
+    assert.deepStrictEqual(
+      migrations.map((row) => [row.migration_id, row.name] as const),
+      migrationManifest,
+    );
+
+    yield* sql`CREATE TABLE reader_toggle_probe(id INTEGER PRIMARY KEY, value TEXT NOT NULL)`;
+    yield* sql`INSERT INTO reader_toggle_probe VALUES (1, 'a'), (2, 'b'), (3, 'c')`;
+
+    const reads = yield* Effect.all(
+      [
+        NodeSqliteClient.readOnly(
+          sql<{ readonly value: string }>`SELECT value FROM reader_toggle_probe WHERE id = 1`,
+        ),
+        NodeSqliteClient.readOnly(
+          sql<{ readonly value: string }>`SELECT value FROM reader_toggle_probe WHERE id = 2`,
+        ),
+        NodeSqliteClient.readOnly(
+          sql<{ readonly value: string }>`SELECT value FROM reader_toggle_probe WHERE id = 3`,
+        ),
+        sql`INSERT INTO reader_toggle_probe VALUES (4, 'd')`,
+      ],
+      { concurrency: "unbounded" },
+    );
+    assert.deepStrictEqual(reads[0], [{ value: "a" }]);
+    assert.deepStrictEqual(reads[1], [{ value: "b" }]);
+    assert.deepStrictEqual(reads[2], [{ value: "c" }]);
+
+    const spawnedWorkers = workerData.slice(startedBefore);
+    assert.isFalse(
+      spawnedWorkers.some(
+        (data) =>
+          typeof data === "object" && data !== null && "readOnly" in data && data.readOnly === true,
+      ),
+    );
+  }).pipe(
+    Effect.provide(SqlitePersistence.layerFromPath(dbPath).pipe(Layer.provide(NodeServices.layer))),
+    Effect.ensuring(
+      Effect.sync(() => {
+        vi.unstubAllEnvs();
+        NodeFS.rmSync(tempDir, { recursive: true, force: true });
+      }),
+    ),
+  );
+});

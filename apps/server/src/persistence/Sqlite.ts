@@ -17,6 +17,11 @@ import * as ServerOwnership from "../serverOwnership.ts";
 
 const WAL_SIZE_LIMIT_BYTES = 32 * 1024 * 1024;
 
+export function resolveReaderWorkerEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const value = env.ORBIS_SQLITE_READER_WORKER?.trim().toLowerCase();
+  return value !== "0" && value !== "false";
+}
+
 export class ServerOwnsDatabaseError extends Schema.TaggedError<ServerOwnsDatabaseError>()(
   "ServerOwnsDatabaseError",
   { stateDir: Schema.String },
@@ -144,7 +149,7 @@ const makeLayerFromPath = <E, R>(makeSetup: (dbPath: string) => Layer.Layer<neve
       ),
       NodeSqliteClient.layer({
         filename: dbPath,
-        readerWorker: true,
+        readerWorker: resolveReaderWorkerEnabled(),
         // A slow disk then delays writes instead of freezing every client.
         writerWorker: true,
         spanAttributes: {

@@ -35,6 +35,7 @@ import {
   matchOrbisWakeWord,
   ORBIS_VOICE_MAX_HISTORY_TURNS,
   type OrbisVoiceHistoryEntry,
+  parseOrbisVoiceWorkflowIntent,
   parseVoiceApprovalDecision,
   pcm16ToFloat32,
   splitSpeechClauses,
@@ -385,6 +386,19 @@ const INDONESIAN_CUES = new Set([
   "minggu",
   "siap",
   "semua",
+  "jalankan",
+  "jalanin",
+  "eksekusi",
+  "automasi",
+  "alur",
+  "matikan",
+  "jeda",
+  "hidupkan",
+  "nyalakan",
+  "aktifkan",
+  "nonaktifkan",
+  "jam",
+  "menit",
 ]);
 
 const ENGLISH_CUES = new Set([
@@ -424,6 +438,20 @@ const ENGLISH_CUES = new Set([
   "log",
   "note",
   "stop",
+  "run",
+  "trigger",
+  "execute",
+  "pause",
+  "resume",
+  "enable",
+  "disable",
+  "turn",
+  "hour",
+  "hours",
+  "minute",
+  "minutes",
+  "automation",
+  "flow",
 ]);
 
 export interface OrbisVoiceSocketDeps {
@@ -473,6 +501,23 @@ export interface OrbisVoiceSocketDeps {
   readonly textGeneration?:
     | Pick<TextGeneration.TextGeneration["Service"], "generateTranscriptionPostProcessing">
     | undefined;
+  readonly runAutomationFlowByName?:
+    | ((
+        query: string,
+      ) => Effect.Effect<
+        { readonly matchedName: string; readonly status: string } | null,
+        { readonly _tag: string; readonly message?: string }
+      >)
+    | undefined;
+  readonly controlWhatsAppBot?:
+    | ((input: {
+        readonly action: "pause" | "resume" | "away";
+        readonly durationMinutes?: number;
+      }) => Effect.Effect<
+        { readonly summary: string },
+        { readonly _tag: string; readonly message?: string }
+      >)
+    | undefined;
 }
 
 function concatChunks(chunks: ReadonlyArray<Uint8Array>, totalBytes: number): Uint8Array {
@@ -497,6 +542,25 @@ function resolveReplyLanguage(text: string, configured: OrbisVoiceLanguage): "id
     if (ENGLISH_CUES.has(token)) enScore += 1;
   }
   return idScore > enScore ? "id" : "en";
+}
+
+function formatWhatsAppBotFallbackReply(
+  action: "pause" | "resume" | "away",
+  durationMinutes: number | undefined,
+  lang: "id" | "en",
+): string {
+  if (action === "pause") {
+    return lang === "id" ? "Bot WhatsApp dijeda." : "WhatsApp bot paused.";
+  }
+  if (action === "resume") {
+    return lang === "id" ? "Bot WhatsApp diaktifkan kembali." : "WhatsApp bot resumed.";
+  }
+  if (durationMinutes !== undefined) {
+    return lang === "id"
+      ? `Mode away WhatsApp aktif selama ${durationMinutes} menit.`
+      : `WhatsApp away mode enabled for ${durationMinutes} minutes.`;
+  }
+  return lang === "id" ? "Mode away WhatsApp aktif." : "WhatsApp away mode enabled.";
 }
 
 function detectRecapPeriod(text: string): "today" | "week" | "month" {
@@ -633,6 +697,8 @@ export const runOrbisVoiceSocket = Effect.fn("orbisVoice.runSocket")(function* (
       yield* Effect.serviceOption(EphemeralClipboardService.EphemeralClipboardService),
     );
   const fileSystem = Option.getOrUndefined(yield* Effect.serviceOption(FileSystem.FileSystem));
+  const runAutomationFlowByName = deps?.runAutomationFlowByName;
+  const controlWhatsAppBot = deps?.controlWhatsAppBot;
 
   const activeTurnIdRef = yield* Ref.make(0);
   const activeFiberRef = yield* Ref.make<Fiber.Fiber<void, never> | null>(null);
@@ -1163,6 +1229,7 @@ export const runOrbisVoiceSocket = Effect.fn("orbisVoice.runSocket")(function* (
     const replyLang = resolveReplyLanguage(scrubbed, sessionLanguage);
     lastReplyLanguage = replyLang;
     const intent = classifyOrbisFastIntent(scrubbed);
+    const workflowIntent = intent.kind === "stop" ? null : parseOrbisVoiceWorkflowIntent(scrubbed);
     const orbisVoiceSettings = settings.orbisVoice ?? DEFAULT_ORBIS_VOICE;
     const shouldSpeak =
       sessionVoiceReply && orbisVoiceSettings.autoSpeakReplies && tts !== undefined;
@@ -1170,433 +1237,532 @@ export const runOrbisVoiceSocket = Effect.fn("orbisVoice.runSocket")(function* (
     let nextTtsSeq = 0;
     let fastPath = true;
     let reply: string;
-    switch (intent.kind) {
-      case "stop": {
-        if (osControl) {
-          yield* osControl.abortAll().pipe(Effect.ignore);
+    if (workflowIntent !== null) {
+      if (workflowIntent.kind === "run_workflow") {
+        if (runAutomationFlowByName) {
+          const exit = yield* runAutomationFlowByName(workflowIntent.query).pipe(Effect.exit);
+          if (!(yield* isCurrentTurn())) return;
+          if (Exit.isSuccess(exit)) {
+            yield* sendEvent({ type: "tool_pill", turnId, label: "Workflow", status: "done" });
+            if (exit.value !== null) {
+              reply =
+                replyLang === "id"
+                  ? `Workflow ${exit.value.matchedName} dijalankan, status ${exit.value.status}.`
+                  : `Started workflow ${exit.value.matchedName}, status ${exit.value.status}.`;
+            } else {
+              reply =
+                replyLang === "id"
+                  ? `Workflow ${workflowIntent.query} tidak ditemukan.`
+                  : `No workflow matched ${workflowIntent.query}.`;
+            }
+          } else {
+            yield* sendEvent({ type: "tool_pill", turnId, label: "Workflow", status: "error" });
+            reply =
+              replyLang === "id"
+                ? `Gagal menjalankan workflow ${workflowIntent.query}.`
+                : `Unable to run workflow ${workflowIntent.query} right now.`;
+          }
+        } else {
+          yield* sendEvent({ type: "tool_pill", turnId, label: "Workflow", status: "done" });
+          reply =
+            replyLang === "id"
+              ? "Layanan automasi workflow belum aktif."
+              : "Workflow automation service is unavailable.";
         }
-        if (orbisVoiceAgent) {
-          yield* orbisVoiceAgent.interruptActiveRun().pipe(Effect.ignore);
-        }
-        yield* Ref.set(activeAgentRunningRef, false);
+      } else if (controlWhatsAppBot) {
+        const exit = yield* controlWhatsAppBot({
+          action: workflowIntent.action,
+          ...(workflowIntent.durationMinutes !== undefined
+            ? { durationMinutes: workflowIntent.durationMinutes }
+            : {}),
+        }).pipe(Effect.exit);
         if (!(yield* isCurrentTurn())) return;
-        yield* sendEvent({ type: "tool_pill", turnId, label: "Emergency Stop", status: "done" });
+        if (Exit.isSuccess(exit)) {
+          yield* sendEvent({
+            type: "tool_pill",
+            turnId,
+            label: "WhatsApp Bot",
+            status: "done",
+          });
+          const summary = exit.value.summary.trim();
+          reply =
+            summary.length > 0
+              ? summary
+              : formatWhatsAppBotFallbackReply(
+                  workflowIntent.action,
+                  workflowIntent.durationMinutes,
+                  replyLang,
+                );
+        } else {
+          yield* sendEvent({
+            type: "tool_pill",
+            turnId,
+            label: "WhatsApp Bot",
+            status: "error",
+          });
+          reply =
+            replyLang === "id"
+              ? "Gagal mengubah status bot WhatsApp."
+              : "Unable to update WhatsApp bot mode right now.";
+        }
+      } else {
+        yield* sendEvent({
+          type: "tool_pill",
+          turnId,
+          label: "WhatsApp Bot",
+          status: "done",
+        });
         reply =
-          replyLang === "id" ? "Siap, semua aksi dihentikan." : "Stopped all active OS actions.";
-        break;
+          replyLang === "id"
+            ? "Layanan kontrol bot WhatsApp belum aktif."
+            : "WhatsApp bot control service is unavailable.";
       }
-      case "daily_brief": {
-        if (timeTravelRecall) {
-          const result = yield* timeTravelRecall
-            .buildDailyBrief({ hoursAhead: 24, language: replyLang })
-            .pipe(Effect.result);
-          if (!(yield* isCurrentTurn())) return;
-          if (Result.isSuccess(result)) {
-            yield* sendEvent({
-              type: "tool_pill",
-              turnId,
-              label: "Daily Brief",
-              status: "done",
-            });
-            reply = result.success.spokenText;
-          } else {
-            yield* sendEvent({
-              type: "tool_pill",
-              turnId,
-              label: "Daily Brief",
-              status: "error",
-            });
-            reply =
-              replyLang === "id"
-                ? "Gagal menyusun ringkasan harian."
-                : "Unable to build daily brief right now.";
+    } else {
+      switch (intent.kind) {
+        case "stop": {
+          if (osControl) {
+            yield* osControl.abortAll().pipe(Effect.ignore);
           }
-        } else {
-          yield* sendEvent({
-            type: "tool_pill",
-            turnId,
-            label: "Daily Brief",
-            status: "done",
-          });
+          if (orbisVoiceAgent) {
+            yield* orbisVoiceAgent.interruptActiveRun().pipe(Effect.ignore);
+          }
+          yield* Ref.set(activeAgentRunningRef, false);
+          if (!(yield* isCurrentTurn())) return;
+          yield* sendEvent({ type: "tool_pill", turnId, label: "Emergency Stop", status: "done" });
           reply =
-            replyLang === "id"
-              ? "Layanan ringkasan harian belum aktif."
-              : "Daily brief service is unavailable.";
-        }
-        break;
-      }
-      case "recall": {
-        const queryRaw = (intent.arg || scrubbed).trim().slice(0, 200);
-        if (queryRaw.length === 0) {
-          yield* sendEvent({
-            type: "tool_pill",
-            turnId,
-            label: "Time-Travel Recall",
-            status: "done",
-          });
-          reply =
-            replyLang === "id"
-              ? "Sebutkan kata kunci yang ingin dicari."
-              : "Tell me what you want to recall.";
+            replyLang === "id" ? "Siap, semua aksi dihentikan." : "Stopped all active OS actions.";
           break;
         }
-        if (timeTravelRecall) {
-          const result = yield* timeTravelRecall
-            .recall({ query: TrimmedNonEmptyString.make(queryRaw), limit: 3 })
-            .pipe(Effect.result);
-          if (!(yield* isCurrentTurn())) return;
-          if (Result.isSuccess(result)) {
-            yield* sendEvent({
-              type: "tool_pill",
-              turnId,
-              label: "Time-Travel Recall",
-              status: "done",
-            });
-            const hits = result.success.hits;
-            if (hits.length === 0) {
-              reply =
-                replyLang === "id"
-                  ? `Tidak ditemukan catatan untuk ${queryRaw}.`
-                  : `No matching notes found for ${queryRaw}.`;
-            } else {
-              const summary = hits
-                .slice(0, 3)
-                .map((hit) => `${hit.title}: ${hit.snippet}`)
-                .join(". ");
-              reply =
-                replyLang === "id"
-                  ? `Ditemukan ${hits.length} hasil untuk ${queryRaw}. ${summary}.`
-                  : `Found ${hits.length} match${hits.length === 1 ? "" : "es"} for ${queryRaw}. ${summary}.`;
-            }
-          } else {
-            yield* sendEvent({
-              type: "tool_pill",
-              turnId,
-              label: "Time-Travel Recall",
-              status: "error",
-            });
-            reply =
-              replyLang === "id"
-                ? "Gagal mencari riwayat catatan."
-                : "Unable to search memory right now.";
-          }
-        } else {
-          yield* sendEvent({
-            type: "tool_pill",
-            turnId,
-            label: "Time-Travel Recall",
-            status: "done",
-          });
-          reply =
-            replyLang === "id"
-              ? "Layanan pencarian memori belum aktif."
-              : "Time-travel recall service is unavailable.";
-        }
-        break;
-      }
-      case "calendar": {
-        if (calendar) {
-          const result = yield* calendar.getUpcoming({ hoursAhead: 24 }).pipe(Effect.result);
-          if (!(yield* isCurrentTurn())) return;
-          if (Result.isSuccess(result)) {
-            yield* sendEvent({ type: "tool_pill", turnId, label: "Calendar", status: "done" });
-            const summary = result.success.briefSummary.trim();
-            reply =
-              summary.length > 0
-                ? summary
-                : replyLang === "id"
-                  ? "Belum ada kalender tersinkronisasi untuk 24 jam ke depan."
-                  : "No calendar feeds synced for the next 24 hours.";
-          } else {
-            yield* sendEvent({ type: "tool_pill", turnId, label: "Calendar", status: "error" });
-            reply =
-              replyLang === "id"
-                ? "Gagal membaca jadwal kalender."
-                : "Unable to read calendar schedule right now.";
-          }
-        } else {
-          yield* sendEvent({ type: "tool_pill", turnId, label: "Calendar", status: "done" });
-          reply =
-            replyLang === "id"
-              ? "Belum ada kalender tersinkronisasi."
-              : "No calendar feeds synced yet.";
-        }
-        break;
-      }
-      case "predictions": {
-        if (predictions) {
-          const result = yield* predictions.list({ limit: 5 }).pipe(Effect.result);
-          if (!(yield* isCurrentTurn())) return;
-          if (Result.isSuccess(result)) {
-            yield* sendEvent({ type: "tool_pill", turnId, label: "Insights", status: "done" });
-            const items = result.success.items;
-            if (items.length === 0) {
-              reply =
-                replyLang === "id" ? "Tidak ada peringatan aktif." : "No active alerts right now.";
-            } else {
-              const summary = items
-                .slice(0, 3)
-                .map((item) => (item.detail ? `${item.title}: ${item.detail}` : item.title))
-                .join(". ");
-              reply = `${summary}.`;
-            }
-          } else {
-            yield* sendEvent({ type: "tool_pill", turnId, label: "Insights", status: "error" });
-            reply =
-              replyLang === "id"
-                ? "Gagal membaca peringatan proaktif."
-                : "Unable to check active alerts right now.";
-          }
-        } else {
-          yield* sendEvent({ type: "tool_pill", turnId, label: "Insights", status: "done" });
-          reply =
-            replyLang === "id" ? "Tidak ada peringatan aktif." : "No active alerts right now.";
-        }
-        break;
-      }
-      case "life_recap": {
-        const period = detectRecapPeriod(scrubbed);
-        if (lifeCapture) {
-          const result = yield* lifeCapture.recap({ period }).pipe(Effect.result);
-          if (!(yield* isCurrentTurn())) return;
-          if (Result.isSuccess(result)) {
-            yield* sendEvent({ type: "tool_pill", turnId, label: "Life Recap", status: "done" });
-            reply = formatRecapSpeechReply(result.success, replyLang);
-          } else {
-            yield* sendEvent({ type: "tool_pill", turnId, label: "Life Recap", status: "error" });
-            reply =
-              replyLang === "id"
-                ? "Gagal mengambil rekap catatan."
-                : "Unable to fetch life recap right now.";
-          }
-        } else {
-          yield* sendEvent({ type: "tool_pill", turnId, label: "Life Recap", status: "done" });
-          reply =
-            replyLang === "id"
-              ? "Layanan rekap catatan belum aktif."
-              : "Life recap service is unavailable.";
-        }
-        break;
-      }
-      case "life_capture": {
-        if (scrubbed.trim().length === 0) {
-          reply =
-            replyLang === "id"
-              ? "Catatan kosong, silakan ulangi."
-              : "Nothing to save, please try again.";
-          break;
-        }
-        if (lifeCapture) {
-          const result = yield* lifeCapture
-            .capture({ text: scrubbed, source: "http_voice" })
-            .pipe(Effect.result);
-          if (!(yield* isCurrentTurn())) return;
-          if (Result.isSuccess(result)) {
-            yield* sendEvent({
-              type: "tool_pill",
-              turnId,
-              label: "Obsidian Vault",
-              status: "done",
-            });
-            const { kind, title } = result.success.entry;
-            reply =
-              replyLang === "id" ? `Dicatat ke ${kind}: ${title}.` : `Saved to ${kind}: ${title}.`;
-          } else {
-            yield* sendEvent({
-              type: "tool_pill",
-              turnId,
-              label: "Obsidian Vault",
-              status: "error",
-            });
-            reply =
-              replyLang === "id"
-                ? "Gagal menyimpan catatan ke vault."
-                : "Failed to save note to vault.";
-          }
-        } else {
-          yield* sendEvent({
-            type: "tool_pill",
-            turnId,
-            label: "Obsidian Vault",
-            status: "done",
-          });
-          reply =
-            replyLang === "id"
-              ? "Layanan pencatatan belum aktif."
-              : "Life capture service is unavailable.";
-        }
-        break;
-      }
-      case "chat": {
-        if (scrubbed.length === 0) {
-          reply =
-            replyLang === "id"
-              ? "Ya, Orbis siap mendengarkan. Coba katakan catat pengeluaran, rekap hari ini, jadwal hari ini, atau alert."
-              : "Yes, Orbis is listening. Try saying log an expense, recap today, today's schedule, or alerts.";
-          break;
-        }
-
-        if (ephemeralClipboard && CLIPBOARD_READ_PATTERN.test(scrubbed)) {
-          const latestResult = yield* ephemeralClipboard.latest({ limit: 1 }).pipe(Effect.result);
-          if (!(yield* isCurrentTurn())) return;
-          if (Result.isSuccess(latestResult)) {
-            yield* sendEvent({ type: "tool_pill", turnId, label: "Clipboard", status: "done" });
-            const latestItem = latestResult.success.items[0];
-            if (!latestItem || latestItem.text.trim().length === 0) {
-              reply =
-                replyLang === "id"
-                  ? "Clipboard saat ini kosong."
-                  : "Your clipboard is currently empty.";
-            } else {
-              const snippet = latestItem.text.trim().slice(0, 240);
-              reply =
-                replyLang === "id"
-                  ? `Isi clipboard terbaru: ${snippet}`
-                  : `Latest clipboard item: ${snippet}`;
-            }
-          } else {
-            yield* sendEvent({ type: "tool_pill", turnId, label: "Clipboard", status: "error" });
-            reply =
-              replyLang === "id"
-                ? "Gagal membaca clipboard."
-                : "Unable to read clipboard right now.";
-          }
-          break;
-        }
-
-        const tier = classifyVoiceIntentTier(scrubbed);
-        if (tier === "agent_tier3" && orbisVoiceAgent) {
-          fastPath = false;
-          yield* sendEvent({ type: "tool_pill", turnId, label: "Orbis Agent", status: "running" });
-          const ackText =
-            replyLang === "id" ? "Siap, Orbis kerjakan sekarang." : "Got it, working on that now.";
-          yield* sendEvent({ type: "assistant_delta", turnId, text: ackText, final: false });
-          if (shouldSpeak) {
-            yield* streamSpokenReply(turnId, ackText, replyLang, isCurrentTurn, () => nextTtsSeq++);
-          }
-          if (!(yield* isCurrentTurn())) return;
-          yield* sendEvent({ type: "state", phase: "thinking", turnId });
-
-          yield* Ref.set(activeAgentRunningRef, true);
-          const agentResult = yield* orbisVoiceAgent
-            .dispatchVoiceTask({
-              text: scrubbed,
-              language: replyLang,
-              activeProjectId,
-              activeThreadId,
-              onThreadBound: Effect.fnUntraced(function* (ref) {
-                activeProjectId = ref.projectId;
-                activeThreadId = ref.threadId;
-                yield* sendEvent({
-                  type: "agent_thread",
-                  turnId,
-                  projectId: ref.projectId,
-                  threadId: ref.threadId,
-                  projectTitle: ref.projectTitle,
-                  ...(ref.runId ? { runId: ref.runId } : {}),
-                });
-              }),
-              onToolPill: (pill) =>
-                sendEvent({
-                  type: "tool_pill",
-                  turnId,
-                  label: pill.label,
-                  status: pill.status,
-                }),
-              onApprovalPrompt: Effect.fnUntraced(function* (prompt) {
-                yield* sendEvent({
-                  type: "approval_prompt",
-                  turnId,
-                  requestId: prompt.requestId,
-                  summary: prompt.summary,
-                  risk: prompt.risk,
-                });
-                yield* sendEvent({
-                  type: "follow_up_window",
-                  turnId,
-                  durationMs: 12_000,
-                });
-                yield* sendEvent({
-                  type: "assistant_delta",
-                  turnId,
-                  text: prompt.summary,
-                  final: false,
-                });
-                if (shouldSpeak) {
-                  yield* streamSpokenReply(
-                    turnId,
-                    prompt.summary,
-                    replyLang,
-                    isCurrentTurn,
-                    () => nextTtsSeq++,
-                  );
-                }
-              }),
-            })
-            .pipe(Effect.ensuring(Ref.set(activeAgentRunningRef, false)), Effect.result);
-
-          if (!(yield* isCurrentTurn())) return;
-          if (Result.isSuccess(agentResult)) {
-            yield* sendEvent({
-              type: "tool_pill",
-              turnId,
-              label: "Orbis Agent",
-              status: agentResult.success.status === "completed" ? "done" : "error",
-            });
-            reply = agentResult.success.spokenSummary;
-          } else {
-            yield* sendEvent({
-              type: "tool_pill",
-              turnId,
-              label: "Orbis Agent",
-              status: "error",
-            });
-            reply =
-              replyLang === "id"
-                ? "Maaf, terjadi kendala saat menjalankan tugas agen."
-                : "Sorry, something went wrong while running the agent task.";
-          }
-          break;
-        }
-
-        const fallbackReply = defaultChatFallbackReply(scrubbed, replyLang);
-        const snapshots = yield* readProviderSnapshotsSafely();
-        const modelSelection = resolveOrbisChatModelSelection(settings, snapshots);
-        const nowMs = yield* Clock.currentTimeMillis;
-        const history = getOrbisConversationHistory(sessionKey, nowMs);
-
-        if (textGeneration && modelSelection) {
-          yield* sendEvent({ type: "tool_pill", turnId, label: "Orbis AI", status: "running" });
-          const aiResult = yield* Effect.scoped(
-            Effect.gen(function* () {
-              const cwd = fileSystem
-                ? yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-orbis-ai-" })
-                : NodeOS.tmpdir();
-              return yield* textGeneration.generateTranscriptionPostProcessing({
-                cwd,
-                modelSelection,
-                prompt: buildOrbisConversationPrompt(history, scrubbed),
+        case "daily_brief": {
+          if (timeTravelRecall) {
+            const result = yield* timeTravelRecall
+              .buildDailyBrief({ hoursAhead: 24, language: replyLang })
+              .pipe(Effect.result);
+            if (!(yield* isCurrentTurn())) return;
+            if (Result.isSuccess(result)) {
+              yield* sendEvent({
+                type: "tool_pill",
+                turnId,
+                label: "Daily Brief",
+                status: "done",
               });
-            }),
-          ).pipe(Effect.timeoutOption("8 seconds"), Effect.result);
-          if (!(yield* isCurrentTurn())) return;
-
-          const aiText =
-            Result.isSuccess(aiResult) && Option.isSome(aiResult.success)
-              ? aiResult.success.value.transcription.trim()
-              : "";
-
-          if (aiText.length > 0) {
-            yield* sendEvent({ type: "tool_pill", turnId, label: "Orbis AI", status: "done" });
-            reply = aiText;
+              reply = result.success.spokenText;
+            } else {
+              yield* sendEvent({
+                type: "tool_pill",
+                turnId,
+                label: "Daily Brief",
+                status: "error",
+              });
+              reply =
+                replyLang === "id"
+                  ? "Gagal menyusun ringkasan harian."
+                  : "Unable to build daily brief right now.";
+            }
           } else {
-            yield* sendEvent({ type: "tool_pill", turnId, label: "Orbis AI", status: "error" });
+            yield* sendEvent({
+              type: "tool_pill",
+              turnId,
+              label: "Daily Brief",
+              status: "done",
+            });
+            reply =
+              replyLang === "id"
+                ? "Layanan ringkasan harian belum aktif."
+                : "Daily brief service is unavailable.";
+          }
+          break;
+        }
+        case "recall": {
+          const queryRaw = (intent.arg || scrubbed).trim().slice(0, 200);
+          if (queryRaw.length === 0) {
+            yield* sendEvent({
+              type: "tool_pill",
+              turnId,
+              label: "Time-Travel Recall",
+              status: "done",
+            });
+            reply =
+              replyLang === "id"
+                ? "Sebutkan kata kunci yang ingin dicari."
+                : "Tell me what you want to recall.";
+            break;
+          }
+          if (timeTravelRecall) {
+            const result = yield* timeTravelRecall
+              .recall({ query: TrimmedNonEmptyString.make(queryRaw), limit: 3 })
+              .pipe(Effect.result);
+            if (!(yield* isCurrentTurn())) return;
+            if (Result.isSuccess(result)) {
+              yield* sendEvent({
+                type: "tool_pill",
+                turnId,
+                label: "Time-Travel Recall",
+                status: "done",
+              });
+              const hits = result.success.hits;
+              if (hits.length === 0) {
+                reply =
+                  replyLang === "id"
+                    ? `Tidak ditemukan catatan untuk ${queryRaw}.`
+                    : `No matching notes found for ${queryRaw}.`;
+              } else {
+                const summary = hits
+                  .slice(0, 3)
+                  .map((hit) => `${hit.title}: ${hit.snippet}`)
+                  .join(". ");
+                reply =
+                  replyLang === "id"
+                    ? `Ditemukan ${hits.length} hasil untuk ${queryRaw}. ${summary}.`
+                    : `Found ${hits.length} match${hits.length === 1 ? "" : "es"} for ${queryRaw}. ${summary}.`;
+              }
+            } else {
+              yield* sendEvent({
+                type: "tool_pill",
+                turnId,
+                label: "Time-Travel Recall",
+                status: "error",
+              });
+              reply =
+                replyLang === "id"
+                  ? "Gagal mencari riwayat catatan."
+                  : "Unable to search memory right now.";
+            }
+          } else {
+            yield* sendEvent({
+              type: "tool_pill",
+              turnId,
+              label: "Time-Travel Recall",
+              status: "done",
+            });
+            reply =
+              replyLang === "id"
+                ? "Layanan pencarian memori belum aktif."
+                : "Time-travel recall service is unavailable.";
+          }
+          break;
+        }
+        case "calendar": {
+          if (calendar) {
+            const result = yield* calendar.getUpcoming({ hoursAhead: 24 }).pipe(Effect.result);
+            if (!(yield* isCurrentTurn())) return;
+            if (Result.isSuccess(result)) {
+              yield* sendEvent({ type: "tool_pill", turnId, label: "Calendar", status: "done" });
+              const summary = result.success.briefSummary.trim();
+              reply =
+                summary.length > 0
+                  ? summary
+                  : replyLang === "id"
+                    ? "Belum ada kalender tersinkronisasi untuk 24 jam ke depan."
+                    : "No calendar feeds synced for the next 24 hours.";
+            } else {
+              yield* sendEvent({ type: "tool_pill", turnId, label: "Calendar", status: "error" });
+              reply =
+                replyLang === "id"
+                  ? "Gagal membaca jadwal kalender."
+                  : "Unable to read calendar schedule right now.";
+            }
+          } else {
+            yield* sendEvent({ type: "tool_pill", turnId, label: "Calendar", status: "done" });
+            reply =
+              replyLang === "id"
+                ? "Belum ada kalender tersinkronisasi."
+                : "No calendar feeds synced yet.";
+          }
+          break;
+        }
+        case "predictions": {
+          if (predictions) {
+            const result = yield* predictions.list({ limit: 5 }).pipe(Effect.result);
+            if (!(yield* isCurrentTurn())) return;
+            if (Result.isSuccess(result)) {
+              yield* sendEvent({ type: "tool_pill", turnId, label: "Insights", status: "done" });
+              const items = result.success.items;
+              if (items.length === 0) {
+                reply =
+                  replyLang === "id"
+                    ? "Tidak ada peringatan aktif."
+                    : "No active alerts right now.";
+              } else {
+                const summary = items
+                  .slice(0, 3)
+                  .map((item) => (item.detail ? `${item.title}: ${item.detail}` : item.title))
+                  .join(". ");
+                reply = `${summary}.`;
+              }
+            } else {
+              yield* sendEvent({ type: "tool_pill", turnId, label: "Insights", status: "error" });
+              reply =
+                replyLang === "id"
+                  ? "Gagal membaca peringatan proaktif."
+                  : "Unable to check active alerts right now.";
+            }
+          } else {
+            yield* sendEvent({ type: "tool_pill", turnId, label: "Insights", status: "done" });
+            reply =
+              replyLang === "id" ? "Tidak ada peringatan aktif." : "No active alerts right now.";
+          }
+          break;
+        }
+        case "life_recap": {
+          const period = detectRecapPeriod(scrubbed);
+          if (lifeCapture) {
+            const result = yield* lifeCapture.recap({ period }).pipe(Effect.result);
+            if (!(yield* isCurrentTurn())) return;
+            if (Result.isSuccess(result)) {
+              yield* sendEvent({ type: "tool_pill", turnId, label: "Life Recap", status: "done" });
+              reply = formatRecapSpeechReply(result.success, replyLang);
+            } else {
+              yield* sendEvent({ type: "tool_pill", turnId, label: "Life Recap", status: "error" });
+              reply =
+                replyLang === "id"
+                  ? "Gagal mengambil rekap catatan."
+                  : "Unable to fetch life recap right now.";
+            }
+          } else {
+            yield* sendEvent({ type: "tool_pill", turnId, label: "Life Recap", status: "done" });
+            reply =
+              replyLang === "id"
+                ? "Layanan rekap catatan belum aktif."
+                : "Life recap service is unavailable.";
+          }
+          break;
+        }
+        case "life_capture": {
+          if (scrubbed.trim().length === 0) {
+            reply =
+              replyLang === "id"
+                ? "Catatan kosong, silakan ulangi."
+                : "Nothing to save, please try again.";
+            break;
+          }
+          if (lifeCapture) {
+            const result = yield* lifeCapture
+              .capture({ text: scrubbed, source: "http_voice" })
+              .pipe(Effect.result);
+            if (!(yield* isCurrentTurn())) return;
+            if (Result.isSuccess(result)) {
+              yield* sendEvent({
+                type: "tool_pill",
+                turnId,
+                label: "Obsidian Vault",
+                status: "done",
+              });
+              const { kind, title } = result.success.entry;
+              reply =
+                replyLang === "id"
+                  ? `Dicatat ke ${kind}: ${title}.`
+                  : `Saved to ${kind}: ${title}.`;
+            } else {
+              yield* sendEvent({
+                type: "tool_pill",
+                turnId,
+                label: "Obsidian Vault",
+                status: "error",
+              });
+              reply =
+                replyLang === "id"
+                  ? "Gagal menyimpan catatan ke vault."
+                  : "Failed to save note to vault.";
+            }
+          } else {
+            yield* sendEvent({
+              type: "tool_pill",
+              turnId,
+              label: "Obsidian Vault",
+              status: "done",
+            });
+            reply =
+              replyLang === "id"
+                ? "Layanan pencatatan belum aktif."
+                : "Life capture service is unavailable.";
+          }
+          break;
+        }
+        case "chat": {
+          if (scrubbed.length === 0) {
+            reply =
+              replyLang === "id"
+                ? "Ya, Orbis siap mendengarkan. Coba katakan catat pengeluaran, rekap hari ini, jadwal hari ini, atau alert."
+                : "Yes, Orbis is listening. Try saying log an expense, recap today, today's schedule, or alerts.";
+            break;
+          }
+
+          if (ephemeralClipboard && CLIPBOARD_READ_PATTERN.test(scrubbed)) {
+            const latestResult = yield* ephemeralClipboard.latest({ limit: 1 }).pipe(Effect.result);
+            if (!(yield* isCurrentTurn())) return;
+            if (Result.isSuccess(latestResult)) {
+              yield* sendEvent({ type: "tool_pill", turnId, label: "Clipboard", status: "done" });
+              const latestItem = latestResult.success.items[0];
+              if (!latestItem || latestItem.text.trim().length === 0) {
+                reply =
+                  replyLang === "id"
+                    ? "Clipboard saat ini kosong."
+                    : "Your clipboard is currently empty.";
+              } else {
+                const snippet = latestItem.text.trim().slice(0, 240);
+                reply =
+                  replyLang === "id"
+                    ? `Isi clipboard terbaru: ${snippet}`
+                    : `Latest clipboard item: ${snippet}`;
+              }
+            } else {
+              yield* sendEvent({ type: "tool_pill", turnId, label: "Clipboard", status: "error" });
+              reply =
+                replyLang === "id"
+                  ? "Gagal membaca clipboard."
+                  : "Unable to read clipboard right now.";
+            }
+            break;
+          }
+
+          const tier = classifyVoiceIntentTier(scrubbed);
+          if (tier === "agent_tier3" && orbisVoiceAgent) {
+            fastPath = false;
+            yield* sendEvent({
+              type: "tool_pill",
+              turnId,
+              label: "Orbis Agent",
+              status: "running",
+            });
+            const ackText =
+              replyLang === "id"
+                ? "Siap, Orbis kerjakan sekarang."
+                : "Got it, working on that now.";
+            yield* sendEvent({ type: "assistant_delta", turnId, text: ackText, final: false });
+            if (shouldSpeak) {
+              yield* streamSpokenReply(
+                turnId,
+                ackText,
+                replyLang,
+                isCurrentTurn,
+                () => nextTtsSeq++,
+              );
+            }
+            if (!(yield* isCurrentTurn())) return;
+            yield* sendEvent({ type: "state", phase: "thinking", turnId });
+
+            yield* Ref.set(activeAgentRunningRef, true);
+            const agentResult = yield* orbisVoiceAgent
+              .dispatchVoiceTask({
+                text: scrubbed,
+                language: replyLang,
+                activeProjectId,
+                activeThreadId,
+                onThreadBound: Effect.fnUntraced(function* (ref) {
+                  activeProjectId = ref.projectId;
+                  activeThreadId = ref.threadId;
+                  yield* sendEvent({
+                    type: "agent_thread",
+                    turnId,
+                    projectId: ref.projectId,
+                    threadId: ref.threadId,
+                    projectTitle: ref.projectTitle,
+                    ...(ref.runId ? { runId: ref.runId } : {}),
+                  });
+                }),
+                onToolPill: (pill) =>
+                  sendEvent({
+                    type: "tool_pill",
+                    turnId,
+                    label: pill.label,
+                    status: pill.status,
+                  }),
+                onApprovalPrompt: Effect.fnUntraced(function* (prompt) {
+                  yield* sendEvent({
+                    type: "approval_prompt",
+                    turnId,
+                    requestId: prompt.requestId,
+                    summary: prompt.summary,
+                    risk: prompt.risk,
+                  });
+                  yield* sendEvent({
+                    type: "follow_up_window",
+                    turnId,
+                    durationMs: 12_000,
+                  });
+                  yield* sendEvent({
+                    type: "assistant_delta",
+                    turnId,
+                    text: prompt.summary,
+                    final: false,
+                  });
+                  if (shouldSpeak) {
+                    yield* streamSpokenReply(
+                      turnId,
+                      prompt.summary,
+                      replyLang,
+                      isCurrentTurn,
+                      () => nextTtsSeq++,
+                    );
+                  }
+                }),
+              })
+              .pipe(Effect.ensuring(Ref.set(activeAgentRunningRef, false)), Effect.result);
+
+            if (!(yield* isCurrentTurn())) return;
+            if (Result.isSuccess(agentResult)) {
+              yield* sendEvent({
+                type: "tool_pill",
+                turnId,
+                label: "Orbis Agent",
+                status: agentResult.success.status === "completed" ? "done" : "error",
+              });
+              reply = agentResult.success.spokenSummary;
+            } else {
+              yield* sendEvent({
+                type: "tool_pill",
+                turnId,
+                label: "Orbis Agent",
+                status: "error",
+              });
+              reply =
+                replyLang === "id"
+                  ? "Maaf, terjadi kendala saat menjalankan tugas agen."
+                  : "Sorry, something went wrong while running the agent task.";
+            }
+            break;
+          }
+
+          const fallbackReply = defaultChatFallbackReply(scrubbed, replyLang);
+          const snapshots = yield* readProviderSnapshotsSafely();
+          const modelSelection = resolveOrbisChatModelSelection(settings, snapshots);
+          const nowMs = yield* Clock.currentTimeMillis;
+          const history = getOrbisConversationHistory(sessionKey, nowMs);
+
+          if (textGeneration && modelSelection) {
+            yield* sendEvent({ type: "tool_pill", turnId, label: "Orbis AI", status: "running" });
+            const aiResult = yield* Effect.scoped(
+              Effect.gen(function* () {
+                const cwd = fileSystem
+                  ? yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-orbis-ai-" })
+                  : NodeOS.tmpdir();
+                return yield* textGeneration.generateTranscriptionPostProcessing({
+                  cwd,
+                  modelSelection,
+                  prompt: buildOrbisConversationPrompt(history, scrubbed),
+                });
+              }),
+            ).pipe(Effect.timeoutOption("8 seconds"), Effect.result);
+            if (!(yield* isCurrentTurn())) return;
+
+            const aiText =
+              Result.isSuccess(aiResult) && Option.isSome(aiResult.success)
+                ? aiResult.success.value.transcription.trim()
+                : "";
+
+            if (aiText.length > 0) {
+              yield* sendEvent({ type: "tool_pill", turnId, label: "Orbis AI", status: "done" });
+              reply = aiText;
+            } else {
+              yield* sendEvent({ type: "tool_pill", turnId, label: "Orbis AI", status: "error" });
+              reply = fallbackReply;
+            }
+          } else {
             reply = fallbackReply;
           }
-        } else {
-          reply = fallbackReply;
+          break;
         }
-        break;
       }
     }
 
@@ -1919,254 +2085,265 @@ export const runOrbisVoiceSocket = Effect.fn("orbisVoice.runSocket")(function* (
   );
 });
 
-export const orbisVoiceRouteLayer = Layer.unwrap(
-  Effect.gen(function* () {
-    const auth = yield* EnvironmentAuth.EnvironmentAuth;
-    const serverSettings = Option.getOrUndefined(
-      yield* Effect.serviceOption(ServerSettings.ServerSettingsService),
-    );
-    const tts = Option.getOrUndefined(yield* Effect.serviceOption(TtsService.TtsService));
-    const cloudSpeech = Option.getOrUndefined(yield* Effect.serviceOption(CloudSpeech.CloudSpeech));
-    const speech = Option.getOrUndefined(yield* Effect.serviceOption(SpeechService.SpeechService));
-    const osControl = Option.getOrUndefined(
-      yield* Effect.serviceOption(OsControlService.OsControlService),
-    );
-    const calendar = Option.getOrUndefined(
-      yield* Effect.serviceOption(CalendarService.CalendarService),
-    );
-    const predictions = Option.getOrUndefined(
-      yield* Effect.serviceOption(ProactivePredictionService.ProactivePredictionService),
-    );
-    const lifeCapture = Option.getOrUndefined(
-      yield* Effect.serviceOption(LifeCaptureService.LifeCaptureService),
-    );
-    const timeTravelRecall = Option.getOrUndefined(
-      yield* Effect.serviceOption(TimeTravelRecallService.TimeTravelRecallService),
-    );
-    const textGeneration = Option.getOrUndefined(
-      yield* Effect.serviceOption(TextGeneration.TextGeneration),
-    );
-    const orbisVoiceAgent = Option.getOrUndefined(
-      yield* Effect.serviceOption(OrbisVoiceAgentService.OrbisVoiceAgentService),
-    );
-    const ephemeralClipboard = Option.getOrUndefined(
-      yield* Effect.serviceOption(EphemeralClipboardService.EphemeralClipboardService),
-    );
-    const providerInstanceRegistry = Option.getOrUndefined(
-      yield* Effect.serviceOption(ProviderInstanceRegistry.ProviderInstanceRegistry),
-    );
+export function makeOrbisVoiceRouteLayer(
+  extraDeps?: Pick<OrbisVoiceSocketDeps, "runAutomationFlowByName" | "controlWhatsAppBot">,
+) {
+  return Layer.unwrap(
+    Effect.gen(function* () {
+      const auth = yield* EnvironmentAuth.EnvironmentAuth;
+      const serverSettings = Option.getOrUndefined(
+        yield* Effect.serviceOption(ServerSettings.ServerSettingsService),
+      );
+      const tts = Option.getOrUndefined(yield* Effect.serviceOption(TtsService.TtsService));
+      const cloudSpeech = Option.getOrUndefined(
+        yield* Effect.serviceOption(CloudSpeech.CloudSpeech),
+      );
+      const speech = Option.getOrUndefined(
+        yield* Effect.serviceOption(SpeechService.SpeechService),
+      );
+      const osControl = Option.getOrUndefined(
+        yield* Effect.serviceOption(OsControlService.OsControlService),
+      );
+      const calendar = Option.getOrUndefined(
+        yield* Effect.serviceOption(CalendarService.CalendarService),
+      );
+      const predictions = Option.getOrUndefined(
+        yield* Effect.serviceOption(ProactivePredictionService.ProactivePredictionService),
+      );
+      const lifeCapture = Option.getOrUndefined(
+        yield* Effect.serviceOption(LifeCaptureService.LifeCaptureService),
+      );
+      const timeTravelRecall = Option.getOrUndefined(
+        yield* Effect.serviceOption(TimeTravelRecallService.TimeTravelRecallService),
+      );
+      const textGeneration = Option.getOrUndefined(
+        yield* Effect.serviceOption(TextGeneration.TextGeneration),
+      );
+      const orbisVoiceAgent = Option.getOrUndefined(
+        yield* Effect.serviceOption(OrbisVoiceAgentService.OrbisVoiceAgentService),
+      );
+      const ephemeralClipboard = Option.getOrUndefined(
+        yield* Effect.serviceOption(EphemeralClipboardService.EphemeralClipboardService),
+      );
+      const providerInstanceRegistry = Option.getOrUndefined(
+        yield* Effect.serviceOption(ProviderInstanceRegistry.ProviderInstanceRegistry),
+      );
 
-    const deps: OrbisVoiceSocketDeps = {
-      serverSettings,
-      providerInstanceRegistry,
-      tts,
-      cloudSpeech,
-      speech,
-      osControl,
-      orbisVoiceAgent,
-      ephemeralClipboard,
-      calendar,
-      predictions,
-      lifeCapture,
-      timeTravelRecall,
-      textGeneration,
-    };
+      const deps: OrbisVoiceSocketDeps = {
+        serverSettings,
+        providerInstanceRegistry,
+        tts,
+        cloudSpeech,
+        speech,
+        osControl,
+        orbisVoiceAgent,
+        ephemeralClipboard,
+        calendar,
+        predictions,
+        lifeCapture,
+        timeTravelRecall,
+        textGeneration,
+        ...extraDeps,
+      };
 
-    let bootstrapInFlightModelId: string | null = null;
+      let bootstrapInFlightModelId: string | null = null;
 
-    const wsRoute = HttpRouter.add(
-      "GET",
-      ORBIS_VOICE_WS_PATH,
-      Effect.gen(function* () {
-        const request = yield* HttpServerRequest.HttpServerRequest;
-        const session = yield* auth
-          .authenticateWebSocketUpgrade(request, "media")
-          .pipe(Effect.result);
-        if (session._tag === "Failure") return HttpServerResponse.empty({ status: 401 });
-        if (!session.success.scopes.includes(AuthOrchestrationOperateScope))
-          return HttpServerResponse.empty({ status: 403 });
-        const socket = yield* request.upgrade;
-        yield* runOrbisVoiceSocket(socket, {
-          ...deps,
-          sessionId: session.success.sessionId,
-        }).pipe(Effect.scoped);
-        return HttpServerResponse.empty();
-      }),
-    );
+      const wsRoute = HttpRouter.add(
+        "GET",
+        ORBIS_VOICE_WS_PATH,
+        Effect.gen(function* () {
+          const request = yield* HttpServerRequest.HttpServerRequest;
+          const session = yield* auth
+            .authenticateWebSocketUpgrade(request, "media")
+            .pipe(Effect.result);
+          if (session._tag === "Failure") return HttpServerResponse.empty({ status: 401 });
+          if (!session.success.scopes.includes(AuthOrchestrationOperateScope))
+            return HttpServerResponse.empty({ status: 403 });
+          const socket = yield* request.upgrade;
+          yield* runOrbisVoiceSocket(socket, {
+            ...deps,
+            sessionId: session.success.sessionId,
+          }).pipe(Effect.scoped);
+          return HttpServerResponse.empty();
+        }),
+      );
 
-    const bootstrapWakeModelRoute = HttpRouter.add(
-      "POST",
-      "/api/voice/bootstrap-wake-model",
-      Effect.gen(function* () {
-        const request = yield* HttpServerRequest.HttpServerRequest;
-        const session = yield* auth.authenticateHttpRequest(request).pipe(
-          Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
-            failEnvironmentAuthInvalid(
-              EnvironmentAuth.serverAuthCredentialReason(error),
-              EnvironmentAuth.serverAuthDpopFailureReason(error),
+      const bootstrapWakeModelRoute = HttpRouter.add(
+        "POST",
+        "/api/voice/bootstrap-wake-model",
+        Effect.gen(function* () {
+          const request = yield* HttpServerRequest.HttpServerRequest;
+          const session = yield* auth.authenticateHttpRequest(request).pipe(
+            Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
+              failEnvironmentAuthInvalid(
+                EnvironmentAuth.serverAuthCredentialReason(error),
+                EnvironmentAuth.serverAuthDpopFailureReason(error),
+              ),
             ),
-          ),
-          Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
-            failEnvironmentInternal("internal_error", error),
-          ),
-        );
-        if (!session.scopes.includes(AuthOrchestrationOperateScope)) {
-          return yield* failEnvironmentScopeRequired(AuthOrchestrationOperateScope);
-        }
+            Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
+              failEnvironmentInternal("internal_error", error),
+            ),
+          );
+          if (!session.scopes.includes(AuthOrchestrationOperateScope)) {
+            return yield* failEnvironmentScopeRequired(AuthOrchestrationOperateScope);
+          }
 
-        const rawBody = yield* request.text.pipe(Effect.orElseSucceed(() => ""));
-        let targetModelId = DEFAULT_ORBIS_WAKE_LOCAL_MODEL_ID;
-        if (rawBody.trim().length > 0) {
-          const parsedBody = yield* decodeBootstrapWakeModelBody(rawBody).pipe(Effect.result);
-          if (Result.isFailure(parsedBody)) {
+          const rawBody = yield* request.text.pipe(Effect.orElseSucceed(() => ""));
+          let targetModelId = DEFAULT_ORBIS_WAKE_LOCAL_MODEL_ID;
+          if (rawBody.trim().length > 0) {
+            const parsedBody = yield* decodeBootstrapWakeModelBody(rawBody).pipe(Effect.result);
+            if (Result.isFailure(parsedBody)) {
+              return HttpServerResponse.jsonUnsafe(
+                { error: "invalid_request", message: "Invalid JSON body." },
+                { status: 400 },
+              );
+            }
+            if (parsedBody.success.modelId !== undefined) {
+              targetModelId = parsedBody.success.modelId.trim();
+            }
+          }
+
+          if (!getSpeechModel(targetModelId)) {
             return HttpServerResponse.jsonUnsafe(
-              { error: "invalid_request", message: "Invalid JSON body." },
+              { error: "invalid_model_id", message: `Unknown speech model: ${targetModelId}` },
               { status: 400 },
             );
           }
-          if (parsedBody.success.modelId !== undefined) {
-            targetModelId = parsedBody.success.modelId.trim();
+
+          const settings = serverSettings
+            ? yield* serverSettings.getSettings.pipe(
+                Effect.orElseSucceed(() => DEFAULT_SERVER_SETTINGS),
+              )
+            : DEFAULT_SERVER_SETTINGS;
+          const reuseProviderCredentials =
+            (settings.orbisVoice ?? DEFAULT_ORBIS_VOICE).reuseProviderCredentials ?? true;
+          if (yield* hasCloudSttConfigured(cloudSpeech, reuseProviderCredentials)) {
+            return HttpServerResponse.jsonUnsafe(
+              { ready: true, provider: "cloud", downloading: false, modelId: null },
+              { status: 200 },
+            );
           }
-        }
 
-        if (!getSpeechModel(targetModelId)) {
-          return HttpServerResponse.jsonUnsafe(
-            { error: "invalid_model_id", message: `Unknown speech model: ${targetModelId}` },
-            { status: 400 },
+          if (!speech) {
+            return HttpServerResponse.jsonUnsafe(
+              {
+                ready: false,
+                provider: "none",
+                downloading: false,
+                modelId: null,
+                reason: "speech_unavailable",
+              },
+              { status: 200 },
+            );
+          }
+
+          const status = yield* speech.status.pipe(
+            Effect.orElseSucceed(() => ({ supported: false as const, reason: "unavailable" })),
           );
-        }
+          if (!status.supported) {
+            return HttpServerResponse.jsonUnsafe(
+              {
+                ready: false,
+                provider: "none",
+                downloading: false,
+                modelId: null,
+                reason: status.reason,
+              },
+              { status: 200 },
+            );
+          }
 
-        const settings = serverSettings
-          ? yield* serverSettings.getSettings.pipe(
-              Effect.orElseSucceed(() => DEFAULT_SERVER_SETTINGS),
-            )
-          : DEFAULT_SERVER_SETTINGS;
-        const reuseProviderCredentials =
-          (settings.orbisVoice ?? DEFAULT_ORBIS_VOICE).reuseProviderCredentials ?? true;
-        if (yield* hasCloudSttConfigured(cloudSpeech, reuseProviderCredentials)) {
-          return HttpServerResponse.jsonUnsafe(
-            { ready: true, provider: "cloud", downloading: false, modelId: null },
-            { status: 200 },
+          if (status.state !== "missing-model") {
+            return HttpServerResponse.jsonUnsafe(
+              {
+                ready: true,
+                provider: "local",
+                downloading: false,
+                modelId: status.modelId,
+              },
+              { status: 200 },
+            );
+          }
+
+          const catalog = yield* speech
+            .models(false)
+            .pipe(Effect.orElseSucceed(() => ({ models: [] })));
+          const activeDownload = catalog.models.find(
+            (model) => model.state === "downloading" || model.state === "verifying",
           );
-        }
+          if (activeDownload) {
+            return HttpServerResponse.jsonUnsafe(
+              {
+                ready: false,
+                provider: "local",
+                downloading: true,
+                modelId: activeDownload.id,
+              },
+              { status: 200 },
+            );
+          }
 
-        if (!speech) {
-          return HttpServerResponse.jsonUnsafe(
-            {
-              ready: false,
-              provider: "none",
-              downloading: false,
-              modelId: null,
-              reason: "speech_unavailable",
-            },
-            { status: 200 },
+          const targetCatalogEntry = catalog.models.find((model) => model.id === targetModelId);
+          if (targetCatalogEntry?.state === "installed") {
+            yield* speech.selectModel(targetModelId).pipe(Effect.ignore);
+            return HttpServerResponse.jsonUnsafe(
+              {
+                ready: true,
+                provider: "local",
+                downloading: false,
+                modelId: targetModelId,
+              },
+              { status: 200 },
+            );
+          }
+
+          if (bootstrapInFlightModelId !== null) {
+            return HttpServerResponse.jsonUnsafe(
+              {
+                ready: false,
+                provider: "local",
+                downloading: true,
+                modelId: bootstrapInFlightModelId,
+              },
+              { status: 200 },
+            );
+          }
+
+          bootstrapInFlightModelId = targetModelId;
+          yield* speech.downloadModel(targetModelId).pipe(
+            Effect.andThen(speech.selectModel(targetModelId)),
+            Effect.ensuring(
+              Effect.sync(() => {
+                if (bootstrapInFlightModelId === targetModelId) {
+                  bootstrapInFlightModelId = null;
+                }
+              }),
+            ),
+            Effect.ignore,
+            Effect.forkDetach,
           );
-        }
 
-        const status = yield* speech.status.pipe(
-          Effect.orElseSucceed(() => ({ supported: false as const, reason: "unavailable" })),
-        );
-        if (!status.supported) {
-          return HttpServerResponse.jsonUnsafe(
-            {
-              ready: false,
-              provider: "none",
-              downloading: false,
-              modelId: null,
-              reason: status.reason,
-            },
-            { status: 200 },
-          );
-        }
-
-        if (status.state !== "missing-model") {
-          return HttpServerResponse.jsonUnsafe(
-            {
-              ready: true,
-              provider: "local",
-              downloading: false,
-              modelId: status.modelId,
-            },
-            { status: 200 },
-          );
-        }
-
-        const catalog = yield* speech
-          .models(false)
-          .pipe(Effect.orElseSucceed(() => ({ models: [] })));
-        const activeDownload = catalog.models.find(
-          (model) => model.state === "downloading" || model.state === "verifying",
-        );
-        if (activeDownload) {
           return HttpServerResponse.jsonUnsafe(
             {
               ready: false,
               provider: "local",
               downloading: true,
-              modelId: activeDownload.id,
-            },
-            { status: 200 },
-          );
-        }
-
-        const targetCatalogEntry = catalog.models.find((model) => model.id === targetModelId);
-        if (targetCatalogEntry?.state === "installed") {
-          yield* speech.selectModel(targetModelId).pipe(Effect.ignore);
-          return HttpServerResponse.jsonUnsafe(
-            {
-              ready: true,
-              provider: "local",
-              downloading: false,
               modelId: targetModelId,
             },
             { status: 200 },
           );
-        }
+        }).pipe(
+          Effect.catchTags({
+            EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
+            EnvironmentInternalError: HttpServerRespondable.toResponse,
+            EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
+          }),
+        ),
+      );
 
-        if (bootstrapInFlightModelId !== null) {
-          return HttpServerResponse.jsonUnsafe(
-            {
-              ready: false,
-              provider: "local",
-              downloading: true,
-              modelId: bootstrapInFlightModelId,
-            },
-            { status: 200 },
-          );
-        }
+      return Layer.mergeAll(wsRoute, bootstrapWakeModelRoute);
+    }),
+  );
+}
 
-        bootstrapInFlightModelId = targetModelId;
-        yield* speech.downloadModel(targetModelId).pipe(
-          Effect.andThen(speech.selectModel(targetModelId)),
-          Effect.ensuring(
-            Effect.sync(() => {
-              if (bootstrapInFlightModelId === targetModelId) {
-                bootstrapInFlightModelId = null;
-              }
-            }),
-          ),
-          Effect.ignore,
-          Effect.forkDetach,
-        );
-
-        return HttpServerResponse.jsonUnsafe(
-          {
-            ready: false,
-            provider: "local",
-            downloading: true,
-            modelId: targetModelId,
-          },
-          { status: 200 },
-        );
-      }).pipe(
-        Effect.catchTags({
-          EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
-          EnvironmentInternalError: HttpServerRespondable.toResponse,
-          EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
-        }),
-      ),
-    );
-
-    return Layer.mergeAll(wsRoute, bootstrapWakeModelRoute);
-  }),
-);
+export const orbisVoiceRouteLayer = makeOrbisVoiceRouteLayer();

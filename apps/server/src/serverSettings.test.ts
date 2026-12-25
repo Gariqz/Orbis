@@ -3,6 +3,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   DEFAULT_SERVER_SETTINGS,
+  DEFAULT_WHATSAPP_AUTO_REPLY,
   globalIdleCompaction,
   type ManagedPolicyDocument,
   ModelSelection,
@@ -2279,6 +2280,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         "messagingGateways.discord.botToken",
         "messagingGateways.slack.botToken",
         "messagingGateways.slack.appToken",
+        "emailGateway.password",
       ]);
     }),
   );
@@ -4252,6 +4254,7 @@ it.effect("stores messagingGateways tokens in ServerSecretStore, redacts, and pr
           enabled: false,
           selfChatOnly: true,
           allowedPhoneNumbers: [],
+          autoReply: DEFAULT_WHATSAPP_AUTO_REPLY,
         },
       },
     });

@@ -129,6 +129,72 @@ import {
   MessagingGatewayTestMessageInput,
 } from "./memoryAndGateways.ts";
 import {
+  WhatsAppBotError,
+  WhatsAppBotSetGlobalPauseInput,
+  WhatsAppBotSetGlobalPauseResult,
+  WhatsAppContactTakeoverInput,
+  WhatsAppContactTakeoverResult,
+  WhatsAppDraftApproveInput,
+  WhatsAppDraftApproveResult,
+  WhatsAppDraftDismissInput,
+  WhatsAppDraftDismissResult,
+  WhatsAppDraftsListInput,
+  WhatsAppDraftsListResult,
+  WhatsAppInboxListInput,
+  WhatsAppInboxListResult,
+} from "./whatsappBot.ts";
+import {
+  AutomationFlowError,
+  AutomationFlowsApproveStepInput,
+  AutomationFlowsApproveStepResult,
+  AutomationFlowsDeleteInput,
+  AutomationFlowsDeleteResult,
+  AutomationFlowsGenerateFromPromptInput,
+  AutomationFlowsGenerateFromPromptResult,
+  AutomationFlowsListInput,
+  AutomationFlowsListResult,
+  AutomationFlowsRunNowInput,
+  AutomationFlowsRunNowResult,
+  AutomationFlowsRunsListInput,
+  AutomationFlowsRunsListResult,
+  AutomationFlowsSetEnabledInput,
+  AutomationFlowsSetEnabledResult,
+  AutomationFlowsUpsertInput,
+  AutomationFlowsUpsertResult,
+} from "./automationFlows.ts";
+import {
+  EmailGatewayDigestInput,
+  EmailGatewayDigestResult,
+  EmailGatewayDraftApproveSendInput,
+  EmailGatewayDraftApproveSendResult,
+  EmailGatewayDraftCreateInput,
+  EmailGatewayDraftCreateResult,
+  EmailGatewayDraftDismissInput,
+  EmailGatewayDraftDismissResult,
+  EmailGatewayDraftsListInput,
+  EmailGatewayDraftsListResult,
+  EmailGatewayError,
+  SkillForgeError,
+  SkillsDeleteInput,
+  SkillsDeleteResult,
+  SkillsExportMarkdownInput,
+  SkillsExportMarkdownResult,
+  SkillsImportMarkdownInput,
+  SkillsImportMarkdownResult,
+  SkillsListInput,
+  SkillsListResult,
+  SkillsSetEnabledInput,
+  SkillsSetEnabledResult,
+  SkillsUpsertInput,
+  SkillsUpsertResult,
+  UserStyleProfileClearInput,
+  UserStyleProfileClearResult,
+  UserStyleProfileGetInput,
+  UserStyleProfileGetResult,
+  UserStyleProfileUpdateInput,
+  UserStyleProfileUpdateResult,
+} from "./skillForge.ts";
+import {
   ClipboardHandoffError,
   ClipboardLatestInput,
   ClipboardLatestResult,
@@ -735,6 +801,34 @@ export const WS_METHODS = {
   serverGatewaysStatus: "server.gatewaysStatus",
   serverGatewaysAction: "server.gatewaysAction",
   serverGatewaysSendTest: "server.gatewaysSendTest",
+  serverWhatsappInboxList: "server.whatsappInboxList",
+  serverWhatsappDraftsList: "server.whatsappDraftsList",
+  serverWhatsappDraftApprove: "server.whatsappDraftApprove",
+  serverWhatsappDraftDismiss: "server.whatsappDraftDismiss",
+  serverWhatsappContactTakeover: "server.whatsappContactTakeover",
+  serverWhatsappBotSetGlobalPause: "server.whatsappBotSetGlobalPause",
+  serverAutomationFlowsList: "server.automationFlowsList",
+  serverAutomationFlowsUpsert: "server.automationFlowsUpsert",
+  serverAutomationFlowsDelete: "server.automationFlowsDelete",
+  serverAutomationFlowsSetEnabled: "server.automationFlowsSetEnabled",
+  serverAutomationFlowsRunNow: "server.automationFlowsRunNow",
+  serverAutomationFlowsGenerateFromPrompt: "server.automationFlowsGenerateFromPrompt",
+  serverAutomationFlowsRunsList: "server.automationFlowsRunsList",
+  serverAutomationFlowsApproveStep: "server.automationFlowsApproveStep",
+  serverSkillsList: "server.skillsList",
+  serverSkillsUpsert: "server.skillsUpsert",
+  serverSkillsSetEnabled: "server.skillsSetEnabled",
+  serverSkillsDelete: "server.skillsDelete",
+  serverSkillsImportMarkdown: "server.skillsImportMarkdown",
+  serverSkillsExportMarkdown: "server.skillsExportMarkdown",
+  serverUserStyleProfileGet: "server.userStyleProfileGet",
+  serverUserStyleProfileUpdate: "server.userStyleProfileUpdate",
+  serverUserStyleProfileClear: "server.userStyleProfileClear",
+  serverEmailGatewayDigest: "server.emailGatewayDigest",
+  serverEmailGatewayDraftsList: "server.emailGatewayDraftsList",
+  serverEmailGatewayDraftCreate: "server.emailGatewayDraftCreate",
+  serverEmailGatewayDraftApproveSend: "server.emailGatewayDraftApproveSend",
+  serverEmailGatewayDraftDismiss: "server.emailGatewayDraftDismiss",
   serverTaskBacklogList: "server.taskBacklogList",
   serverTaskBacklogEnqueue: "server.taskBacklogEnqueue",
   serverTaskBacklogCancel: "server.taskBacklogCancel",
@@ -1244,6 +1338,155 @@ const WsServerGatewaysSendTestRpc = Rpc.make(WS_METHODS.serverGatewaysSendTest, 
   payload: MessagingGatewayTestMessageInput,
   success: MessagingGatewayActionResult,
   error: Schema.Union([MessagingGatewayError, EnvironmentAuthorizationError]),
+});
+const WsServerWhatsappInboxListRpc = Rpc.make(WS_METHODS.serverWhatsappInboxList, {
+  payload: WhatsAppInboxListInput,
+  success: WhatsAppInboxListResult,
+  error: Schema.Union([WhatsAppBotError, EnvironmentAuthorizationError]),
+});
+const WsServerWhatsappDraftsListRpc = Rpc.make(WS_METHODS.serverWhatsappDraftsList, {
+  payload: WhatsAppDraftsListInput,
+  success: WhatsAppDraftsListResult,
+  error: Schema.Union([WhatsAppBotError, EnvironmentAuthorizationError]),
+});
+const WsServerWhatsappDraftApproveRpc = Rpc.make(WS_METHODS.serverWhatsappDraftApprove, {
+  payload: WhatsAppDraftApproveInput,
+  success: WhatsAppDraftApproveResult,
+  error: Schema.Union([WhatsAppBotError, EnvironmentAuthorizationError]),
+});
+const WsServerWhatsappDraftDismissRpc = Rpc.make(WS_METHODS.serverWhatsappDraftDismiss, {
+  payload: WhatsAppDraftDismissInput,
+  success: WhatsAppDraftDismissResult,
+  error: Schema.Union([WhatsAppBotError, EnvironmentAuthorizationError]),
+});
+const WsServerWhatsappContactTakeoverRpc = Rpc.make(WS_METHODS.serverWhatsappContactTakeover, {
+  payload: WhatsAppContactTakeoverInput,
+  success: WhatsAppContactTakeoverResult,
+  error: Schema.Union([WhatsAppBotError, EnvironmentAuthorizationError]),
+});
+const WsServerWhatsappBotSetGlobalPauseRpc = Rpc.make(WS_METHODS.serverWhatsappBotSetGlobalPause, {
+  payload: WhatsAppBotSetGlobalPauseInput,
+  success: WhatsAppBotSetGlobalPauseResult,
+  error: Schema.Union([WhatsAppBotError, EnvironmentAuthorizationError]),
+});
+const WsServerAutomationFlowsListRpc = Rpc.make(WS_METHODS.serverAutomationFlowsList, {
+  payload: AutomationFlowsListInput,
+  success: AutomationFlowsListResult,
+  error: Schema.Union([AutomationFlowError, EnvironmentAuthorizationError]),
+});
+const WsServerAutomationFlowsUpsertRpc = Rpc.make(WS_METHODS.serverAutomationFlowsUpsert, {
+  payload: AutomationFlowsUpsertInput,
+  success: AutomationFlowsUpsertResult,
+  error: Schema.Union([AutomationFlowError, EnvironmentAuthorizationError]),
+});
+const WsServerAutomationFlowsDeleteRpc = Rpc.make(WS_METHODS.serverAutomationFlowsDelete, {
+  payload: AutomationFlowsDeleteInput,
+  success: AutomationFlowsDeleteResult,
+  error: Schema.Union([AutomationFlowError, EnvironmentAuthorizationError]),
+});
+const WsServerAutomationFlowsSetEnabledRpc = Rpc.make(WS_METHODS.serverAutomationFlowsSetEnabled, {
+  payload: AutomationFlowsSetEnabledInput,
+  success: AutomationFlowsSetEnabledResult,
+  error: Schema.Union([AutomationFlowError, EnvironmentAuthorizationError]),
+});
+const WsServerAutomationFlowsRunNowRpc = Rpc.make(WS_METHODS.serverAutomationFlowsRunNow, {
+  payload: AutomationFlowsRunNowInput,
+  success: AutomationFlowsRunNowResult,
+  error: Schema.Union([AutomationFlowError, EnvironmentAuthorizationError]),
+});
+const WsServerAutomationFlowsGenerateFromPromptRpc = Rpc.make(
+  WS_METHODS.serverAutomationFlowsGenerateFromPrompt,
+  {
+    payload: AutomationFlowsGenerateFromPromptInput,
+    success: AutomationFlowsGenerateFromPromptResult,
+    error: Schema.Union([AutomationFlowError, EnvironmentAuthorizationError]),
+  },
+);
+const WsServerAutomationFlowsRunsListRpc = Rpc.make(WS_METHODS.serverAutomationFlowsRunsList, {
+  payload: AutomationFlowsRunsListInput,
+  success: AutomationFlowsRunsListResult,
+  error: Schema.Union([AutomationFlowError, EnvironmentAuthorizationError]),
+});
+const WsServerAutomationFlowsApproveStepRpc = Rpc.make(
+  WS_METHODS.serverAutomationFlowsApproveStep,
+  {
+    payload: AutomationFlowsApproveStepInput,
+    success: AutomationFlowsApproveStepResult,
+    error: Schema.Union([AutomationFlowError, EnvironmentAuthorizationError]),
+  },
+);
+const WsServerSkillsListRpc = Rpc.make(WS_METHODS.serverSkillsList, {
+  payload: SkillsListInput,
+  success: SkillsListResult,
+  error: Schema.Union([SkillForgeError, EnvironmentAuthorizationError]),
+});
+const WsServerSkillsUpsertRpc = Rpc.make(WS_METHODS.serverSkillsUpsert, {
+  payload: SkillsUpsertInput,
+  success: SkillsUpsertResult,
+  error: Schema.Union([SkillForgeError, EnvironmentAuthorizationError]),
+});
+const WsServerSkillsSetEnabledRpc = Rpc.make(WS_METHODS.serverSkillsSetEnabled, {
+  payload: SkillsSetEnabledInput,
+  success: SkillsSetEnabledResult,
+  error: Schema.Union([SkillForgeError, EnvironmentAuthorizationError]),
+});
+const WsServerSkillsDeleteRpc = Rpc.make(WS_METHODS.serverSkillsDelete, {
+  payload: SkillsDeleteInput,
+  success: SkillsDeleteResult,
+  error: Schema.Union([SkillForgeError, EnvironmentAuthorizationError]),
+});
+const WsServerSkillsImportMarkdownRpc = Rpc.make(WS_METHODS.serverSkillsImportMarkdown, {
+  payload: SkillsImportMarkdownInput,
+  success: SkillsImportMarkdownResult,
+  error: Schema.Union([SkillForgeError, EnvironmentAuthorizationError]),
+});
+const WsServerSkillsExportMarkdownRpc = Rpc.make(WS_METHODS.serverSkillsExportMarkdown, {
+  payload: SkillsExportMarkdownInput,
+  success: SkillsExportMarkdownResult,
+  error: Schema.Union([SkillForgeError, EnvironmentAuthorizationError]),
+});
+const WsServerUserStyleProfileGetRpc = Rpc.make(WS_METHODS.serverUserStyleProfileGet, {
+  payload: UserStyleProfileGetInput,
+  success: UserStyleProfileGetResult,
+  error: Schema.Union([SkillForgeError, EnvironmentAuthorizationError]),
+});
+const WsServerUserStyleProfileUpdateRpc = Rpc.make(WS_METHODS.serverUserStyleProfileUpdate, {
+  payload: UserStyleProfileUpdateInput,
+  success: UserStyleProfileUpdateResult,
+  error: Schema.Union([SkillForgeError, EnvironmentAuthorizationError]),
+});
+const WsServerUserStyleProfileClearRpc = Rpc.make(WS_METHODS.serverUserStyleProfileClear, {
+  payload: UserStyleProfileClearInput,
+  success: UserStyleProfileClearResult,
+  error: Schema.Union([SkillForgeError, EnvironmentAuthorizationError]),
+});
+const WsServerEmailGatewayDigestRpc = Rpc.make(WS_METHODS.serverEmailGatewayDigest, {
+  payload: EmailGatewayDigestInput,
+  success: EmailGatewayDigestResult,
+  error: Schema.Union([EmailGatewayError, EnvironmentAuthorizationError]),
+});
+const WsServerEmailGatewayDraftsListRpc = Rpc.make(WS_METHODS.serverEmailGatewayDraftsList, {
+  payload: EmailGatewayDraftsListInput,
+  success: EmailGatewayDraftsListResult,
+  error: Schema.Union([EmailGatewayError, EnvironmentAuthorizationError]),
+});
+const WsServerEmailGatewayDraftCreateRpc = Rpc.make(WS_METHODS.serverEmailGatewayDraftCreate, {
+  payload: EmailGatewayDraftCreateInput,
+  success: EmailGatewayDraftCreateResult,
+  error: Schema.Union([EmailGatewayError, EnvironmentAuthorizationError]),
+});
+const WsServerEmailGatewayDraftApproveSendRpc = Rpc.make(
+  WS_METHODS.serverEmailGatewayDraftApproveSend,
+  {
+    payload: EmailGatewayDraftApproveSendInput,
+    success: EmailGatewayDraftApproveSendResult,
+    error: Schema.Union([EmailGatewayError, EnvironmentAuthorizationError]),
+  },
+);
+const WsServerEmailGatewayDraftDismissRpc = Rpc.make(WS_METHODS.serverEmailGatewayDraftDismiss, {
+  payload: EmailGatewayDraftDismissInput,
+  success: EmailGatewayDraftDismissResult,
+  error: Schema.Union([EmailGatewayError, EnvironmentAuthorizationError]),
 });
 const WsServerTaskBacklogListRpc = Rpc.make(WS_METHODS.serverTaskBacklogList, {
   payload: TaskBacklogListInput,
@@ -3049,6 +3292,34 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGatewaysStatusRpc,
   WsServerGatewaysActionRpc,
   WsServerGatewaysSendTestRpc,
+  WsServerWhatsappInboxListRpc,
+  WsServerWhatsappDraftsListRpc,
+  WsServerWhatsappDraftApproveRpc,
+  WsServerWhatsappDraftDismissRpc,
+  WsServerWhatsappContactTakeoverRpc,
+  WsServerWhatsappBotSetGlobalPauseRpc,
+  WsServerAutomationFlowsListRpc,
+  WsServerAutomationFlowsUpsertRpc,
+  WsServerAutomationFlowsDeleteRpc,
+  WsServerAutomationFlowsSetEnabledRpc,
+  WsServerAutomationFlowsRunNowRpc,
+  WsServerAutomationFlowsGenerateFromPromptRpc,
+  WsServerAutomationFlowsRunsListRpc,
+  WsServerAutomationFlowsApproveStepRpc,
+  WsServerSkillsListRpc,
+  WsServerSkillsUpsertRpc,
+  WsServerSkillsSetEnabledRpc,
+  WsServerSkillsDeleteRpc,
+  WsServerSkillsImportMarkdownRpc,
+  WsServerSkillsExportMarkdownRpc,
+  WsServerUserStyleProfileGetRpc,
+  WsServerUserStyleProfileUpdateRpc,
+  WsServerUserStyleProfileClearRpc,
+  WsServerEmailGatewayDigestRpc,
+  WsServerEmailGatewayDraftsListRpc,
+  WsServerEmailGatewayDraftCreateRpc,
+  WsServerEmailGatewayDraftApproveSendRpc,
+  WsServerEmailGatewayDraftDismissRpc,
   WsServerTaskBacklogListRpc,
   WsServerTaskBacklogEnqueueRpc,
   WsServerTaskBacklogCancelRpc,

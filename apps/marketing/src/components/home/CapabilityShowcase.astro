@@ -42,7 +42,39 @@ const providers = [
 ] as const;
 
 const extraProviders = ["Cursor", "Kiro", "Pi", "Muse"] as const;
-const gateways = ["Telegram", "Discord", "Slack", "WhatsApp"] as const;
+const gateways = ["Telegram", "Discord", "Slack", "WhatsApp", "Email (IMAP/SMTP)"] as const;
+const v060Subsystems = [
+  {
+    tag: "Orbis Turbo",
+    metric: "812 ms boot · 15 ms IQR",
+    summary:
+      "Native V8 NODE_COMPILE_CACHE, ORBIS_SQLITE_READER_WORKER=0 (keeping writerWorker: true), and lazy orbis-hud WebView pre-warm with 60s idle destroy.",
+  },
+  {
+    tag: "WhatsApp AI Bot",
+    metric: "Draft Approval default",
+    summary:
+      "Per-contact policy (Off, Draft Approval, Auto-Reply, Away Hours + Calendar busy), hard neverReadContacts drop, 3.5s coalescing, 0-LLM FAQ rules, Obsidian RAG, and 15m takeover pause.",
+  },
+  {
+    tag: "Automation Studio",
+    metric: "Zero-Docker DAG · 8 templates",
+    summary:
+      "Natural-language or voice-to-workflow builder with 6 triggers (schedule, webhook, messaging, folder_watch, calendar, git_event), 8 action steps, dry-run mode, and live inspector.",
+  },
+  {
+    tag: "SkillForge",
+    metric: "agentskills.io · Top-3 loading",
+    summary:
+      "Closed-loop auto-crystallization and refinement of portable SKILL.md files with progressive-disclosure prompt injection, import/export, and Web + Mobile Skill Library.",
+  },
+  {
+    tag: "Lazy TLS Email",
+    metric: "node:tls · 0 MiB when off",
+    summary:
+      "Zero-dependency IMAP/SMTP gateway using read-only EXAMINE + BODY.PEEK digests, CRLF-sanitized outbound SMTP, and mandatory human approval before sending.",
+  },
+] as const;
 ---
 
 <section class="cap-section surface-soft">
@@ -197,6 +229,31 @@ const gateways = ["Telegram", "Discord", "Slack", "WhatsApp"] as const;
               ))}
             </div>
           </div>
+        </div>
+      </article>
+
+      <!-- Beat 4: Orbis v0.6.0 Autonomous Workflows, SkillForge & Zero-Dep Gateways -->
+      <article class="cap-beat cap-beat--full hairline-card" data-stagger-item>
+        <div class="cap-copy cap-copy--wide">
+          <span class="eyebrow">New in Orbis v0.6.0</span>
+          <h2 class="display-md cap-title">Zero-Docker automation, SkillForge, and safe channel bots.</h2>
+          <p class="cap-body">
+            Natural-language DAG workflows, agentskills.io skill crystallization, opt-in WhatsApp AI
+            reply drafting, and a zero-dependency node:tls email gateway ship inside a faster
+            812 ms Orbis Turbo runtime (-31.2% mean cold start, -22.43 MiB 2s server RSS).
+          </p>
+        </div>
+
+        <div class="v060-grid">
+          {v060Subsystems.map((item) => (
+            <div class="v060-card">
+              <div class="v060-card-head">
+                <span class="v060-tag">{item.tag}</span>
+                <span class="mono-num v060-metric">{item.metric}</span>
+              </div>
+              <p class="v060-summary">{item.summary}</p>
+            </div>
+          ))}
         </div>
       </article>
     </div>
@@ -485,7 +542,7 @@ const gateways = ["Telegram", "Discord", "Slack", "WhatsApp"] as const;
 
   .gateway-row {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
     gap: 8px;
   }
 
@@ -502,6 +559,61 @@ const gateways = ["Telegram", "Discord", "Slack", "WhatsApp"] as const;
     font-size: 12px;
     font-weight: 500;
     color: var(--fg);
+  }
+
+  .cap-beat--full {
+    grid-template-columns: 1fr;
+    gap: 24px;
+  }
+
+  .cap-copy--wide .cap-body {
+    max-width: 68ch;
+  }
+
+  .v060-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 12px;
+  }
+
+  .v060-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 14px 16px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--bg-soft);
+  }
+
+  .v060-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .v060-tag {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--fg);
+  }
+
+  .v060-metric {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--accent);
+    background: var(--accent-soft);
+    border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+    border-radius: 999px;
+    padding: 2px 8px;
+  }
+
+  .v060-summary {
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: var(--fg-muted);
   }
 
   @media (max-width: 860px) {

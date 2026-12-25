@@ -7,24 +7,24 @@ const bibtexEntry = `@techreport{orbis2026tr01,
   title       = {Memory, Startup Latency, and Storage Footprint of a Hybrid Rust/Node Desktop Control Plane for Coding Agents},
   institution = {Independent Systems Performance Group},
   number      = {ORBIS-TR-2026-01},
-  version     = {v0.5.1},
+  version     = {v0.6.0},
   year        = {2026},
   month       = dec,
-  day         = {24},
+  day         = {25},
   url         = {https://github.com/Gariqz/Orbis}
 }`;
 ---
 
 <Layout
   title="ORBIS-TR-2026-01 | Orbis Systems Benchmark Paper"
-  description="Technical Report ORBIS-TR-2026-01: Empirical evaluation of Orbis v0.5.1 memory footprint, cold-start latency, disk artifact sizes, and zero-egress voice standby."
+  description="Technical Report ORBIS-TR-2026-01: Empirical evaluation of Orbis v0.6.0 Turbo (NODE_COMPILE_CACHE, zero-worker SQLite reads, lazy subsystems), memory footprint, cold-start jitter, release artifacts, and zero-egress voice standby."
   pageClass="paper-reader-page"
   smoothScroll={false}
 >
   <div class="reader-toolbar" role="region" aria-label="Paper actions">
     <div class="reader-toolbar-inner">
       <div class="reader-meta">
-        <span class="pill-badge mono-num">ORBIS-TR-2026-01 &middot; v0.5.1 &middot; US Letter</span>
+        <span class="pill-badge mono-num">ORBIS-TR-2026-01 &middot; v0.6.0 &middot; US Letter</span>
       </div>
       <div class="reader-actions">
         <button type="button" class="btn btn-secondary btn-sm" id="copy-bibtex-btn" data-bibtex={bibtexEntry}>
@@ -117,12 +117,12 @@ const bibtexEntry = `@techreport{orbis2026tr01,
           Memory, Startup Latency, and Storage Footprint of a Hybrid Rust/Node Desktop Control Plane for Coding Agents
         </h1>
         <p class="cover-subtitle">
-          An Empirical Evaluation of Orbis v0.5.1 with Scheduled WebView Eviction, Bounded V8 Heap, and Constrained SQLite WAL Persistence
+          An Empirical Evaluation of Orbis v0.6.0 Turbo (V8 Compile Cache, Zero-Worker SQLite Reads, and Lazy Subsystems) with Scheduled WebView Eviction
         </p>
 
         <p class="cover-authors">Orbis Systems Engineering &mdash; Independent Systems Performance Group</p>
         <p class="cover-affiliation">
-          Evaluation Artifact: <code>github.com/Gariqz/Orbis</code> &middot; Release Tag: <code>v0.5.1</code> &middot; Report Date: December 24, 2026
+          Evaluation Artifact: <code>github.com/Gariqz/Orbis</code> &middot; Release Tag: <code>v0.6.0</code> &middot; Report Date: December 25, 2026
         </p>
 
         <div class="table-scroll">
@@ -130,28 +130,28 @@ const bibtexEntry = `@techreport{orbis2026tr01,
             <tbody>
               <tr>
                 <th>Report Identifier</th>
-                <td><code>ORBIS-TR-2026-01</code> (Release Evaluation: <code>Orbis v0.5.1</code>)</td>
+                <td><code>ORBIS-TR-2026-01</code> (<code>Orbis v0.6.0</code> Turbo + <code>v0.5.1</code> Live Shell + <code>v0.5.2</code> CI Artifacts)</td>
               </tr>
               <tr>
                 <th>Primary Testbed</th>
                 <td>
-                  Apple M4 (<code>arm64</code>, 10-core CPU, 16 GiB unified memory), <code>macOS 27.2.1 (26B131)</code>, bundled Node.js <code>v26.13.1</code>
+                  Apple M4 (<code>arm64</code>, 10-core CPU, 16 GiB unified memory), <code>macOS 27.2.1 (26B131)</code>, Node.js <code>v26.13.1</code>
                 </td>
               </tr>
               <tr>
                 <th>Secondary Matrix</th>
-                <td>Windows 11 (<code>x64</code> &amp; <code>arm64</code>, shared OS WebView2 Evergreen Runtime, per-user NSIS installer)</td>
+                <td>Windows 11 (<code>x64</code> &amp; <code>arm64</code>, shared OS WebView2 Evergreen Runtime, per-user NSIS installer) &amp; Android (<code>.apk</code>)</td>
               </tr>
               <tr>
                 <th>Measurement Harness</th>
                 <td>
-                  <code>scripts/bench-orbis.sh --json</code> (5-run cold-start batches, 2 s post-boot settle window, live <code>ps</code> &amp; <code>du</code> snapshots)
+                  <code>scripts/bench-orbis.sh --json --runs 5</code> (isolated temp dirs, 2 s settle window, live <code>ps</code> &amp; <code>du</code> snapshots)
                 </td>
               </tr>
               <tr>
                 <th>Runtime Configuration</th>
                 <td>
-                  <code>tray_sleep_mode = "auto-unload"</code> (180 s grace), <code>--max-old-space-size=768</code>, <code>UV_THREADPOOL_SIZE=4</code>, SQLite 8 MiB cache / 32 MiB WAL cap
+                  <code>NODE_COMPILE_CACHE</code>, <code>ORBIS_SQLITE_READER_WORKER=0</code> (<code>writerWorker: true</code>), lazy <code>orbis-hud</code> (60 s), <code>auto-unload</code> (180 s), <code>--max-old-space-size=768</code>, <code>UV_THREADPOOL_SIZE=4</code>
                 </td>
               </tr>
               <tr>
@@ -165,16 +165,16 @@ const bibtexEntry = `@techreport{orbis2026tr01,
         <div class="cover-abstract-box">
           <p class="cover-abstract-label">Abstract</p>
           <p class="cover-abstract-text">
-            Desktop environments that orchestrate coding agents increasingly remain resident in the background for hours while developers alternate between editors, terminals, and remote devices. Conventional Electron-based agent clients bundle an entire Chromium runtime and maintain persistent renderer and GPU processes, commonly consuming 380&ndash;820 MiB of resident memory when idle and exceeding 1.0&ndash;2.5 GiB during active multi-agent sessions. This technical report evaluates <strong>Orbis v0.5.1</strong>, a hybrid desktop control plane combining a native Rust Tauri v2 shell with a bounded Node.js orchestration server and SQLite event store. Four runtime bounds are examined: (1) default <code>auto-unload</code> tray eviction of the OS WebView after 180 s of hidden state, (2) a V8 old-space cap of 768 MiB alongside a four-thread libuv pool, (3) SQLite page-cache and WAL bounds of 8 MiB and 32 MiB, and (4) lazy loading of workspace indexing and provider SDKs. Across ten isolated cold-start trials on an Apple M4 workstation, the orchestrator reaches HTTP readiness in a median of 804 ms (IQR 3 ms) with warm filesystem caches and 1,015 ms (IQR 145 ms) after a fresh build. In live steady-state operation, the combined core consumes 217.28 MiB RSS (68.47 MiB Rust shell plus 148.81 MiB settled Node orchestrator) with 0 MiB UI WebView allocation following eviction, and 446.52 MiB core RSS across three concurrent agent bridges.
+            Desktop environments that orchestrate coding agents increasingly remain resident in the background for hours while developers alternate between editors, terminals, and remote devices. Conventional Electron-based agent clients bundle an entire Chromium runtime and retain persistent renderer and GPU processes, commonly consuming 380&ndash;820 MiB when idle and 1.0&ndash;2.5 GiB during active sessions. This report evaluates <strong>Orbis v0.6.0</strong>, a hybrid Rust Tauri v2 and Node.js/SQLite control plane incorporating <em>Orbis Turbo</em> (native V8 <code>NODE_COMPILE_CACHE</code>, single-user <code>ORBIS_SQLITE_READER_WORKER=0</code> with non-blocking <code>writerWorker: true</code>, lazy <code>orbis-hud</code> 60 s eviction, and font pruning) alongside four new subsystems: a WhatsApp AI auto-responder, a zero-Docker DAG automation studio, SkillForge (<code>agentskills.io</code>), and a zero-dependency <code>node:tls</code> email gateway. Across isolated <code>N=5</code> Apple M4 cold-start runs (December 25, 2026), <strong>Orbis v0.6.0 Turbo</strong> reduces median boot latency from <code>870 ms</code> (<code>v0.5.2</code>) to <code>812 ms</code> (&minus;6.7%), cuts mean boot time by 31.2% (<code>1,249.6 ms</code> &rarr; <code>860.2 ms</code>), tightens jitter 39.7&times; (IQR <code>596 ms</code> &rarr; <code>15 ms</code>), and lowers 2 s standalone server RSS by 22.43 MiB (<code>432.23 MiB</code> &rarr; <code>409.80 MiB</code>, &minus;5.2%). In live <code>/Applications/Orbis.app</code> (<code>v0.5.1</code>) operation with 180 s WebView eviction, settled desktop RSS holds at <code>217.28 MiB</code> (<code>0 MiB</code> UI) and <code>446.52 MiB</code> across three active ACP bridges.
           </p>
         </div>
 
         <div class="cover-taxonomy">
           <p>
-            <strong>Index Terms:</strong> Desktop Control Planes, Coding-Agent Orchestration, Memory Footprint, Cold-Start Latency, Tauri v2, V8 Heap Bounds, SQLite WAL, On-Device Speech Wake.
+            <strong>Index Terms:</strong> Desktop Control Planes, Coding-Agent Orchestration, V8 Compile Cache, SQLite WAL, Memory Footprint, Cold-Start Jitter, Tauri v2, Zero-Docker DAG.
           </p>
           <p>
-            <strong>ACM CCS Concepts:</strong> <em>Software and its engineering</em> &rarr; Software performance; Software architectures; <em>Computer systems organization</em> &rarr; Embedded and cyber-physical systems &rarr; Client-server architectures.
+            <strong>ACM CCS Concepts:</strong> <em>Software and its engineering</em> &rarr; Software performance; Software architectures; <em>Computer systems organization</em> &rarr; Client-server architectures.
           </p>
         </div>
 
@@ -192,34 +192,47 @@ const bibtexEntry = `@techreport{orbis2026tr01,
           Interactive coding-agent workspaces have shifted from transient command-line invocations to persistent desktop control planes that manage multiple repositories, parallel provider sessions, terminal worktrees, and voice-activated prompts. Because these control planes are expected to stay resident in the system tray for rapid hotkey or mobile-relay wakeup, their background resource profile directly competes with compilers, language servers, containers, and local inference runtimes on developer laptops equipped with 16 GiB of unified or system memory.
         </p>
         <p>
-          Most contemporary AI-native editors and desktop agent clients adopt Electron [2], bundling Chromium and Node.js in every application package and retaining an active renderer, GPU process, and extension host even when the window is minimized or hidden. While Electron delivers cross-platform rendering consistency, its baseline multi-process footprint introduces measurable disk bloat, multi-second startup penalties, and elevated background resident set size (RSS).
+          Most contemporary AI-native editors and desktop agent clients adopt Electron [15], bundling Chromium and Node.js in every application package and retaining an active renderer, GPU process, and extension host even when the window is minimized or hidden. While multi-process browser isolation improves fault containment [1], retaining a dedicated browser tree per application introduces substantial disk bloat, cold-start jitter, and elevated background resident set size (RSS).
         </p>
         <p>
-          Orbis addresses this tension by separating UI presentation from durable agent orchestration across a lightweight native boundary. A Rust Tauri v2 desktop shell [1] hosts the system tray, global shortcuts, window lifecycle, and native speech interfaces while delegating rendering to the operating system&rsquo;s native web engine (<code>WKWebView</code> on macOS; WebView2 Evergreen on Windows [6]). Orchestration state, checkpointing, and provider bridges execute inside a dedicated Node.js sidecar bounded by explicit memory, thread-pool, and database limits.
+          Orbis addresses this tension by separating UI presentation from durable agent orchestration across a lightweight native boundary. A Rust Tauri v2 desktop shell [13] hosts the system tray, global shortcuts, window lifecycle, and native speech interfaces [16] while delegating rendering to the operating system&rsquo;s native web engine (<code>WKWebView</code> on macOS; WebView2 Evergreen on Windows). Orchestration state, WAL-backed checkpointing [7, 12], and provider bridges execute inside a dedicated Node.js sidecar bounded by explicit V8 heap, thread-pool, and database limits [2, 14].
         </p>
         <p>
-          This report documents an empirical evaluation of <strong>Orbis v0.5.1</strong> conducted on December 24, 2026. To avoid conflating direct measurements with external estimates, we formulate three concrete research questions:
+          This report documents an empirical evaluation updated for <strong>Orbis v0.6.0</strong> on December 25, 2026, pairing isolated <code>N=5</code> standalone orchestrator measurements comparing <code>v0.5.2</code> against <code>v0.6.0</code> Turbo with live <code>/Applications/Orbis.app</code> (<code>v0.5.1</code>) desktop measurements and verified <code>v0.5.2</code> release artifacts.
         </p>
+
+        <h3>A. Related Work &amp; Design Context</h3>
+        <p>
+          <strong>Multi-Process Desktop Shells vs. Native WebViews.</strong> Modern web-backed desktop tools inherit the multi-process browser decomposition analyzed by Reis and Gribble [1]: Chromium isolates rendering, GPU compositing, and network services into separate OS processes [15]. In Electron-based agent clients (Cursor, Windsurf, VS Code, Claude Desktop), each application ships its own Chromium copy and keeps those processes alive while hidden. Tauri v2 [13] delegates rendering to the host OS WebView, enabling Orbis to destroy the UI process tree after 180 s of tray inactivity without interrupting background orchestration.
+        </p>
+        <p>
+          <strong>Managed Heap Amplification &amp; Embedded Storage.</strong> Tracing garbage collectors trade physical memory headroom for throughput; Hertz and Berger [2] showed that constrained heaps trigger frequent collection whereas unconstrained collectors expand RSS several-fold. Orbis pairs an explicit <code>--max-old-space-size=768</code> V8 cap [14] with SQLite Write-Ahead Logging [7, 12] bounded to an 8 MiB page cache and a 32 MiB WAL cap.
+        </p>
+        <p>
+          <strong>CLI Personal Agents &amp; Containerized Runners.</strong> Terminal-first personal agents such as Hermes Agent and OpenClaw avoid browser-shell RSS entirely by running inside transient CLI sessions or chat daemons, but omit an integrated tray daemon, hardware AEC voice wake [16], and multi-surface desktop/mobile state sync. Conversely, workflow orchestrators that embed Docker engines or always-resident headless browsers incur continuous daemon overhead. Orbis isolates its <code>v0.6.0</code> extensions behind lazy module boundaries: its Zero-Docker DAG Studio defers <code>playwright-core</code> until browser steps run, SkillForge applies BM25 top-3 progressive disclosure [8] to curb prompt bloat, the WhatsApp auto-responder enforces <code>neverReadContacts</code> drop-at-boundary filtering with 3.5 s burst coalescing, and the Email Gateway implements IMAP4rev1 [10] and SMTP [11] directly over <code>node:tls</code> with zero external dependencies.
+        </p>
+
+        <h3>B. Research Questions</h3>
         <ul>
           <li>
-            <strong>RQ1 (Memory Efficiency):</strong> What resident memory footprint does Orbis v0.5.1 achieve across pre-GC boot, settled background operation with WebView eviction, and active multi-agent orchestration, and how does this compare against typical published/observed multi-process Electron ranges?
+            <strong>RQ1 (Memory Efficiency):</strong> How does Orbis maintain low resident memory across 2 s standalone boot (<code>v0.5.2</code> vs. Wave 1 Turbo vs. <code>v0.6.0</code> with four added subsystems) and live <code>v0.5.1</code> desktop steady-state operation with 180 s WebView eviction compared against typical Electron ranges?
           </li>
           <li>
-            <strong>RQ2 (Startup &amp; Storage):</strong> How rapidly does a clean orchestrator instance complete 131 SQLite schema migrations to HTTP readiness under warm and cold V8 code-cache conditions, and what disk and installer sizes result from sharing the OS WebView?
+            <strong>RQ2 (Startup Jitter &amp; Storage):</strong> To what extent do native V8 <code>NODE_COMPILE_CACHE</code> [14] and <code>ORBIS_SQLITE_READER_WORKER=0</code> [12] eliminate cold-start tail latency and warmup variance [6] while keeping installer and disk footprints compact?
           </li>
           <li>
-            <strong>RQ3 (Voice Standby Isolation):</strong> What wake-word latency, local storage footprint, and standby network egress does the voice pipeline incur across native macOS speech, cloud relay, and offline model configurations?
+            <strong>RQ3 (Voice &amp; Lazy Subsystem Isolation):</strong> What wake-word latency, local storage footprint, and standby network egress do the voice pipeline [9, 16] and lazy <code>v0.6.0</code> subsystems (<code>node:tls</code> Email [10, 11], DAG Studio, SkillForge [8], WhatsApp Bot) incur when idle?
           </li>
         </ul>
 
-        <h2>II. System Architecture &amp; Optimizations</h2>
+        <h2>II. System Architecture &amp; Analytical Models</h2>
         <p>
           Orbis decomposes desktop execution into two primary OS processes supplemented by transient user-initiated Agent Client Protocol (ACP) bridges. The native Rust shell binary owns the OS tray icon, window management, hardware audio capture, and the lifecycle of the Node.js orchestrator child process. Communication between the UI layer and the orchestrator traverses local HTTP/WebSocket endpoints over loopback, enabling the web interface to be discarded cleanly without interrupting running agent turns or scheduled tasks.
         </p>
 
         <div class="span-all">
           <figure class="paper-figure">
-            <svg viewBox="0 0 760 228" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Figure 1: Orbis v0.5.1 Hybrid System Architecture">
+            <svg viewBox="0 0 760 228" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Figure 1: Orbis v0.6.0 Hybrid System Architecture">
               <defs>
                 <marker id="paper-arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
                   <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#111111" />
@@ -243,21 +256,21 @@ const bibtexEntry = `@techreport{orbis2026tr01,
 
               <rect x="22" y="162" width="204" height="42" fill="#f0f0f0" stroke="#111111" stroke-width="0.9" stroke-dasharray="4,2.5" />
               <text x="30" y="177" font-family="STIX Two Text, Georgia, serif" font-size="9.2" font-weight="700" fill="#111111">OS WebView (WKWebView / WebView2)</text>
-              <text x="30" y="190" font-family="SF Mono, Menlo, monospace" font-size="7.4" fill="#222222">Evicted at 180 s hidden &rarr; 0 MiB RSS</text>
+              <text x="30" y="190" font-family="SF Mono, Menlo, monospace" font-size="7.4" fill="#222222">180 s UI / 60 s HUD eviction &rarr; 0 MiB</text>
 
               <rect x="278" y="14" width="248" height="200" fill="#fafafa" stroke="#111111" stroke-width="1.3" />
-              <text x="288" y="31" font-family="STIX Two Text, Georgia, serif" font-size="10.2" font-weight="700" fill="#111111">Node.js / Effect Orchestrator</text>
-              <text x="288" y="43" font-family="SF Mono, Menlo, monospace" font-size="7.8" fill="#444444">148.81 MiB settled &middot; 0.1% CPU (v26.13.1)</text>
+              <text x="288" y="31" font-family="STIX Two Text, Georgia, serif" font-size="10.2" font-weight="700" fill="#111111">Orbis Turbo Orchestrator</text>
+              <text x="288" y="43" font-family="SF Mono, Menlo, monospace" font-size="7.6" fill="#444444">409.80 MiB 2s boot &middot; 148.81 MiB settled</text>
 
               <rect x="288" y="54" width="228" height="46" fill="#ffffff" stroke="#111111" stroke-width="0.9" />
-              <text x="296" y="70" font-family="STIX Two Text, Georgia, serif" font-size="9.2" font-weight="700" fill="#111111">Bounded V8 &amp; libuv Runtime</text>
+              <text x="296" y="70" font-family="STIX Two Text, Georgia, serif" font-size="9.2" font-weight="700" fill="#111111">Bounded V8 &amp; NODE_COMPILE_CACHE</text>
               <text x="296" y="83" font-family="SF Mono, Menlo, monospace" font-size="7.4" fill="#333333">--max-old-space-size=768 (256..8192)</text>
               <text x="296" y="94" font-family="SF Mono, Menlo, monospace" font-size="7.4" fill="#333333">UV_THREADPOOL_SIZE=4 &middot; Effect fibers</text>
 
               <rect x="288" y="108" width="228" height="46" fill="#ffffff" stroke="#111111" stroke-width="0.9" />
-              <text x="296" y="124" font-family="STIX Two Text, Georgia, serif" font-size="9.2" font-weight="700" fill="#111111">Lazy Subsystems &amp; Readiness Gate</text>
-              <text x="296" y="137" font-family="SF Mono, Menlo, monospace" font-size="7.4" fill="#333333">On-demand workspace search index</text>
-              <text x="296" y="148" font-family="SF Mono, Menlo, monospace" font-size="7.4" fill="#333333">On-demand Claude Agent SDK import</text>
+              <text x="296" y="124" font-family="STIX Two Text, Georgia, serif" font-size="9.2" font-weight="700" fill="#111111">Lazy Subsystems (0 MiB Disabled)</text>
+              <text x="296" y="137" font-family="SF Mono, Menlo, monospace" font-size="7.4" fill="#333333">DAG Studio, SkillForge, WA Bot, Search</text>
+              <text x="296" y="148" font-family="SF Mono, Menlo, monospace" font-size="7.4" fill="#333333">Lazy playwright-core &amp; node:tls Email</text>
 
               <rect x="288" y="162" width="228" height="42" fill="#ffffff" stroke="#111111" stroke-width="0.9" />
               <text x="296" y="177" font-family="STIX Two Text, Georgia, serif" font-size="9.2" font-weight="700" fill="#111111">Loopback HTTP/WS &amp; Relay Surface</text>
@@ -265,7 +278,7 @@ const bibtexEntry = `@techreport{orbis2026tr01,
 
               <rect x="558" y="14" width="190" height="92" fill="#fafafa" stroke="#111111" stroke-width="1.3" />
               <text x="568" y="31" font-family="STIX Two Text, Georgia, serif" font-size="10.2" font-weight="700" fill="#111111">SQLite Event Store</text>
-              <text x="568" y="44" font-family="SF Mono, Menlo, monospace" font-size="7.6" fill="#333333">131 schema migrations</text>
+              <text x="568" y="44" font-family="SF Mono, Menlo, monospace" font-size="7.4" fill="#333333">readerWorker=0 &middot; writerWorker=1</text>
               <line x1="568" y1="52" x2="738" y2="52" stroke="#cccccc" stroke-width="0.7" />
               <text x="568" y="66" font-family="SF Mono, Menlo, monospace" font-size="7.6" fill="#111111">PRAGMA cache_size = -8000</text>
               <text x="568" y="78" font-family="STIX Two Text, Georgia, serif" font-size="8.1" fill="#444444">(8 MiB page cache cap / conn)</text>
@@ -289,57 +302,83 @@ const bibtexEntry = `@techreport{orbis2026tr01,
               <line x1="526" y1="168" x2="555" y2="168" stroke="#111111" stroke-width="1.1" marker-end="url(#paper-arrow)" />
             </svg>
             <figcaption>
-              <strong>Figure 1:</strong> Architecture and resource-bounding boundaries of Orbis v0.5.1. The native Rust Tauri v2 shell supervises the Node.js orchestrator and evicts the OS WebView after 180 s of hidden state while keeping SQLite persistence, tray controls, and native speech wake resident.
+              <strong>Figure 1:</strong> Architecture and resource-bounding boundaries of Orbis v0.6.0. The Rust Tauri v2 shell supervises the Turbo orchestrator, evicts the main WebView at 180 s (and lazy <code>orbis-hud</code> at 60 s in <code>ptt</code> mode), uses <code>NODE_COMPILE_CACHE</code> with <code>ORBIS_SQLITE_READER_WORKER=0</code>, and keeps disabled <code>v0.6.0</code> subsystems at 0 MiB overhead.
             </figcaption>
           </figure>
         </div>
 
         <p>
-          Four runtime optimizations introduced or hardened in the <code>v0.5.1</code> evaluation tree govern memory ceiling and startup latency (Figure 1):
+          Let <b>I</b>(&middot;) denote the indicator function. Instantaneous desktop resident memory <i>R</i><sub>total</sub>(<i>t</i>) decomposes into the resident Rust supervisor, the bounded Node.js orchestrator, conditionally loaded OS WebViews, and external ACP bridges:
+        </p>
+
+        <div class="eq-block" role="math" aria-label="Equation 1: Resident memory model">
+          <div class="eq-math">
+            <i>R</i><sub>total</sub>(<i>t</i>) = <i>R</i><sub>shell</sub> + <i>R</i><sub>node</sub>(<i>t</i>) + <b>I</b>(<i>t</i><sub>hidden</sub> &lt; 180 s)&thinsp;&middot;&thinsp;<i>R</i><sub>ui</sub><br />
+            + <b>I</b>(mode = wake &or; <i>t</i><sub>hud</sub> &lt; 60 s)&thinsp;&middot;&thinsp;<i>R</i><sub>hud</sub> + &sum;<sub><i>i</i></sub> <i>R</i><sub>acp,<i>i</i></sub>(<i>t</i>)
+          </div>
+          <div class="eq-num">(1)</div>
+        </div>
+
+        <p>
+          Five runtime mechanisms, combining Wave 1 memory ceilings with <code>v0.6.0</code> Orbis Turbo optimizations, govern memory ceiling and startup latency (Figure 1):
         </p>
         <p>
-          <strong>1. Default Tray WebView Auto-Unload.</strong> In <code>native/desktop-tauri/src/lib.rs</code> and <code>settings.rs</code>, the default <code>tray_sleep_mode</code> is <code>"auto-unload"</code> with <code>AUTO_UNLOAD_GRACE_SECS = 180</code> (3 minutes). When the main window is hidden or closed to the tray, a grace timer allows brief window switches without reload overhead; once 180 s elapse without re-opening, the shell destroys the <code>WKWebView</code> or <code>WebView2</code> surface, reclaiming UI renderer and WebContent memory down to <code>0 MiB</code> while leaving the tray menu, orchestrator, and voice standby daemon active.
+          <strong>1. Orbis Turbo: Native V8 Compile Cache &amp; Single-User SQLite Reads.</strong> Cold-start HTTP readiness obeys the latency decomposition in Equation (2):
+        </p>
+
+        <div class="eq-block" role="math" aria-label="Equation 2: Cold-start latency decomposition">
+          <div class="eq-math">
+            <i>T</i><sub>ready</sub> = <i>T</i><sub>spawn</sub> + <i>T</i><sub>parse_compile</sub> + <i>T</i><sub>sqlite_init</sub> + <i>T</i><sub>layer_wire</sub>
+          </div>
+          <div class="eq-num">(2)</div>
+        </div>
+
+        <p>
+          In <code>v0.6.0</code>, the orchestrator enables Node.js native <code>NODE_COMPILE_CACHE</code> [14] to persist compiled V8 bytecode across restarts, collapsing <i>T</i><sub>parse_compile</sub> on warm runs [6, 14] and eliminating uncached parse spikes. Concurrently, setting <code>ORBIS_SQLITE_READER_WORKER=0</code> for single-user desktop sessions eliminates spawning an extra V8 reader-worker isolate during <i>T</i><sub>sqlite_init</sub> while retaining non-blocking <code>writerWorker: true</code> [12]. The native shell also initializes the <code>orbis-hud</code> WebView lazily with a 60 s idle destroy in <code>ptt</code> mode (<i>R</i><sub>hud</sub> = 0 when inactive in Equation (1)), and prunes a dead Inter font import from the main UI bundle.
         </p>
         <p>
-          <strong>2. Bounded V8 Old-Space Heap and libuv Pool.</strong> When spawning the backend in <code>native/desktop-tauri/src/backend.rs</code>, the shell passes <code>--max-old-space-size=768</code> by default (configurable via <code>ORBIS_SERVER_MAX_OLD_SPACE_MB</code>, clamped to <code>256..=8192</code>) and sets <code>UV_THREADPOOL_SIZE=4</code> if unset. Constraining the V8 old generation nudges incremental mark-sweep collection earlier and caps single-process heap growth relative to Node&rsquo;s multi-gigabyte desktop defaults, while a four-thread libuv pool bounds native thread stack allocation.
+          <strong>2. Default Tray WebView Auto-Unload &amp; Bounded V8/libuv.</strong> The shell defaults to <code>tray_sleep_mode = "auto-unload"</code> (180 s grace), tearing down <i>R</i><sub>ui</sub> to <code>0 MiB</code> while keeping tray, backend, and voice standby alive. It launches Node with <code>--max-old-space-size=768</code> and <code>UV_THREADPOOL_SIZE=4</code> [2, 14].
         </p>
         <p>
-          <strong>3. Bounded SQLite Page Cache and WAL Ceiling.</strong> In <code>apps/server/src/persistence/Sqlite.ts</code>, every SQLite connection sets <code>PRAGMA cache_size = -8000</code>, capping the in-process page cache at 8 MiB per connection (negative values denote KiB in SQLite [3]). Simultaneously, <code>WAL_SIZE_LIMIT_BYTES</code> is reduced from 128 MiB to <code>32 MiB</code> via <code>PRAGMA journal_size_limit</code>, curbing write-ahead log growth during sustained event bursts without disabling WAL concurrency.
+          <strong>3. Bounded SQLite Cache &amp; WAL Ceiling.</strong> Every SQLite connection sets <code>PRAGMA cache_size = -8000</code> (8 MiB page cache cap [12]) and <code>WAL_SIZE_LIMIT_BYTES = 32 MiB</code> via <code>PRAGMA journal_size_limit</code>, preserving ARIES-style WAL durability [7] without unbounded log growth.
         </p>
         <p>
-          <strong>4. Lazy Subsystem Loading.</strong> Heavy optional dependencies&mdash;specifically the workspace full-text search index initialization and the Claude Agent SDK&mdash;are deferred until invoked by an active workspace or matching provider turn, removing their parse, compile, and allocation costs from the critical cold-start path.
+          <strong>4. Lazy Subsystem &amp; Zero-Dep <code>v0.6.0</code> Isolation.</strong> Heavy optional modules (workspace FTS index, Claude Agent SDK, and <code>playwright-core</code> for DAG browser steps) load lazily on demand. The four new <code>v0.6.0</code> subsystems&mdash;WhatsApp AI Auto-Responder (with hard <code>neverReadContacts</code> drop and 3.5 s burst coalescing), Zero-Docker DAG Automation Studio, SkillForge (<code>agentskills.io</code> BM25 top-3 progressive disclosure [8]), and the <code>node:tls</code> IMAP4rev1/SMTP Email Gateway [10, 11]&mdash;add zero npm dependencies for email and incur <code>0 MiB</code> and zero network I/O when disabled.
         </p>
 
         <h2>III. Experimental Methodology</h2>
         <p>
-          All primary empirical measurements were collected on December 24, 2026 on a single Apple M4 workstation (<code>arm64</code>, 10 physical/logical cores, <code>16 GiB</code> unified RAM) running <code>macOS 27.2.1 (26B131)</code> with Orbis&rsquo;s bundled Node.js <code>v26.13.1</code> runtime. Reproducibility adheres to the artifact evaluation principles of ACM SIGPLAN [8] via an isolated, read-only benchmark script (<code>scripts/bench-orbis.sh --json</code>) that never mutates live developer state or terminates external processes.
+          Primary empirical measurements were collected on an Apple M4 workstation (<code>arm64</code>, 10-core, <code>16 GiB</code> unified RAM) running <code>macOS 27.2.1 (26B131)</code> with Node.js <code>v26.13.1</code>. Following established JVM/VM benchmarking methodology [3, 5] and bias-avoidance controls [4], the reproducibility harness (<code>scripts/bench-orbis.sh --json --runs 5</code>) isolates every run from live user state and external processes.
         </p>
         <p>
-          <strong>Cold-Start Isolation Protocol.</strong> Each cold-start run creates a fresh temporary directory (<code>mktemp -d</code>), binds an ephemeral loopback port, and spawns the server entrypoint with <code>--max-old-space-size=768</code> and <code>UV_THREADPOOL_SIZE=4</code> against an empty SQLite database requiring all 131 schema migrations. A Node HTTP poller queries the local environment readiness endpoint every 25 ms (1,000 ms socket timeout) until HTTP <code>200 OK</code> is observed. After readiness, the script sleeps for a 2 s post-boot settle window and reads OS process RSS (<code>ps -o rss=</code>) and cumulative CPU time delta (<code>ps -o time=</code>) before terminating only its spawned PID. Five independent trials (<code>N=5</code>) were executed in two distinct batches:
-        </p>
-        <ul>
-          <li>
-            <strong>Batch 1 (Warm Filesystem Cache):</strong> Five consecutive runs against an already compiled workspace bundle, capturing typical warm-OS-cache launch latency.
-          </li>
-          <li>
-            <strong>Batch 2 (Post-Rebuild Cold V8 Code Cache):</strong> Five consecutive runs executed immediately following a clean rebuild of the server distribution bundle to observe uncached module compilation and V8 bytecode generation.
-          </li>
-        </ul>
-        <p>
-          To avoid skew from startup outliers, cold-start latency and post-boot RSS are summarized using the sample <strong>median</strong> and <strong>interquartile range (IQR = p75 &minus; p25)</strong> alongside full min&ndash;max ranges.
+          <strong>Cold-Start Isolation Protocol (2026-12-25 Turbo Evaluation).</strong> Each run creates a fresh temporary directory (<code>mktemp -d</code>), binds an ephemeral loopback port, and spawns the server with <code>--max-old-space-size=768</code> and <code>UV_THREADPOOL_SIZE=4</code> against a fresh SQLite database. An HTTP poller queries readiness until HTTP <code>200 OK</code>, sleeps 2 s, and records RSS (<code>ps -o rss=</code>) and CPU delta (<code>ps -o time=</code>). Three <code>N=5</code> server configurations were evaluated on December 25, 2026: (1) <strong><code>v0.5.2</code> Baseline</strong> (uncached compile, <code>readerWorker: true</code>), (2) <strong>Wave 1 Turbo</strong> (<code>NODE_COMPILE_CACHE</code> + <code>ORBIS_SQLITE_READER_WORKER=0</code> prior to adding the four new subsystems), and (3) <strong><code>Orbis v0.6.0</code> Turbo</strong> (full bundle including all four new subsystems).
         </p>
         <p>
-          <strong>Live Process &amp; Disk Snapshots.</strong> Steady-state background and active multi-agent measurements were sampled directly from the running <code>/Applications/Orbis.app</code> bundle using read-only <code>ps -Ao pid=,ppid=,rss=,%cpu=,args=</code> inspection. Installed application size was measured via <code>du -sk /Applications/Orbis.app</code>, and release artifact sizes were recorded from exact byte counts of published macOS DMG and Windows NSIS binaries (<code>github.com/Gariqz/Orbis</code>).
+          Because VM cold-start distributions are skewed by first-run cache fills [6], outcomes are quantified via non-parametric shift and dispersion estimators [3, 5] comparing <code>v0.6.0</code> Turbo against the <code>v0.5.2</code> baseline:
+        </p>
+
+        <div class="eq-block" role="math" aria-label="Equation 3: Non-parametric dispersion and shift estimators">
+          <div class="eq-math eq-lines">
+            <span>&Delta;<sub>median</sub> = 812 &minus; 870 = &minus;58 ms (&minus;6.7%)</span>
+            <span>&Delta;<sub>mean</sub> = 860.2 &minus; 1249.6 = &minus;389.4 ms (&minus;31.2%)</span>
+            <span><i>J</i><sub>ratio</sub> = IQR<sub>base</sub> / IQR<sub>turbo</sub> = 596 / 15 = 39.7&times;</span>
+            <span>&Delta;<sub>RSS,2s</sub> = 409.80 &minus; 432.23 = &minus;22.43 MiB (&minus;5.2%)</span>
+          </div>
+          <div class="eq-num">(3)</div>
+        </div>
+
+        <p>
+          <strong>Live Process &amp; Disk Snapshots.</strong> Steady-state background and active multi-agent measurements were sampled directly from the running <code>/Applications/Orbis.app</code> (<code>v0.5.1</code>) bundle using read-only <code>ps -Ao pid=,ppid=,rss=,%cpu=,args=</code> inspection. Installed application size was measured via <code>du -sk /Applications/Orbis.app</code>, and release artifact sizes were recorded from exact byte counts of verified <code>v0.5.2</code> CI release artifacts (macOS DMG, Windows NSIS installers, and Android APK) alongside the reference <code>v0.5.1</code> macOS DMG.
         </p>
         <p>
-          <strong>Baseline Provenance &amp; Separation.</strong> Competitor figures for Cursor, Windsurf, VS Code with AI extensions, and Claude Desktop are explicitly labeled throughout this report as <em>typical published/observed multi-process ranges</em> across Electron/Chromium workstation deployments rather than simultaneous head-to-head runs instrumented on this M4 snapshot. Similarly, Windows 11 Orbis runtime figures are reported as <em>estimated shared-WebView2 ranges</em> derived from Windows 11 packaging parity and WebView2 architectural characteristics [6], whereas Windows installer sizes (<code>x64</code> and <code>arm64</code> NSIS) are exact measured release artifact byte counts.
+          <strong>Baseline Provenance &amp; Separation.</strong> Competitor figures for Cursor, Windsurf, VS Code with AI extensions, and Claude Desktop are explicitly labeled throughout this report as <em>typical published/observed multi-process ranges</em> across Electron/Chromium workstation deployments [1, 15] rather than simultaneous head-to-head runs instrumented on this M4 snapshot. Similarly, Windows 11 Orbis runtime figures are reported as <em>estimated shared-WebView2 ranges</em> derived from Windows 11 packaging parity and Tauri WebView2 characteristics [13], whereas Windows installer sizes (<code>x64</code> and <code>arm64</code> NSIS) and Android <code>.apk</code> size are exact measured release artifact sizes.
         </p>
 
         <h2>IV. Empirical Evaluation</h2>
 
         <h3>A. Resident Memory Footprint (RQ1)</h3>
         <p>
-          Table I partitions Orbis&rsquo;s memory profile into its three operational phases&mdash;pre-GC 2-second boot peak, settled background steady state, and active multi-agent execution&mdash;alongside typical Electron competitor ranges. Immediately following the 131-migration cold boot and a 2 s settle window (prior to V8 full compaction), the Node orchestrator registers a median RSS of <code>432.2 MiB</code> (IQR <code>0.27 MiB</code>, range <code>425.83&ndash;462.39 MiB</code>) in Batch 1 and <code>432.41 MiB</code> (IQR <code>0.69 MiB</code>, range <code>427.61&ndash;461.88 MiB</code>) in Batch 2.
+          Table I partitions Orbis&rsquo;s memory profile into live desktop shell phases (<code>v0.5.1</code> <code>/Applications/Orbis.app</code>) and isolated 2 s standalone server boot peaks (<code>2026-12-25</code>). In the 2 s pre-GC server benchmark, <code>v0.5.2</code> baseline registers a median RSS of <code>432.23 MiB</code> (mean <code>431.04 MiB</code>, IQR <code>0.81 MiB</code>, range <code>426.06&ndash;432.59 MiB</code>). Wave 1 Turbo reduces this to <code>407.31 MiB</code> (&minus;24.92 MiB), and <strong>Orbis v0.6.0 Turbo</strong>&mdash;even with all four new subsystems bundled&mdash;maintains a median of <code>409.80 MiB</code> (&minus;22.43 MiB / &minus;5.2%, mean <code>415.11 MiB</code>, IQR <code>2.21 MiB</code>).
         </p>
 
         <div class="span-all">
@@ -362,7 +401,7 @@ const bibtexEntry = `@techreport{orbis2026tr01,
                   <td colspan="5">macOS (arm64, Apple M4 16 GiB, macOS 27.2.1)</td>
                 </tr>
                 <tr class="highlight-row">
-                  <td>Orbis v0.5.1 &mdash; Core Total</td>
+                  <td>Orbis v0.5.1 &mdash; Live Desktop Total</td>
                   <td>Measured live (<code>/Applications/Orbis.app</code>)</td>
                   <td class="num"><strong>217.28 MiB</strong></td>
                   <td class="num"><strong>446.52 MiB</strong></td>
@@ -370,7 +409,7 @@ const bibtexEntry = `@techreport{orbis2026tr01,
                 </tr>
                 <tr>
                   <td>&nbsp;&nbsp;&bull; Rust Tauri v2 Shell</td>
-                  <td>Measured live process</td>
+                  <td>Measured live process (v0.5.1)</td>
                   <td class="num">68.47 MiB</td>
                   <td class="num">71.80 MiB</td>
                   <td class="num">Evicted</td>
@@ -389,10 +428,10 @@ const bibtexEntry = `@techreport{orbis2026tr01,
                   <td class="num">216.77 MiB (ext.)</td>
                   <td class="num">&mdash;</td>
                 </tr>
-                <tr>
-                  <td>Orbis v0.5.1 &mdash; Boot Peak (2 s)</td>
-                  <td>Measured pre-GC, 131 migrations (B1 / B2)</td>
-                  <td class="num">432.20 / 432.41 MiB</td>
+                <tr class="highlight-row">
+                  <td>Orbis v0.6.0 Turbo &mdash; 2 s Server Boot</td>
+                  <td>Measured standalone (vs. W1 / v0.5.2)</td>
+                  <td class="num"><strong>409.80 MiB</strong> (407.31 / 432.23)</td>
                   <td class="num">&mdash;</td>
                   <td class="num">Headless</td>
                 </tr>
@@ -428,7 +467,7 @@ const bibtexEntry = `@techreport{orbis2026tr01,
                   <td colspan="5">Windows 11 (x64 &amp; arm64, Shared OS WebView2 Evergreen)</td>
                 </tr>
                 <tr class="highlight-row">
-                  <td>Orbis v0.5.1 &mdash; Core Total</td>
+                  <td>Orbis v0.6.0 &mdash; Core Total</td>
                   <td><em>Estimated shared-WebView2 range</em></td>
                   <td class="num">210&ndash;260 MiB</td>
                   <td class="num">380&ndash;490 MiB</td>
@@ -698,17 +737,14 @@ const bibtexEntry = `@techreport{orbis2026tr01,
           </figure>
         </div>
 
-        <h3>C. Startup Latency, Idle CPU, and Disk Footprint (RQ2)</h3>
+        <h3>C. Startup Latency, Jitter Reduction, and Disk Footprint (RQ2)</h3>
         <p>
-          Table II summarizes idle CPU utilization, 131-migration cold-start latencies across both <code>N=5</code> experimental batches, and binary storage footprints. Under settled steady-state background operation, the Rust shell registers <code>0.0%</code> CPU and the Node orchestrator registers <code>0.1%</code> CPU. Immediately following the 2 s cold-boot window, median CPU deltas are <code>2.43%</code> (Batch 1) and <code>2.45%</code> (Batch 2), reflecting residual startup work prior to full V8 stabilization.
-        </p>
-        <p>
-          Cold-start latency to HTTP 200 readiness across 131 fresh SQLite migrations exhibits tight repeatability in Batch 1 (warm filesystem cache), achieving a median of <code>804 ms</code> with an IQR of just <code>3 ms</code> (p25 <code>803 ms</code>, p75 <code>806 ms</code>, min <code>794 ms</code>, max <code>1,137 ms</code>). In Batch 2 (post-rebuild cold V8 code cache), median readiness rises by 211 ms to <code>1,015 ms</code> (IQR <code>145 ms</code>, p25 <code>893 ms</code>, p75 <code>1,038 ms</code>, min <code>851 ms</code>, max <code>1,066 ms</code>), demonstrating that V8 bytecode warm-up accounts for roughly one-fifth of cold launch latency while still remaining below typical Electron launch ranges (1,100&ndash;2,800 ms).
+          Table II compares cold-start latency, 2 s standalone CPU/RSS, and distribution footprints. Under uncached <code>v0.5.2</code> (<code>readerWorker: true</code>), runs span <code>[2222, 1456, 840, 860, 870] ms</code> (median <code>870 ms</code>, mean <code>1,249.6 ms</code>, IQR <code>596 ms</code>, median CPU <code>2.46%</code>, mean CPU <code>2.64%</code>). Enabling <strong>Orbis v0.6.0 Turbo</strong> (<code>[1064, 812, 806, 821, 798] ms</code>) lowers median latency to <code>812 ms</code> (&minus;58 ms / &minus;6.7%), cuts mean boot by 31.2% to <code>860.2 ms</code> (&minus;389.4 ms), and shrinks IQR 39.7&times; to <code>15 ms</code> (p25 <code>806 ms</code>, p75 <code>821 ms</code>, median CPU <code>2.89%</code>, mean CPU <code>2.81%</code>; Equation (3)). Run 1 pays the one-time <code>NODE_COMPILE_CACHE</code> fill cost (<code>1,064 ms</code>) [6, 14]; subsequent cold spawns settle into <code>798&ndash;821 ms</code>. Wave 1 Turbo prior to adding the four subsystems scored <code>821 ms</code> median (mean <code>858.2 ms</code>, IQR <code>18 ms</code>).
         </p>
 
         <div class="span-all">
           <p class="table-caption">
-            <strong>Table II:</strong> Idle CPU Utilization, Cold-Start Latency (<code>N=5</code> batches, 131 migrations), Installed Bundle Size, and Release Artifact Footprint.
+            <strong>Table II:</strong> Cold-Start Latency (<code>N=5</code>), 2 s Server RSS/CPU (2026-12-25), Live <code>v0.5.1</code> Desktop CPU, and Verified <code>v0.5.2</code> CI Release Artifacts.
           </p>
           <div class="table-scroll">
             <table class="booktabs">
@@ -716,16 +752,37 @@ const bibtexEntry = `@techreport{orbis2026tr01,
                 <tr>
                   <th>System / Artifact</th>
                   <th>Platform / Batch Condition</th>
-                  <th class="num">Idle CPU</th>
-                  <th class="num">Cold Start (Median / Range)</th>
+                  <th class="num">CPU / 2 s Server RSS</th>
+                  <th class="num">Cold Start (Median / Mean / IQR)</th>
                   <th class="num">Disk / Installer Size</th>
                 </tr>
               </thead>
               <tbody>
                 <tr class="group-head">
-                  <td colspan="5">Orbis Measured Artifacts &amp; Cold-Start Benchmarks (Primary M4 &amp; Official Releases)</td>
+                  <td colspan="5">Orbis Empirical Benchmarks &amp; Verified Artifacts (Apple M4 &amp; CI Releases)</td>
                 </tr>
                 <tr class="highlight-row">
+                  <td>Orbis v0.6.0 Turbo (Full, N=5)</td>
+                  <td>macOS M4, 4 new subsystems, <code>readerWorker=0</code></td>
+                  <td class="num">2.89% / <strong>409.80 MiB</strong></td>
+                  <td class="num"><strong>812 ms</strong> / <strong>860.2 ms</strong> / IQR <strong>15 ms</strong></td>
+                  <td class="num">&mdash;</td>
+                </tr>
+                <tr>
+                  <td>Orbis Wave 1 Turbo (N=5)</td>
+                  <td>macOS M4, pre-4-subsystems</td>
+                  <td class="num">&mdash; / 407.31 MiB</td>
+                  <td class="num">821 ms / 858.2 ms / IQR 18 ms</td>
+                  <td class="num">&mdash;</td>
+                </tr>
+                <tr>
+                  <td>Orbis v0.5.2 Baseline (N=5)</td>
+                  <td>macOS M4, uncached, <code>readerWorker=true</code></td>
+                  <td class="num">2.46% / 432.23 MiB</td>
+                  <td class="num">870 ms / 1,249.6 ms / IQR 596 ms</td>
+                  <td class="num">&mdash;</td>
+                </tr>
+                <tr>
                   <td>Orbis v0.5.1 (Live Background)</td>
                   <td>macOS M4 (<code>/Applications/Orbis.app</code>)</td>
                   <td class="num"><strong>0.0%</strong> shell / <strong>0.1%</strong> node</td>
@@ -733,39 +790,32 @@ const bibtexEntry = `@techreport{orbis2026tr01,
                   <td class="num"><strong>344 MiB</strong> (352,256 KiB)</td>
                 </tr>
                 <tr>
-                  <td>Orbis v0.5.1 (Batch 1, N=5)</td>
-                  <td>macOS M4, warm FS cache</td>
-                  <td class="num">2.43% (2 s post-boot)</td>
-                  <td class="num"><strong>804 ms</strong> (IQR 3 ms; 794&ndash;1,137)</td>
+                  <td><code>Orbis-0.5.2-arm64.dmg</code></td>
+                  <td>macOS arm64 CI release DMG (v0.5.1 ref: 170.42 MiB)</td>
                   <td class="num">&mdash;</td>
+                  <td class="num">&mdash;</td>
+                  <td class="num"><strong>172.1 MiB</strong> (180,455,880 B)</td>
                 </tr>
                 <tr>
-                  <td>Orbis v0.5.1 (Batch 2, N=5)</td>
-                  <td>macOS M4, cold V8 code cache</td>
-                  <td class="num">2.45% (2 s post-boot)</td>
-                  <td class="num"><strong>1,015 ms</strong> (IQR 145 ms; 851&ndash;1,066)</td>
+                  <td><code>Orbis-0.5.2-arm64-setup.exe</code></td>
+                  <td>Windows 11 arm64 per-user NSIS (v0.5.2 CI)</td>
                   <td class="num">&mdash;</td>
+                  <td class="num">&mdash;</td>
+                  <td class="num"><strong>158.4 MiB</strong></td>
                 </tr>
                 <tr>
-                  <td><code>Orbis-Rust-0.5.1-arm64.dmg</code></td>
-                  <td>macOS arm64 release DMG</td>
+                  <td><code>Orbis-0.5.2-x64-setup.exe</code></td>
+                  <td>Windows 11 x64 per-user NSIS (v0.5.2 CI)</td>
                   <td class="num">&mdash;</td>
                   <td class="num">&mdash;</td>
-                  <td class="num"><strong>170.42 MiB</strong> (178,699,726 B)</td>
+                  <td class="num"><strong>185.8 MiB</strong></td>
                 </tr>
                 <tr>
-                  <td><code>Orbis-Rust-0.4.2-arm64-setup.exe</code></td>
-                  <td>Windows 11 arm64 per-user NSIS</td>
+                  <td><code>Orbis-0.5.2.apk</code></td>
+                  <td>Android mobile client release APK (v0.5.2 CI)</td>
                   <td class="num">&mdash;</td>
                   <td class="num">&mdash;</td>
-                  <td class="num"><strong>158.4 MiB</strong> (166,061,278 B)</td>
-                </tr>
-                <tr>
-                  <td><code>Orbis-Rust-0.4.2-x64-setup.exe</code></td>
-                  <td>Windows 11 x64 per-user NSIS</td>
-                  <td class="num">&mdash;</td>
-                  <td class="num">&mdash;</td>
-                  <td class="num"><strong>185.7 MiB</strong> (194,754,103 B)</td>
+                  <td class="num"><strong>145.2 MiB</strong></td>
                 </tr>
                 <tr>
                   <td>Orbis Windows Runtime</td>
@@ -809,17 +859,17 @@ const bibtexEntry = `@techreport{orbis2026tr01,
             </table>
           </div>
           <p class="table-note">
-            Note: Batch 1 quartiles: p25 = 803 ms, p75 = 806 ms. Batch 2 quartiles: p25 = 893 ms, p75 = 1,038 ms. Competitor installer ranges represent compressed distribution packages.
+            Note: <code>v0.5.2</code> cold-start min&ndash;max: 840&ndash;2,222 ms (p25 860, p75 1,456); 2 s RSS 426.06&ndash;432.59 MiB (mean 431.04, IQR 0.81); idle CPU mean 2.64%. <code>v0.6.0</code> Turbo min&ndash;max: 798&ndash;1,064 ms (p25 806, p75 821); 2 s RSS 409.00&ndash;435.30 MiB (mean 415.11, IQR 2.21; Run 1 cold cache fill = 1,064 ms / 435.30 MiB); idle CPU mean 2.81%. Reference <code>v0.5.1</code> macOS DMG measured 170.42 MiB (178,699,726 B).
           </p>
         </div>
 
         <p>
-          Because Orbis binds to the host OS WebView instead of bundling Chromium, its compressed distribution images are consistently smaller than typical Electron installers: <code>170.42 MiB</code> (<code>178,699,726</code> bytes) on macOS <code>arm64</code>, <code>158.4 MiB</code> (<code>166,061,278</code> bytes) on Windows <code>arm64</code>, and <code>185.7 MiB</code> (<code>194,754,103</code> bytes) on Windows <code>x64</code>, while the unpacked macOS application bundle occupies <code>344 MiB</code> (<code>352,256 KiB</code>) on disk.
+          Because Orbis binds to the host OS WebView [13] instead of bundling Chromium [15], its verified <code>v0.5.2</code> CI release artifacts remain compact across desktop and mobile: <code>172.1 MiB</code> (<code>180,455,880</code> bytes) on macOS <code>arm64</code> (vs. <code>170.42 MiB</code> in <code>v0.5.1</code>), <code>158.4 MiB</code> on Windows <code>arm64</code> NSIS, <code>185.8 MiB</code> on Windows <code>x64</code> NSIS, and <code>145.2 MiB</code> for the Android <code>.apk</code>, while the unpacked <code>v0.5.1</code> macOS bundle occupies <code>344 MiB</code> (<code>352,256 KiB</code>) on disk.
         </p>
 
-        <h3>D. Voice Standby Isolation &amp; Latency (RQ3)</h3>
+        <h3>D. Voice Standby &amp; Lazy Subsystem Isolation (RQ3)</h3>
         <p>
-          Table III details the three speech execution modes available in Orbis. When using the macOS native pipeline&mdash;combining Apple <code>SFSpeechRecognizer</code> with <code>AVAudioEngine</code> hardware acoustic echo cancellation (AEC) [5]&mdash;the application requires <code>0 MB</code> of additional model download, triggers wake recognition in <code>&lt;150 ms</code>, and produces <code>0 B</code> of standby network egress.
+          Table III details the three speech execution modes available in Orbis alongside standby isolation guarantees. When using the macOS native pipeline, combining Apple <code>SFSpeechRecognizer</code> with <code>AVAudioEngine</code> hardware acoustic echo cancellation (AEC) [16], the application requires <code>0 MB</code> of additional model download, triggers wake recognition in <code>&lt;150 ms</code>, and produces <code>0 B</code> of standby network egress.
         </p>
 
         <div class="col-block">
@@ -837,19 +887,19 @@ const bibtexEntry = `@techreport{orbis2026tr01,
             </thead>
             <tbody>
               <tr class="highlight-row">
-                <td>macOS Native (<code>SFSpeechRecognizer</code> + AEC)</td>
+                <td>macOS Native (<code>SFSpeechRecognizer</code> + AEC [16])</td>
                 <td class="num">0 MB</td>
                 <td class="num">&lt;150 ms</td>
                 <td class="num">0 B</td>
               </tr>
               <tr>
-                <td>Zero-Key Cloud Relay (Workers AI [7])</td>
+                <td>Zero-Key Cloud Relay (Workers AI [9])</td>
                 <td class="num">0 MB</td>
                 <td class="num">Opt-in POST</td>
                 <td class="num">0 B</td>
               </tr>
               <tr>
-                <td>Offline (<code>Qwen3-ASR-0.6B</code> / Whisper Small)</td>
+                <td>Offline (<code>Qwen3-ASR-0.6B</code> / Whisper Small [9])</td>
                 <td class="num">Local</td>
                 <td class="num">Offline</td>
                 <td class="num">0 B</td>
@@ -857,12 +907,12 @@ const bibtexEntry = `@techreport{orbis2026tr01,
             </tbody>
           </table>
           <p class="table-note">
-            Zero-Key Cloud Relay invokes <code>@cf/openai/whisper-large-v3-turbo</code> via opt-in per-utterance POST only after local wake activation.
+            Zero-Key Cloud Relay invokes <code>@cf/openai/whisper-large-v3-turbo</code> [9] via opt-in per-utterance POST only after local wake activation.
           </p>
         </div>
 
         <p>
-          For cross-platform or zero-configuration transcription without storing local neural weights, Orbis provides an opt-in Zero-Key Cloud Relay backed by Cloudflare Workers AI (<code>@cf/openai/whisper-large-v3-turbo</code>) [7]. Crucially, standby listening remains local and emits <code>0 B</code> of network traffic; outbound HTTP POST requests occur strictly per utterance after explicit wake activation. Users requiring air-gapped offline inference may select local <code>Qwen3-ASR-0.6B-gguf</code> or <code>Whisper Small</code> weights with zero external network egress.
+          For cross-platform transcription without storing local neural weights, Orbis offers an opt-in Zero-Key Cloud Relay backed by Whisper Large v3 Turbo [9]. Standby listening remains local and emits <code>0 B</code> of network traffic; outbound POST requests occur strictly per utterance after wake activation, while air-gapped deployments may run local <code>Qwen3-ASR-0.6B-gguf</code> or Whisper Small weights [9] with zero egress. Similarly, all four <code>v0.6.0</code> subsystems remain dormant at <code>0 B</code> standby egress and zero extra background threads unless explicitly configured: the Email Gateway maintains no persistent sockets when unconfigured and opens direct <code>node:tls</code> IMAP4rev1 [10] / SMTP [11] connections only during active sync or send operations, SkillForge limits injected context to BM25 top-3 candidates [8], and DAG browser automation defers <code>playwright-core</code> until invoked.
         </p>
 
         <h2>V. Threats to Validity &amp; Limitations</h2>
@@ -871,38 +921,46 @@ const bibtexEntry = `@techreport{orbis2026tr01,
         </p>
         <ul>
           <li>
-            <strong>Internal Validity (Build Currency Skew):</strong> The live steady-state and active multi-agent RSS snapshots (<code>217.28 MiB</code> and <code>446.52 MiB</code>) were captured from the installed <code>/Applications/Orbis.app</code> bundle prior to a subsequent rebuild of <code>apps/server/dist</code> evaluated in the cold-start batches. While both artifacts share the <code>v0.5.1</code> runtime bounds, minor binary deltas between the packaged app and the workspace build may exist.
+            <strong>Internal Validity (Build Separation &amp; First-Run Cache Fill):</strong> The live steady-state and active multi-agent RSS snapshots (<code>217.28 MiB</code> and <code>446.52 MiB</code>) were captured from the packaged <code>v0.5.1</code> <code>/Applications/Orbis.app</code> bundle, whereas the <code>v0.5.2</code> and <code>v0.6.0</code> Turbo batches (<code>2026-12-25</code>) measure the standalone orchestrator in isolated temporary directories. Consistent with VM warmup effects [6], Run 1 of <code>v0.6.0</code> Turbo fills <code>NODE_COMPILE_CACHE</code> (<code>1,064 ms</code>, <code>435.30 MiB</code>) before Runs 2&ndash;5 stabilize at <code>798&ndash;821 ms</code> and <code>409.00&ndash;411.84 MiB</code>.
           </li>
           <li>
-            <strong>External Validity (Windows Runtime Measurement):</strong> Although Windows <code>arm64</code> (<code>158.4 MiB</code>) and <code>x64</code> (<code>185.7 MiB</code>) NSIS installer sizes are exact measured artifact counts, Windows runtime memory (<code>210&ndash;260 MiB</code> idle; <code>380&ndash;490 MiB</code> active) and cold-start latency (<code>850&ndash;1,150 ms</code>) are estimated ranges based on WebView2 Evergreen sharing and require direct instrumentation on physical Windows 11 hardware.
+            <strong>External Validity (Windows Runtime Measurement):</strong> Although verified <code>v0.5.2</code> CI release artifact sizes for Windows <code>arm64</code> (<code>158.4 MiB</code>), Windows <code>x64</code> (<code>185.8 MiB</code>), and Android (<code>145.2 MiB</code>) are exact measured outputs, Windows runtime memory (<code>210&ndash;260 MiB</code> idle; <code>380&ndash;490 MiB</code> active) and cold-start latency (<code>850&ndash;1,150 ms</code>) are estimated ranges based on WebView2 Evergreen sharing and require direct instrumentation on physical Windows 11 hardware.
           </li>
           <li>
-            <strong>Construct Validity (Baseline Provenance):</strong> Competitor ranges for Cursor, Windsurf, VS Code + AI, and Claude Desktop reflect typical published and observed multi-process Electron ranges rather than concurrent instrumented runs executed under identical repository workloads on this M4 host.
+            <strong>Construct Validity (Baseline Provenance):</strong> Competitor ranges for Cursor, Windsurf, VS Code + AI, and Claude Desktop reflect typical published and observed multi-process Electron ranges [1, 15] rather than concurrent instrumented runs executed under identical repository workloads on this M4 host.
           </li>
           <li>
-            <strong>Single-Architecture Sample:</strong> Direct cold-start benchmarks reflect <code>N=5</code> runs per batch on a single 16 GiB Apple M4 machine; memory-constrained (8 GiB) or Intel x86_64 macOS hosts may exhibit different paging and GC frequencies.
+            <strong>Single-Architecture Sample:</strong> Direct cold-start benchmarks reflect <code>N=5</code> runs per batch on a single 16 GiB Apple M4 machine; memory-constrained (8 GiB) or Intel x86_64 macOS hosts may exhibit different paging and GC frequencies [2, 4].
           </li>
         </ul>
 
         <h2>VI. Conclusion &amp; Reproducibility</h2>
         <p>
-          Orbis v0.5.1 demonstrates that a coding-agent desktop control plane need not retain a gigabyte-scale multi-process browser runtime in background memory. By pairing a native Rust Tauri v2 shell and 180-second WebView auto-unload with a <code>768 MiB</code> V8 old-space bound, a four-thread libuv pool, and 8 MiB / 32 MiB SQLite cache and WAL ceilings, Orbis maintains a settled background core footprint of <code>217.28 MiB</code> RSS (<code>0 MiB</code> UI WebView, <code>0.1%</code> orchestrator CPU), achieves <code>804 ms</code> warm median cold-start readiness across 131 migrations, and limits active three-bridge orchestration to <code>446.52 MiB</code> core RSS.
+          Orbis v0.6.0 demonstrates that expanding a desktop agent control plane with DAG workflow automation, SkillForge BM25 discovery [8], WhatsApp AI drafting, and lazy <code>node:tls</code> email [10, 11] need not inflate startup or memory budgets. By combining native V8 <code>NODE_COMPILE_CACHE</code> [14] and <code>ORBIS_SQLITE_READER_WORKER=0</code> [12] with a <code>768 MiB</code> V8 bound [2], 8 MiB / 32 MiB SQLite WAL ceilings [7, 12], and 180 s WebView auto-unload [13], <code>v0.6.0</code> achieves <code>812 ms</code> median cold-start readiness (<code>860.2 ms</code> mean, &minus;31.2% vs. <code>v0.5.2</code>), <code>15 ms</code> IQR (39.7&times; tighter jitter), and <code>409.80 MiB</code> 2 s standalone server RSS (&minus;22.43 MiB), alongside <code>217.28 MiB</code> settled live desktop standby.
         </p>
         <p>
-          All cold-start, live process inspection, and macOS bundle measurements in this report are reproducible from the repository root without modifying user data via:
+          All isolated cold-start, live process inspection, and macOS bundle measurements in this report are reproducible from the repository root without modifying user data via:
         </p>
-        <code class="code-cmd">bash scripts/bench-orbis.sh --json</code>
+        <code class="code-cmd">bash scripts/bench-orbis.sh --json --runs 5</code>
 
         <h2>References</h2>
         <ol class="ref-list">
-          <li>[1] Tauri Programme, &ldquo;Tauri v2 Architecture: Multi-Process Model, WebView Abstraction, and Sidecar Supervision,&rdquo; <em>Tauri Documentation</em>, 2026. [Online]. Available: https://v2.tauri.app/concept/architecture/</li>
-          <li>[2] OpenJS Foundation, &ldquo;Electron Process Model: Main, Renderer, and Chromium Utility Processes,&rdquo; <em>Electron Documentation</em>, 2026. [Online]. Available: https://www.electronjs.org/docs/latest/tutorial/process-model</li>
-          <li>[3] D. R. Hipp et al., &ldquo;Write-Ahead Logging and PRAGMA <code>cache_size</code> / <code>journal_size_limit</code> Semantics,&rdquo; <em>SQLite Technical Documentation</em>, 2026. [Online]. Available: https://sqlite.org/pragma.html</li>
-          <li>[4] Node.js Foundation &amp; V8 Team, &ldquo;Command-Line API: <code>--max-old-space-size</code> and <code>UV_THREADPOOL_SIZE</code> Configuration,&rdquo; <em>Node.js v26 Documentation</em>, 2026. [Online]. Available: https://nodejs.org/api/cli.html</li>
-          <li>[5] Apple Inc., &ldquo;<code>SFSpeechRecognizer</code> and <code>AVAudioEngine</code> On-Device Audio Processing Frameworks,&rdquo; <em>Apple Developer Documentation</em>, 2026. [Online]. Available: https://developer.apple.com/documentation/speech</li>
-          <li>[6] Microsoft Corporation, &ldquo;Microsoft Edge WebView2 Evergreen Runtime Distribution Architecture,&rdquo; <em>Microsoft Learn</em>, 2026. [Online]. Available: https://learn.microsoft.com/microsoft-edge/webview2/</li>
-          <li>[7] Cloudflare Inc., &ldquo;Workers AI Model Catalog: <code>@cf/openai/whisper-large-v3-turbo</code> Speech Recognition,&rdquo; <em>Cloudflare Developer Docs</em>, 2026. [Online]. Available: https://developers.cloudflare.com/workers-ai/</li>
-          <li>[8] ACM SIGPLAN, &ldquo;Empirical Evaluation and Artifact Evaluation Guidelines for Systems Research,&rdquo; <em>Association for Computing Machinery</em>, 2025. [Online]. Available: https://www.sigplan.org/Resources/EmpiricalEvaluation/</li>
+          <li>[1] C. Reis and S. D. Gribble, &ldquo;Isolating Web Programs in Modern Browser Architectures,&rdquo; in <em>Proc. 4th ACM European Conf. Computer Systems (EuroSys '09)</em>, Nuremberg, Germany, Mar. 2009, pp. 219&ndash;232, doi: 10.1145/1519065.1519090.</li>
+          <li>[2] M. Hertz and E. D. Berger, &ldquo;Quantifying the Performance of Garbage Collection vs. Explicit Memory Management,&rdquo; in <em>Proc. 20th Annu. ACM SIGPLAN Conf. Object-Oriented Programming, Systems, Languages, and Applications (OOPSLA '05)</em>, San Diego, CA, USA, Oct. 2005, pp. 313&ndash;326, doi: 10.1145/1094811.1094836.</li>
+          <li>[3] A. Georges, D. Buytaert, and L. Eeckhout, &ldquo;Statistically Rigorous Java Performance Evaluation,&rdquo; in <em>Proc. 22nd Annu. ACM SIGPLAN Conf. Object-Oriented Programming, Systems, Languages, and Applications (OOPSLA '07)</em>, Montreal, QC, Canada, Oct. 2007, pp. 57&ndash;76, doi: 10.1145/1297027.1297033.</li>
+          <li>[4] T. Mytkowicz, A. Diwan, M. Hauswirth, and P. F. Sweeney, &ldquo;Producing Wrong Data Without Doing Anything Obviously Wrong!,&rdquo; in <em>Proc. 14th Int. Conf. Architectural Support for Programming Languages and Operating Systems (ASPLOS '09)</em>, Washington, DC, USA, Mar. 2009, pp. 265&ndash;276, doi: 10.1145/1508244.1508275.</li>
+          <li>[5] T. Hoefler and R. Belli, &ldquo;Scientific Benchmarking of Parallel Computing Systems: Twelve Ways to Tell the Masses When Reporting Performance Results,&rdquo; in <em>Proc. Int. Conf. High Performance Computing, Networking, Storage and Analysis (SC '15)</em>, Austin, TX, USA, Nov. 2015, Art. no. 73, doi: 10.1145/2807591.2807644.</li>
+          <li>[6] E. Barrett, C. F. Bolz-Tereick, R. Killick, S. Mount, and L. Tratt, &ldquo;Virtual Machine Warmup Blows Hot and Cold,&rdquo; <em>Proc. ACM Program. Lang.</em>, vol. 1, no. OOPSLA, Art. no. 52, Oct. 2017, doi: 10.1145/3133900.</li>
+          <li>[7] C. Mohan, D. Haderle, B. Lindsay, H. Pirahesh, and P. Schwarz, &ldquo;ARIES: A Transaction Recovery Method Supporting Fine-Granularity Locking and Partial Rollbacks Using Write-Ahead Logging,&rdquo; <em>ACM Trans. Database Syst.</em>, vol. 17, no. 1, pp. 94&ndash;162, Mar. 1992, doi: 10.1145/128765.128770.</li>
+          <li>[8] S. Robertson and H. Zaragoza, &ldquo;The Probabilistic Relevance Framework: BM25 and Beyond,&rdquo; <em>Found. Trends Inf. Retr.</em>, vol. 3, no. 4, pp. 333&ndash;389, Apr. 2009, doi: 10.1561/1500000019.</li>
+          <li>[9] A. Radford, J. W. Kim, T. Xu, G. Brockman, C. McLeavey, and I. Sutskever, &ldquo;Robust Speech Recognition via Large-Scale Weak Supervision,&rdquo; in <em>Proc. 40th Int. Conf. Machine Learning (ICML '23)</em>, Honolulu, HI, USA, Jul. 2023, vol. 202, PMLR, pp. 28492&ndash;28518, doi: 10.48550/arXiv.2212.04356.</li>
+          <li>[10] M. R. Crispin, &ldquo;Internet Message Access Protocol - Version 4rev1,&rdquo; IETF RFC 3501, Mar. 2003, doi: 10.17487/RFC3501.</li>
+          <li>[11] J. C. Klensin, &ldquo;Simple Mail Transfer Protocol,&rdquo; IETF RFC 5321, Oct. 2008, doi: 10.17487/RFC5321.</li>
+          <li>[12] D. R. Hipp et al., &ldquo;Write-Ahead Logging and PRAGMA Semantics,&rdquo; <em>SQLite Technical Documentation</em>. [Online]. Available: https://sqlite.org/wal.html</li>
+          <li>[13] Tauri Programme, &ldquo;Tauri v2 Process Model and Native WebView Architecture,&rdquo; <em>Tauri Technical Specification</em>. [Online]. Available: https://v2.tauri.app/concept/architecture/</li>
+          <li>[14] OpenJS Foundation, &ldquo;Node.js Module Compile Cache (<code>NODE_COMPILE_CACHE</code>) and V8 CLI Options,&rdquo; <em>Node.js Documentation</em>. [Online]. Available: https://nodejs.org/api/module.html</li>
+          <li>[15] OpenJS Foundation, &ldquo;Electron Process Model: Main, Renderer, and Utility Processes,&rdquo; <em>Electron Technical Documentation</em>. [Online]. Available: https://www.electronjs.org/docs/latest/tutorial/process-model</li>
+          <li>[16] Apple Inc., &ldquo;Speech (<code>SFSpeechRecognizer</code>) and <code>AVAudioEngine</code> Frameworks,&rdquo; <em>Apple Developer Documentation</em>. [Online]. Available: https://developer.apple.com/documentation/speech</li>
         </ol>
       </div>
     </article>
@@ -1371,6 +1429,55 @@ const bibtexEntry = `@techreport{orbis2026tr01,
     line-height: 1.36;
     white-space: pre-wrap;
     text-align: left;
+  }
+
+  .eq-block {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10pt;
+    border-top: 0.5pt solid #d4d4d4;
+    border-bottom: 0.5pt solid #d4d4d4;
+    background: #fcfcfc;
+    padding: 6pt 8pt;
+    margin: 7pt 0 8pt 0;
+    break-inside: avoid;
+  }
+
+  .eq-math {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-family: var(--font-serif);
+    font-size: 8.8pt;
+    line-height: 1.46;
+    text-align: center;
+    color: #000000;
+    overflow-x: auto;
+  }
+
+  .eq-math sub,
+  .eq-math sup {
+    font-size: 72%;
+    line-height: 0;
+  }
+
+  .eq-lines {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2pt;
+  }
+
+  .eq-lines span {
+    white-space: nowrap;
+  }
+
+  .eq-num {
+    flex: 0 0 auto;
+    font-size: 8.8pt;
+    font-variant-numeric: tabular-nums;
+    color: #222222;
+    white-space: nowrap;
   }
 
   .ref-list {

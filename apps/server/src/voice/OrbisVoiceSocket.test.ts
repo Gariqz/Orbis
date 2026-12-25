@@ -2569,6 +2569,8 @@ it.effect(
         auth: { status: "unauthenticated" },
         checkedAt: "2026-12-24T00:00:00.000Z",
         models: [],
+        slashCommands: [],
+        skills: [],
       };
       const authAntigravity: ServerProvider = {
         instanceId: ProviderInstanceId.make("antigravity"),
@@ -2588,6 +2590,8 @@ it.effect(
             capabilities: null,
           },
         ],
+        slashCommands: [],
+        skills: [],
       };
 
       // Unit check with snapshots
@@ -2746,5 +2750,348 @@ it.effect(
         .filter((f): f is Extract<RecordedFrame, { kind: "binary" }> => f.kind === "binary")
         .map((f) => new TextDecoder().decode(decodeTurnAudioFrame(f.bytes)!.payload));
       expect(binaries).toEqual(["audio:Clause one.", "audio:Clause two.", "audio:Clause three."]);
+    }),
+);
+
+it.effect(
+  "dispatches workflow and WhatsApp bot mode intents via Tier-1 fast-path with bilingual replies and graceful fallbacks",
+  () =>
+    Effect.gen(function* () {
+      const workflowQueries: Array<string> = [];
+      const botCalls: Array<{
+        readonly action: "pause" | "resume" | "away";
+        readonly durationMinutes?: number;
+      }> = [];
+      const spokenTexts: Array<string> = [];
+      let llmCalls = 0;
+
+      const boundDeps: OrbisVoiceSocketDeps = {
+        serverSettings: { getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS) },
+        textGeneration: {
+          generateTranscriptionPostProcessing: () =>
+            Effect.sync(() => {
+              llmCalls += 1;
+              return { transcription: "unexpected llm" };
+            }),
+        },
+        tts: {
+          synthesize: (input) =>
+            Effect.sync(() => {
+              spokenTexts.push(input.text);
+              return {
+                bytes: new TextEncoder().encode(`tts:${input.text}`),
+                mimeType: "audio/mpeg",
+                fileName: "voice.mp3",
+                isOpus: false,
+                engine: "edge",
+                language: input.language === "id" ? "id" : "en",
+                voiceId: "en-US-AvaMultilingualNeural",
+              };
+            }),
+        },
+        runAutomationFlowByName: (query) =>
+          Effect.sync(() => {
+            workflowQueries.push(query);
+            if (query === "unknown flow") {
+              return null;
+            }
+            return { matchedName: "Morning Brief", status: "running" };
+          }),
+        controlWhatsAppBot: (input) =>
+          Effect.sync(() => {
+            botCalls.push(input);
+            if (input.action === "pause") {
+              return { summary: "Bot WhatsApp dijeda." };
+            }
+            if (input.action === "away") {
+              return {
+                summary:
+                  input.durationMinutes !== undefined
+                    ? `Mode away WhatsApp aktif selama ${input.durationMinutes} menit.`
+                    : "Mode away WhatsApp aktif.",
+              };
+            }
+            return { summary: "WhatsApp bot resumed." };
+          }),
+      };
+
+      const harness = yield* makeMockSocketHarness();
+      yield* runOrbisVoiceSocket(harness.socket, boundDeps).pipe(Effect.scoped, Effect.forkScoped);
+
+      yield* harness.sendJson({ type: "start", language: "auto", voiceReply: true });
+      yield* harness.collectUntil(
+        (f) => f.kind === "text" && f.event.type === "state" && f.event.phase === "listening",
+      );
+
+      // 1. Indonesian workflow trigger (even when name matches "morning brief")
+      yield* harness.sendJson({
+        type: "utterance_text",
+        turnId: 1,
+        text: "jalankan workflow morning brief",
+      });
+      const wfIdFrames = yield* harness.collectUntil(
+        (f) =>
+          f.kind === "text" &&
+          f.event.type === "state" &&
+          f.event.phase === "listening" &&
+          f.event.turnId === 1,
+      );
+      expect(workflowQueries[0]).toBe("morning brief");
+      expect(wfIdFrames).toContainEqual({
+        kind: "text",
+        event: { type: "tool_pill", turnId: 1, label: "Workflow", status: "done" },
+      });
+      expect(wfIdFrames).toContainEqual({
+        kind: "text",
+        event: {
+          type: "assistant_delta",
+          turnId: 1,
+          text: "Workflow Morning Brief dijalankan, status running.",
+          final: true,
+        },
+      });
+      expect(wfIdFrames).toContainEqual(
+        expect.objectContaining({
+          kind: "text",
+          event: expect.objectContaining({ type: "turn_done", turnId: 1, fastPath: true }),
+        }),
+      );
+
+      // 2. Unmatched workflow fallback (English)
+      yield* harness.sendJson({
+        type: "utterance_text",
+        turnId: 2,
+        text: "run workflow unknown flow",
+      });
+      const wfUnmatchedFrames = yield* harness.collectUntil(
+        (f) =>
+          f.kind === "text" &&
+          f.event.type === "state" &&
+          f.event.phase === "listening" &&
+          f.event.turnId === 2,
+      );
+      expect(workflowQueries[1]).toBe("unknown flow");
+      expect(wfUnmatchedFrames).toContainEqual({
+        kind: "text",
+        event: { type: "tool_pill", turnId: 2, label: "Workflow", status: "done" },
+      });
+      expect(wfUnmatchedFrames).toContainEqual({
+        kind: "text",
+        event: {
+          type: "assistant_delta",
+          turnId: 2,
+          text: "No workflow matched unknown flow.",
+          final: true,
+        },
+      });
+
+      // 3. WhatsApp bot pause (Indonesian)
+      yield* harness.sendJson({
+        type: "utterance_text",
+        turnId: 3,
+        text: "matikan bot wa",
+      });
+      const pauseFrames = yield* harness.collectUntil(
+        (f) =>
+          f.kind === "text" &&
+          f.event.type === "state" &&
+          f.event.phase === "listening" &&
+          f.event.turnId === 3,
+      );
+      expect(botCalls[0]).toEqual({ action: "pause" });
+      expect(pauseFrames).toContainEqual({
+        kind: "text",
+        event: { type: "tool_pill", turnId: 3, label: "WhatsApp Bot", status: "done" },
+      });
+      expect(pauseFrames).toContainEqual({
+        kind: "text",
+        event: {
+          type: "assistant_delta",
+          turnId: 3,
+          text: "Bot WhatsApp dijeda.",
+          final: true,
+        },
+      });
+
+      // 4. WhatsApp away mode with duration (Indonesian)
+      yield* harness.sendJson({
+        type: "utterance_text",
+        turnId: 4,
+        text: "nyalakan mode away wa 2 jam",
+      });
+      const awayFrames = yield* harness.collectUntil(
+        (f) =>
+          f.kind === "text" &&
+          f.event.type === "state" &&
+          f.event.phase === "listening" &&
+          f.event.turnId === 4,
+      );
+      expect(botCalls[1]).toEqual({ action: "away", durationMinutes: 120 });
+      expect(awayFrames).toContainEqual({
+        kind: "text",
+        event: {
+          type: "assistant_delta",
+          turnId: 4,
+          text: "Mode away WhatsApp aktif selama 120 menit.",
+          final: true,
+        },
+      });
+
+      // 5. WhatsApp resume (English)
+      yield* harness.sendJson({
+        type: "utterance_text",
+        turnId: 5,
+        text: "resume whatsapp bot",
+      });
+      const resumeFrames = yield* harness.collectUntil(
+        (f) =>
+          f.kind === "text" &&
+          f.event.type === "state" &&
+          f.event.phase === "listening" &&
+          f.event.turnId === 5,
+      );
+      expect(botCalls[2]).toEqual({ action: "resume" });
+      expect(resumeFrames).toContainEqual({
+        kind: "text",
+        event: {
+          type: "assistant_delta",
+          turnId: 5,
+          text: "WhatsApp bot resumed.",
+          final: true,
+        },
+      });
+
+      expect(llmCalls).toBe(0);
+      expect(spokenTexts).toContain("Workflow Morning Brief dijalankan, status running.");
+      expect(spokenTexts).toContain("Mode away WhatsApp aktif selama 120 menit.");
+
+      // 6. Unbound services fallback gracefully without crashing or hitting LLM
+      const unboundHarness = yield* makeMockSocketHarness();
+      yield* runOrbisVoiceSocket(unboundHarness.socket, {
+        serverSettings: { getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS) },
+      }).pipe(Effect.scoped, Effect.forkScoped);
+
+      yield* unboundHarness.sendJson({ type: "start", language: "auto", voiceReply: false });
+      yield* unboundHarness.collectUntil(
+        (f) => f.kind === "text" && f.event.type === "state" && f.event.phase === "listening",
+      );
+
+      yield* unboundHarness.sendJson({
+        type: "utterance_text",
+        turnId: 1,
+        text: "jalankan workflow daily digest",
+      });
+      const unboundWfFrames = yield* unboundHarness.collectUntil(
+        (f) =>
+          f.kind === "text" &&
+          f.event.type === "state" &&
+          f.event.phase === "listening" &&
+          f.event.turnId === 1,
+      );
+      expect(unboundWfFrames).toContainEqual({
+        kind: "text",
+        event: { type: "tool_pill", turnId: 1, label: "Workflow", status: "done" },
+      });
+      expect(unboundWfFrames).toContainEqual({
+        kind: "text",
+        event: {
+          type: "assistant_delta",
+          turnId: 1,
+          text: "Layanan automasi workflow belum aktif.",
+          final: true,
+        },
+      });
+
+      yield* unboundHarness.sendJson({
+        type: "utterance_text",
+        turnId: 2,
+        text: "pause whatsapp bot",
+      });
+      const unboundBotFrames = yield* unboundHarness.collectUntil(
+        (f) =>
+          f.kind === "text" &&
+          f.event.type === "state" &&
+          f.event.phase === "listening" &&
+          f.event.turnId === 2,
+      );
+      expect(unboundBotFrames).toContainEqual({
+        kind: "text",
+        event: { type: "tool_pill", turnId: 2, label: "WhatsApp Bot", status: "done" },
+      });
+      expect(unboundBotFrames).toContainEqual({
+        kind: "text",
+        event: {
+          type: "assistant_delta",
+          turnId: 2,
+          text: "WhatsApp bot control service is unavailable.",
+          final: true,
+        },
+      });
+
+      // 7. Callback error fallback emits error tool_pill and graceful bilingual reply
+      const failingHarness = yield* makeMockSocketHarness();
+      yield* runOrbisVoiceSocket(failingHarness.socket, {
+        serverSettings: { getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS) },
+        runAutomationFlowByName: () => Effect.fail({ _tag: "WorkflowTestError", message: "boom" }),
+        controlWhatsAppBot: () =>
+          Effect.fail({ _tag: "WhatsAppTestError", message: "gateway offline" }),
+      }).pipe(Effect.scoped, Effect.forkScoped);
+
+      yield* failingHarness.sendJson({ type: "start", language: "auto", voiceReply: false });
+      yield* failingHarness.collectUntil(
+        (f) => f.kind === "text" && f.event.type === "state" && f.event.phase === "listening",
+      );
+
+      yield* failingHarness.sendJson({
+        type: "utterance_text",
+        turnId: 1,
+        text: "trigger automation pr diagnose",
+      });
+      const failWfFrames = yield* failingHarness.collectUntil(
+        (f) =>
+          f.kind === "text" &&
+          f.event.type === "state" &&
+          f.event.phase === "listening" &&
+          f.event.turnId === 1,
+      );
+      expect(failWfFrames).toContainEqual({
+        kind: "text",
+        event: { type: "tool_pill", turnId: 1, label: "Workflow", status: "error" },
+      });
+      expect(failWfFrames).toContainEqual({
+        kind: "text",
+        event: {
+          type: "assistant_delta",
+          turnId: 1,
+          text: "Unable to run workflow pr diagnose right now.",
+          final: true,
+        },
+      });
+
+      yield* failingHarness.sendJson({
+        type: "utterance_text",
+        turnId: 2,
+        text: "matikan bot wa",
+      });
+      const failBotFrames = yield* failingHarness.collectUntil(
+        (f) =>
+          f.kind === "text" &&
+          f.event.type === "state" &&
+          f.event.phase === "listening" &&
+          f.event.turnId === 2,
+      );
+      expect(failBotFrames).toContainEqual({
+        kind: "text",
+        event: { type: "tool_pill", turnId: 2, label: "WhatsApp Bot", status: "error" },
+      });
+      expect(failBotFrames).toContainEqual({
+        kind: "text",
+        event: {
+          type: "assistant_delta",
+          turnId: 2,
+          text: "Gagal mengubah status bot WhatsApp.",
+          final: true,
+        },
+      });
     }),
 );

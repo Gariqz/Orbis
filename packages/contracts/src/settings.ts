@@ -17,6 +17,7 @@ import {
   ForwardCompatibleNullable,
   ForwardCompatibleOptional,
   OmittedWhenNull,
+  PortSchema,
   ProjectId,
   ThreadId,
   TrimmedNonEmptyString,
@@ -78,6 +79,7 @@ import {
   OrbisVoiceLanguage,
   OrbisVoiceMode,
 } from "./orbisVoice.ts";
+import { DEFAULT_WHATSAPP_AUTO_REPLY, WhatsAppAutoReplyConfig } from "./whatsappBot.ts";
 
 export const TimestampFormat = Schema.Literals(["locale", "12-hour", "24-hour"]);
 export type TimestampFormat = typeof TimestampFormat.Type;
@@ -1963,6 +1965,9 @@ export const WhatsAppGatewayConfig = Schema.Struct({
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   selfChatOnly: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   allowedPhoneNumbers: GatewayAllowlist.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  autoReply: WhatsAppAutoReplyConfig.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_WHATSAPP_AUTO_REPLY)),
+  ),
 });
 export type WhatsAppGatewayConfig = typeof WhatsAppGatewayConfig.Type;
 
@@ -2141,6 +2146,31 @@ export const OrbisVoiceConfig = Schema.Struct({
 });
 export type OrbisVoiceConfig = typeof OrbisVoiceConfig.Type;
 export const DEFAULT_ORBIS_VOICE: OrbisVoiceConfig = Schema.decodeSync(OrbisVoiceConfig)({});
+
+export const EmailGatewayConfig = Schema.Struct({
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  imapHost: TrimmedString.check(Schema.isMaxLength(255)).pipe(
+    Schema.withDecodingDefault(Effect.succeed("")),
+  ),
+  imapPort: PortSchema.pipe(Schema.withDecodingDefault(Effect.succeed(993))),
+  smtpHost: TrimmedString.check(Schema.isMaxLength(255)).pipe(
+    Schema.withDecodingDefault(Effect.succeed("")),
+  ),
+  smtpPort: PortSchema.pipe(Schema.withDecodingDefault(Effect.succeed(465))),
+  username: TrimmedString.check(Schema.isMaxLength(320)).pipe(
+    Schema.withDecodingDefault(Effect.succeed("")),
+  ),
+  password: SettingsSecretValue.pipe(secretSetting, Schema.withDecodingDefault(Effect.succeed(""))),
+  mailbox: TrimmedNonEmptyString.check(Schema.isMaxLength(120)).pipe(
+    Schema.withDecodingDefault(Effect.succeed("INBOX")),
+  ),
+  maxDigestEmails: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 50 })).pipe(
+    Schema.withDecodingDefault(Effect.succeed(15)),
+  ),
+  requireApprovalBeforeSend: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+});
+export type EmailGatewayConfig = typeof EmailGatewayConfig.Type;
+export const DEFAULT_EMAIL_GATEWAY: EmailGatewayConfig = Schema.decodeSync(EmailGatewayConfig)({});
 
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
@@ -2440,6 +2470,9 @@ export const ServerSettings = Schema.Struct({
   ),
   orbisVoice: OrbisVoiceConfig.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_ORBIS_VOICE)),
+  ),
+  emailGateway: EmailGatewayConfig.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_EMAIL_GATEWAY)),
   ),
 });
 export type ServerSettings = typeof ServerSettings.Type;
@@ -2856,6 +2889,7 @@ export const ServerSettingsPatch = Schema.Struct({
   calendar: Schema.optionalKey(CalendarConfig),
   proactivePredictions: Schema.optionalKey(ProactivePredictionsConfig),
   orbisVoice: Schema.optionalKey(OrbisVoiceConfig),
+  emailGateway: Schema.optionalKey(EmailGatewayConfig),
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 

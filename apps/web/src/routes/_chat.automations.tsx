@@ -14,6 +14,8 @@ const decodeScheduledTaskId = Schema.decodeUnknownOption(ScheduledTaskId);
 const decodeThreadId = Schema.decodeUnknownOption(ThreadId);
 
 const AUTOMATION_TABS = new Set<AutomationsTab>([
+  "flows",
+  "skills",
   "schedules",
   "hooks",
   "backlog",

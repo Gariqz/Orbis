@@ -25,6 +25,7 @@ import { SheetHeader } from "../../components/ui/SheetHeader";
 import { StatusPill, type StatusTone } from "../../components/StatusPill";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { SkillForgeSection } from "./SkillForgeSection";
 
 type MemoryProposalsRouteParams = { readonly environmentId: EnvironmentId };
 
@@ -89,8 +90,10 @@ export function MemoryProposalsSheet({ route }: StaticScreenProps<MemoryProposal
   const [resolvingId, setResolvingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [skillRefreshNonce, setSkillRefreshNonce] = useState(0);
 
   const loadProposals = async () => {
+    setSkillRefreshNonce((prev) => prev + 1);
     if (!canListProposals || loading) return;
     setLoading(true);
     setError(null);
@@ -276,6 +279,8 @@ export function MemoryProposalsSheet({ route }: StaticScreenProps<MemoryProposal
               <T>Approved notes are written directly to their target Obsidian memory file.</T>
             </Text>
           ) : null}
+
+          <SkillForgeSection environmentId={environmentId} refreshNonce={skillRefreshNonce} />
         </ScrollView>
       </ScreenContent>
     </View>

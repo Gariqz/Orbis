@@ -9595,6 +9595,41 @@
   "d957b9815c759f77": ["Remove ", ["entry"]],
   "4bc12bd91c28bd98": "Empty allowlist. Use a pairing code or add an ID below.",
   "2fcf244ec261b981": [["count"], " mapped"],
+  "a7fd4ceb2373c8ae": "Ungelesene E-Mail-Zusammenfassung konnte nicht geladen werden.",
+  "e9df12deb3cebea9": "Ausstehende E-Mail-Entwürfe konnten nicht geladen werden.",
+  "ae02ae7d6731fb7d": "E-Mail-Entwurf genehmigt und gesendet.",
+  "bc132a6567a035b0": "E-Mail-Entwurf genehmigt.",
+  "b28a58afd29ea4b6": "E-Mail-Entwurf konnte nicht genehmigt und gesendet werden.",
+  "49d2b111f19416e9": "E-Mail-Entwurf verworfen.",
+  "b77c8039696c0da8": "E-Mail-Entwurf konnte nicht verworfen werden.",
+  "0325345a208bc875": "Aktiv",
+  "91128d97e7f7dcd9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ungelesen"],
+        "other": [["count"], " ungelesen"]
+      }
+    ]
+  ],
+  "1570c68c9c7d8edf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Entwurf"],
+        "other": [["count"], " Entwürfe"]
+      }
+    ]
+  ],
+  "793690f53e1407cd": "(Kein Betreff)",
+  "64d1dfb5a27d9ad1": "Unbekannter Absender",
+  "915c92ecde05b381": "Ausstehend",
+  "3b3c0a11eb76eb3e": "E-Mail-Antwort vor dem Senden bearbeiten…",
+  "a4538ade805ee433": ["E-Mail-Antwortentwurf für ", ["recipient"]],
+  "9baacd9e5d0ae962": "Genehmigen & senden",
+  "30744965b7824336": "Aus",
   "5be5385fb53d9c18": "Failed to refresh messaging gateway status.",
   "c15f399f274d4853": "Failed to load messaging gateway status.",
   "d80e22b6a7572a65": "Permission required to update gateway settings.",
@@ -9716,6 +9751,16 @@
       "v": "v"
     }
   ],
+  "f7698b98f3b44a48": "E-Mail-Digest & Entwürfe",
+  "2eb8e3d615a813a6": "Vorschau ungelesener E-Mails und genehmigungspflichtige Antwortentwürfe.",
+  "1267bf03beb0bb3f": "Ungelesener Digest",
+  "5a4587aa76753990": "Leseberechtigung erforderlich, um den ungelesenen E-Mail-Digest anzuzeigen.",
+  "2f8c254e6a9a6364": "Keine ungelesenen E-Mails im Digest.",
+  "5266fefe41f92444": "Ausstehende E-Mail-Entwürfe",
+  "f7bba14231672e8e": "Leseberechtigung erforderlich, um ausstehende E-Mail-Entwürfe anzuzeigen.",
+  "9bdadb1120046ab8": "Keine ausstehenden E-Mail-Entwürfe.",
+  "415111917684d5e8": "E-Mail-Entwürfe erfordern vor dem Senden immer eine manuelle Genehmigung.",
+  "9dc5cc7485ba6ed1": "Das E-Mail-Gateway ist deaktiviert.",
   "27466aeeff56956a": [["environment"], " aktualisieren?"],
   "c3e3275eb18a9258": [
     ["product"],
@@ -10097,7 +10142,6 @@
   "3a062e698b951ddc": "Projekt nicht verfügbar",
   "ee4d104c54e60bd3": "Agenten",
   "eb11b8dd6edf6556": [["count"], "/4 active"],
-  "30744965b7824336": "Aus",
   "6714f9a08ce3cb8c": "Schnellerfassung & Übersicht",
   "6eefc4a4a2fea182": "Code",
   "3da73251e71a30f9": "Archivieren",
@@ -10495,6 +10539,51 @@
   "de8c535b20542f32": "Vergessen",
   "c067130b3f0daf9d": [["title"], " vergessen"],
   "a71ffae963a09dca": "Einstellung auswählen",
+  "4c94383efdc427c7": "SkillForge-Skills konnten nicht geladen werden.",
+  "767a320e798205c1": "Benutzer-Stilprofil konnte nicht geladen werden.",
+  "d7053435450e4dec": [["skill"], " aktiviert."],
+  "adf0ad8056851a7c": [["skill"], " deaktiviert."],
+  "9a9a5765a9b7e45b": "Skill-Status konnte nicht aktualisiert werden.",
+  "0d4d8b7a012f5866": "Benutzer-Stilprofil zurückgesetzt.",
+  "ec03497e5c8f1329": "Benutzer-Stilprofil konnte nicht zurückgesetzt werden.",
+  "548e496bdd28d5f6": "automatisch",
+  "4d55c0aca433e3df": "prägnant",
+  "b35f3e01cce70c76": "Zurücksetzen",
+  "55673da035cedbb9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Präferenz"],
+        "other": [["count"], " Präferenzen"]
+      }
+    ]
+  ],
+  "1b860f77fd99f982": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " aktiv"],
+        "other": [["count"], " aktiv"]
+      }
+    ]
+  ],
+  "ee8a50baafe9ff65": [["skill"], " aktivieren"],
+  "ec88119e5d2dfbe2": "Global",
+  "a0d235e2e38f9a13": "Manuell",
+  "0de5bb0237ad2aac": "Importiert",
+  "ee381b7f399a3ed4": "Benutzer-Stilprofil",
+  "d43a0ef5910fec2b": "Gelernte Sprach-, Tonfall- und Coding-Präferenzen.",
+  "d4ef042e69448622": "Leseberechtigung erforderlich, um dein Benutzer-Stilprofil anzuzeigen.",
+  "c83788ca8159fc77": "Bevorzugte Sprache",
+  "90c95fa08e157642": "Antworttonfall",
+  "52e7a0a5e08ed083": "Coding-Präferenzen",
+  "80433932148cae65": "Noch keine Coding-Präferenzen erfasst.",
+  "21df9a98833cc317": "SkillForge-Skills",
+  "f01cee34912cbc8f": "Wiederverwendbare Orbis-Skills für diese Umgebung umschalten.",
+  "cb75fe2462ff8057": "Leseberechtigung erforderlich, um SkillForge-Skills anzuzeigen.",
+  "4d4632dfed213245": "Noch keine SkillForge-Skills verfügbar.",
   "75ade74292559f5e": "Oben",
   "0406a08168fb1f93": "Mitte",
   "a115c2a37255cde3": "Unten",
@@ -10601,6 +10690,49 @@
     },
     " % Fehler)"
   ],
+  "7ce711fbdeacc7ab": "WhatsApp-Kontakte konnten nicht geladen werden.",
+  "07e9a3258ab89bbb": "Ausstehende WhatsApp-Entwürfe konnten nicht geladen werden.",
+  "963cd46de2035c43": "WhatsApp-KI-Bot pausiert.",
+  "139aea1aa9c6dee3": "WhatsApp-KI-Bot fortgesetzt.",
+  "83540610c3038564": "Pausenstatus des WhatsApp-KI-Bots konnte nicht aktualisiert werden.",
+  "5bea78f1518c3ce4": "Entwurf genehmigt und gesendet.",
+  "7ba993083ec493fb": "Entwurf genehmigt.",
+  "58d15d2bebe5b020": "WhatsApp-Entwurf konnte nicht genehmigt werden.",
+  "07c062b7b9882e1a": "Entwurf verworfen.",
+  "c8cce15aaf001f5f": "WhatsApp-Entwurf konnte nicht verworfen werden.",
+  "583daad11319ef39": ["KI-Antworten für ", ["contact"], " für 15 Minuten pausiert."],
+  "9e2401a58cee96bd": "WhatsApp-Kontakt konnte nicht übernommen werden.",
+  "2a6dbe4880937e3f": ["KI-Antworten für ", ["contact"], " pausiert."],
+  "c74df90e3ac40c20": ["KI-Antworten für ", ["contact"], " fortgesetzt."],
+  "37eafa1909913ca8": "Pausenstatus des Kontakts konnte nicht aktualisiert werden.",
+  "13a0275eec9f1e5e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " eskaliert"],
+        "other": [["count"], " eskaliert"]
+      }
+    ]
+  ],
+  "daafb3f8781281a0": "Bot fortsetzen",
+  "f4bcfe86e6d23a47": "Bot pausieren",
+  "6bc87d92b37ee1d2": "Eskaliert",
+  "014c36b25f0c7e08": "Antwort vor dem Senden bearbeiten…",
+  "4e671c082e37743c": ["Antwortentwurf für ", ["contact"]],
+  "01dbe92eeca5fe87": "Übernehmen (15 Min.)",
+  "93efe2d31392f93f": "Pausiert",
+  "fbaf2d192cab80c5": ["KI-Bot für ", ["contact"], " fortsetzen"],
+  "b4f953c66d5548fb": ["KI-Bot für ", ["contact"], " pausieren"],
+  "4ee3712aa7bbd0ba": "WhatsApp-KI-Bot",
+  "35164a8ad9dca0c8": "Entwurfsgenehmigung, Eskalationswarnungen und schnelle Übernahme.",
+  "c3088442e568a63d": "Ausstehende Entwürfe",
+  "275a73c455f2cb4b": "Leseberechtigung erforderlich, um ausstehende WhatsApp-Entwürfe anzuzeigen.",
+  "56c9f9a886eb2e72": "Keine ausstehenden oder eskalierten Entwürfe.",
+  "79efdfe479506c88": "Letzte Kontakte",
+  "49f971e56345ccb6": "Leseberechtigung erforderlich, um aktuelle WhatsApp-Kontakte anzuzeigen.",
+  "a76e2781a8274d7a": "Noch keine aktuellen WhatsApp-Bot-Kontakte.",
+  "189fd06cab85c0d3": "Never-Read-Kontakte (Partner/Familie) werden von der Privacy Firewall immer strikt blockiert.",
   "1fb72ef67210fc7b": "Gib einen Namen für dieses Konto ein.",
   "a51bc05af73b61af": [
     "Gib den ",
@@ -12638,11 +12770,11 @@
   "26fd3bee79115f93": "Zeigt die Diktiersteuerung an",
   "c43ff42b3f7fabea": "Blendet die Diktiersteuerung aus",
   "6cd19936ba9f9f89": "Diktieren wiederholen",
+  "767d3d11bf728ba2": "Mikrofonaufnahme konnte nicht gestartet werden.",
+  "09317b56bd82f55d": "Erlaube den Mikrofonzugriff in den Einstellungen, um mit Orbis zu sprechen.",
   "8509455296203716": "Verbindung zu Orbis Live in dieser Umgebung fehlgeschlagen.",
   "fd46c9e6a29505d5": "Aufgenommenes Audio konnte nicht gesendet werden.",
   "b85745c2f918bf4c": "Die aufgenommene Audiodatei war leer oder hat das Größenlimit überschritten.",
-  "767d3d11bf728ba2": "Mikrofonaufnahme konnte nicht gestartet werden.",
-  "09317b56bd82f55d": "Erlaube den Mikrofonzugriff in den Einstellungen, um mit Orbis zu sprechen.",
   "e3d47e6f9ade5d03": "Keine Umgebung gekoppelt",
   "dfbb301a7642e809": "Umgebung getrennt",
   "727fa7d7bb23a75d": "Aufnahme… zum Senden auf Mikrofon tippen",

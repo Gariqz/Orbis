@@ -11,7 +11,12 @@ import * as VerificationRunner from "./workspace/VerificationRunner.ts";
 import * as CostBudgetGuard from "./workspace/CostBudgetGuard.ts";
 import * as ApprovalGatewayService from "./workspace/ApprovalGatewayService.ts";
 import * as ChannelGatewayService from "./workspace/ChannelGatewayService.ts";
+import * as EmailGatewayService from "./workspace/EmailGatewayService.ts";
 import * as SelfImprovingMemoryService from "./workspace/SelfImprovingMemoryService.ts";
+import * as SkillForgeService from "./workspace/SkillForgeService.ts";
+import * as WhatsAppAutoReplyService from "./workspace/WhatsAppAutoReplyService.ts";
+import * as AutomationFlowService from "./automations/AutomationFlowService.ts";
+import * as FolderWatchTriggerService from "./automations/FolderWatchTriggerService.ts";
 import * as VerificationLoopService from "./orchestration-v2/VerificationLoopService.ts";
 import * as HarnessPipelineService from "./orchestration-v2/HarnessPipelineService.ts";
 import * as RepoMapService from "./workspace/RepoMapService.ts";
@@ -41,10 +46,12 @@ import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import {
   FetchHttpClient,
@@ -91,7 +98,7 @@ import * as ImageGenerationService from "./media/ImageGenerationService.ts";
 import { speechHttpApiLayer } from "./speech/http.ts";
 import { speechStreamRouteLayer } from "./speech/stream.ts";
 import * as OrbisVoiceAgentService from "./voice/OrbisVoiceAgentService.ts";
-import { orbisVoiceRouteLayer } from "./voice/OrbisVoiceSocket.ts";
+import { type OrbisVoiceSocketDeps, makeOrbisVoiceRouteLayer } from "./voice/OrbisVoiceSocket.ts";
 import * as PullRequestProviderRegistry from "./pullRequest/PullRequestProviderRegistry.ts";
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
 import * as IssueService from "./issue/IssueService.ts";
@@ -813,6 +820,9 @@ const layerLifeAndPrivacyServices = Layer.mergeAll(
   ProactivePredictionService.layer,
   TimeTravelRecallService.layer,
   EphemeralClipboardService.layer,
+  WhatsAppAutoReplyService.layer,
+  SkillForgeService.layer,
+  EmailGatewayService.layer,
 ).pipe(Layer.provideMerge(Layer.mergeAll(PrivacyFirewallService.layer, CalendarService.layer)));
 
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
@@ -1048,9 +1058,33 @@ const layerBindAutomationDelivery = Layer.effectDiscard(
   }),
 );
 
+const layerBindWhatsAppAutoReply = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const autoReplyOpt = yield* Effect.serviceOption(
+      WhatsAppAutoReplyService.WhatsAppAutoReplyService,
+    );
+    const channelOpt = yield* Effect.serviceOption(ChannelGatewayService.ChannelGatewayService);
+    const memoryOpt = yield* Effect.serviceOption(
+      SelfImprovingMemoryService.SelfImprovingMemoryService,
+    );
+    const textGenOpt = yield* Effect.serviceOption(TextGeneration.TextGeneration);
+    if (Option.isNone(autoReplyOpt) || Option.isNone(channelOpt)) return;
+    yield* autoReplyOpt.value.bindTransport({
+      sendWhatsAppReply: (jid, text, options) =>
+        channelOpt.value.sendWhatsAppReply(jid, text, options),
+      sendTyping: (jid) => channelOpt.value.sendWhatsAppTyping(jid),
+      sendSelfChatNotification: (text) => channelOpt.value.sendWhatsAppSelfNotification(text),
+      ...(Option.isSome(memoryOpt) ? { selfImprovingMemory: memoryOpt.value } : {}),
+      ...(Option.isSome(textGenOpt) ? { textGeneration: textGenOpt.value } : {}),
+    });
+  }),
+);
+
 const layerRuntimeDependencies = Layer.mergeAll(
   layerBindAutomationDelivery,
+  layerBindWhatsAppAutoReply,
   OrbisVoiceAgentService.layer,
+  AutomationFlowService.layer.pipe(Layer.provideMerge(FolderWatchTriggerService.layer)),
 ).pipe(Layer.provideMerge(layerRuntimeDependenciesBase));
 
 const PauseAutomationsBody = Schema.Struct({
@@ -1105,6 +1139,66 @@ const layerCommandReadiness = HttpRouter.middleware(
   { global: true },
 );
 
+const layerOrbisVoiceWiredRoutes = Layer.unwrap(
+  Effect.gen(function* () {
+    const routeScope = yield* Scope.Scope;
+    const automationFlowsOpt = yield* Effect.serviceOption(
+      AutomationFlowService.AutomationFlowService,
+    );
+    const whatsAppAutoReplyOpt = yield* Effect.serviceOption(
+      WhatsAppAutoReplyService.WhatsAppAutoReplyService,
+    );
+
+    let awayResumeFiber: Fiber.Fiber<void, never> | null = null;
+    const interruptAwayResumeFiber = Effect.gen(function* () {
+      if (awayResumeFiber !== null) {
+        const prev = awayResumeFiber;
+        awayResumeFiber = null;
+        yield* Fiber.interrupt(prev).pipe(Effect.ignore);
+      }
+    });
+
+    const runAutomationFlowByName: OrbisVoiceSocketDeps["runAutomationFlowByName"] = Option.isSome(
+      automationFlowsOpt,
+    )
+      ? (query) => automationFlowsOpt.value.runByName(query)
+      : undefined;
+
+    const controlWhatsAppBot: OrbisVoiceSocketDeps["controlWhatsAppBot"] = Option.isSome(
+      whatsAppAutoReplyOpt,
+    )
+      ? (input) =>
+          Effect.gen(function* () {
+            const wa = whatsAppAutoReplyOpt.value;
+            yield* interruptAwayResumeFiber;
+            if (input.action === "pause") {
+              yield* wa.setGlobalPause({ paused: true });
+              return { summary: "WhatsApp bot paused." };
+            }
+            if (input.action === "resume") {
+              yield* wa.setGlobalPause({ paused: false });
+              return { summary: "WhatsApp bot resumed." };
+            }
+            yield* wa.setGlobalPause({ paused: true });
+            if (input.durationMinutes !== undefined) {
+              const durationMinutes = input.durationMinutes;
+              awayResumeFiber = yield* Effect.sleep(Duration.minutes(durationMinutes)).pipe(
+                Effect.andThen(wa.setGlobalPause({ paused: false })),
+                Effect.ignoreCause,
+                Effect.forkIn(routeScope),
+              );
+              return {
+                summary: `WhatsApp away mode enabled for ${durationMinutes} minutes.`,
+              };
+            }
+            return { summary: "WhatsApp away mode enabled." };
+          })
+      : undefined;
+
+    return makeOrbisVoiceRouteLayer({ runAutomationFlowByName, controlWhatsAppBot });
+  }),
+).pipe(Layer.provide(TtsService.layer));
+
 const layerMakeRoutes = Layer.mergeAll(
   Layer.mergeAll(
     HttpApiBuilder.layer(EnvironmentHttpApi).pipe(
@@ -1136,7 +1230,7 @@ const layerMakeRoutes = Layer.mergeAll(
     WorkspaceUpload.layer,
     Ws.layer,
     speechStreamRouteLayer,
-    orbisVoiceRouteLayer.pipe(Layer.provide(TtsService.layer)),
+    layerOrbisVoiceWiredRoutes,
   ),
   McpHttpServer.layer.pipe(
     Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),

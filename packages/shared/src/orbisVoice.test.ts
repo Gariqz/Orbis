@@ -11,6 +11,7 @@ import {
   isHallucinatedTranscript,
   matchOrbisWakeWord,
   ORBIS_VOICE_MAX_HISTORY_TURNS,
+  parseOrbisVoiceWorkflowIntent,
   parseVoiceApprovalDecision,
   pcm16ToFloat32,
   splitSpeechClauses,
@@ -544,5 +545,134 @@ describe("buildOrbisConversationPrompt", () => {
     expect(prompt).toContain("User: pesan user 3");
     expect(prompt).toContain("Orbis: balasan orbis 12");
     expect(prompt).toContain("<user_message>\nlanjutkan yang tadi\n</user_message>");
+  });
+});
+
+describe("parseOrbisVoiceWorkflowIntent", () => {
+  it("parses Indonesian and English named workflow triggers", () => {
+    expect(parseOrbisVoiceWorkflowIntent("jalankan workflow morning brief")).toEqual({
+      kind: "run_workflow",
+      query: "morning brief",
+    });
+    expect(parseOrbisVoiceWorkflowIntent("jalanin automasi daily digest")).toEqual({
+      kind: "run_workflow",
+      query: "daily digest",
+    });
+    expect(parseOrbisVoiceWorkflowIntent("run workflow morning brief")).toEqual({
+      kind: "run_workflow",
+      query: "morning brief",
+    });
+    expect(parseOrbisVoiceWorkflowIntent("trigger automation pr diagnose")).toEqual({
+      kind: "run_workflow",
+      query: "pr diagnose",
+    });
+    expect(parseOrbisVoiceWorkflowIntent("execute flow expense digest")).toEqual({
+      kind: "run_workflow",
+      query: "expense digest",
+    });
+    expect(parseOrbisVoiceWorkflowIntent('tolong jalankan workflow: "repo sync"!')).toEqual({
+      kind: "run_workflow",
+      query: "repo sync",
+    });
+  });
+
+  it("returns null when workflow query is empty or utterance is unrelated", () => {
+    expect(parseOrbisVoiceWorkflowIntent("")).toBeNull();
+    expect(parseOrbisVoiceWorkflowIntent("   ")).toBeNull();
+    expect(parseOrbisVoiceWorkflowIntent("jalankan workflow")).toBeNull();
+    expect(parseOrbisVoiceWorkflowIntent("jalanin automasi   ")).toBeNull();
+    expect(parseOrbisVoiceWorkflowIntent("run automation")).toBeNull();
+    expect(parseOrbisVoiceWorkflowIntent("execute flow ...")).toBeNull();
+    expect(parseOrbisVoiceWorkflowIntent("jalankan test backend")).toBeNull();
+    expect(parseOrbisVoiceWorkflowIntent("kirim ke whatsapp laporan hari ini")).toBeNull();
+  });
+
+  it("parses WhatsApp bot pause, resume, and away mode in Indonesian and English", () => {
+    for (const phrase of [
+      "pause whatsapp bot",
+      "pause wa bot",
+      "matikan bot wa",
+      "jeda bot whatsapp",
+      "hentikan bot wa",
+    ]) {
+      expect(parseOrbisVoiceWorkflowIntent(phrase)).toEqual({
+        kind: "whatsapp_bot_mode",
+        action: "pause",
+      });
+    }
+
+    for (const phrase of [
+      "resume whatsapp bot",
+      "resume wa bot",
+      "hidupkan bot wa",
+      "nyalakan bot whatsapp",
+      "aktifkan lagi bot wa",
+    ]) {
+      expect(parseOrbisVoiceWorkflowIntent(phrase)).toEqual({
+        kind: "whatsapp_bot_mode",
+        action: "resume",
+      });
+    }
+
+    expect(parseOrbisVoiceWorkflowIntent("turn on whatsapp away mode")).toEqual({
+      kind: "whatsapp_bot_mode",
+      action: "away",
+    });
+    expect(parseOrbisVoiceWorkflowIntent("mode away wa")).toEqual({
+      kind: "whatsapp_bot_mode",
+      action: "away",
+    });
+  });
+
+  it("parses and clamps away mode duration in hours and minutes", () => {
+    expect(parseOrbisVoiceWorkflowIntent("nyalakan mode away wa 2 jam")).toEqual({
+      kind: "whatsapp_bot_mode",
+      action: "away",
+      durationMinutes: 120,
+    });
+    expect(parseOrbisVoiceWorkflowIntent("aktifkan mode away whatsapp 30 menit")).toEqual({
+      kind: "whatsapp_bot_mode",
+      action: "away",
+      durationMinutes: 30,
+    });
+    expect(parseOrbisVoiceWorkflowIntent("enable wa away mode for 2 hours")).toEqual({
+      kind: "whatsapp_bot_mode",
+      action: "away",
+      durationMinutes: 120,
+    });
+    expect(parseOrbisVoiceWorkflowIntent("set whatsapp away mode 1 hour")).toEqual({
+      kind: "whatsapp_bot_mode",
+      action: "away",
+      durationMinutes: 60,
+    });
+    expect(parseOrbisVoiceWorkflowIntent("nyalakan mode away wa 48 jam")).toEqual({
+      kind: "whatsapp_bot_mode",
+      action: "away",
+      durationMinutes: 1440,
+    });
+    expect(parseOrbisVoiceWorkflowIntent("aktifkan mode away wa 0 menit")).toEqual({
+      kind: "whatsapp_bot_mode",
+      action: "away",
+      durationMinutes: 1,
+    });
+  });
+
+  it("routes workflow and WhatsApp bot intents to fast_tier1 in classifyVoiceIntentTier", () => {
+    for (const phrase of [
+      "jalankan workflow morning brief",
+      "jalanin automasi daily digest",
+      "run workflow morning brief",
+      "trigger automation pr diagnose",
+      "execute flow expense digest",
+      "pause whatsapp bot",
+      "matikan bot wa",
+      "resume wa bot",
+      "aktifkan lagi bot wa",
+      "nyalakan mode away wa 2 jam",
+      "enable wa away mode for 2 hours",
+      "mode away wa",
+    ]) {
+      expect(classifyVoiceIntentTier(phrase)).toBe("fast_tier1");
+    }
   });
 });

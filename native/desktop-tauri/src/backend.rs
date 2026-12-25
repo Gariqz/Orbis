@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::ffi::OsString;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::net::TcpListener;
@@ -42,6 +43,30 @@ pub fn resolve_node_max_old_space_mb(raw: Option<&str>) -> u32 {
     raw.and_then(|value| value.trim().parse::<u32>().ok())
         .map(|mb| mb.clamp(MIN_NODE_MAX_OLD_SPACE_MB, MAX_NODE_MAX_OLD_SPACE_MB))
         .unwrap_or(DEFAULT_NODE_MAX_OLD_SPACE_MB)
+}
+
+pub fn resolve_compile_cache_dir(base_dir: &Path) -> PathBuf {
+    base_dir.join("cache").join("v8-compile-cache")
+}
+
+fn default_turbo_node_env<F>(
+    compile_cache_dir: &Path,
+    mut has_env: F,
+) -> Vec<(&'static str, OsString)>
+where
+    F: FnMut(&str) -> bool,
+{
+    let mut vars = Vec::new();
+    if !has_env("NODE_COMPILE_CACHE") {
+        vars.push((
+            "NODE_COMPILE_CACHE",
+            compile_cache_dir.as_os_str().to_os_string(),
+        ));
+    }
+    if !has_env("ORBIS_SQLITE_READER_WORKER") {
+        vars.push(("ORBIS_SQLITE_READER_WORKER", OsString::from("0")));
+    }
+    vars
 }
 
 pub fn backend_log_path(paths: &T3Paths) -> PathBuf {
@@ -550,6 +575,14 @@ impl BackendManager {
 
         if std::env::var_os("UV_THREADPOOL_SIZE").is_none() {
             cmd.env("UV_THREADPOOL_SIZE", "4");
+        }
+
+        let compile_cache_dir = resolve_compile_cache_dir(&paths.base_dir);
+        let _ = std::fs::create_dir_all(&compile_cache_dir);
+        for (key, value) in default_turbo_node_env(&compile_cache_dir, |name| {
+            std::env::var_os(name).is_some()
+        }) {
+            cmd.env(key, value);
         }
 
         if let Some(cfg) = os_control.filter(|c| c.port > 0 && !c.secret.is_empty()) {
@@ -1114,5 +1147,41 @@ mod tests {
         assert_eq!(resolve_node_max_old_space_mb(Some("16384")), 8192);
         assert_eq!(resolve_node_max_old_space_mb(Some("not-a-number")), 768);
         assert_eq!(resolve_node_max_old_space_mb(Some("")), 768);
+    }
+
+    #[test]
+    fn resolve_compile_cache_dir_appends_cache_v8_compile_cache() {
+        let base_dir = Path::new("/tmp/orbis-home");
+        assert_eq!(
+            resolve_compile_cache_dir(base_dir),
+            PathBuf::from("/tmp/orbis-home")
+                .join("cache")
+                .join("v8-compile-cache")
+        );
+    }
+
+    #[test]
+    fn default_turbo_node_env_respects_existing_overrides() {
+        let cache_dir = Path::new("/tmp/orbis-home/cache/v8-compile-cache");
+
+        assert_eq!(
+            default_turbo_node_env(cache_dir, |_| false),
+            vec![
+                ("NODE_COMPILE_CACHE", cache_dir.as_os_str().to_os_string()),
+                ("ORBIS_SQLITE_READER_WORKER", OsString::from("0")),
+            ]
+        );
+
+        assert_eq!(
+            default_turbo_node_env(cache_dir, |name| name == "NODE_COMPILE_CACHE"),
+            vec![("ORBIS_SQLITE_READER_WORKER", OsString::from("0"))]
+        );
+
+        assert_eq!(
+            default_turbo_node_env(cache_dir, |name| name == "ORBIS_SQLITE_READER_WORKER"),
+            vec![("NODE_COMPILE_CACHE", cache_dir.as_os_str().to_os_string())]
+        );
+
+        assert!(default_turbo_node_env(cache_dir, |_| true).is_empty());
     }
 }

@@ -8,8 +8,8 @@ import {
 } from "@t3tools/contracts";
 import type { AutomationRecipe } from "@t3tools/shared/harnessPacks";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { T, useGT } from "gt-react";
-import { PlusIcon } from "lucide-react";
+import { T, useGT, Var } from "gt-react";
+import { InboxIcon, PlusIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { isElectron } from "~/env";
@@ -24,6 +24,9 @@ import { MessagingGatewaysSettings } from "../settings/MessagingGatewaysSettings
 import { ScheduledTasksSettings } from "../settings/ScheduledTasksSettings";
 import { SettingsScopeProvider } from "../settings/SettingsScopeContext";
 import { TaskBacklogPanel, type EventHookPrefill } from "../settings/TaskBacklogPanel";
+import type { WhatsAppDraftCounts } from "../settings/WhatsAppBotPanel";
+import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SidebarInset } from "../ui/sidebar";
@@ -34,11 +37,21 @@ import {
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { AutomationFlowStudio } from "./AutomationFlowStudio";
 import { AutomationRecipesStrip } from "./AutomationRecipesStrip";
 import { BackgroundServiceCard } from "./BackgroundServiceCard";
+import { SkillForgeLibraryPanel } from "./SkillForgeLibraryPanel";
 import { LifeCapturePanel } from "../life/LifeCapturePanel";
 
-export type AutomationsTab = "schedules" | "hooks" | "backlog" | "history" | "channels" | "life";
+export type AutomationsTab =
+  | "flows"
+  | "skills"
+  | "schedules"
+  | "hooks"
+  | "backlog"
+  | "history"
+  | "channels"
+  | "life";
 
 export interface AutomationsSearch {
   readonly tab?: AutomationsTab | undefined;
@@ -66,12 +79,20 @@ export function AutomationsPage() {
       : (connected.find((entry) => entry.environmentId === primaryEnvironmentId)?.environmentId ??
         connected[0]?.environmentId);
 
-  const activeTab: AutomationsTab = search.tab ?? "schedules";
+  const activeTab: AutomationsTab =
+    search.tab ??
+    (search.new === true || search.taskId !== undefined || search.threadId !== undefined
+      ? "schedules"
+      : "flows");
   const [newTaskSignal, setNewTaskSignal] = useState(0);
   const [selectedRecipe, setSelectedRecipe] = useState<AutomationRecipe | null>(null);
   const [prefillHook, setPrefillHook] = useState<EventHookPrefill | null>(null);
   const [seenNewRoute, setSeenNewRoute] = useState(false);
   const [gatewaysStatus, setGatewaysStatus] = useState<MessagingGatewaysStatusResult | null>(null);
+  const [whatsAppDraftCounts, setWhatsAppDraftCounts] = useState<WhatsAppDraftCounts>({
+    pending: 0,
+    escalated: 0,
+  });
 
   const canReadGateways = useAtomValue(
     serverEnvironment.gatewaysStatus.permissionAtom(selectedEnvironmentId ?? ("" as EnvironmentId)),
@@ -152,6 +173,8 @@ export function AutomationsPage() {
   };
 
   const tabs: ReadonlyArray<{ readonly id: AutomationsTab; readonly label: string }> = [
+    { id: "flows", label: gt`Workflows` },
+    { id: "skills", label: gt`Skills` },
     { id: "schedules", label: gt`Schedules` },
     { id: "hooks", label: gt`Event Hooks` },
     { id: "backlog", label: gt`Backlog Queue` },
@@ -280,6 +303,26 @@ export function AutomationsPage() {
               </div>
 
               <SettingsScopeProvider search={scopeSearch} onChange={() => {}}>
+                {activeTab === "flows" ? (
+                  <div
+                    id={`${tabsId}-panel-flows`}
+                    role="tabpanel"
+                    aria-labelledby={`${tabsId}-tab-flows`}
+                  >
+                    <AutomationFlowStudio environmentId={selectedEnvironmentId ?? null} />
+                  </div>
+                ) : null}
+
+                {activeTab === "skills" ? (
+                  <div
+                    id={`${tabsId}-panel-skills`}
+                    role="tabpanel"
+                    aria-labelledby={`${tabsId}-tab-skills`}
+                  >
+                    <SkillForgeLibraryPanel environmentId={selectedEnvironmentId ?? null} />
+                  </div>
+                ) : null}
+
                 {activeTab === "schedules" ? (
                   <div
                     id={`${tabsId}-panel-schedules`}
@@ -349,10 +392,58 @@ export function AutomationsPage() {
                     aria-labelledby={`${tabsId}-tab-channels`}
                     className="space-y-8"
                   >
+                    {selectedEnvironmentId !== undefined &&
+                    (whatsAppDraftCounts.pending > 0 || whatsAppDraftCounts.escalated > 0) ? (
+                      <Alert
+                        variant={whatsAppDraftCounts.escalated > 0 ? "warning" : "info"}
+                        size="compact"
+                      >
+                        <InboxIcon aria-hidden />
+                        <AlertTitle>
+                          <span className="inline-flex flex-wrap items-center gap-2">
+                            <span>
+                              <T>WhatsApp AI Bot drafts waiting for review</T>
+                            </span>
+                            <Badge variant="info" size="sm">
+                              <T>
+                                <Var>{whatsAppDraftCounts.pending}</Var> pending
+                              </T>
+                            </Badge>
+                            {whatsAppDraftCounts.escalated > 0 ? (
+                              <Badge variant="error" size="sm">
+                                <T>
+                                  <Var>{whatsAppDraftCounts.escalated}</Var> escalated
+                                </T>
+                              </Badge>
+                            ) : null}
+                          </span>
+                        </AlertTitle>
+                        <AlertDescription>
+                          <T>
+                            Review, edit, approve, or dismiss queued replies before sending on
+                            WhatsApp.
+                          </T>
+                        </AlertDescription>
+                        <AlertAction>
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            onClick={() =>
+                              document
+                                .getElementById("whatsapp-bot-drafts")
+                                ?.scrollIntoView({ behavior: "smooth", block: "center" })
+                            }
+                          >
+                            <T>Review drafts</T>
+                          </Button>
+                        </AlertAction>
+                      </Alert>
+                    ) : null}
                     <MessagingGatewaysSettings
                       environmentId={selectedEnvironmentId ?? null}
                       readOnly={!canWriteSettings}
                       onStatusChange={setGatewaysStatus}
+                      onWhatsAppDraftCountsChange={setWhatsAppDraftCounts}
                     />
                     <ApprovalGatewaySettings environmentId={selectedEnvironmentId ?? null} />
                   </div>

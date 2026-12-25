@@ -1,11 +1,15 @@
 import {
   AgentToolsListError,
+  AutomationFlowError,
   CalendarError,
   ClipboardHandoffError,
+  EmailGatewayError,
   GitCommandError,
   OrchestrationDispatchCommandError,
   PrivacyFirewallError,
   ProactivePredictionError,
+  SkillForgeError,
+  WhatsAppBotError,
 } from "@t3tools/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
@@ -228,7 +232,11 @@ import * as VerificationRunner from "./workspace/VerificationRunner.ts";
 import * as CostBudgetGuard from "./workspace/CostBudgetGuard.ts";
 import * as ApprovalGatewayService from "./workspace/ApprovalGatewayService.ts";
 import * as ChannelGatewayService from "./workspace/ChannelGatewayService.ts";
+import * as EmailGatewayService from "./workspace/EmailGatewayService.ts";
 import * as SelfImprovingMemoryService from "./workspace/SelfImprovingMemoryService.ts";
+import * as SkillForgeService from "./workspace/SkillForgeService.ts";
+import * as WhatsAppAutoReplyService from "./workspace/WhatsAppAutoReplyService.ts";
+import * as AutomationFlowService from "./automations/AutomationFlowService.ts";
 import * as TaskBacklogService from "./scheduledTasks/TaskBacklogService.ts";
 import * as EventHookService from "./scheduledTasks/EventHookService.ts";
 import * as CalendarService from "./calendar/CalendarService.ts";
@@ -1664,6 +1672,14 @@ export const layerWsRpc = (
         PrivacyFirewallService.PrivacyFirewallService,
       );
       const calendarOpt = yield* Effect.serviceOption(CalendarService.CalendarService);
+      const whatsAppAutoReplyOpt = yield* Effect.serviceOption(
+        WhatsAppAutoReplyService.WhatsAppAutoReplyService,
+      );
+      const automationFlowsOpt = yield* Effect.serviceOption(
+        AutomationFlowService.AutomationFlowService,
+      );
+      const skillForgeOpt = yield* Effect.serviceOption(SkillForgeService.SkillForgeService);
+      const emailGatewayOpt = yield* Effect.serviceOption(EmailGatewayService.EmailGatewayService);
       const proactivePredictionsOpt = yield* Effect.serviceOption(
         ProactivePredictionService.ProactivePredictionService,
       );
@@ -3140,6 +3156,286 @@ export const layerWsRpc = (
               () => new CalendarError({ message: "Calendar service is unavailable." }),
             ),
             Effect.flatMap((service) => service.refresh()),
+          ),
+        [WS_METHODS.serverWhatsappInboxList]: (input) =>
+          Effect.fromOption(whatsAppAutoReplyOpt).pipe(
+            Effect.mapError(
+              () =>
+                new WhatsAppBotError({
+                  message: "WhatsApp auto-reply service is unavailable.",
+                }),
+            ),
+            Effect.flatMap((service) => service.listInbox(input)),
+          ),
+        [WS_METHODS.serverWhatsappDraftsList]: (input) =>
+          Effect.fromOption(whatsAppAutoReplyOpt).pipe(
+            Effect.mapError(
+              () =>
+                new WhatsAppBotError({
+                  message: "WhatsApp auto-reply service is unavailable.",
+                }),
+            ),
+            Effect.flatMap((service) => service.listDrafts(input)),
+          ),
+        [WS_METHODS.serverWhatsappDraftApprove]: (input) =>
+          Effect.fromOption(whatsAppAutoReplyOpt).pipe(
+            Effect.mapError(
+              () =>
+                new WhatsAppBotError({
+                  message: "WhatsApp auto-reply service is unavailable.",
+                }),
+            ),
+            Effect.flatMap((service) => service.approveDraft(input)),
+          ),
+        [WS_METHODS.serverWhatsappDraftDismiss]: (input) =>
+          Effect.fromOption(whatsAppAutoReplyOpt).pipe(
+            Effect.mapError(
+              () =>
+                new WhatsAppBotError({
+                  message: "WhatsApp auto-reply service is unavailable.",
+                }),
+            ),
+            Effect.flatMap((service) => service.dismissDraft(input)),
+          ),
+        [WS_METHODS.serverWhatsappContactTakeover]: (input) =>
+          Effect.fromOption(whatsAppAutoReplyOpt).pipe(
+            Effect.mapError(
+              () =>
+                new WhatsAppBotError({
+                  message: "WhatsApp auto-reply service is unavailable.",
+                }),
+            ),
+            Effect.flatMap((service) => service.setContactTakeover(input)),
+          ),
+        [WS_METHODS.serverWhatsappBotSetGlobalPause]: (input) =>
+          Effect.fromOption(whatsAppAutoReplyOpt).pipe(
+            Effect.mapError(
+              () =>
+                new WhatsAppBotError({
+                  message: "WhatsApp auto-reply service is unavailable.",
+                }),
+            ),
+            Effect.flatMap((service) => service.setGlobalPause(input)),
+          ),
+        [WS_METHODS.serverAutomationFlowsList]: () =>
+          Effect.fromOption(automationFlowsOpt).pipe(
+            Effect.mapError(
+              () =>
+                new AutomationFlowError({
+                  message: "Automation flow service is unavailable.",
+                }),
+            ),
+            Effect.flatMap((service) => service.listFlows()),
+          ),
+        [WS_METHODS.serverAutomationFlowsUpsert]: (input) =>
+          Effect.fromOption(automationFlowsOpt).pipe(
+            Effect.mapError(
+              () =>
+                new AutomationFlowError({
+                  message: "Automation flow service is unavailable.",
+                }),
+            ),
+            Effect.flatMap((service) => service.upsertFlow(input)),
+          ),
+        [WS_METHODS.serverAutomationFlowsDelete]: (input) =>
+          Effect.fromOption(automationFlowsOpt).pipe(
+            Effect.mapError(
+              () =>
+                new AutomationFlowError({
+                  message: "Automation flow service is unavailable.",
+                }),
+            ),
+            Effect.flatMap((service) => service.deleteFlow(input)),
+          ),
+        [WS_METHODS.serverAutomationFlowsSetEnabled]: (input) =>
+          Effect.fromOption(automationFlowsOpt).pipe(
+            Effect.mapError(
+              () =>
+                new AutomationFlowError({
+                  message: "Automation flow service is unavailable.",
+                }),
+            ),
+            Effect.flatMap((service) => service.setFlowEnabled(input)),
+          ),
+        [WS_METHODS.serverAutomationFlowsRunNow]: (input) =>
+          Effect.fromOption(automationFlowsOpt).pipe(
+            Effect.mapError(
+              () =>
+                new AutomationFlowError({
+                  message: "Automation flow service is unavailable.",
+                }),
+            ),
+            Effect.flatMap((service) => service.runNow(input)),
+          ),
+        [WS_METHODS.serverAutomationFlowsGenerateFromPrompt]: (input) =>
+          Effect.fromOption(automationFlowsOpt).pipe(
+            Effect.mapError(
+              () =>
+                new AutomationFlowError({
+                  message: "Automation flow service is unavailable.",
+                }),
+            ),
+            Effect.flatMap((service) => service.generateFromPrompt(input)),
+          ),
+        [WS_METHODS.serverAutomationFlowsRunsList]: (input) =>
+          Effect.fromOption(automationFlowsOpt).pipe(
+            Effect.mapError(
+              () =>
+                new AutomationFlowError({
+                  message: "Automation flow service is unavailable.",
+                }),
+            ),
+            Effect.flatMap((service) => service.listRuns(input)),
+          ),
+        [WS_METHODS.serverAutomationFlowsApproveStep]: (input) =>
+          Effect.fromOption(automationFlowsOpt).pipe(
+            Effect.mapError(
+              () =>
+                new AutomationFlowError({
+                  message: "Automation flow service is unavailable.",
+                }),
+            ),
+            Effect.flatMap((service) => service.approveStep(input)),
+          ),
+        [WS_METHODS.serverSkillsList]: (input) =>
+          Effect.fromOption(skillForgeOpt).pipe(
+            Effect.mapError(
+              () =>
+                new SkillForgeError({
+                  message: "SkillForge service is unavailable.",
+                }),
+            ),
+            Effect.flatMap((service) => service.listSkills(input)),
+          ),
+        [WS_METHODS.serverSkillsUpsert]: (input) =>
+          Effect.fromOption(skillForgeOpt).pipe(
+            Effect.mapError(
+              () =>
+                new SkillForgeError({
+                  message: "SkillForge service is unavailable.",
+                }),
+            ),
+            Effect.flatMap((service) => service.upsertSkill(input)),
+          ),
+        [WS_METHODS.serverSkillsSetEnabled]: (input) =>
+          Effect.fromOption(skillForgeOpt).pipe(
+            Effect.mapError(
+              () =>
+                new SkillForgeError({
+                  message: "SkillForge service is unavailable.",
+                }),
+            ),
+            Effect.flatMap((service) => service.setSkillEnabled(input)),
+          ),
+        [WS_METHODS.serverSkillsDelete]: (input) =>
+          Effect.fromOption(skillForgeOpt).pipe(
+            Effect.mapError(
+              () =>
+                new SkillForgeError({
+                  message: "SkillForge service is unavailable.",
+                }),
+            ),
+            Effect.flatMap((service) => service.deleteSkill(input)),
+          ),
+        [WS_METHODS.serverSkillsImportMarkdown]: (input) =>
+          Effect.fromOption(skillForgeOpt).pipe(
+            Effect.mapError(
+              () =>
+                new SkillForgeError({
+                  message: "SkillForge service is unavailable.",
+                }),
+            ),
+            Effect.flatMap((service) => service.importSkillMarkdown(input)),
+          ),
+        [WS_METHODS.serverSkillsExportMarkdown]: (input) =>
+          Effect.fromOption(skillForgeOpt).pipe(
+            Effect.mapError(
+              () =>
+                new SkillForgeError({
+                  message: "SkillForge service is unavailable.",
+                }),
+            ),
+            Effect.flatMap((service) => service.exportSkillMarkdown(input)),
+          ),
+        [WS_METHODS.serverUserStyleProfileGet]: () =>
+          Effect.fromOption(skillForgeOpt).pipe(
+            Effect.mapError(
+              () =>
+                new SkillForgeError({
+                  message: "SkillForge service is unavailable.",
+                }),
+            ),
+            Effect.flatMap((service) => service.getUserStyleProfile()),
+          ),
+        [WS_METHODS.serverUserStyleProfileUpdate]: (input) =>
+          Effect.fromOption(skillForgeOpt).pipe(
+            Effect.mapError(
+              () =>
+                new SkillForgeError({
+                  message: "SkillForge service is unavailable.",
+                }),
+            ),
+            Effect.flatMap((service) => service.updateUserStyleProfile(input)),
+          ),
+        [WS_METHODS.serverUserStyleProfileClear]: () =>
+          Effect.fromOption(skillForgeOpt).pipe(
+            Effect.mapError(
+              () =>
+                new SkillForgeError({
+                  message: "SkillForge service is unavailable.",
+                }),
+            ),
+            Effect.flatMap((service) => service.clearUserStyleProfile()),
+          ),
+        [WS_METHODS.serverEmailGatewayDigest]: (input) =>
+          Effect.fromOption(emailGatewayOpt).pipe(
+            Effect.mapError(
+              () =>
+                new EmailGatewayError({
+                  message: "Email gateway service is unavailable.",
+                }),
+            ),
+            Effect.flatMap((service) => service.fetchDigest(input)),
+          ),
+        [WS_METHODS.serverEmailGatewayDraftsList]: (input) =>
+          Effect.fromOption(emailGatewayOpt).pipe(
+            Effect.mapError(
+              () =>
+                new EmailGatewayError({
+                  message: "Email gateway service is unavailable.",
+                }),
+            ),
+            Effect.flatMap((service) => service.listDrafts(input)),
+          ),
+        [WS_METHODS.serverEmailGatewayDraftCreate]: (input) =>
+          Effect.fromOption(emailGatewayOpt).pipe(
+            Effect.mapError(
+              () =>
+                new EmailGatewayError({
+                  message: "Email gateway service is unavailable.",
+                }),
+            ),
+            Effect.flatMap((service) => service.createDraft(input)),
+          ),
+        [WS_METHODS.serverEmailGatewayDraftApproveSend]: (input) =>
+          Effect.fromOption(emailGatewayOpt).pipe(
+            Effect.mapError(
+              () =>
+                new EmailGatewayError({
+                  message: "Email gateway service is unavailable.",
+                }),
+            ),
+            Effect.flatMap((service) => service.approveAndSendDraft(input)),
+          ),
+        [WS_METHODS.serverEmailGatewayDraftDismiss]: (input) =>
+          Effect.fromOption(emailGatewayOpt).pipe(
+            Effect.mapError(
+              () =>
+                new EmailGatewayError({
+                  message: "Email gateway service is unavailable.",
+                }),
+            ),
+            Effect.flatMap((service) => service.dismissDraft(input)),
           ),
         [WS_METHODS.serverPredictionsList]: (input) =>
           Effect.fromOption(proactivePredictionsOpt).pipe(

@@ -1,5 +1,6 @@
 import {
   DEFAULT_SERVER_SETTINGS,
+  WS_METHODS,
   type EnvironmentId,
   type EnvironmentTheme,
   type ServerConfig,
@@ -15,6 +16,7 @@ import {
   type EnvironmentPresentation,
 } from "@t3tools/client-runtime/connection";
 import { createServerEnvironmentAtoms } from "@t3tools/client-runtime/state/server";
+import { createEnvironmentRpcCommand } from "@t3tools/client-runtime/state/runtime";
 import { createOutdatedServerUpdateCommand } from "@t3tools/client-runtime/state/outdatedServerUpdate";
 import { createEnvironmentServerConfigsAtom } from "@t3tools/client-runtime/state/shell";
 import { mergeWithDefaultKeybindings } from "@t3tools/shared/keybindings";
@@ -209,3 +211,265 @@ export const providersIgnoringCheckedAtAtom = Atom.family((environmentId: Enviro
     ),
   ).pipe(Atom.withLabel(`web-providers-ignoring-checked-at:${environmentId}`)),
 );
+
+export const whatsappInboxList = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:server:whatsapp-inbox-list",
+  tag: WS_METHODS.serverWhatsappInboxList,
+  concurrency: {
+    mode: "singleFlight",
+    key: ({ environmentId, input }) => `${environmentId}:${input.jid ?? ""}:${input.limit ?? ""}`,
+  },
+});
+
+export const whatsappDraftsList = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:server:whatsapp-drafts-list",
+  tag: WS_METHODS.serverWhatsappDraftsList,
+  concurrency: {
+    mode: "singleFlight",
+    key: ({ environmentId, input }) =>
+      `${environmentId}:${input.status ?? "all"}:${input.limit ?? ""}`,
+  },
+});
+
+export const whatsappDraftApprove = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:server:whatsapp-draft-approve",
+  tag: WS_METHODS.serverWhatsappDraftApprove,
+  concurrency: {
+    mode: "singleFlight",
+    key: ({ environmentId, input }) => `${environmentId}:${input.draftId}`,
+  },
+});
+
+export const whatsappDraftDismiss = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:server:whatsapp-draft-dismiss",
+  tag: WS_METHODS.serverWhatsappDraftDismiss,
+  concurrency: {
+    mode: "singleFlight",
+    key: ({ environmentId, input }) => `${environmentId}:${input.draftId}`,
+  },
+});
+
+export const whatsappContactTakeover = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:server:whatsapp-contact-takeover",
+  tag: WS_METHODS.serverWhatsappContactTakeover,
+  concurrency: {
+    mode: "singleFlight",
+    key: ({ environmentId, input }) => `${environmentId}:${input.jid}`,
+  },
+});
+
+export const whatsappBotSetGlobalPause = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:server:whatsapp-bot-set-global-pause",
+  tag: WS_METHODS.serverWhatsappBotSetGlobalPause,
+  concurrency: {
+    mode: "singleFlight",
+    key: ({ environmentId }) => environmentId,
+  },
+});
+
+export const automationFlowsList = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:server:automation-flows-list",
+  tag: WS_METHODS.serverAutomationFlowsList,
+  concurrency: {
+    mode: "singleFlight",
+    key: ({ environmentId }) => environmentId,
+  },
+});
+
+export const automationFlowsUpsert = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:server:automation-flows-upsert",
+  tag: WS_METHODS.serverAutomationFlowsUpsert,
+  concurrency: {
+    mode: "singleFlight",
+    key: ({ environmentId, input }) => `${environmentId}:${input.id ?? input.name}`,
+  },
+});
+
+export const automationFlowsDelete = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:server:automation-flows-delete",
+  tag: WS_METHODS.serverAutomationFlowsDelete,
+  concurrency: {
+    mode: "singleFlight",
+    key: ({ environmentId, input }) => `${environmentId}:${input.id}`,
+  },
+});
+
+export const automationFlowsSetEnabled = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:server:automation-flows-set-enabled",
+  tag: WS_METHODS.serverAutomationFlowsSetEnabled,
+  concurrency: {
+    mode: "singleFlight",
+    key: ({ environmentId, input }) => `${environmentId}:${input.id}`,
+  },
+});
+
+export const automationFlowsRunNow = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:server:automation-flows-run-now",
+  tag: WS_METHODS.serverAutomationFlowsRunNow,
+  concurrency: {
+    mode: "singleFlight",
+    key: ({ environmentId, input }) =>
+      `${environmentId}:${input.flowId}:${input.dryRun === true ? "dry" : "live"}`,
+  },
+});
+
+export const automationFlowsGenerateFromPrompt = createEnvironmentRpcCommand(
+  connectionAtomRuntime,
+  {
+    label: "environment-data:server:automation-flows-generate-from-prompt",
+    tag: WS_METHODS.serverAutomationFlowsGenerateFromPrompt,
+    concurrency: {
+      mode: "singleFlight",
+      key: ({ environmentId, input }) => `${environmentId}:${input.prompt}`,
+    },
+  },
+);
+
+export const automationFlowsRunsList = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:server:automation-flows-runs-list",
+  tag: WS_METHODS.serverAutomationFlowsRunsList,
+  concurrency: {
+    mode: "singleFlight",
+    key: ({ environmentId, input }) =>
+      `${environmentId}:${input.flowId ?? ""}:${input.limit ?? ""}`,
+  },
+});
+
+export const automationFlowsApproveStep = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:server:automation-flows-approve-step",
+  tag: WS_METHODS.serverAutomationFlowsApproveStep,
+  concurrency: {
+    mode: "singleFlight",
+    key: ({ environmentId, input }) => `${environmentId}:${input.runId}:${input.stepId}`,
+  },
+});
+
+export const skillsList = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:server:skills-list",
+  tag: WS_METHODS.serverSkillsList,
+  concurrency: {
+    mode: "singleFlight",
+    key: ({ environmentId, input }) =>
+      `${environmentId}:${input.scope ?? ""}:${input.projectKey ?? ""}:${input.includeDisabled ? "all" : "enabled"}`,
+  },
+});
+
+export const skillsUpsert = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:server:skills-upsert",
+  tag: WS_METHODS.serverSkillsUpsert,
+  concurrency: {
+    mode: "singleFlight",
+    key: ({ environmentId, input }) => `${environmentId}:${input.slug ?? input.name}`,
+  },
+});
+
+export const skillsSetEnabled = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:server:skills-set-enabled",
+  tag: WS_METHODS.serverSkillsSetEnabled,
+  concurrency: {
+    mode: "singleFlight",
+    key: ({ environmentId, input }) => `${environmentId}:${input.slug}`,
+  },
+});
+
+export const skillsDelete = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:server:skills-delete",
+  tag: WS_METHODS.serverSkillsDelete,
+  concurrency: {
+    mode: "singleFlight",
+    key: ({ environmentId, input }) => `${environmentId}:${input.slug}`,
+  },
+});
+
+export const skillsImportMarkdown = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:server:skills-import-markdown",
+  tag: WS_METHODS.serverSkillsImportMarkdown,
+  concurrency: {
+    mode: "singleFlight",
+    key: ({ environmentId, input }) =>
+      `${environmentId}:${input.scope ?? "global"}:${input.projectKey ?? ""}`,
+  },
+});
+
+export const skillsExportMarkdown = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:server:skills-export-markdown",
+  tag: WS_METHODS.serverSkillsExportMarkdown,
+  concurrency: {
+    mode: "singleFlight",
+    key: ({ environmentId, input }) => `${environmentId}:${input.slug}`,
+  },
+});
+
+export const userStyleProfileGet = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:server:user-style-profile-get",
+  tag: WS_METHODS.serverUserStyleProfileGet,
+  concurrency: {
+    mode: "singleFlight",
+    key: ({ environmentId }) => environmentId,
+  },
+});
+
+export const userStyleProfileUpdate = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:server:user-style-profile-update",
+  tag: WS_METHODS.serverUserStyleProfileUpdate,
+  concurrency: {
+    mode: "singleFlight",
+    key: ({ environmentId }) => environmentId,
+  },
+});
+
+export const userStyleProfileClear = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:server:user-style-profile-clear",
+  tag: WS_METHODS.serverUserStyleProfileClear,
+  concurrency: {
+    mode: "singleFlight",
+    key: ({ environmentId }) => environmentId,
+  },
+});
+
+export const emailGatewayDigest = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:server:email-gateway-digest",
+  tag: WS_METHODS.serverEmailGatewayDigest,
+  concurrency: {
+    mode: "singleFlight",
+    key: ({ environmentId, input }) =>
+      `${environmentId}:${input.mailbox ?? ""}:${input.limit ?? ""}:${input.unreadOnly ? "unread" : "all"}`,
+  },
+});
+
+export const emailGatewayDraftsList = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:server:email-gateway-drafts-list",
+  tag: WS_METHODS.serverEmailGatewayDraftsList,
+  concurrency: {
+    mode: "singleFlight",
+    key: ({ environmentId, input }) =>
+      `${environmentId}:${input.status ?? "all"}:${input.limit ?? ""}`,
+  },
+});
+
+export const emailGatewayDraftCreate = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:server:email-gateway-draft-create",
+  tag: WS_METHODS.serverEmailGatewayDraftCreate,
+  concurrency: {
+    mode: "singleFlight",
+    key: ({ environmentId, input }) => `${environmentId}:${input.uid}`,
+  },
+});
+
+export const emailGatewayDraftApproveSend = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:server:email-gateway-draft-approve-send",
+  tag: WS_METHODS.serverEmailGatewayDraftApproveSend,
+  concurrency: {
+    mode: "singleFlight",
+    key: ({ environmentId, input }) => `${environmentId}:${input.draftId}`,
+  },
+});
+
+export const emailGatewayDraftDismiss = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:server:email-gateway-draft-dismiss",
+  tag: WS_METHODS.serverEmailGatewayDraftDismiss,
+  concurrency: {
+    mode: "singleFlight",
+    key: ({ environmentId, input }) => `${environmentId}:${input.draftId}`,
+  },
+});

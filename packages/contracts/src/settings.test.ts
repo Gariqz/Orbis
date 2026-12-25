@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 
 import { type CommandId, ProjectId } from "./baseSchemas.ts";
 import { DEFAULT_ORBIS_WAKE_LOCAL_MODEL_ID } from "./orbisVoice.ts";
+import { DEFAULT_WHATSAPP_AUTO_REPLY } from "./whatsappBot.ts";
 import {
   ProviderDriverKind,
   ProviderInstanceEnvironment,
@@ -15,8 +16,10 @@ import {
   ClientSettingsPatch,
   ClientServerSettingsPatch,
   ClaudeSettings,
+  EmailGatewayConfig,
   DEFAULT_AGENT_ROLES,
   DEFAULT_CALENDAR_CONFIG,
+  DEFAULT_EMAIL_GATEWAY,
   DEFAULT_LIFE_CAPTURE,
   DEFAULT_MESSAGING_GATEWAYS,
   DEFAULT_ORBIS_VOICE,
@@ -680,7 +683,12 @@ describe("harness upgrade settings defaults", () => {
         allowedChannelIds: [],
         allowedUserIds: [],
       },
-      whatsapp: { enabled: false, selfChatOnly: true, allowedPhoneNumbers: [] },
+      whatsapp: {
+        enabled: false,
+        selfChatOnly: true,
+        allowedPhoneNumbers: [],
+        autoReply: DEFAULT_WHATSAPP_AUTO_REPLY,
+      },
     });
     expect(DEFAULT_MESSAGING_GATEWAYS).toEqual(decoded.messagingGateways);
     expect(decodeMessagingGatewayTtsConfig({})).toEqual({
@@ -1042,6 +1050,72 @@ describe("orbisVoice settings", () => {
           preferredLocalWakeModelId: "   ",
         },
       }),
+    ).toThrow();
+  });
+});
+
+describe("emailGateway settings", () => {
+  it("defaults emailGateway OFF with lazy IMAP/SMTP defaults and secret-masked password", () => {
+    const decoded = decodeServerSettings({});
+    expect(decoded.emailGateway).toEqual({
+      enabled: false,
+      imapHost: "",
+      imapPort: 993,
+      smtpHost: "",
+      smtpPort: 465,
+      username: "",
+      password: "",
+      mailbox: "INBOX",
+      maxDigestEmails: 15,
+      requireApprovalBeforeSend: true,
+    });
+    expect(DEFAULT_EMAIL_GATEWAY).toEqual(decoded.emailGateway);
+    expect(DEFAULT_SERVER_SETTINGS.emailGateway).toEqual(DEFAULT_EMAIL_GATEWAY);
+    expect(secretSettingsFields(EmailGatewayConfig)).toEqual(["password"]);
+  });
+
+  it("validates port and digest bounds and supports secret references", () => {
+    const secretRef = { provider: "personal", reference: "op://Private/Email/password" };
+    const patched = decodeServerSettingsPatch({
+      emailGateway: {
+        enabled: true,
+        imapHost: "  imap.example.com  ",
+        imapPort: 993,
+        smtpHost: "smtp.example.com",
+        smtpPort: 587,
+        username: "user@example.com",
+        password: secretRef,
+        mailbox: "Work/Inbox",
+        maxDigestEmails: 25,
+        requireApprovalBeforeSend: true,
+      },
+    });
+    expect(patched.emailGateway).toEqual({
+      enabled: true,
+      imapHost: "imap.example.com",
+      imapPort: 993,
+      smtpHost: "smtp.example.com",
+      smtpPort: 587,
+      username: "user@example.com",
+      password: secretRef,
+      mailbox: "Work/Inbox",
+      maxDigestEmails: 25,
+      requireApprovalBeforeSend: true,
+    });
+
+    expect(() =>
+      decodeServerSettingsPatch({ emailGateway: { ...DEFAULT_EMAIL_GATEWAY, imapPort: 0 } }),
+    ).toThrow();
+    expect(() =>
+      decodeServerSettingsPatch({ emailGateway: { ...DEFAULT_EMAIL_GATEWAY, smtpPort: 70000 } }),
+    ).toThrow();
+    expect(() =>
+      decodeServerSettingsPatch({
+        emailGateway: { ...DEFAULT_EMAIL_GATEWAY, maxDigestEmails: 51 },
+      }),
+    ).toThrow();
+    expect(() =>
+      decodeServerSettingsPatch({ emailGateway: { ...DEFAULT_EMAIL_GATEWAY, mailbox: "   " } }),
     ).toThrow();
   });
 });

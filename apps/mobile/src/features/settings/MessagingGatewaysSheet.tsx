@@ -3,14 +3,21 @@ import type { MenuAction } from "@react-native-menu/menu";
 import { useIsFocused, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
+  createEnvironmentRpcCommand,
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  DEFAULT_EMAIL_GATEWAY,
   DEFAULT_MESSAGING_GATEWAYS,
+  DEFAULT_WHATSAPP_AUTO_REPLY,
   MAX_GATEWAY_ALLOWLIST_ENTRIES,
   MAX_GATEWAY_IDENTIFIER_LENGTH,
+  WS_METHODS,
   isSecretReference,
+  type EmailDigestItem,
+  type EmailDraftReply,
+  type EmailGatewayConfig,
   type EnvironmentId,
   type ImageGenProvider,
   type MessagingGatewayActionKind,
@@ -26,8 +33,8 @@ import {
   type SettingsSecretValue,
 } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
-import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
-import { useEffect, useState } from "react";
+import { msg, part, plural, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
+import { useCallback, useEffect, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -45,17 +52,20 @@ import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ListSection } from "../../components/ui/ListSection";
 import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { Menu } from "../../components/ui/Menu";
+import { Notice } from "../../components/ui/Notice";
 import { QRCodeSvg } from "../../components/ui/QRCodeSvg";
 import { RowPressable } from "../../components/ui/RowPressable";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SecretTextInput } from "../../components/ui/SecretTextInput";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
+import { connectionAtomRuntime } from "../../connection/runtime";
 import { useAppActive } from "../../lib/appState";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { useEnvironmentServerConfig, useProjects } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { WhatsAppBotSheetSection } from "./WhatsAppBotSheetSection";
 
 type MessagingGatewaysRouteParams = { readonly environmentId: EnvironmentId };
 
@@ -544,6 +554,603 @@ function channelConfigSummary(
   }
 }
 
+const emailGatewayDigestCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:server:email-gateway-digest",
+  tag: WS_METHODS.serverEmailGatewayDigest,
+  concurrency: {
+    mode: "singleFlight",
+    key: ({ environmentId, input }) =>
+      `${environmentId}:${input.mailbox ?? ""}:${input.limit ?? ""}:${input.unreadOnly ? "unread" : "all"}`,
+  },
+});
+
+const emailGatewayDraftsListCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:server:email-gateway-drafts-list",
+  tag: WS_METHODS.serverEmailGatewayDraftsList,
+  concurrency: {
+    mode: "singleFlight",
+    key: ({ environmentId, input }) =>
+      `${environmentId}:${input.status ?? "all"}:${input.limit ?? ""}`,
+  },
+});
+
+const emailGatewayDraftApproveSendCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:server:email-gateway-draft-approve-send",
+  tag: WS_METHODS.serverEmailGatewayDraftApproveSend,
+  concurrency: {
+    mode: "singleFlight",
+    key: ({ environmentId, input }) => `${environmentId}:${input.draftId}`,
+  },
+});
+
+const emailGatewayDraftDismissCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:server:email-gateway-draft-dismiss",
+  tag: WS_METHODS.serverEmailGatewayDraftDismiss,
+  concurrency: {
+    mode: "singleFlight",
+    key: ({ environmentId, input }) => `${environmentId}:${input.draftId}`,
+  },
+});
+
+function formatEmailCommandError(
+  failure: unknown,
+  resolve: ReturnType<typeof useMessages>,
+  fallback: string,
+): string {
+  return (
+    (failure instanceof Error
+      ? (errorDisplayMessage(failure, resolve) ?? failure.message)
+      : null) ?? fallback
+  );
+}
+
+function EmailGatewayActiveDigestCard({
+  environmentId,
+  emailGateway,
+  refreshNonce,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly emailGateway: EmailGatewayConfig;
+  readonly refreshNonce: number;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+
+  const canReadDigest = useAtomValue(emailGatewayDigestCommand.permissionAtom(environmentId));
+  const canReadDrafts = useAtomValue(emailGatewayDraftsListCommand.permissionAtom(environmentId));
+  const canApproveSend = useAtomValue(
+    emailGatewayDraftApproveSendCommand.permissionAtom(environmentId),
+  );
+  const canDismissDraft = useAtomValue(
+    emailGatewayDraftDismissCommand.permissionAtom(environmentId),
+  );
+
+  const runDigest = useAtomCommand(emailGatewayDigestCommand, { reportFailure: false });
+  const runDraftsList = useAtomCommand(emailGatewayDraftsListCommand, { reportFailure: false });
+  const runApproveSend = useAtomCommand(emailGatewayDraftApproveSendCommand, {
+    reportFailure: false,
+  });
+  const runDismiss = useAtomCommand(emailGatewayDraftDismissCommand, { reportFailure: false });
+
+  const [digestItems, setDigestItems] = useState<ReadonlyArray<EmailDigestItem>>([]);
+  const [drafts, setDrafts] = useState<ReadonlyArray<EmailDraftReply>>([]);
+  const [draftEdits, setDraftEdits] = useState<Readonly<Record<string, string>>>({});
+  const [loaded, setLoaded] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [busyAction, setBusyAction] = useState<{
+    readonly draftId: string;
+    readonly action: "approve" | "dismiss";
+  } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
+
+  const digestLimit = Math.min(emailGateway.maxDigestEmails, 10);
+
+  const loadEmailState = useCallback(async () => {
+    if (!emailGateway.enabled || (!canReadDigest && !canReadDrafts)) return;
+    setLoading(true);
+    setError(null);
+
+    const [digestResult, draftsResult] = await Promise.all([
+      canReadDigest
+        ? runDigest({
+            environmentId,
+            input: {
+              unreadOnly: true,
+              limit: digestLimit,
+              mailbox: emailGateway.mailbox,
+            },
+          })
+        : Promise.resolve(null),
+      canReadDrafts
+        ? runDraftsList({
+            environmentId,
+            input: { status: "pending", limit: 25 },
+          })
+        : Promise.resolve(null),
+    ]);
+
+    setLoading(false);
+    setLoaded(true);
+
+    let nextError: string | null = null;
+
+    if (digestResult) {
+      if (digestResult._tag === "Success") {
+        setDigestItems(digestResult.value.items);
+      } else {
+        nextError = formatEmailCommandError(
+          squashAtomCommandFailure(digestResult),
+          m,
+          gt`Failed to load unread email digest.`,
+        );
+      }
+    }
+
+    if (draftsResult) {
+      if (draftsResult._tag === "Success") {
+        const pendingDrafts = draftsResult.value.drafts.filter(
+          (draft) => draft.status === "pending",
+        );
+        setDrafts(pendingDrafts);
+        setDraftEdits((prev) => {
+          const next: Record<string, string> = {};
+          for (const draft of pendingDrafts) {
+            if (Object.hasOwn(prev, draft.id)) {
+              next[draft.id] = prev[draft.id]!;
+            }
+          }
+          return next;
+        });
+      } else {
+        if (nextError === null) {
+          nextError = formatEmailCommandError(
+            squashAtomCommandFailure(draftsResult),
+            m,
+            gt`Failed to load pending email drafts.`,
+          );
+        }
+      }
+    }
+
+    if (nextError) {
+      setError(nextError);
+    }
+  }, [
+    canReadDigest,
+    canReadDrafts,
+    digestLimit,
+    emailGateway.enabled,
+    emailGateway.mailbox,
+    environmentId,
+    gt,
+    m,
+    runDigest,
+    runDraftsList,
+  ]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads unread email digest and pending drafts only while emailGateway.enabled is true
+  useEffect(() => {
+    if (!emailGateway.enabled || refreshNonce < 0 || (!canReadDigest && !canReadDrafts)) return;
+    let cancelled = false;
+    void (async () => {
+      const [digestResult, draftsResult] = await Promise.all([
+        canReadDigest
+          ? runDigest({
+              environmentId,
+              input: {
+                unreadOnly: true,
+                limit: digestLimit,
+                mailbox: emailGateway.mailbox,
+              },
+            })
+          : Promise.resolve(null),
+        canReadDrafts
+          ? runDraftsList({
+              environmentId,
+              input: { status: "pending", limit: 25 },
+            })
+          : Promise.resolve(null),
+      ]);
+      if (cancelled) return;
+
+      setLoaded(true);
+      let nextError: string | null = null;
+
+      if (digestResult) {
+        if (digestResult._tag === "Success") {
+          setDigestItems(digestResult.value.items);
+        } else {
+          nextError = formatEmailCommandError(
+            squashAtomCommandFailure(digestResult),
+            m,
+            gt`Failed to load unread email digest.`,
+          );
+        }
+      }
+
+      if (draftsResult) {
+        if (draftsResult._tag === "Success") {
+          setDrafts(draftsResult.value.drafts.filter((draft) => draft.status === "pending"));
+        } else {
+          if (nextError === null) {
+            nextError = formatEmailCommandError(
+              squashAtomCommandFailure(draftsResult),
+              m,
+              gt`Failed to load pending email drafts.`,
+            );
+          }
+        }
+      }
+
+      setError(nextError);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    canReadDigest,
+    canReadDrafts,
+    digestLimit,
+    emailGateway.enabled,
+    emailGateway.mailbox,
+    environmentId,
+    gt,
+    m,
+    refreshNonce,
+    runDigest,
+    runDraftsList,
+  ]);
+
+  const handleApproveSend = async (draft: EmailDraftReply) => {
+    if (!canApproveSend || busyAction !== null) return;
+    const editedBody = (draftEdits[draft.id] ?? draft.draftBody).trim();
+    if (editedBody.length === 0) return;
+
+    setBusyAction({ draftId: draft.id, action: "approve" });
+    setError(null);
+    setFeedback(null);
+
+    const result = await runApproveSend({
+      environmentId,
+      input: {
+        draftId: draft.id,
+        ...(editedBody !== draft.draftBody.trim() ? { editedBody } : {}),
+      },
+    });
+    setBusyAction(null);
+
+    if (result._tag === "Success") {
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      setDrafts((prev) => prev.filter((candidate) => candidate.id !== draft.id));
+      setDraftEdits((prev) => {
+        const next = { ...prev };
+        delete next[draft.id];
+        return next;
+      });
+      setFeedback(
+        result.value.sent ? gt`Email draft approved and sent.` : gt`Email draft approved.`,
+      );
+      return;
+    }
+
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+    setError(
+      formatEmailCommandError(
+        squashAtomCommandFailure(result),
+        m,
+        gt`Failed to approve and send email draft.`,
+      ),
+    );
+  };
+
+  const handleDismissDraft = async (draft: EmailDraftReply) => {
+    if (!canDismissDraft || busyAction !== null) return;
+    setBusyAction({ draftId: draft.id, action: "dismiss" });
+    setError(null);
+    setFeedback(null);
+
+    const result = await runDismiss({
+      environmentId,
+      input: { draftId: draft.id },
+    });
+    setBusyAction(null);
+
+    if (result._tag === "Success") {
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      setDrafts((prev) => prev.filter((candidate) => candidate.id !== draft.id));
+      setDraftEdits((prev) => {
+        const next = { ...prev };
+        delete next[draft.id];
+        return next;
+      });
+      setFeedback(gt`Email draft dismissed.`);
+      return;
+    }
+
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+    setError(
+      formatEmailCommandError(
+        squashAtomCommandFailure(result),
+        m,
+        gt`Failed to dismiss email draft.`,
+      ),
+    );
+  };
+
+  return (
+    <View className="gap-3 rounded-2xl border border-border bg-grouped-card p-4">
+      <View className="flex-row items-center justify-between gap-2">
+        <View className="min-w-0 flex-1 gap-0.5">
+          <Text className="text-base font-t3-bold text-foreground">
+            <T>Email digest & drafts</T>
+          </Text>
+          <Text textRole="caption" className="text-foreground-muted">
+            <T>Unread inbox preview and approval-gated email reply drafts.</T>
+          </Text>
+        </View>
+        <StatusPill
+          size="compact"
+          pillClassName="bg-adaptive-emerald-500-a12-a16"
+          textClassName="text-adaptive-emerald-700-300"
+          label={gt`Active`}
+        />
+      </View>
+
+      <View className="flex-row flex-wrap items-center justify-between gap-2">
+        <View className="flex-row flex-wrap items-center gap-2">
+          <StatusPill
+            size="compact"
+            pillClassName={digestItems.length > 0 ? "bg-update" : "bg-subtle"}
+            textClassName={
+              digestItems.length > 0 ? "text-update-foreground" : "text-foreground-secondary"
+            }
+            label={gt`${plural(
+              { count: digestItems.length },
+              {
+                one: part`${{ count: digestItems.length }} unread`,
+                other: part`${{ count: digestItems.length }} unread`,
+              },
+            )}`}
+          />
+          <StatusPill
+            size="compact"
+            pillClassName={drafts.length > 0 ? "bg-warning" : "bg-subtle"}
+            textClassName={
+              drafts.length > 0 ? "text-warning-foreground" : "text-foreground-secondary"
+            }
+            label={gt`${plural(
+              { count: drafts.length },
+              {
+                one: part`${{ count: drafts.length }} draft`,
+                other: part`${{ count: drafts.length }} drafts`,
+              },
+            )}`}
+          />
+        </View>
+        <Button
+          size="compact"
+          tone="secondary"
+          icon="arrow.clockwise"
+          label={gt`Refresh`}
+          loading={loading}
+          disabled={(!canReadDigest && !canReadDrafts) || loading}
+          onPress={() => void loadEmailState()}
+        />
+      </View>
+
+      {error ? <ErrorBanner message={error} /> : null}
+      {feedback ? (
+        <Notice icon="checkmark.circle" message={feedback} onDismiss={() => setFeedback(null)} />
+      ) : null}
+
+      <View className="gap-2">
+        <Text textRole="caption" className="font-t3-medium text-foreground-secondary">
+          <T>Unread digest</T>
+        </Text>
+        {!canReadDigest ? (
+          <Text textRole="caption" className="text-foreground-muted">
+            <T>Read permission is required to view unread email digest.</T>
+          </Text>
+        ) : !loaded && loading ? (
+          <View className="py-4">
+            <AppActivityIndicator />
+          </View>
+        ) : digestItems.length === 0 ? (
+          <View className="rounded-xl border border-border bg-subtle px-3.5 py-2.5">
+            <Text textRole="caption" className="text-foreground-muted">
+              <T>No unread emails in digest.</T>
+            </Text>
+          </View>
+        ) : (
+          <View className="gap-2">
+            {digestItems.map((item) => {
+              const subjectLabel = item.subject.trim() || gt`(No subject)`;
+              const snippet = item.snippet.trim();
+              return (
+                <View
+                  key={item.uid}
+                  className="gap-1 rounded-xl border border-border bg-subtle p-3"
+                >
+                  <View className="flex-row items-center justify-between gap-2">
+                    <Text
+                      numberOfLines={1}
+                      textRole="caption"
+                      className="min-w-0 flex-1 font-t3-bold text-foreground"
+                    >
+                      {item.from.trim() || gt`Unknown sender`}
+                    </Text>
+                    <Text numberOfLines={1} textRole="caption" className="text-foreground-muted">
+                      {item.date}
+                    </Text>
+                  </View>
+                  <Text
+                    numberOfLines={1}
+                    textRole="footnote"
+                    className="font-t3-medium text-foreground"
+                  >
+                    {subjectLabel}
+                  </Text>
+                  {snippet.length > 0 ? (
+                    <Text
+                      numberOfLines={2}
+                      textRole="caption"
+                      className="text-foreground-secondary"
+                    >
+                      {snippet}
+                    </Text>
+                  ) : null}
+                </View>
+              );
+            })}
+          </View>
+        )}
+      </View>
+
+      <View className="gap-2">
+        <Text textRole="caption" className="font-t3-medium text-foreground-secondary">
+          <T>Pending email drafts</T>
+        </Text>
+        {!canReadDrafts ? (
+          <Text textRole="caption" className="text-foreground-muted">
+            <T>Read permission is required to view pending email drafts.</T>
+          </Text>
+        ) : !loaded && loading ? (
+          <View className="py-4">
+            <AppActivityIndicator />
+          </View>
+        ) : drafts.length === 0 ? (
+          <View className="rounded-xl border border-border bg-subtle px-3.5 py-2.5">
+            <Text textRole="caption" className="text-foreground-muted">
+              <T>No pending email drafts.</T>
+            </Text>
+          </View>
+        ) : (
+          <View className="gap-2.5">
+            {drafts.map((draft) => {
+              const editedBody = draftEdits[draft.id] ?? draft.draftBody;
+              const isThisDraftBusy = busyAction?.draftId === draft.id;
+              const isAnyBusy = busyAction !== null;
+              const subjectLabel = draft.subject.trim() || gt`(No subject)`;
+
+              return (
+                <View
+                  key={draft.id}
+                  className="gap-2 rounded-xl border border-border bg-subtle p-3"
+                >
+                  <View className="flex-row items-start justify-between gap-2">
+                    <Text
+                      numberOfLines={1}
+                      className="min-w-0 flex-1 text-sm font-t3-bold text-foreground"
+                    >
+                      {draft.fromAddress}
+                    </Text>
+                    <StatusPill
+                      size="compact"
+                      pillClassName="bg-update"
+                      textClassName="text-update-foreground"
+                      label={gt`Pending`}
+                    />
+                  </View>
+
+                  <Text
+                    numberOfLines={1}
+                    textRole="caption"
+                    className="font-t3-medium text-foreground"
+                  >
+                    {subjectLabel}
+                  </Text>
+
+                  {draft.originalSnippet.trim().length > 0 ? (
+                    <Text numberOfLines={2} textRole="caption" className="text-foreground-muted">
+                      {draft.originalSnippet.trim()}
+                    </Text>
+                  ) : null}
+
+                  <AppTextInput
+                    multiline
+                    value={editedBody}
+                    onChangeText={(next) =>
+                      setDraftEdits((prev) => ({
+                        ...prev,
+                        [draft.id]: next,
+                      }))
+                    }
+                    editable={canApproveSend && !isAnyBusy}
+                    placeholder={gt`Edit email reply before sending…`}
+                    accessibilityLabel={gt`Email reply draft for ${{ recipient: draft.fromAddress }}`}
+                    className="min-h-20 rounded-xl bg-card px-3 py-2 text-sm"
+                  />
+
+                  <View className="flex-row flex-wrap items-center gap-2">
+                    <Button
+                      size="compact"
+                      tone="primary"
+                      icon="checkmark"
+                      label={gt`Approve & Send`}
+                      loading={isThisDraftBusy && busyAction?.action === "approve"}
+                      disabled={!canApproveSend || isAnyBusy || editedBody.trim().length === 0}
+                      onPress={() => void handleApproveSend(draft)}
+                    />
+                    <Button
+                      size="compact"
+                      tone="secondary"
+                      icon="xmark"
+                      label={gt`Dismiss`}
+                      loading={isThisDraftBusy && busyAction?.action === "dismiss"}
+                      disabled={!canDismissDraft || isAnyBusy}
+                      onPress={() => void handleDismissDraft(draft)}
+                    />
+                  </View>
+                </View>
+              );
+            })}
+          </View>
+        )}
+      </View>
+
+      <Text textRole="caption" className="text-foreground-muted">
+        <T>Email drafts always require manual approval before sending.</T>
+      </Text>
+    </View>
+  );
+}
+
+function EmailGatewayDigestCard({
+  environmentId,
+  emailGateway,
+  refreshNonce,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly emailGateway: EmailGatewayConfig;
+  readonly refreshNonce: number;
+}) {
+  const gt = useGT();
+  if (!emailGateway.enabled) {
+    return (
+      <View className="flex-row items-center justify-between gap-2 rounded-2xl border border-border bg-grouped-card px-4 py-3">
+        <Text textRole="footnote" className="min-w-0 flex-1 text-foreground-muted">
+          <T>Email Gateway is off.</T>
+        </Text>
+        <StatusPill
+          size="compact"
+          pillClassName="bg-subtle"
+          textClassName="text-foreground-secondary"
+          label={gt`Off`}
+        />
+      </View>
+    );
+  }
+
+  return (
+    <EmailGatewayActiveDigestCard
+      environmentId={environmentId}
+      emailGateway={emailGateway}
+      refreshNonce={refreshNonce}
+    />
+  );
+}
+
 export function MessagingGatewaysSheet({ route }: StaticScreenProps<MessagingGatewaysRouteParams>) {
   const { environmentId } = route.params;
   const navigation = useNavigation();
@@ -601,8 +1208,10 @@ export function MessagingGatewaysSheet({ route }: StaticScreenProps<MessagingGat
   const [channelFeedback, setChannelFeedback] = useState<
     Partial<Record<MessagingGatewayChannel, { readonly ok: boolean; readonly message: string }>>
   >({});
+  const [botRefreshNonce, setBotRefreshNonce] = useState(0);
 
   const config = serverConfig?.settings.messagingGateways ?? DEFAULT_MESSAGING_GATEWAYS;
+  const emailGateway = serverConfig?.settings.emailGateway ?? DEFAULT_EMAIL_GATEWAY;
   const progressMode = config.progressMode ?? DEFAULT_MESSAGING_GATEWAYS.progressMode;
   const voiceReplyMode = config.voiceReplyMode ?? DEFAULT_MESSAGING_GATEWAYS.voiceReplyMode;
   const tts = config.tts ?? DEFAULT_MESSAGING_GATEWAYS.tts;
@@ -641,6 +1250,7 @@ export function MessagingGatewaysSheet({ route }: StaticScreenProps<MessagingGat
     if (!canReadStatus || statusLoading) return;
     setStatusLoading(true);
     setStatusError(null);
+    setBotRefreshNonce((prev) => prev + 1);
     const result = await fetchGatewaysStatus({ environmentId, input: {} });
     setStatusLoading(false);
     if (result._tag === "Success") {
@@ -1433,6 +2043,15 @@ export function MessagingGatewaysSheet({ route }: StaticScreenProps<MessagingGat
                       </Text>
                     ) : null}
 
+                    {channel.id === "whatsapp" ? (
+                      <WhatsAppBotSheetSection
+                        environmentId={environmentId}
+                        gatewayEnabled={config.enabled && config.whatsapp.enabled}
+                        autoReply={config.whatsapp.autoReply ?? DEFAULT_WHATSAPP_AUTO_REPLY}
+                        refreshNonce={botRefreshNonce}
+                      />
+                    ) : null}
+
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel={gt`Configure ${{ channel: m(channel.label) }}`}
@@ -1721,6 +2340,12 @@ export function MessagingGatewaysSheet({ route }: StaticScreenProps<MessagingGat
                 );
               })
             )}
+
+            <EmailGatewayDigestCard
+              environmentId={environmentId}
+              emailGateway={emailGateway}
+              refreshNonce={botRefreshNonce}
+            />
 
             <ListSection
               title={gt`Presence & voice replies`}

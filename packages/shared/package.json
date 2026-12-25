@@ -794,6 +794,18 @@
     "./orbisVoice": {
       "types": "./src/orbisVoice.ts",
       "import": "./src/orbisVoice.ts"
+    },
+    "./whatsappBot": {
+      "types": "./src/whatsappBot.ts",
+      "import": "./src/whatsappBot.ts"
+    },
+    "./automationFlows": {
+      "types": "./src/automationFlows.ts",
+      "import": "./src/automationFlows.ts"
+    },
+    "./skillForge": {
+      "types": "./src/skillForge.ts",
+      "import": "./src/skillForge.ts"
     }
   },
   "scripts": {

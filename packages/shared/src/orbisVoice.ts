@@ -18,6 +18,14 @@ export interface OrbisFastIntent {
   readonly arg: string;
 }
 
+export type OrbisVoiceWorkflowIntent =
+  | { readonly kind: "run_workflow"; readonly query: string }
+  | {
+      readonly kind: "whatsapp_bot_mode";
+      readonly action: "pause" | "resume" | "away";
+      readonly durationMinutes?: number;
+    };
+
 export interface DecodedTurnAudioFrame {
   readonly turnId: number;
   readonly payload: Uint8Array;
@@ -52,6 +60,18 @@ const LIFE_CAPTURE_CUE_PATTERN =
 
 const CLIPBOARD_INTENT_PATTERN =
   /\b(?:clipboard|klipbord|salin\s+ke\s+clipboard|kirim\s+ke\s+clipboard|copy\s+to\s+clipboard|paste\s+from\s+clipboard)\b/iu;
+
+const RUN_WORKFLOW_INTENT_PATTERN =
+  /^(?:(?:tolong|coba|bisa|please)\s+)?(?:jalankan|jalanin|eksekusi|run|trigger|execute|start)\s+(?:(?:the|a)\s+)?(?:workflow|automasi|automation|flow|alur)(?:\s+(?:yang\s+bernama|bernama|named|called))?(?:\s*[:,-]\s*|\s+|$)([\s\S]*)$/iu;
+const WHATSAPP_TARGET_PATTERN = /\b(?:whatsapp|wa)\b/iu;
+const WHATSAPP_BOT_PATTERN = /\bbot\b/iu;
+const WHATSAPP_AWAY_MODE_PATTERN = /\b(?:mode\s+away|away\s+mode|away)\b/iu;
+const WHATSAPP_PAUSE_VERB_PATTERN =
+  /\b(?:pause|jeda|hentikan|matikan|nonaktifkan|disable|stop|turn\s+off)\b/iu;
+const WHATSAPP_RESUME_VERB_PATTERN =
+  /\b(?:resume|hidupkan|nyalakan|aktifkan(?:\s+(?:lagi|kembali))?|enable|unpause|start|turn\s+on)\b/iu;
+const DURATION_HOUR_PATTERN = /\b(\d+(?:[.,]\d+)?)\s*(?:jam|hours?|hrs?)\b/giu;
+const DURATION_MINUTE_PATTERN = /\b(\d+(?:[.,]\d+)?)\s*(?:menit|mnt|minutes?|mins?)\b/giu;
 
 const AGENT_ACTION_PHRASE_PATTERN =
   /\b(?:benerin|perbaiki|fix|debug|cek\s+(?:error|repo|project|git)|git\s+status|jalankan\s+tests?|run\s+tests?|build|commit|push|buat\s+file|bikin\s+file|edit\s+file|ubah\s+kode|refactor|buka\s+browser|cari\s+di\s+web|browse|buka\s+aplikasi|buka\s+app|tutup\s+app|kirim\s+ke\s+(?:whatsapp|telegram)|carikan\s+file|transfer\s+file|suruh\s+agent|kerjain|tolong\s+kerjakan|audit|deploy|pull\s+request|buat\s+pr)\b/iu;
@@ -403,13 +423,91 @@ export function classifyOrbisFastIntent(text: string): OrbisFastIntent {
   return { kind: "chat", arg: trimmed };
 }
 
+function parseOptionalDurationMinutes(text: string): number | undefined {
+  let totalMinutes = 0;
+  let matched = false;
+
+  for (const match of text.matchAll(DURATION_HOUR_PATTERN)) {
+    const raw = match[1]?.replace(",", ".");
+    const hours = raw !== undefined ? Number.parseFloat(raw) : Number.NaN;
+    if (Number.isFinite(hours)) {
+      totalMinutes += hours * 60;
+      matched = true;
+    }
+  }
+
+  for (const match of text.matchAll(DURATION_MINUTE_PATTERN)) {
+    const raw = match[1]?.replace(",", ".");
+    const minutes = raw !== undefined ? Number.parseFloat(raw) : Number.NaN;
+    if (Number.isFinite(minutes)) {
+      totalMinutes += minutes;
+      matched = true;
+    }
+  }
+
+  if (!matched) {
+    return undefined;
+  }
+
+  return Math.max(1, Math.min(1440, Math.round(totalMinutes)));
+}
+
+export function parseOrbisVoiceWorkflowIntent(text: string): OrbisVoiceWorkflowIntent | null {
+  const trimmed = text.trim();
+  if (trimmed.length === 0) {
+    return null;
+  }
+
+  const workflowMatch = RUN_WORKFLOW_INTENT_PATTERN.exec(trimmed);
+  if (workflowMatch !== null) {
+    const query = (workflowMatch[1] ?? "")
+      .trim()
+      .replace(/^["'“”‘’]+|["'“”‘’]+$/gu, "")
+      .replace(/[.?!,;:]+$/gu, "")
+      .replace(/^["'“”‘’]+|["'“”‘’]+$/gu, "")
+      .trim();
+    return query.length > 0 ? { kind: "run_workflow", query } : null;
+  }
+
+  if (!WHATSAPP_TARGET_PATTERN.test(trimmed)) {
+    return null;
+  }
+
+  if (WHATSAPP_AWAY_MODE_PATTERN.test(trimmed)) {
+    if (WHATSAPP_PAUSE_VERB_PATTERN.test(trimmed)) {
+      return { kind: "whatsapp_bot_mode", action: "resume" };
+    }
+    const durationMinutes = parseOptionalDurationMinutes(trimmed);
+    return {
+      kind: "whatsapp_bot_mode",
+      action: "away",
+      ...(durationMinutes !== undefined ? { durationMinutes } : {}),
+    };
+  }
+
+  if (WHATSAPP_BOT_PATTERN.test(trimmed)) {
+    if (WHATSAPP_PAUSE_VERB_PATTERN.test(trimmed)) {
+      return { kind: "whatsapp_bot_mode", action: "pause" };
+    }
+    if (WHATSAPP_RESUME_VERB_PATTERN.test(trimmed)) {
+      return { kind: "whatsapp_bot_mode", action: "resume" };
+    }
+  }
+
+  return null;
+}
+
 export function classifyVoiceIntentTier(text: string): VoiceIntentTier {
   const trimmed = text.trim();
   if (trimmed.length === 0) {
     return "quick_tier2";
   }
 
-  if (classifyOrbisFastIntent(trimmed).kind !== "chat" || CLIPBOARD_INTENT_PATTERN.test(trimmed)) {
+  if (
+    parseOrbisVoiceWorkflowIntent(trimmed) !== null ||
+    classifyOrbisFastIntent(trimmed).kind !== "chat" ||
+    CLIPBOARD_INTENT_PATTERN.test(trimmed)
+  ) {
     return "fast_tier1";
   }
 

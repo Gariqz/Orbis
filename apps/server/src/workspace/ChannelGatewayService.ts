@@ -34,6 +34,7 @@ import {
   type SettingsSecretValue,
   ThreadId,
   TrimmedNonEmptyString,
+  type WhatsAppInboxMessageType,
 } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import {
@@ -138,6 +139,7 @@ import * as EphemeralClipboardService from "../peer/EphemeralClipboardService.ts
 import * as PrivacyFirewallService from "../privacy/PrivacyFirewallService.ts";
 import * as SelfImprovingMemoryService from "./SelfImprovingMemoryService.ts";
 import * as VerificationRunner from "./VerificationRunner.ts";
+import * as WhatsAppAutoReplyService from "./WhatsAppAutoReplyService.ts";
 
 const CHANNELS: ReadonlyArray<MessagingGatewayChannel> = [
   "telegram",
@@ -653,6 +655,7 @@ type GatewayQueueEvent =
       readonly conversationId: string;
       readonly sender: GatewaySenderIdentity;
       readonly text: string;
+      readonly messageId?: string | undefined;
       readonly passiveWorkContextOnly?: boolean | undefined;
       readonly senderName?: string | undefined;
       readonly groupName?: string | undefined;
@@ -752,6 +755,13 @@ export class ChannelGatewayService extends Context.Service<
     readonly resolveOriginForThread: (
       threadId: ThreadId,
     ) => Effect.Effect<GatewayThreadOrigin | null>;
+    readonly sendWhatsAppReply: (
+      jid: string,
+      text: string,
+      options?: { readonly asVoice?: boolean | undefined },
+    ) => Effect.Effect<{ readonly delivered: boolean; readonly error?: string | undefined }>;
+    readonly sendWhatsAppTyping: (jid: string) => Effect.Effect<void>;
+    readonly sendWhatsAppSelfNotification: (text: string) => Effect.Effect<void>;
   }
 >()("t3/workspace/ChannelGatewayService") {}
 
@@ -1900,6 +1910,9 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
   const osControlOpt = yield* Effect.serviceOption(OsControlService.OsControlService);
   const privacyFirewallOpt = yield* Effect.serviceOption(
     PrivacyFirewallService.PrivacyFirewallService,
+  );
+  const whatsAppAutoReplyOpt = yield* Effect.serviceOption(
+    WhatsAppAutoReplyService.WhatsAppAutoReplyService,
   );
   const sqlOpt = yield* Effect.serviceOption(SqlClient.SqlClient);
   const envIdentityOpt = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironmentIdentity);
@@ -4719,12 +4732,33 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
     },
   );
 
+  const isSelfChatWhatsApp = (input: {
+    readonly conversationId: string;
+    readonly sender: GatewaySenderIdentity;
+  }): boolean => {
+    if (isWhatsAppGroupJid(input.conversationId)) return false;
+    const chatLower = input.conversationId.trim().toLowerCase();
+    if (chatLower.endsWith("@lid")) {
+      const ownLid = (input.sender.ownLid ?? "")
+        .trim()
+        .toLowerCase()
+        .replace(/@lid$/i, "")
+        .replace(/:\d+$/, "");
+      const chatLid = chatLower.replace(/@lid$/i, "").replace(/:\d+$/, "");
+      return ownLid.length > 0 && chatLid === ownLid;
+    }
+    const ownNorm = normalizePhoneNumber(input.sender.ownPhone ?? "");
+    const chatNorm = normalizePhoneNumber(input.conversationId);
+    return ownNorm.length > 0 && chatNorm.length > 0 && chatNorm === ownNorm;
+  };
+
   const handleIncomingMessage = Effect.fn("ChannelGatewayService.handleIncomingMessage")(
     function* (input: {
       readonly channel: MessagingGatewayChannel;
       readonly conversationId: string;
       readonly sender: GatewaySenderIdentity;
       readonly text: string;
+      readonly messageId?: string | undefined;
       readonly passiveWorkContextOnly?: boolean | undefined;
       readonly senderName?: string | undefined;
       readonly groupName?: string | undefined;
@@ -4745,6 +4779,23 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
       );
       if (!settingsResult.ok) return;
       const settings = settingsResult.settings;
+
+      if (
+        input.channel === "whatsapp" &&
+        input.sender.isFromMe === true &&
+        !isSelfChatWhatsApp({ conversationId: input.conversationId, sender: input.sender })
+      ) {
+        if (
+          settings.messagingGateways.whatsapp.autoReply.enabled &&
+          Option.isSome(whatsAppAutoReplyOpt)
+        ) {
+          yield* whatsAppAutoReplyOpt.value.recordHumanTakeover(
+            input.conversationId,
+            input.senderName ?? null,
+          );
+        }
+        return;
+      }
 
       const senderAuthorized =
         !isPassiveWhatsAppGroup &&
@@ -4789,73 +4840,141 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
       }
 
       if (!senderAuthorized) {
-        if (input.channel === "whatsapp" && settings.privacyFirewall !== undefined) {
+        if (input.channel === "whatsapp") {
           const senderId = input.sender.senderPhone ?? null;
           const chatId = input.sender.chatId ?? input.conversationId;
           const nowMs = yield* Clock.currentTimeMillis;
-          const zoneResult = evaluateContactPrivacyZone({
-            senderId,
-            chatId,
-            senderName: input.senderName ?? null,
-            groupName: input.groupName ?? null,
-            config: settings.privacyFirewall,
-            nowMs,
-          });
-          if (!zoneResult.allowed) {
-            if (
-              Option.isSome(privacyFirewallOpt) &&
-              (zoneResult.zone === "never_read" ||
-                isPrivacyFirewallPaused(settings.privacyFirewall, nowMs))
-            ) {
-              yield* privacyFirewallOpt.value
+          let privacyPaused = false;
+          if (settings.privacyFirewall !== undefined) {
+            const zoneResult = evaluateContactPrivacyZone({
+              senderId,
+              chatId,
+              senderName: input.senderName ?? null,
+              groupName: input.groupName ?? null,
+              config: settings.privacyFirewall,
+              nowMs,
+            });
+            privacyPaused = isPrivacyFirewallPaused(settings.privacyFirewall, nowMs);
+            if (!zoneResult.allowed) {
+              if (
+                Option.isSome(privacyFirewallOpt) &&
+                (zoneResult.zone === "never_read" || privacyPaused)
+              ) {
+                yield* privacyFirewallOpt.value
+                  .scrubAndEvaluate({
+                    source: "whatsapp",
+                    text: "",
+                    senderId,
+                    chatId,
+                    senderName: input.senderName ?? null,
+                    groupName: input.groupName ?? null,
+                    isSelfChannel: false,
+                  })
+                  .pipe(Effect.ignore);
+              }
+              if (zoneResult.zone === "never_read" || privacyPaused) {
+                return;
+              }
+            } else if (input.text.trim().length > 0 && Option.isSome(privacyFirewallOpt)) {
+              const evalResult = yield* privacyFirewallOpt.value
                 .scrubAndEvaluate({
                   source: "whatsapp",
-                  text: "",
+                  text: input.text,
                   senderId,
                   chatId,
                   senderName: input.senderName ?? null,
                   groupName: input.groupName ?? null,
                   isSelfChannel: false,
                 })
+                .pipe(Effect.orElseSucceed(() => null));
+              if (evalResult === null || !evalResult.allowed) {
+                return;
+              }
+              const chatLabel =
+                input.groupName?.trim() ||
+                input.senderName?.trim() ||
+                input.sender.chatId ||
+                input.conversationId;
+              const senderLabel =
+                input.senderName?.trim() ||
+                input.sender.senderPhone ||
+                input.sender.chatId ||
+                input.conversationId;
+              yield* privacyFirewallOpt.value
+                .recordWorkContextNote({
+                  channel: "whatsapp",
+                  chatId: input.conversationId,
+                  chatLabel,
+                  senderLabel,
+                  scrubbedText: evalResult.scrubbedText,
+                })
                 .pipe(Effect.ignore);
             }
-            return;
           }
 
-          if (input.text.trim().length > 0 && Option.isSome(privacyFirewallOpt)) {
-            const evalResult = yield* privacyFirewallOpt.value
-              .scrubAndEvaluate({
-                source: "whatsapp",
-                text: input.text,
-                senderId,
-                chatId,
-                senderName: input.senderName ?? null,
-                groupName: input.groupName ?? null,
-                isSelfChannel: false,
-              })
-              .pipe(Effect.orElseSucceed(() => null));
-            if (evalResult === null || !evalResult.allowed) {
-              return;
+          const autoReplyConfig = settings.messagingGateways.whatsapp.autoReply;
+          const isGroup = isWhatsAppGroupJid(input.conversationId);
+          if (
+            autoReplyConfig.enabled &&
+            Option.isSome(whatsAppAutoReplyOpt) &&
+            !input.sender.isFromMe &&
+            (!isGroup || autoReplyConfig.allowGroups)
+          ) {
+            let effectiveText = input.text.trim();
+            let messageType: WhatsAppInboxMessageType = "text";
+            let isVoiceNote = false;
+            let mediaSummary: string | null = null;
+            const firstAudio = (input.media ?? []).find((item) => item.kind === "audio");
+            const firstImage = (input.media ?? []).find((item) => item.kind === "image");
+            const firstFile = (input.media ?? []).find((item) => item.kind === "file");
+
+            if (firstAudio !== undefined) {
+              messageType = "audio";
+              isVoiceNote = true;
+              const transcribed = yield* downloadMediaPayload(
+                firstAudio,
+                "whatsapp",
+                settings,
+              ).pipe(
+                Effect.flatMap((bytes) =>
+                  speechTranscriber({
+                    bytes,
+                    mimeType: firstAudio.mimeType,
+                    fileName: firstAudio.fileName,
+                  }),
+                ),
+                Effect.orElseSucceed(() => null),
+              );
+              if (transcribed !== null && transcribed.trim().length > 0) {
+                effectiveText =
+                  effectiveText.length > 0
+                    ? `${effectiveText}\n${transcribed.trim()}`
+                    : transcribed.trim();
+                mediaSummary = `Voice note (${firstAudio.mimeType})`;
+              } else {
+                mediaSummary = `Voice note (${firstAudio.mimeType}, transcription unavailable)`;
+              }
+            } else if (firstImage !== undefined) {
+              messageType = "image";
+              mediaSummary = firstImage.fileName;
+            } else if (firstFile !== undefined) {
+              messageType = "document";
+              mediaSummary = firstFile.fileName;
             }
-            const chatLabel =
-              input.groupName?.trim() ||
-              input.senderName?.trim() ||
-              input.sender.chatId ||
-              input.conversationId;
-            const senderLabel =
-              input.senderName?.trim() ||
-              input.sender.senderPhone ||
-              input.sender.chatId ||
-              input.conversationId;
-            yield* privacyFirewallOpt.value
-              .recordWorkContextNote({
-                channel: "whatsapp",
-                chatId: input.conversationId,
-                chatLabel,
-                senderLabel,
-                scrubbedText: evalResult.scrubbedText,
-              })
-              .pipe(Effect.ignore);
+
+            yield* whatsAppAutoReplyOpt.value.handleIncomingMessage({
+              jid: input.conversationId,
+              messageId: input.messageId ?? null,
+              phone: input.sender.senderPhone ?? null,
+              contactName: input.senderName ?? null,
+              groupName: input.groupName ?? null,
+              isGroup,
+              isFromMe: false,
+              text: effectiveText.length > 0 ? effectiveText : "[Voice note]",
+              messageType,
+              mediaSummary,
+              isVoiceNote,
+            });
           }
         }
         return;
@@ -6732,6 +6851,7 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
           conversationId: event.conversationId,
           sender: event.sender,
           text: event.text,
+          ...(event.messageId !== undefined ? { messageId: event.messageId } : {}),
           ...(event.passiveWorkContextOnly !== undefined
             ? { passiveWorkContextOnly: event.passiveWorkContextOnly }
             : {}),
@@ -8032,6 +8152,7 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
             isFromMe,
           },
           text,
+          ...(typeof msgId === "string" && msgId.length > 0 ? { messageId: msgId } : {}),
           ...(isGroup ? { passiveWorkContextOnly: true } : {}),
           ...(senderName !== undefined ? { senderName } : {}),
           ...(media.length > 0 ? { media } : {}),
@@ -9284,6 +9405,74 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
     }
   }).pipe(Effect.withSpan("ChannelGatewayService.startRuntime"));
 
+  const sendWhatsAppReply: ChannelGatewayService["Service"]["sendWhatsAppReply"] = Effect.fn(
+    "ChannelGatewayService.sendWhatsAppReply",
+  )(function* (jid, text, replyOptions) {
+    const runtime = channelStates.get("whatsapp")!;
+    if (runtime.state !== "connected" || whatsappSocket === null) {
+      return { delivered: false, error: "WhatsApp gateway is not connected." };
+    }
+    const targetJid = jid.includes("@") ? jid : `${normalizePhoneNumber(jid)}@s.whatsapp.net`;
+    if (targetJid === "@s.whatsapp.net") {
+      return { delivered: false, error: "Invalid WhatsApp recipient identifier." };
+    }
+    const redactedText = redactMemorySecrets(text).trim();
+    if (redactedText.length === 0) {
+      return { delivered: true };
+    }
+    const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
+    if (replyOptions?.asVoice === true && settings !== null) {
+      const voiceDelivered = yield* tryDeliverVoiceReply({
+        channel: "whatsapp",
+        conversationId: targetJid,
+        text: redactedText,
+        settings,
+      });
+      if (voiceDelivered) {
+        return { delivered: true };
+      }
+    }
+    yield* sendWhatsAppPresence(targetJid, "paused").pipe(
+      Effect.timeoutOption(Duration.millis(500)),
+      Effect.ignoreCause,
+    );
+    return yield* sendOutboundText({
+      channel: "whatsapp",
+      conversationId: targetJid,
+      text: redactedText,
+    }).pipe(
+      Effect.as({ delivered: true as const }),
+      Effect.catch((error) => Effect.succeed({ delivered: false as const, error: error.message })),
+    );
+  });
+
+  const sendWhatsAppTyping: ChannelGatewayService["Service"]["sendWhatsAppTyping"] = Effect.fn(
+    "ChannelGatewayService.sendWhatsAppTyping",
+  )(function* (jid) {
+    yield* sendWhatsAppPresence(jid, "typing").pipe(
+      Effect.timeoutOption(Duration.millis(500)),
+      Effect.ignoreCause,
+    );
+  });
+
+  const sendWhatsAppSelfNotification: ChannelGatewayService["Service"]["sendWhatsAppSelfNotification"] =
+    Effect.fn("ChannelGatewayService.sendWhatsAppSelfNotification")(function* (text) {
+      const runtime = channelStates.get("whatsapp")!;
+      if (runtime.state !== "connected" || whatsappSocket === null) {
+        return;
+      }
+      const ownDigits = normalizePhoneNumber(whatsappSocket.user?.id ?? "");
+      if (ownDigits.length === 0) {
+        return;
+      }
+      const selfJid = `${ownDigits}@s.whatsapp.net`;
+      yield* sendOutboundText({
+        channel: "whatsapp",
+        conversationId: selfJid,
+        text,
+      }).pipe(Effect.ignoreCause);
+    });
+
   return ChannelGatewayService.of({
     getStatus,
     performAction,
@@ -9292,6 +9481,9 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
     deliverMessage,
     deliverMedia,
     resolveOriginForThread,
+    sendWhatsAppReply,
+    sendWhatsAppTyping,
+    sendWhatsAppSelfNotification,
   });
 });
 

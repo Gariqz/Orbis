@@ -13,6 +13,7 @@ import {
   type MemorySnippet,
   type ProjectId,
   type ThreadId,
+  type UserStyleProfile,
 } from "@t3tools/contracts";
 import {
   DEFAULT_PROJECT_MEMORY_MAX_RETRIEVED_CHARS,
@@ -65,6 +66,7 @@ import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as SkillForgeService from "./SkillForgeService.ts";
 
 const MAX_SQLITE_VAULT_FILES = 5_000;
 const MAX_FALLBACK_VAULT_FILES = 1_000;
@@ -220,6 +222,36 @@ function isUserPreferencesPath(relativePath: string): boolean {
   );
 }
 
+function formatUserStyleProfileHint(profile: UserStyleProfile): string {
+  const preferredLanguage = profile.preferredLanguage.trim();
+  const replyTone = profile.replyTone.trim();
+  const workHoursNote = profile.workHoursNote.trim();
+  const hasCustomLanguage =
+    preferredLanguage.length > 0 && preferredLanguage.toLowerCase() !== "auto";
+  const hasCustomTone =
+    replyTone.length > 0 &&
+    (replyTone.toLowerCase() !== "concise" || profile.updatedAt.trim().length > 0);
+  const hasPrefs = profile.codingPreferences.length > 0;
+  const hasWorkHours = workHoursNote.length > 0;
+  if (!hasCustomLanguage && !hasCustomTone && !hasPrefs && !hasWorkHours) {
+    return "";
+  }
+  const parts: Array<string> = [];
+  if (hasCustomLanguage) {
+    parts.push(`language=${preferredLanguage}`);
+  }
+  if (hasCustomTone) {
+    parts.push(`tone=${replyTone}`);
+  }
+  if (hasPrefs) {
+    parts.push(`preferences=${profile.codingPreferences.slice(0, 5).join("; ")}`);
+  }
+  if (hasWorkHours) {
+    parts.push(`workHours=${workHoursNote}`);
+  }
+  return parts.length > 0 ? `User style profile: ${parts.join(" | ")}` : "";
+}
+
 function makeChunkId(
   vaultRoot: string,
   relativePath: string,
@@ -274,6 +306,7 @@ const make = Effect.fn("SelfImprovingMemoryService.make")(function* (
   );
   const maybeProjectStore = yield* Effect.serviceOption(ProjectStore.ProjectStoreV2);
   const maybeSql = yield* Effect.serviceOption(SqlClient.SqlClient);
+  const maybeSkillForge = yield* Effect.serviceOption(SkillForgeService.SkillForgeService);
 
   const writeSemaphore = yield* Semaphore.make(1);
   const syncSemaphore = yield* Semaphore.make(1);
@@ -1117,10 +1150,36 @@ const make = Effect.fn("SelfImprovingMemoryService.make")(function* (
       }
     }
 
+    let formattedContext = formatRetrievedMemoryContext(snippets);
+
+    if (Option.isSome(maybeSkillForge) && maxChars > formattedContext.length) {
+      const [skillsBlock, styleHint] = yield* Effect.all([
+        maybeSkillForge.value
+          .retrieveProgressiveSkills({
+            query: decoded.query,
+            limit: 3,
+          })
+          .pipe(Effect.orElseSucceed(() => "")),
+        maybeSkillForge.value.getUserStyleProfile().pipe(
+          Effect.map((result) => formatUserStyleProfileHint(result.profile)),
+          Effect.orElseSucceed(() => ""),
+        ),
+      ]);
+
+      for (const extraSection of [skillsBlock, styleHint]) {
+        if (extraSection.length === 0) continue;
+        const candidate =
+          formattedContext.length === 0 ? extraSection : `${formattedContext}\n\n${extraSection}`;
+        if (candidate.length <= maxChars) {
+          formattedContext = candidate;
+        }
+      }
+    }
+
     return {
       vaultAvailable: true,
       snippets: [...snippets],
-      formattedContext: formatRetrievedMemoryContext(snippets),
+      formattedContext,
     };
   });
 
@@ -1405,6 +1464,28 @@ const make = Effect.fn("SelfImprovingMemoryService.make")(function* (
             );
           }
 
+          if (Option.isSome(maybeSkillForge)) {
+            for (const proposal of candidates) {
+              if (proposal.kind !== "skill") continue;
+              yield* maybeSkillForge.value
+                .crystallizeFromRun({
+                  name: proposal.title,
+                  description: truncateMemoryExcerpt(
+                    proposal.content.replace(/\s+/g, " ").trim(),
+                    200,
+                  ),
+                  triggers: tokenizeMemoryQuery(`${proposal.title} ${proposal.content}`).slice(
+                    0,
+                    6,
+                  ),
+                  bodyMarkdown: proposal.content,
+                  scope: "project",
+                  projectKey: projectName,
+                })
+                .pipe(Effect.ignore);
+            }
+          }
+
           return {
             mode,
             extractedCount: candidates.length,
@@ -1514,6 +1595,21 @@ const make = Effect.fn("SelfImprovingMemoryService.make")(function* (
               toMemoryServiceError("Failed to write saved memory note.", error),
             ),
           );
+          if (proposal.kind === "skill" && Option.isSome(maybeSkillForge)) {
+            yield* maybeSkillForge.value
+              .crystallizeFromRun({
+                name: proposal.title,
+                description: truncateMemoryExcerpt(
+                  proposal.content.replace(/\s+/g, " ").trim(),
+                  200,
+                ),
+                triggers: tokenizeMemoryQuery(`${proposal.title} ${proposal.content}`).slice(0, 6),
+                bodyMarkdown: proposal.content,
+                scope: "project",
+                projectKey: projectName,
+              })
+              .pipe(Effect.ignore);
+          }
           return { ok: true, queued: false, targetFile, id };
         }
 
@@ -1585,6 +1681,20 @@ const make = Effect.fn("SelfImprovingMemoryService.make")(function* (
             ),
           );
           yield* writeProposalsQueueUnlocked(vaultRoot, remaining);
+          if (proposal.kind === "skill" && Option.isSome(maybeSkillForge)) {
+            yield* maybeSkillForge.value
+              .crystallizeFromRun({
+                name: proposal.title,
+                description: truncateMemoryExcerpt(
+                  proposal.content.replace(/\s+/g, " ").trim(),
+                  200,
+                ),
+                triggers: tokenizeMemoryQuery(`${proposal.title} ${proposal.content}`).slice(0, 6),
+                bodyMarkdown: proposal.content,
+                scope: "project",
+              })
+              .pipe(Effect.ignore);
+          }
           return {
             ok: true,
             writtenFile: proposal.targetFile,

@@ -54,7 +54,10 @@ pub const VOICE_HUD_STATE_EVENT: &str = "orbis:voice-hud-state";
 const VOICE_HUD_WIDTH: f64 = 380.0;
 const VOICE_HUD_HEIGHT: f64 = 200.0;
 const VOICE_HUD_TOP_MARGIN: f64 = 8.0;
+const VOICE_HUD_IDLE_DESTROY_SECS: u64 = 60;
 const AUTO_UNLOAD_GRACE_SECS: u64 = 180;
+
+static VOICE_HUD_HIDE_GEN: AtomicU64 = AtomicU64::new(0);
 const BACKGROUND_UPDATE_INITIAL_DELAY_SECS: u64 = 12;
 const BACKGROUND_UPDATE_INTERVAL_SECS: u64 = 30 * 60;
 const FOCUS_UPDATE_COOLDOWN_SECS: u64 = 15 * 60;
@@ -643,8 +646,65 @@ fn ensure_voice_hud_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     Ok(win)
 }
 
+fn should_prewarm_voice_hud(mode: &str) -> bool {
+    crate::settings::normalize_voice_hands_free_mode(mode) == "wake-word"
+}
+
+fn should_destroy_idle_voice_hud(
+    current_gen: u64,
+    scheduled_gen: u64,
+    is_wake_word_mode: bool,
+    is_visible: bool,
+) -> bool {
+    current_gen == scheduled_gen && !is_wake_word_mode && !is_visible
+}
+
+fn is_voice_wake_word_mode(app: &AppHandle) -> bool {
+    app.try_state::<AppState>()
+        .map(|state| {
+            should_prewarm_voice_hud(&read_desktop_settings(&state.paths).voice_hands_free_mode)
+        })
+        .unwrap_or(false)
+}
+
 pub fn update_voice_hud(app: &AppHandle, snapshot: crate::voice_daemon::VoiceHudSnapshot) {
     let _ = app.emit(VOICE_HUD_STATE_EVENT, &snapshot);
+    let hide_gen = VOICE_HUD_HIDE_GEN
+        .fetch_add(1, Ordering::AcqRel)
+        .wrapping_add(1);
+    if !snapshot.visible && !is_voice_wake_word_mode(app) {
+        let app_for_timer = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(VOICE_HUD_IDLE_DESTROY_SECS)).await;
+            let current_gen = VOICE_HUD_HIDE_GEN.load(Ordering::Acquire);
+            let is_wake_word = is_voice_wake_word_mode(&app_for_timer);
+            if !should_destroy_idle_voice_hud(current_gen, hide_gen, is_wake_word, false) {
+                return;
+            }
+            if app_for_timer
+                .get_webview_window(VOICE_HUD_WINDOW_LABEL)
+                .is_none()
+            {
+                return;
+            }
+            let app_for_main = app_for_timer.clone();
+            let _ = app_for_timer.run_on_main_thread(move || {
+                if let Some(win) = app_for_main.get_webview_window(VOICE_HUD_WINDOW_LABEL) {
+                    let current_gen = VOICE_HUD_HIDE_GEN.load(Ordering::Acquire);
+                    let is_wake_word = is_voice_wake_word_mode(&app_for_main);
+                    let is_visible = win.is_visible().unwrap_or(false);
+                    if should_destroy_idle_voice_hud(
+                        current_gen,
+                        hide_gen,
+                        is_wake_word,
+                        is_visible,
+                    ) {
+                        let _ = win.destroy();
+                    }
+                }
+            });
+        });
+    }
     let app_handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         if snapshot.visible {
@@ -1654,16 +1714,23 @@ pub fn run() {
                 build_main_window(app.handle(), false, None)?;
             }
 
+            let initial_voice_mode = desktop_settings.voice_hands_free_mode.clone();
             let handle_for_ready = app.handle().clone();
             let backend_for_ready = backend.clone();
             tauri::async_runtime::spawn(async move {
                 if backend_for_ready.wait_until_ready().await.is_ok() {
                     let updated = backend_for_ready.bootstraps();
                     let _ = handle_for_ready.emit("t3:bootstraps-changed", updated);
-                    let handle_for_hud = handle_for_ready.clone();
-                    let _ = handle_for_ready.run_on_main_thread(move || {
-                        let _ = ensure_voice_hud_window(&handle_for_hud);
-                    });
+                    let voice_mode = handle_for_ready
+                        .try_state::<AppState>()
+                        .map(|state| read_desktop_settings(&state.paths).voice_hands_free_mode)
+                        .unwrap_or(initial_voice_mode);
+                    if should_prewarm_voice_hud(&voice_mode) {
+                        let handle_for_hud = handle_for_ready.clone();
+                        let _ = handle_for_ready.run_on_main_thread(move || {
+                            let _ = ensure_voice_hud_window(&handle_for_hud);
+                        });
+                    }
                 }
             });
 
@@ -1978,5 +2045,23 @@ mod tests {
             1_900 + 100,
             FOCUS_UPDATE_COOLDOWN_SECS
         ));
+    }
+
+    #[test]
+    fn should_prewarm_voice_hud_only_for_wake_word_mode() {
+        assert!(should_prewarm_voice_hud("wake-word"));
+        assert!(should_prewarm_voice_hud("  WAKE-WORD "));
+        assert!(should_prewarm_voice_hud("wake_word"));
+        assert!(!should_prewarm_voice_hud("ptt"));
+        assert!(!should_prewarm_voice_hud("off"));
+        assert!(!should_prewarm_voice_hud(""));
+    }
+
+    #[test]
+    fn should_destroy_idle_voice_hud_requires_matching_gen_non_wake_word_and_hidden() {
+        assert!(should_destroy_idle_voice_hud(7, 7, false, false));
+        assert!(!should_destroy_idle_voice_hud(8, 7, false, false));
+        assert!(!should_destroy_idle_voice_hud(7, 7, true, false));
+        assert!(!should_destroy_idle_voice_hud(7, 7, false, true));
     }
 }

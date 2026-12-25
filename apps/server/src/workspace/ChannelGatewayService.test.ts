@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { LifeCaptureConfig, PrivacyFirewallConfig } from "@t3tools/contracts/settings";
 import {
+  DEFAULT_WHATSAPP_AUTO_REPLY,
   EventId,
   MessageId,
   MessagingGatewayError,
@@ -1015,6 +1016,7 @@ describe("ChannelGatewayService", () => {
                 enabled: false,
                 selfChatOnly: true,
                 allowedPhoneNumbers: [],
+                autoReply: DEFAULT_WHATSAPP_AUTO_REPLY,
               },
             },
             testOptions: {
@@ -2327,6 +2329,7 @@ describe("ChannelGatewayService", () => {
               enabled: true,
               selfChatOnly: false,
               allowedPhoneNumbers: ["15550009999"],
+              autoReply: DEFAULT_WHATSAPP_AUTO_REPLY,
             },
           },
           httpHandler: (request) =>
@@ -2847,6 +2850,7 @@ describe("ChannelGatewayService", () => {
               enabled: false,
               selfChatOnly: true,
               allowedPhoneNumbers: [],
+              autoReply: DEFAULT_WHATSAPP_AUTO_REPLY,
             },
           },
         });
@@ -3067,6 +3071,7 @@ describe("ChannelGatewayService", () => {
               enabled: false,
               selfChatOnly: true,
               allowedPhoneNumbers: [],
+              autoReply: DEFAULT_WHATSAPP_AUTO_REPLY,
             },
           },
           httpHandler: (request) =>
@@ -3633,6 +3638,7 @@ describe("ChannelGatewayService", () => {
               enabled: false,
               selfChatOnly: true,
               allowedPhoneNumbers: [],
+              autoReply: DEFAULT_WHATSAPP_AUTO_REPLY,
             },
           },
           testOptions: {
@@ -3911,6 +3917,7 @@ describe("ChannelGatewayService", () => {
               enabled: false,
               selfChatOnly: true,
               allowedPhoneNumbers: [],
+              autoReply: DEFAULT_WHATSAPP_AUTO_REPLY,
             },
           },
           testOptions: {
@@ -5772,6 +5779,7 @@ describe("ChannelGatewayService", () => {
               enabled: false,
               selfChatOnly: true,
               allowedPhoneNumbers: [],
+              autoReply: DEFAULT_WHATSAPP_AUTO_REPLY,
             },
           },
           httpHandler: (request) =>
@@ -6321,7 +6329,12 @@ describe("ChannelGatewayService", () => {
               allowedChannelIds: ["C-MOUT"],
               allowedUserIds: ["U-MOUT"],
             },
-            whatsapp: { enabled: false, selfChatOnly: true, allowedPhoneNumbers: [] },
+            whatsapp: {
+              enabled: false,
+              selfChatOnly: true,
+              allowedPhoneNumbers: [],
+              autoReply: DEFAULT_WHATSAPP_AUTO_REPLY,
+            },
           },
           httpHandler: (request) =>
             Effect.gen(function* () {
@@ -6627,7 +6640,12 @@ describe("ChannelGatewayService", () => {
             confidenceThreshold: 0.7,
           },
           gatewayOverrides: {
-            whatsapp: { enabled: false, selfChatOnly: true, allowedPhoneNumbers: [] },
+            whatsapp: {
+              enabled: false,
+              selfChatOnly: true,
+              allowedPhoneNumbers: [],
+              autoReply: DEFAULT_WHATSAPP_AUTO_REPLY,
+            },
           },
           testOptions: {
             whatsappDriverInstalled: true,
@@ -6749,7 +6767,12 @@ describe("ChannelGatewayService", () => {
             confidenceThreshold: 0.7,
           },
           gatewayOverrides: {
-            whatsapp: { enabled: false, selfChatOnly: true, allowedPhoneNumbers: [] },
+            whatsapp: {
+              enabled: false,
+              selfChatOnly: true,
+              allowedPhoneNumbers: [],
+              autoReply: DEFAULT_WHATSAPP_AUTO_REPLY,
+            },
           },
           testOptions: {
             whatsappDriverInstalled: true,
@@ -6908,7 +6931,12 @@ describe("ChannelGatewayService", () => {
           },
           gatewayOverrides: {
             voiceReplyMode: "mirror",
-            whatsapp: { enabled: false, selfChatOnly: true, allowedPhoneNumbers: [] },
+            whatsapp: {
+              enabled: false,
+              selfChatOnly: true,
+              allowedPhoneNumbers: [],
+              autoReply: DEFAULT_WHATSAPP_AUTO_REPLY,
+            },
           },
           ttsLayer: mockTtsLayer,
           testOptions: {
@@ -7021,7 +7049,12 @@ describe("ChannelGatewayService", () => {
         vaultDir,
         gatewayOverrides: {
           voiceReplyMode: "text-only",
-          whatsapp: { enabled: false, selfChatOnly: true, allowedPhoneNumbers: [] },
+          whatsapp: {
+            enabled: false,
+            selfChatOnly: true,
+            allowedPhoneNumbers: [],
+            autoReply: DEFAULT_WHATSAPP_AUTO_REPLY,
+          },
         },
         testOptions: {
           whatsappDriverInstalled: true,
@@ -7153,7 +7186,12 @@ describe("ChannelGatewayService", () => {
 
         const layer = buildPrivacyChannelGatewayLayer({
           gatewayOverrides: {
-            whatsapp: { enabled: false, selfChatOnly: true, allowedPhoneNumbers: [] },
+            whatsapp: {
+              enabled: false,
+              selfChatOnly: true,
+              allowedPhoneNumbers: [],
+              autoReply: DEFAULT_WHATSAPP_AUTO_REPLY,
+            },
           },
           privacyFirewallOverrides: {
             enabled: true,
@@ -7253,7 +7291,12 @@ describe("ChannelGatewayService", () => {
 
         const layer = buildPrivacyChannelGatewayLayer({
           gatewayOverrides: {
-            whatsapp: { enabled: false, selfChatOnly: true, allowedPhoneNumbers: [] },
+            whatsapp: {
+              enabled: false,
+              selfChatOnly: true,
+              allowedPhoneNumbers: [],
+              autoReply: DEFAULT_WHATSAPP_AUTO_REPLY,
+            },
           },
           privacyFirewallOverrides: {
             enabled: true,
@@ -7359,7 +7402,12 @@ describe("ChannelGatewayService", () => {
 
         const layer = buildPrivacyChannelGatewayLayer({
           gatewayOverrides: {
-            whatsapp: { enabled: false, selfChatOnly: true, allowedPhoneNumbers: [] },
+            whatsapp: {
+              enabled: false,
+              selfChatOnly: true,
+              allowedPhoneNumbers: [],
+              autoReply: DEFAULT_WHATSAPP_AUTO_REPLY,
+            },
           },
           privacyFirewallOverrides: {
             enabled: true,
@@ -7461,7 +7509,12 @@ describe("ChannelGatewayService", () => {
           },
           gatewayOverrides: {
             voiceReplyMode: "mirror",
-            whatsapp: { enabled: false, selfChatOnly: true, allowedPhoneNumbers: [] },
+            whatsapp: {
+              enabled: false,
+              selfChatOnly: true,
+              allowedPhoneNumbers: [],
+              autoReply: DEFAULT_WHATSAPP_AUTO_REPLY,
+            },
           },
           ttsLayer: mockTtsLayer,
           testOptions: {
@@ -7652,7 +7705,12 @@ describe("ChannelGatewayService", () => {
           },
           gatewayOverrides: {
             voiceReplyMode: "text-only",
-            whatsapp: { enabled: false, selfChatOnly: true, allowedPhoneNumbers: [] },
+            whatsapp: {
+              enabled: false,
+              selfChatOnly: true,
+              allowedPhoneNumbers: [],
+              autoReply: DEFAULT_WHATSAPP_AUTO_REPLY,
+            },
           },
           testOptions: {
             whatsappDriverInstalled: true,

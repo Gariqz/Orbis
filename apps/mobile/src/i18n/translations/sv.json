@@ -9498,6 +9498,41 @@
   "d957b9815c759f77": ["Remove ", ["entry"]],
   "4bc12bd91c28bd98": "Empty allowlist. Use a pairing code or add an ID below.",
   "2fcf244ec261b981": [["count"], " mapped"],
+  "a7fd4ceb2373c8ae": "Kunde inte läsa in sammanfattning av olästa e-postmeddelanden.",
+  "e9df12deb3cebea9": "Kunde inte läsa in väntande e-postutkast.",
+  "ae02ae7d6731fb7d": "E-postutkast godkänt och skickat.",
+  "bc132a6567a035b0": "E-postutkast godkänt.",
+  "b28a58afd29ea4b6": "Kunde inte godkänna och skicka e-postutkastet.",
+  "49d2b111f19416e9": "E-postutkast avfärdat.",
+  "b77c8039696c0da8": "Kunde inte avfärda e-postutkastet.",
+  "0325345a208bc875": "Aktiv",
+  "91128d97e7f7dcd9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " oläst"],
+        "other": [["count"], " olästa"]
+      }
+    ]
+  ],
+  "1570c68c9c7d8edf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " utkast"],
+        "other": [["count"], " utkast"]
+      }
+    ]
+  ],
+  "793690f53e1407cd": "(Inget ämne)",
+  "64d1dfb5a27d9ad1": "Okänd avsändare",
+  "915c92ecde05b381": "Väntande",
+  "3b3c0a11eb76eb3e": "Redigera e-postsvar innan det skickas…",
+  "a4538ade805ee433": ["Utkast till e-postsvar för ", ["recipient"]],
+  "9baacd9e5d0ae962": "Godkänn & skicka",
+  "30744965b7824336": "Av",
   "5be5385fb53d9c18": "Failed to refresh messaging gateway status.",
   "c15f399f274d4853": "Failed to load messaging gateway status.",
   "d80e22b6a7572a65": "Permission required to update gateway settings.",
@@ -9619,6 +9654,16 @@
       "v": "v"
     }
   ],
+  "f7698b98f3b44a48": "E-postsammanfattning & utkast",
+  "2eb8e3d615a813a6": "Förhandsvisning av olästa och godkännandekrävande svarsutkast.",
+  "1267bf03beb0bb3f": "Oläst sammanfattning",
+  "5a4587aa76753990": "Läsbehörighet krävs för att visa sammanfattning av oläst e-post.",
+  "2f8c254e6a9a6364": "Inga olästa e-postmeddelanden i sammanfattningen.",
+  "5266fefe41f92444": "Väntande e-postutkast",
+  "f7bba14231672e8e": "Läsbehörighet krävs för att visa väntande e-postutkast.",
+  "9bdadb1120046ab8": "Inga väntande e-postutkast.",
+  "415111917684d5e8": "E-postutkast kräver alltid manuellt godkännande innan de skickas.",
+  "9dc5cc7485ba6ed1": "E-postgatewayen är avstängd.",
   "27466aeeff56956a": ["Uppdatera ", ["environment"], "?"],
   "c3e3275eb18a9258": [
     "Installera ",
@@ -9999,7 +10044,6 @@
   "3a062e698b951ddc": "Projektet är inte tillgängligt",
   "ee4d104c54e60bd3": "Agenter",
   "eb11b8dd6edf6556": [["count"], "/4 active"],
-  "30744965b7824336": "Av",
   "6714f9a08ce3cb8c": "Snabbregistrering & översikt",
   "6eefc4a4a2fea182": "Kod",
   "3da73251e71a30f9": "Arkiv",
@@ -10397,6 +10441,51 @@
   "de8c535b20542f32": "Glöm",
   "c067130b3f0daf9d": ["Glöm ", ["title"]],
   "a71ffae963a09dca": "Välj en inställning",
+  "4c94383efdc427c7": "Kunde inte läsa in SkillForge-skills.",
+  "767a320e798205c1": "Kunde inte läsa in användarens stilprofil.",
+  "d7053435450e4dec": ["Aktiverade ", ["skill"], "."],
+  "adf0ad8056851a7c": ["Inaktiverade ", ["skill"], "."],
+  "9a9a5765a9b7e45b": "Kunde inte uppdatera skill-status.",
+  "0d4d8b7a012f5866": "Användarens stilprofil återställd.",
+  "ec03497e5c8f1329": "Kunde inte återställa användarens stilprofil.",
+  "548e496bdd28d5f6": "auto",
+  "4d55c0aca433e3df": "kortfattad",
+  "b35f3e01cce70c76": "Återställ",
+  "55673da035cedbb9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " inställning"],
+        "other": [["count"], " inställningar"]
+      }
+    ]
+  ],
+  "1b860f77fd99f982": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " aktiv"],
+        "other": [["count"], " aktiva"]
+      }
+    ]
+  ],
+  "ee8a50baafe9ff65": ["Aktivera ", ["skill"]],
+  "ec88119e5d2dfbe2": "Global",
+  "a0d235e2e38f9a13": "Manuell",
+  "0de5bb0237ad2aac": "Importerad",
+  "ee381b7f399a3ed4": "Användarens stilprofil",
+  "d43a0ef5910fec2b": "Inlärt språk, ton och kodpreferenser.",
+  "d4ef042e69448622": "Läsbehörighet krävs för att visa din stilprofil.",
+  "c83788ca8159fc77": "Föredraget språk",
+  "90c95fa08e157642": "Svarston",
+  "52e7a0a5e08ed083": "Kodpreferenser",
+  "80433932148cae65": "Inga kodpreferenser registrerade ännu.",
+  "21df9a98833cc317": "SkillForge-skills",
+  "f01cee34912cbc8f": "Växla återanvändbara Orbis-skills för den här miljön.",
+  "cb75fe2462ff8057": "Läsbehörighet krävs för att visa SkillForge-skills.",
+  "4d4632dfed213245": "Inga SkillForge-skills tillgängliga ännu.",
   "75ade74292559f5e": "Överst",
   "0406a08168fb1f93": "Mitten",
   "a115c2a37255cde3": "Nederst",
@@ -10502,6 +10591,49 @@
     },
     " % fel)"
   ],
+  "7ce711fbdeacc7ab": "Det gick inte att läsa in WhatsApp-kontakter.",
+  "07e9a3258ab89bbb": "Det gick inte att läsa in väntande WhatsApp-utkast.",
+  "963cd46de2035c43": "WhatsApp AI-bot pausad.",
+  "139aea1aa9c6dee3": "WhatsApp AI-bot återupptagen.",
+  "83540610c3038564": "Det gick inte att uppdatera pausläget för WhatsApp AI-boten.",
+  "5bea78f1518c3ce4": "Utkast godkänt och skickat.",
+  "7ba993083ec493fb": "Utkast godkänt.",
+  "58d15d2bebe5b020": "Det gick inte att godkänna WhatsApp-utkastet.",
+  "07c062b7b9882e1a": "Utkast avvisat.",
+  "c8cce15aaf001f5f": "Det gick inte att avvisa WhatsApp-utkastet.",
+  "583daad11319ef39": ["Pausade AI-svar för ", ["contact"], " i 15 minuter."],
+  "9e2401a58cee96bd": "Det gick inte att ta över WhatsApp-kontakten.",
+  "2a6dbe4880937e3f": ["Pausade AI-svar för ", ["contact"], "."],
+  "c74df90e3ac40c20": ["Återupptog AI-svar för ", ["contact"], "."],
+  "37eafa1909913ca8": "Det gick inte att uppdatera kontaktens pausläge.",
+  "13a0275eec9f1e5e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " eskalerat"],
+        "other": [["count"], " eskalerade"]
+      }
+    ]
+  ],
+  "daafb3f8781281a0": "Återuppta bot",
+  "f4bcfe86e6d23a47": "Pausa bot",
+  "6bc87d92b37ee1d2": "Eskalerad",
+  "014c36b25f0c7e08": "Redigera svar innan sändning…",
+  "4e671c082e37743c": ["Svarsutkast för ", ["contact"]],
+  "01dbe92eeca5fe87": "Ta över (15m)",
+  "93efe2d31392f93f": "Pausad",
+  "fbaf2d192cab80c5": ["Återuppta AI-bot för ", ["contact"]],
+  "b4f953c66d5548fb": ["Pausa AI-bot för ", ["contact"]],
+  "4ee3712aa7bbd0ba": "WhatsApp AI-bot",
+  "35164a8ad9dca0c8": "Godkännande av utkast, eskaleringsvarningar och snabb manuell övertagning.",
+  "c3088442e568a63d": "Väntande utkast",
+  "275a73c455f2cb4b": "Läsbehörighet krävs för att visa väntande WhatsApp-utkast.",
+  "56c9f9a886eb2e72": "Inga väntande eller eskalerade utkast.",
+  "79efdfe479506c88": "Senaste kontakter",
+  "49f971e56345ccb6": "Läsbehörighet krävs för att visa senaste WhatsApp-kontakter.",
+  "a76e2781a8274d7a": "Inga senaste WhatsApp-botkontakter ännu.",
+  "189fd06cab85c0d3": "Never-Read-kontakter (partner/familj) blockeras alltid strikt av Privacy Firewall.",
   "1fb72ef67210fc7b": "Ange ett namn för kontot.",
   "a51bc05af73b61af": ["Ange ", ["provider"], "-konfigurationsmappen som kontot är inloggat med."],
   "ac6e291d0364e865": ["Kunde inte kontrollera versioner (", ["status"], "). Försök igen."],
@@ -12475,11 +12607,11 @@
   "26fd3bee79115f93": "Visar dikteringskontroller",
   "c43ff42b3f7fabea": "Döljer dikteringskontroller",
   "6cd19936ba9f9f89": "Försök diktera igen",
+  "767d3d11bf728ba2": "Kunde inte starta mikrofoninspelning.",
+  "09317b56bd82f55d": "Tillåt mikrofonåtkomst i Inställningar för att prata med Orbis.",
   "8509455296203716": "Kunde inte ansluta till Orbis Live i den här miljön.",
   "fd46c9e6a29505d5": "Kunde inte skicka inspelat ljud.",
   "b85745c2f918bf4c": "Det inspelade ljudet var tomt eller överskred storleksgränsen.",
-  "767d3d11bf728ba2": "Kunde inte starta mikrofoninspelning.",
-  "09317b56bd82f55d": "Tillåt mikrofonåtkomst i Inställningar för att prata med Orbis.",
   "e3d47e6f9ade5d03": "Ingen miljö parkopplad",
   "dfbb301a7642e809": "Miljö frånkopplad",
   "727fa7d7bb23a75d": "Spelar in… tryck på mikrofonen för att skicka",

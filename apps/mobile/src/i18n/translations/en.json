@@ -9423,6 +9423,41 @@
   "d957b9815c759f77": ["Remove ", ["entry"]],
   "4bc12bd91c28bd98": "Empty allowlist. Use a pairing code or add an ID below.",
   "2fcf244ec261b981": [["count"], " mapped"],
+  "a7fd4ceb2373c8ae": "Failed to load unread email digest.",
+  "e9df12deb3cebea9": "Failed to load pending email drafts.",
+  "ae02ae7d6731fb7d": "Email draft approved and sent.",
+  "bc132a6567a035b0": "Email draft approved.",
+  "b28a58afd29ea4b6": "Failed to approve and send email draft.",
+  "49d2b111f19416e9": "Email draft dismissed.",
+  "b77c8039696c0da8": "Failed to dismiss email draft.",
+  "0325345a208bc875": "Active",
+  "91128d97e7f7dcd9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " unread"],
+        "other": [["count"], " unread"]
+      }
+    ]
+  ],
+  "1570c68c9c7d8edf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " draft"],
+        "other": [["count"], " drafts"]
+      }
+    ]
+  ],
+  "793690f53e1407cd": "(No subject)",
+  "64d1dfb5a27d9ad1": "Unknown sender",
+  "915c92ecde05b381": "Pending",
+  "3b3c0a11eb76eb3e": "Edit email reply before sending…",
+  "a4538ade805ee433": ["Email reply draft for ", ["recipient"]],
+  "9baacd9e5d0ae962": "Approve & Send",
+  "30744965b7824336": "Off",
   "5be5385fb53d9c18": "Failed to refresh messaging gateway status.",
   "c15f399f274d4853": "Failed to load messaging gateway status.",
   "d80e22b6a7572a65": "Permission required to update gateway settings.",
@@ -9544,6 +9579,16 @@
       "v": "v"
     }
   ],
+  "f7698b98f3b44a48": "Email digest & drafts",
+  "2eb8e3d615a813a6": "Unread inbox preview and approval-gated email reply drafts.",
+  "1267bf03beb0bb3f": "Unread digest",
+  "5a4587aa76753990": "Read permission is required to view unread email digest.",
+  "2f8c254e6a9a6364": "No unread emails in digest.",
+  "5266fefe41f92444": "Pending email drafts",
+  "f7bba14231672e8e": "Read permission is required to view pending email drafts.",
+  "9bdadb1120046ab8": "No pending email drafts.",
+  "415111917684d5e8": "Email drafts always require manual approval before sending.",
+  "9dc5cc7485ba6ed1": "Email Gateway is off.",
   "27466aeeff56956a": ["Update ", ["environment"], "?"],
   "c3e3275eb18a9258": [
     "Install ",
@@ -9910,7 +9955,6 @@
   "3a062e698b951ddc": "Unavailable project",
   "ee4d104c54e60bd3": "Agents",
   "eb11b8dd6edf6556": [["count"], "/4 active"],
-  "30744965b7824336": "Off",
   "6714f9a08ce3cb8c": "Quick capture & recap",
   "6eefc4a4a2fea182": "Code",
   "3da73251e71a30f9": "Archive",
@@ -10305,6 +10349,51 @@
   "de8c535b20542f32": "Forget",
   "c067130b3f0daf9d": ["Forget ", ["title"]],
   "a71ffae963a09dca": "Select a setting",
+  "4c94383efdc427c7": "Failed to load SkillForge skills.",
+  "767a320e798205c1": "Failed to load user style profile.",
+  "d7053435450e4dec": ["Enabled ", ["skill"], "."],
+  "adf0ad8056851a7c": ["Disabled ", ["skill"], "."],
+  "9a9a5765a9b7e45b": "Failed to update skill status.",
+  "0d4d8b7a012f5866": "User style profile reset.",
+  "ec03497e5c8f1329": "Failed to reset user style profile.",
+  "548e496bdd28d5f6": "auto",
+  "4d55c0aca433e3df": "concise",
+  "b35f3e01cce70c76": "Reset",
+  "55673da035cedbb9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " preference"],
+        "other": [["count"], " preferences"]
+      }
+    ]
+  ],
+  "1b860f77fd99f982": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " active"],
+        "other": [["count"], " active"]
+      }
+    ]
+  ],
+  "ee8a50baafe9ff65": ["Enable ", ["skill"]],
+  "ec88119e5d2dfbe2": "Global",
+  "a0d235e2e38f9a13": "Manual",
+  "0de5bb0237ad2aac": "Imported",
+  "ee381b7f399a3ed4": "User style profile",
+  "d43a0ef5910fec2b": "Learned language, tone, and coding preferences.",
+  "d4ef042e69448622": "Read permission is required to view your user style profile.",
+  "c83788ca8159fc77": "Preferred language",
+  "90c95fa08e157642": "Reply tone",
+  "52e7a0a5e08ed083": "Coding preferences",
+  "80433932148cae65": "No coding preferences recorded yet.",
+  "21df9a98833cc317": "SkillForge skills",
+  "f01cee34912cbc8f": "Toggle reusable Orbis skills for this environment.",
+  "cb75fe2462ff8057": "Read permission is required to view SkillForge skills.",
+  "4d4632dfed213245": "No SkillForge skills available yet.",
   "75ade74292559f5e": "Top",
   "0406a08168fb1f93": "Middle",
   "a115c2a37255cde3": "Bottom",
@@ -10405,6 +10494,49 @@
     },
     "% error)"
   ],
+  "7ce711fbdeacc7ab": "Failed to load WhatsApp contacts.",
+  "07e9a3258ab89bbb": "Failed to load pending WhatsApp drafts.",
+  "963cd46de2035c43": "WhatsApp AI Bot paused.",
+  "139aea1aa9c6dee3": "WhatsApp AI Bot resumed.",
+  "83540610c3038564": "Failed to update WhatsApp AI Bot pause state.",
+  "5bea78f1518c3ce4": "Draft approved and sent.",
+  "7ba993083ec493fb": "Draft approved.",
+  "58d15d2bebe5b020": "Failed to approve WhatsApp draft.",
+  "07c062b7b9882e1a": "Draft dismissed.",
+  "c8cce15aaf001f5f": "Failed to dismiss WhatsApp draft.",
+  "583daad11319ef39": ["Paused AI replies for ", ["contact"], " for 15 minutes."],
+  "9e2401a58cee96bd": "Failed to take over WhatsApp contact.",
+  "2a6dbe4880937e3f": ["Paused AI replies for ", ["contact"], "."],
+  "c74df90e3ac40c20": ["Resumed AI replies for ", ["contact"], "."],
+  "37eafa1909913ca8": "Failed to update contact pause state.",
+  "13a0275eec9f1e5e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " escalated"],
+        "other": [["count"], " escalated"]
+      }
+    ]
+  ],
+  "daafb3f8781281a0": "Resume Bot",
+  "f4bcfe86e6d23a47": "Pause Bot",
+  "6bc87d92b37ee1d2": "Escalated",
+  "014c36b25f0c7e08": "Edit reply before sending…",
+  "4e671c082e37743c": ["Reply draft for ", ["contact"]],
+  "01dbe92eeca5fe87": "Take Over (15m)",
+  "93efe2d31392f93f": "Paused",
+  "fbaf2d192cab80c5": ["Resume AI bot for ", ["contact"]],
+  "b4f953c66d5548fb": ["Pause AI bot for ", ["contact"]],
+  "4ee3712aa7bbd0ba": "WhatsApp AI Bot",
+  "35164a8ad9dca0c8": "Draft approval, escalation alerts, and quick human takeover.",
+  "c3088442e568a63d": "Pending drafts",
+  "275a73c455f2cb4b": "Read permission is required to view pending WhatsApp drafts.",
+  "56c9f9a886eb2e72": "No pending or escalated drafts.",
+  "79efdfe479506c88": "Recent contacts",
+  "49f971e56345ccb6": "Read permission is required to view recent WhatsApp contacts.",
+  "a76e2781a8274d7a": "No recent WhatsApp bot contacts yet.",
+  "189fd06cab85c0d3": "Never-Read contacts (Partner/Family) are always hard-blocked by the Privacy Firewall.",
   "1fb72ef67210fc7b": "Enter a name for this account.",
   "a51bc05af73b61af": [
     "Enter the ",
@@ -12402,11 +12534,11 @@
   "26fd3bee79115f93": "Shows dictation controls",
   "c43ff42b3f7fabea": "Hides dictation controls",
   "6cd19936ba9f9f89": "Retry dictation",
+  "767d3d11bf728ba2": "Could not start microphone recording.",
+  "09317b56bd82f55d": "Allow microphone access in Settings to speak with Orbis.",
   "8509455296203716": "Could not connect to Orbis Live on this environment.",
   "fd46c9e6a29505d5": "Could not send recorded audio.",
   "b85745c2f918bf4c": "Recorded audio was empty or exceeded the size limit.",
-  "767d3d11bf728ba2": "Could not start microphone recording.",
-  "09317b56bd82f55d": "Allow microphone access in Settings to speak with Orbis.",
   "e3d47e6f9ade5d03": "No environment paired",
   "dfbb301a7642e809": "Environment disconnected",
   "727fa7d7bb23a75d": "Recording… tap mic to send",

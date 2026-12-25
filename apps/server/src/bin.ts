@@ -45,6 +45,15 @@ if (
   process.stdout.on("error", ignoreOutputError);
   process.stderr.on("error", ignoreOutputError);
 
+  if (!NodeSea.isSea() && process.env.NODE_COMPILE_CACHE) {
+    try {
+      const nodeModule = NodeModule as typeof NodeModule & {
+        readonly enableCompileCache?: (cacheDir?: string) => unknown;
+      };
+      nodeModule.enableCompileCache?.(process.env.NODE_COMPILE_CACHE);
+    } catch {}
+  }
+
   // The launcher owns shutdown until its child exits, so it bypasses the Effect CLI runtime.
   // A service unit passes nothing, or on Windows the launcher's own flags; help and anything
   // else go through the full CLI.

@@ -1,5 +1,6 @@
 import {
   DEFAULT_AGENT_ROLES,
+  DEFAULT_WHATSAPP_AUTO_REPLY,
   MAX_AGENT_ROLES,
   MAX_PROJECT_MEMORY_INSTRUCTION_FILES,
   MAX_VERIFICATION_GATE_COMMANDS,
@@ -871,6 +872,7 @@ describe("mergeHarnessPackIntoSettings", () => {
           enabled: true,
           selfChatOnly: true,
           allowedPhoneNumbers: ["+15550001111"],
+          autoReply: DEFAULT_WHATSAPP_AUTO_REPLY,
         },
       },
     });
@@ -920,7 +922,12 @@ describe("mergeHarnessPackIntoSettings", () => {
         allowedChannelIds: [],
         allowedUserIds: [],
       },
-      whatsapp: { enabled: true, selfChatOnly: true, allowedPhoneNumbers: [] },
+      whatsapp: {
+        enabled: true,
+        selfChatOnly: true,
+        allowedPhoneNumbers: [],
+        autoReply: DEFAULT_WHATSAPP_AUTO_REPLY,
+      },
     });
 
     const serialized = JSON.stringify(exported, null, 2);
@@ -1071,6 +1078,7 @@ describe("mergeHarnessPackIntoSettings", () => {
           enabled: false,
           selfChatOnly: true,
           allowedPhoneNumbers: ["+15559990000"],
+          autoReply: DEFAULT_WHATSAPP_AUTO_REPLY,
         },
       },
     });
@@ -1140,6 +1148,7 @@ describe("mergeHarnessPackIntoSettings", () => {
             enabled: true,
             selfChatOnly: false,
             allowedPhoneNumbers: ["+15551112222"],
+            autoReply: DEFAULT_WHATSAPP_AUTO_REPLY,
           },
         },
       }),
@@ -1216,6 +1225,7 @@ describe("mergeHarnessPackIntoSettings", () => {
         enabled: true,
         selfChatOnly: false,
         allowedPhoneNumbers: ["+15559990000"],
+        autoReply: DEFAULT_WHATSAPP_AUTO_REPLY,
       },
     });
 

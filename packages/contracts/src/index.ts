@@ -89,3 +89,6 @@ export * from "./calendar.ts";
 export * from "./harnessExecution.ts";
 export * from "./taskQueue.ts";
 export * from "./orbisVoice.ts";
+export * from "./whatsappBot.ts";
+export * from "./automationFlows.ts";
+export * from "./skillForge.ts";

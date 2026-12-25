@@ -18,9 +18,9 @@
   <text x="472" y="110" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.75" font-weight="400" fill="#8B949E">Evicted at 180s auto-unload</text>
   <rect x="677" y="16" width="206" height="116" rx="12" fill="#161B22" stroke="#30363D" stroke-width="1"/>
   <rect x="692" y="29" width="24" height="3" rx="1.5" fill="#2997FF"/>
-  <text x="692" y="63" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="27" font-weight="700" letter-spacing="-0.6" fill="#F0F6FC">804 ms</text>
-  <text x="692" y="89" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#F0F6FC">Cold Start Median</text>
-  <text x="692" y="110" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.75" font-weight="400" fill="#8B949E">Warm FS N=5 · 131 migrations</text>
+  <text x="692" y="63" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="27" font-weight="700" letter-spacing="-0.6" fill="#F0F6FC">812 ms</text>
+  <text x="692" y="89" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#F0F6FC">v0.6.0 Turbo Boot</text>
+  <text x="692" y="110" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.75" font-weight="400" fill="#8B949E">IQR 15 ms · -31.2% mean</text>
   <rect x="897" y="16" width="206" height="116" rx="12" fill="#161B22" stroke="#30363D" stroke-width="1"/>
   <rect x="912" y="29" width="24" height="3" rx="1.5" fill="#2997FF"/>
   <text x="912" y="63" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="27" font-weight="700" letter-spacing="-0.6" fill="#F0F6FC">170.4 MiB</text>

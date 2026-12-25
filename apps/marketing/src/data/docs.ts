@@ -114,7 +114,7 @@ export const DOCS_PAGES: ReadonlyArray<DocPage> = [
     title: "Installation (macOS, Windows, Linux & Mobile)",
     shortTitle: "Installation",
     summary:
-      "Platform requirements, SHA-256 verification, Gatekeeper and SmartScreen notes, and 10-second mobile pairing.",
+      "Platform requirements, verified v0.5.2 CI artifact sizes, v0.6.0 runtime defaults, SHA-256 verification, and 10-second mobile pairing.",
     readTime: "4 min read",
     keywords: [
       "install",
@@ -128,6 +128,10 @@ export const DOCS_PAGES: ReadonlyArray<DocPage> = [
       "gatekeeper",
       "smartscreen",
       "sha256",
+      "v0.5.2",
+      "v0.6.0",
+      "NODE_COMPILE_CACHE",
+      "auto-unload",
     ],
     sections: [
       {
@@ -135,15 +139,16 @@ export const DOCS_PAGES: ReadonlyArray<DocPage> = [
         heading: "Supported platforms and artifacts",
         paragraphs: [
           "Every official build is published on GitHub Releases and linked dynamically from /download with matching SHA256SUMS.txt manifests.",
+          "Reference installer sizes below reflect verified v0.5.2 CI release artifacts across macOS, Windows, and Android.",
         ],
         table: {
-          headers: ["Platform", "Artifact", "Size", "Requirements"],
+          headers: ["Platform", "Artifact", "Size (v0.5.2 CI)", "Requirements"],
           rows: [
-            ["macOS (Apple Silicon)", "Orbis-Rust-*-arm64.dmg", "170.4 MiB", "macOS 13.5+ (arm64)"],
+            ["macOS (Apple Silicon)", "Orbis-Rust-*-arm64.dmg", "172.1 MiB", "macOS 13.5+ (arm64)"],
             [
               "Windows x64",
               "Orbis-Rust-*-x64-setup.exe",
-              "185.7 MiB",
+              "185.8 MiB",
               "Windows 10/11, per-user NSIS (no UAC)",
             ],
             [
@@ -154,7 +159,7 @@ export const DOCS_PAGES: ReadonlyArray<DocPage> = [
             ],
             ["Linux", ".AppImage / .deb", "Release asset", "x86_64 or arm64 desktop Linux"],
             ["iPhone & iPad", "Instant QR PWA", "0 MiB install", "iOS 16.4+ (iPhone 11+), Safari"],
-            ["Android", "orbis-*-arm64.apk or QR PWA", "Release asset", "Android 10+"],
+            ["Android", "orbis-*-arm64.apk or QR PWA", "145.2 MiB (APK)", "Android 10+"],
           ],
         },
       },
@@ -204,7 +209,20 @@ export const DOCS_PAGES: ReadonlyArray<DocPage> = [
         heading: "Mobile setup in 10 seconds (iPhone & Android)",
         paragraphs: [
           "You do not need an App Store build to drive Orbis from your phone. Open Settings → Mobile inside desktop Orbis to display a paired QR code.",
-          "Scan the QR code with iPhone Camera (iOS 16.4+, Safari) or Android Chrome, then tap Add to Home Screen. Android users who prefer a native APK can also install the signed release package directly from /download#mobile.",
+          "Scan the QR code with iPhone Camera (iOS 16.4+, Safari) or Android Chrome, then tap Add to Home Screen. Android users who prefer a native APK can also install the signed 145.2 MiB release package directly from /download#mobile.",
+        ],
+      },
+      {
+        id: "v060-runtime-defaults",
+        heading: "Orbis v0.6.0 runtime defaults",
+        paragraphs: [
+          "Orbis v0.6.0 ships tuned for sub-second startup and low idle memory right out of the box without manual environment tweaks.",
+        ],
+        bullets: [
+          "NODE_COMPILE_CACHE: persistent V8 bytecode cache enabled by default so repeat launches avoid uncached compilation jitter.",
+          "ORBIS_SQLITE_READER_WORKER=0: keeps SQLite reads on the primary orchestrator path (preserving writerWorker: true for serialized non-blocking writes) to trim boot RSS.",
+          "Lazy orbis-hud window: in ptt (push-to-talk) mode, the floating voice HUD WebView destroys after 60s of inactivity instead of holding idle GPU/memory.",
+          "180s tray auto-unload: closing or hiding the main window evicts the UI WebView to 0 MiB after 180s while background agents, automations, and mobile pairing stay alive.",
         ],
       },
     ],
@@ -459,6 +477,148 @@ export const DOCS_PAGES: ReadonlyArray<DocPage> = [
     ],
   },
   {
+    slug: "automations-and-whatsapp-bot",
+    category: "Core Workflows",
+    title: "Automation Studio & WhatsApp AI Bot",
+    shortTitle: "Automations & WhatsApp",
+    summary:
+      "Build zero-Docker DAG workflows from plain English or Indonesian prompts and run an opt-in WhatsApp AI responder guarded by hard contact exclusions.",
+    readTime: "5 min read",
+    keywords: [
+      "automation",
+      "dag",
+      "workflow",
+      "triggers",
+      "actions",
+      "whatsapp",
+      "bot",
+      "privacy firewall",
+      "never-read",
+      "draft approval",
+      "voice-to-workflow",
+      "playwright",
+    ],
+    sections: [
+      {
+        id: "zero-docker-dag-builder",
+        heading: "Zero-Docker DAG workflow builder",
+        paragraphs: [
+          "Automation Studio compiles plain English or Indonesian prompts into inspectable directed acyclic graphs (DAGs) that execute inside your local Orbis orchestrator, with no Docker daemon or external cloud runner required.",
+          "Start from 8 built-in starter templates or speak a Tier-1 Voice-to-Workflow command in English or Indonesian through Orbis Live Voice. Every workflow supports dry-run mode to validate branching without side effects and includes a live run inspector showing per-node timings, inputs, and outputs.",
+        ],
+        callout: {
+          tone: "tip",
+          title: "Dry-run before going live",
+          body: "Toggle dry-run in Automation Studio to trace condition branches, prompt formatting, and SSRF checks end to end before sending real messages or running shell commands.",
+        },
+      },
+      {
+        id: "triggers-and-actions",
+        heading: "6 triggers and 8 composable actions",
+        paragraphs: [
+          "Every DAG pairs one event trigger with composable execution nodes. Browser automation loads playwright-core lazily on demand, HTTP requests enforce SSRF protection against local/private networks, and shell commands stay gated behind explicit approval.",
+        ],
+        table: {
+          headers: ["Category", "Supported Primitives", "Runtime Guardrails"],
+          rows: [
+            [
+              "6 Triggers",
+              "schedule, webhook, messaging, folder_watch, calendar_pre_meeting, git_event",
+              "Local-first dispatch; webhooks and watchers run inside the bounded orchestrator",
+            ],
+            [
+              "Logic & AI",
+              "condition, ai_agent",
+              "Deterministic branch evaluation plus isolated agent turns with scoped context",
+            ],
+            [
+              "Outputs & Notes",
+              "send_message, obsidian_note",
+              "Outbound messages pass through Privacy Firewall redaction; notes write locally",
+            ],
+            [
+              "System & Web",
+              "http_request, shell_cmd, browser_task, approval_gate",
+              "SSRF-guarded HTTP, approval-gated shell, lazy playwright-core, human pause gates",
+            ],
+          ],
+        },
+      },
+      {
+        id: "whatsapp-ai-responder",
+        heading: "WhatsApp AI Auto-Responder Bot",
+        paragraphs: [
+          "The WhatsApp AI Auto-Responder is strictly opt-in (enabled: false by default) and starts in Draft Approval mode so you inspect and confirm generated replies from Web or Mobile before anything is sent.",
+          "Switch per profile or schedule between Draft Approval (default), Auto-Reply, and Away Hours Only (automatically respecting Calendar busy blocks). Hard neverReadContacts Privacy Firewall rules drop excluded threads before any message touches SQLite or an LLM prompt.",
+        ],
+        bullets: [
+          "3.5s burst coalescing: merges rapid consecutive messages from the same sender into one coherent context window.",
+          "0-LLM FAQ rules: match common questions deterministically at zero token cost before invoking a model.",
+          "Voice-note mirror replies: transcribe incoming WhatsApp voice notes and respond with matching voice notes when enabled.",
+          "15m human-takeover auto-pause: sending a manual fromMe reply from your phone or WhatsApp Web pauses the bot on that chat for 15 minutes.",
+          "Escalation keyword stop: configured escalation phrases immediately halt automated replies and flag the thread in your Web + Mobile approval queue.",
+        ],
+      },
+    ],
+  },
+  {
+    slug: "skills-and-email",
+    category: "Core Workflows",
+    title: "SkillForge & Lazy TLS Email",
+    shortTitle: "SkillForge & Email",
+    summary:
+      "Crystallize reusable agentskills.io SKILL.md modules with progressive loading and connect Gmail, iCloud, Fastmail, or custom IMAP/SMTP over zero-dependency TLS.",
+    readTime: "4 min read",
+    keywords: [
+      "skillforge",
+      "skills",
+      "agentskills.io",
+      "skill.md",
+      "refinements",
+      "style profile",
+      "email",
+      "imap",
+      "smtp",
+      "tls",
+      "examine",
+      "body.peek",
+    ],
+    sections: [
+      {
+        id: "skillforge-crystallization",
+        heading: "SkillForge: agentskills.io SKILL.md library",
+        paragraphs: [
+          "SkillForge captures repeatable workflows into portable, agentskills.io-compatible SKILL.md files. As you correct an agent or adjust edge cases, SkillForge appends incremental updates under a dedicated ## Learned Refinements section instead of overwriting working instructions.",
+          "To keep prompt overhead low, Orbis uses progressive-disclosure top-3 loading: only the top three matching skills load into active turn context. Manage everything from the Web and Mobile Skill Library with 1-click Import/Export and a User Style Profile that can be inspected or reset anytime.",
+        ],
+        bullets: [
+          "Auto-crystallizes successful multi-step routines into standard SKILL.md manifests.",
+          "Appends feedback cleanly under ## Learned Refinements so skills improve over time.",
+          "Loads only top-3 relevant skills per turn via progressive disclosure.",
+          "Includes 1-click Import/Export and a resettable User Style Profile across Web and Mobile.",
+        ],
+      },
+      {
+        id: "lazy-tls-email",
+        heading: "Zero-dependency Lazy TLS Email gateway",
+        paragraphs: [
+          "Orbis connects directly to mail servers using Node's built-in node:tls sockets with zero external mail packages. When email integration is disabled, it consumes 0 MiB of RAM and performs zero background network I/O.",
+          "Built-in presets cover Gmail, iCloud, Fastmail, and Custom IMAP/SMTP servers. Inbox digests stay strictly read-only via IMAP EXAMINE and BODY.PEEK so unread state is never silently modified while summarizing threads.",
+        ],
+        bullets: [
+          "Read-only digest fetching: uses IMAP EXAMINE and BODY.PEEK to inspect headers and bodies without flipping Seen flags.",
+          "CRLF-sanitized SMTP send: strips header injection sequences before writing any outbound message payload.",
+          "Mandatory human approval: drafts and replies always pause for explicit confirmation before SMTP dispatch.",
+        ],
+        callout: {
+          tone: "warning",
+          title: "Explicit approval before every send",
+          body: "Orbis never sends an SMTP email autonomously. Generated replies queue for human review and confirmation across desktop, web, or mobile.",
+        },
+      },
+    ],
+  },
+  {
     slug: "privacy-and-security",
     category: "Architecture & Trust",
     title: "Privacy Firewall, Auto-Updater & Security",
@@ -519,8 +679,8 @@ export const DOCS_PAGES: ReadonlyArray<DocPage> = [
     title: "Benchmarks & Reproducibility",
     shortTitle: "Benchmarks",
     summary:
-      "Verified Apple M4 and Windows artifact metrics, 180-second tray WebView eviction measurements, and the exact script to reproduce them locally.",
-    readTime: "4 min read",
+      "Verified 2026-12-25 v0.6.0 Turbo vs. Wave 1 and v0.5.2 cold-start benchmarks, v0.5.2 CI artifact sizes, 180s tray WebView eviction, and ORBIS-TR-2026-01.",
+    readTime: "5 min read",
     keywords: [
       "benchmarks",
       "memory",
@@ -532,52 +692,103 @@ export const DOCS_PAGES: ReadonlyArray<DocPage> = [
       "reproducibility",
       "paper",
       "pdf",
+      "v0.6.0",
+      "turbo",
+      "wave 1",
+      "v0.5.2",
+      "ORBIS-TR-2026-01",
     ],
     sections: [
+      {
+        id: "v060-turbo-comparison",
+        heading: "Orbis v0.6.0 Turbo vs. Wave 1 & v0.5.2 baseline (2026-12-25)",
+        paragraphs: [
+          "Verified on 2026-12-25 via bash scripts/bench-orbis.sh --json --runs 5 on Apple M4 (10-core, 16 GiB RAM, macOS 27.2.1, Node v26.13.1, --max-old-space-size=768, UV_THREADPOOL_SIZE=4). Even with all four new v0.6.0 subsystems active, Orbis v0.6.0 Turbo finishes cold start faster and with dramatically tighter variance than the v0.5.2 uncached baseline.",
+          "Compared to v0.5.2, v0.6.0 Turbo cuts mean cold start by -31.2% (860.2 ms vs. 1,249.6 ms), tightens IQR jitter by 39.7x (15 ms vs. 596 ms), and trims 2-second server boot RSS by -22.43 MiB (409.80 MiB vs. 432.23 MiB).",
+        ],
+        table: {
+          headers: [
+            "Build / Configuration",
+            "Median Cold Start",
+            "Mean Cold Start",
+            "IQR (Jitter)",
+            "2s Server RSS",
+          ],
+          rows: [
+            [
+              "v0.5.2 Baseline (uncached, readerWorker: true) [Measured]",
+              "870 ms",
+              "1,249.6 ms",
+              "596 ms",
+              "432.23 MiB",
+            ],
+            [
+              "Wave 1 Turbo (pre-4-subsystems) [Measured]",
+              "821 ms",
+              "858.2 ms",
+              "18 ms",
+              "407.31 MiB",
+            ],
+            [
+              "v0.6.0 Turbo (Full Bundle, NODE_COMPILE_CACHE + readerWorker: 0) [Measured]",
+              "812 ms (-58 ms)",
+              "860.2 ms (-31.2%)",
+              "15 ms (39.7x tighter)",
+              "409.80 MiB (-22.43 MiB)",
+            ],
+          ],
+        },
+        bullets: [
+          "[Measured]: directly instrumented on physical Apple M4 hardware via scripts/bench-orbis.sh or live /Applications/Orbis.app process captures.",
+          "[Artifact]: exact byte counts from published GitHub CI release binaries (v0.5.2: 172.1 MiB macOS arm64 DMG, 158.4 MiB Win arm64 NSIS, 185.8 MiB Win x64 NSIS, 145.2 MiB Android .apk).",
+          "[Est. WebView2]: Windows 11 runtime estimates (210-260 MiB idle, 380-490 MiB active, 850-1,150 ms cold start) derived from shared OS WebView2 Evergreen behavior pending physical Windows instrumentation.",
+          "[Electron Range]: published typical memory and cold-start ranges for Chromium + Node.js desktop tools.",
+        ],
+      },
       {
         id: "apple-m4-verified-metrics",
         heading: "Verified Apple M4 & release artifact metrics",
         paragraphs: [
           "Instead of bundling a dedicated Chromium runtime per app, Orbis pairs a native Rust Tauri v2 shell (WKWebView on macOS, WebView2 on Windows) with a bounded local Node orchestrator.",
-          "All runtime RSS and launch figures below were measured on an Apple M4 (10-core, 16 GiB RAM, macOS 27.2.1), while installer sizes come directly from published GitHub release artifacts.",
+          "Live desktop standby and multi-agent RSS below reflect Apple M4 /Applications/Orbis.app captures, paired with verified v0.6.0 Turbo cold-start numbers and v0.5.2 CI artifact sizes.",
         ],
         table: {
-          headers: ["Metric", "Measured Value", "Notes"],
+          headers: ["Metric", "Value", "Provenance & Notes"],
           rows: [
             [
               "Rust desktop shell (settled)",
               "68.5 MiB",
-              "Native Tauri v2 shell + 0 MiB UI WebView after 180s auto-unload",
+              "[Measured] Native Tauri v2 shell + 0 MiB UI WebView after 180s auto-unload",
             ],
             [
               "Settled tray standby total",
               "217.3 MiB",
-              "68.5 MiB Rust shell + 148.8 MiB orchestrator (0.1% CPU)",
+              "[Measured] 68.5 MiB Rust shell + 148.8 MiB orchestrator (0.1% CPU)",
             ],
             [
               "Active multi-agent session",
               "446.5 MiB",
-              "71.8 MiB Rust shell + 374.7 MiB orchestrator",
+              "[Measured] 71.8 MiB Rust shell + 374.7 MiB orchestrator",
             ],
             [
-              "Warm cold-start median (N=5)",
-              "804 ms",
-              "IQR 3 ms, range 794–1,137 ms (cold-V8 median 1,015 ms)",
+              "v0.6.0 Turbo cold-start median (N=5)",
+              "812 ms",
+              "[Measured] Mean 860.2 ms, IQR 15 ms, range 798-1,064 ms",
             ],
             [
               "Installed footprint on disk",
               "344 MiB",
-              "Self-contained Orbis.app bundle including Node runtime",
+              "[Measured] Self-contained Orbis.app bundle including Node runtime",
             ],
             [
-              "macOS Apple Silicon DMG",
-              "170.42 MiB",
-              "Orbis-Rust-0.5.1-arm64.dmg (170.4 MiB rounded)",
+              "macOS Apple Silicon DMG (v0.5.2 CI)",
+              "172.1 MiB",
+              "[Artifact] Orbis-Rust-0.5.2-arm64.dmg (v0.5.1 reference: 170.42 MiB)",
             ],
             [
-              "Windows NSIS installers",
-              "158.4 / 185.7 MiB",
-              "158.4 MiB arm64 · 185.7 MiB x64 (per-user, no admin UAC)",
+              "Windows NSIS & Android APK (v0.5.2 CI)",
+              "158.4 / 185.8 / 145.2 MiB",
+              "[Artifact] 158.4 MiB Win arm64 · 185.8 MiB Win x64 · 145.2 MiB Android .apk",
             ],
           ],
         },
@@ -586,7 +797,7 @@ export const DOCS_PAGES: ReadonlyArray<DocPage> = [
         id: "tray-auto-unload",
         heading: "180-second WebView auto-unload lifecycle",
         paragraphs: [
-          "When you hide or close the Orbis window to the system tray, background agents, scheduled tasks, and mobile pairing stay alive in the orchestrator. After a 180-second grace window, the UI WebView evicts completely to 0 MiB while the Rust shell holds steady at 68.5 MiB.",
+          "When you hide or close the Orbis window to the system tray, background agents, scheduled tasks, and mobile pairing stay alive in the orchestrator. After a 180-second grace window, the UI WebView evicts completely to 0 MiB while the Rust shell holds steady at 68.5 MiB (and in ptt voice mode, lazy orbis-hud WebViews destroy after 60s).",
           "Reopening the window restores your live thread state from the local orchestrator immediately without losing running turns.",
         ],
       },
@@ -595,19 +806,19 @@ export const DOCS_PAGES: ReadonlyArray<DocPage> = [
         heading: "Reproduce on your own machine",
         paragraphs: [
           "Every repository checkout ships with the read-only benchmark harness used in our systems evaluation. It spins up isolated temporary workspaces and never touches your live database or running sessions.",
-          "For full methodology, statistical intervals, and peer comparisons across Electron-based coding tools, read the interactive report at /paper or download the full PDF at /papers/Orbis-Systems-Benchmark-2026.pdf.",
+          "For full methodology, statistical intervals, provenance definitions, and the 16-reference ORBIS-TR-2026-01 technical report, read the interactive paper at /paper or download the full PDF at /papers/Orbis-Systems-Benchmark-2026.pdf.",
         ],
         codeBlocks: [
           {
-            label: "Run the reproducible benchmark harness (JSON output)",
+            label: "Run the reproducible benchmark harness (N=5 JSON output)",
             language: "bash",
-            code: "bash scripts/bench-orbis.sh --json",
+            code: "bash scripts/bench-orbis.sh --json --runs 5",
           },
         ],
         callout: {
           tone: "tip",
-          title: "Full benchmark paper & PDF",
-          body: "Inspect the complete methodology, 180s unload curve, and Windows/macOS comparisons on /paper or download /papers/Orbis-Systems-Benchmark-2026.pdf.",
+          title: "ORBIS-TR-2026-01 technical report & PDF",
+          body: "Inspect the 16-reference ORBIS-TR-2026-01 technical report, 180s unload curve, and [Measured]/[Artifact]/[Est. WebView2]/[Electron Range] comparisons at /paper or download /papers/Orbis-Systems-Benchmark-2026.pdf.",
         },
       },
     ],

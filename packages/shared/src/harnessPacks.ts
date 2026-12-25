@@ -5,6 +5,7 @@ import {
   AutomationPreCheckConfig,
   CostBudgetConfig,
   DEFAULT_AGENT_ROLES,
+  DEFAULT_WHATSAPP_AUTO_REPLY,
   EventHookKind,
   MAX_AGENT_ROLES,
   MAX_PROJECT_MEMORY_INSTRUCTION_FILES,
@@ -422,6 +423,7 @@ function cloneMessagingGatewaysForExport(config: MessagingGatewaysConfig): Messa
       enabled: config.whatsapp.enabled,
       selfChatOnly: config.whatsapp.selfChatOnly,
       allowedPhoneNumbers: [],
+      autoReply: DEFAULT_WHATSAPP_AUTO_REPLY,
     },
   };
 }
@@ -940,6 +942,7 @@ function mergeMessagingGatewaysPreservingSecrets(
         : current.whatsapp.enabled || incoming.whatsapp.enabled,
       selfChatOnly: adopt ? incoming.whatsapp.selfChatOnly : current.whatsapp.selfChatOnly,
       allowedPhoneNumbers: [...current.whatsapp.allowedPhoneNumbers],
+      autoReply: current.whatsapp.autoReply,
     },
   };
 }

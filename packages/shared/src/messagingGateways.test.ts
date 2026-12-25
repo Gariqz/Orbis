@@ -1,5 +1,6 @@
 import {
   DEFAULT_MESSAGING_GATEWAYS,
+  DEFAULT_WHATSAPP_AUTO_REPLY,
   type MessagingGatewayChannelBinding,
   type MessagingGatewaysConfig,
   ProjectId,
@@ -427,7 +428,12 @@ describe("isSenderAllowed", () => {
 
   it("validates WhatsApp selfChatOnly, group denial, and phone allowlists", () => {
     const selfOnly = makeConfig({
-      whatsapp: { enabled: true, selfChatOnly: true, allowedPhoneNumbers: [] },
+      whatsapp: {
+        enabled: true,
+        selfChatOnly: true,
+        allowedPhoneNumbers: [],
+        autoReply: DEFAULT_WHATSAPP_AUTO_REPLY,
+      },
     });
 
     expect(
@@ -472,6 +478,7 @@ describe("isSenderAllowed", () => {
         enabled: true,
         selfChatOnly: false,
         allowedPhoneNumbers: ["+1 (555) 222-3333"],
+        autoReply: DEFAULT_WHATSAPP_AUTO_REPLY,
       },
     });
     expect(
@@ -499,7 +506,12 @@ describe("isSenderAllowed", () => {
 
   it("rejects third-party @lid DMs in WhatsApp selfChatOnly unless chatId matches normalized ownLid", () => {
     const selfOnly = makeConfig({
-      whatsapp: { enabled: true, selfChatOnly: true, allowedPhoneNumbers: [] },
+      whatsapp: {
+        enabled: true,
+        selfChatOnly: true,
+        allowedPhoneNumbers: [],
+        autoReply: DEFAULT_WHATSAPP_AUTO_REPLY,
+      },
     });
 
     // Missing or null ownLid must reject even when isFromMe=true and senderPhone matches ownPhone.

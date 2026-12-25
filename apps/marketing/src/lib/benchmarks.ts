@@ -36,14 +36,15 @@ export interface TrayUnloadPoint {
   readonly label: string;
 }
 
-// Empirical RSS/cold-start metrics for Orbis come from live Apple M4 macOS measurements
-// via `scripts/bench-orbis.sh`; release artifact sizes come directly from published GitHub binaries.
+// Empirical RSS/cold-start metrics for Orbis come from Apple M4 macOS measurements via
+// `scripts/bench-orbis.sh` (v0.6.0 Turbo cold-start/2s server RSS + v0.5.1 live desktop snapshot);
+// release artifact sizes come directly from published GitHub binaries.
 export const MACOS_BENCHMARKS: PlatformBenchmarkDataset = {
   platform: "macos",
   title: "macOS Apple Silicon (arm64)",
-  hardwareSpec: "Apple M4 (10-core, 16 GiB RAM) · macOS 27.2.1 · WKWebView native shell",
+  hardwareSpec: "Apple M4 (10-core, 16 GiB RAM) · macOS 27.2.1 · WKWebView + Orbis v0.6.0 Turbo",
   methodologyNote:
-    "Orbis metrics are empirically measured on Apple M4 via scripts/bench-orbis.sh (N=5 isolated runs + live steady-state snapshots; 180s tray auto-unload grace). Electron peer figures reflect typical published/observed multi-process footprints.",
+    "Cold start reflects verified Orbis v0.6.0 Turbo full-bundle runs (N=5, 812 ms median, IQR 15 ms, 409.80 MiB 2s server RSS via scripts/bench-orbis.sh on 2026-12-25). Live desktop standby (217.3 MiB) and active RSS (446.5 MiB) reflect v0.5.1 /Applications/Orbis.app captures with 180s tray auto-unload.",
   empiricalStatus: "verified",
   rows: [
     {
@@ -52,32 +53,32 @@ export const MACOS_BENCHMARKS: PlatformBenchmarkDataset = {
       runtime: "Rust + WKWebView",
       isOrbis: true,
       installerSize: {
-        display: "170.4 MiB",
-        numericValue: 170.4,
+        display: "172.1 MiB",
+        numericValue: 172.1,
         unit: "MiB",
         source: "ci-artifact",
-        note: "Orbis-Rust-0.5.1-arm64.dmg (344 MiB installed on disk)",
+        note: "Orbis-Rust-0.5.2-arm64.dmg (344 MiB installed on disk)",
       },
       idleRss: {
         display: "217.3 MiB",
         numericValue: 217.3,
         unit: "MiB",
         source: "measured",
-        note: "Settled live: 68.5 MiB Rust shell + 148.8 MiB orchestrator (0.1% CPU)",
+        note: "v0.5.1 live desktop settled: 68.5 MiB Rust shell + 148.8 MiB orchestrator (0.1% CPU); v0.6.0 Turbo 2s boot RSS 409.80 MiB (-22.43 MiB vs v0.5.2)",
       },
       activeRss: {
         display: "446.5 MiB",
         numericValue: 446.5,
         unit: "MiB",
         source: "measured",
-        note: "Active multi-agent session: 71.8 MiB Rust shell + 374.7 MiB orchestrator",
+        note: "v0.5.1 live multi-agent session: 71.8 MiB Rust shell + 374.7 MiB orchestrator",
       },
       coldStart: {
-        display: "804 ms",
-        numericValue: 804,
+        display: "812 ms",
+        numericValue: 812,
         unit: "ms",
         source: "measured",
-        note: "N=5 warm-FS median (IQR 3 ms, range 794–1,137 ms); cold-V8 median 1,015 ms",
+        note: "v0.6.0 Turbo N=5 median (IQR 15 ms, mean 860.2 ms, range 798–1,064 ms vs v0.5.2 baseline 870 ms / IQR 596 ms / mean 1,249.6 ms)",
       },
       trayDaemonRss: {
         display: "68.5 MiB shell · 0 MiB UI",
@@ -215,7 +216,7 @@ export const WINDOWS_BENCHMARKS: PlatformBenchmarkDataset = {
   title: "Windows 11 (x64 & arm64)",
   hardwareSpec: "Windows 11 · Shared OS WebView2 Evergreen Runtime · Per-User NSIS (No UAC)",
   methodologyNote:
-    "Windows installer sizes are exact CI release artifacts (158.4 MiB arm64, 185.7 MiB x64). Windows runtime memory ranges reflect shared WebView2 + bounded Node orchestrator (--max-old-space-size=768) with default 180s tray auto-unload; Electron peers reflect typical published footprints.",
+    "Windows installer sizes are exact CI release artifacts (158.4 MiB arm64, 185.8 MiB x64). Windows runtime memory ranges reflect shared WebView2 + bounded Node orchestrator (--max-old-space-size=768) with default 180s tray auto-unload; Electron peers reflect typical published footprints.",
   empiricalStatus: "verified",
   rows: [
     {
@@ -224,11 +225,11 @@ export const WINDOWS_BENCHMARKS: PlatformBenchmarkDataset = {
       runtime: "Rust + WebView2",
       isOrbis: true,
       installerSize: {
-        display: "158.4 / 185.7 MiB",
+        display: "158.4 / 185.8 MiB",
         numericValue: 158.4,
         unit: "MiB",
         source: "ci-artifact",
-        note: "CI NSIS (no admin UAC): 158.4 MiB arm64 · 185.7 MiB x64",
+        note: "CI NSIS (no admin UAC): 158.4 MiB arm64 · 185.8 MiB x64",
       },
       idleRss: {
         display: "210–260 MiB",
@@ -428,12 +429,84 @@ export const TRAY_AUTO_UNLOAD_SERIES: ReadonlyArray<TrayUnloadPoint> = [
   },
 ];
 
-export const VERIFIED_RELEASE_ARTIFACTS = {
-  macArm64Dmg: { version: "v0.5.1", size: "170.4 MiB", filename: "Orbis-Rust-0.5.1-arm64.dmg" },
-  winArm64Nsis: {
-    version: "v0.4.2",
-    size: "158.4 MiB",
-    filename: "Orbis-Rust-0.4.2-arm64-setup.exe",
+export interface TurboSeriesSummary {
+  readonly id: "v052-baseline" | "wave1-turbo" | "v060-turbo";
+  readonly label: string;
+  readonly condition: string;
+  readonly coldStartMedianMs: number;
+  readonly coldStartMeanMs: number;
+  readonly coldStartIqrMs: number;
+  readonly coldStartRangeMs?: readonly [number, number];
+  readonly coldStartRunsMs?: readonly number[];
+  readonly bootRss2sMedianMib: number;
+  readonly bootRss2sMeanMib?: number;
+  readonly bootRss2sIqrMib?: number;
+  readonly bootRss2sRunsMib?: readonly number[];
+  readonly idleCpuMedianPct?: number;
+  readonly idleCpuMeanPct?: number;
+}
+
+// Verified 2026-12-25 via `bash scripts/bench-orbis.sh --json --runs 5` on Apple M4 (10-core, 16 GiB RAM),
+// macOS 27.2.1 (26B131), Node v26.13.1, --max-old-space-size=768, UV_THREADPOOL_SIZE=4.
+export const TURBO_V060_COMPARISON: ReadonlyArray<TurboSeriesSummary> = [
+  {
+    id: "v052-baseline",
+    label: "v0.5.2 Baseline",
+    condition: "Uncached compile · readerWorker: true",
+    coldStartMedianMs: 870,
+    coldStartMeanMs: 1249.6,
+    coldStartIqrMs: 596,
+    coldStartRangeMs: [840, 2222],
+    coldStartRunsMs: [2222, 1456, 840, 860, 870],
+    bootRss2sMedianMib: 432.23,
+    bootRss2sMeanMib: 431.04,
+    bootRss2sIqrMib: 0.81,
+    bootRss2sRunsMib: [426.06, 432.23, 432.56, 432.59, 431.75],
+    idleCpuMedianPct: 2.46,
+    idleCpuMeanPct: 2.64,
   },
-  winX64Nsis: { version: "v0.4.2", size: "185.7 MiB", filename: "Orbis-Rust-0.4.2-x64-setup.exe" },
+  {
+    id: "wave1-turbo",
+    label: "Wave 1 Turbo (pre-4-subsystems)",
+    condition: "NODE_COMPILE_CACHE + ORBIS_SQLITE_READER_WORKER=0",
+    coldStartMedianMs: 821,
+    coldStartMeanMs: 858.2,
+    coldStartIqrMs: 18,
+    bootRss2sMedianMib: 407.31,
+  },
+  {
+    id: "v060-turbo",
+    label: "Orbis v0.6.0 Turbo (Full Bundle)",
+    condition: "All 4 new subsystems + NODE_COMPILE_CACHE + readerWorker: 0",
+    coldStartMedianMs: 812,
+    coldStartMeanMs: 860.2,
+    coldStartIqrMs: 15,
+    coldStartRangeMs: [798, 1064],
+    coldStartRunsMs: [1064, 812, 806, 821, 798],
+    bootRss2sMedianMib: 409.8,
+    bootRss2sMeanMib: 415.11,
+    bootRss2sIqrMib: 2.21,
+    bootRss2sRunsMib: [435.3, 409.63, 411.84, 409.0, 409.8],
+    idleCpuMedianPct: 2.89,
+    idleCpuMeanPct: 2.81,
+  },
+];
+
+export const VERIFIED_RELEASE_ARTIFACTS = {
+  macArm64Dmg: { version: "v0.5.2", size: "172.1 MiB", filename: "Orbis-Rust-0.5.2-arm64.dmg" },
+  winArm64Nsis: {
+    version: "v0.5.2",
+    size: "158.4 MiB",
+    filename: "Orbis-Rust-0.5.2-arm64-setup.exe",
+  },
+  winX64Nsis: {
+    version: "v0.5.2",
+    size: "185.8 MiB",
+    filename: "Orbis-Rust-0.5.2-x64-setup.exe",
+  },
+  androidApk: {
+    version: "v0.5.2",
+    size: "145.2 MiB",
+    filename: "orbis-0.5.2-arm64.apk",
+  },
 } as const;

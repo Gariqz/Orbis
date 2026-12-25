@@ -25,7 +25,7 @@
   <img src="./.github/readme/hero.webp" width="100%" alt="Orbis workstation showing the frosted custom backdrop, active timeline, and working companion strip" />
 </p>
 
-**Orbis `v0.5.1`** is an open, BYO-subscription coding-agent workstation built on a Rust **Tauri v2** shell and a bounded local Effect/WebSocket orchestrator. Instead of locking you into one vendor, Electron runtime, or browser tab, Orbis runs Antigravity, Claude Code, Codex, OpenCode, Cursor, Kiro, Pi, Muse, and fx from one unified control plane across desktop, web, and mobile.
+**Orbis `v0.6.0`** is an open, BYO-subscription coding-agent workstation built on a Rust **Tauri v2** shell and an Effect/WebSocket orchestrator. It runs Antigravity, Claude Code, Codex, OpenCode, Cursor, Kiro, Pi, Muse, and fx side-by-side with zero-Docker DAG automations, SkillForge (`agentskills.io`), WhatsApp AI drafting, and lazy `node:tls` email from one control plane across desktop, web, and mobile.
 
 ---
 
@@ -33,17 +33,16 @@
 
 ## Download
 
-Prebuilt desktop installers and release checksums are published on [GitHub Releases](https://github.com/Gariqz/Orbis/releases/latest):
+Live `v0.6.0` builds, checksums, and release notes publish via [GitHub Releases](https://github.com/Gariqz/Orbis/releases/latest) and [gariqz.github.io/Orbis/download](https://gariqz.github.io/Orbis/download):
 
-- **macOS (Apple Silicon, `macOS 13.5+`):** `Orbis-Rust-0.5.1-arm64.dmg` (`170.4 MiB`, `344 MiB` installed) — Rust Tauri v2 shell with bundled Node `v26.13.1` and drag-to-Applications DMG.
+- **macOS (Apple Silicon, `macOS 13.5+`):** `Orbis-Rust-<version>-arm64.dmg` (`172.1 MiB` in verified `v0.5.2` CI artifacts) — Tauri v2 shell with bundled Node `v26.13.1`.
   ```bash
   curl -fsSL https://raw.githubusercontent.com/Gariqz/Orbis/main/scripts/install-macos.sh | bash
   ```
-  Verifies `SHA256SUMS.txt` fail-closed, backs up `statev2.sqlite`, atomically swaps `/Applications/Orbis.app`, strips quarantine attributes across bundled binaries, and launches Orbis. If installing manually from an unsigned DMG, run `xattr -cr /Applications/Orbis.app && open /Applications/Orbis.app` or allow it in _System Settings → Privacy &amp; Security → Open Anyway_.
-- **Windows (`x64` &amp; `arm64`, No-UAC `.exe`):** `Orbis-Rust-0.4.2-x64-setup.exe` (`185.7 MiB`) and `Orbis-Rust-0.4.2-arm64-setup.exe` (`158.4 MiB`) — per-user NSIS installers with self-contained Node.js and shared WebView2 support (no Node.js pre-install or admin UAC prompt; unsigned builds may show Windows SmartScreen **More info → Run anyway**).
-- **Mobile &amp; Web (iOS `16.4+` / iPhone 11+ &amp; Android):** Scan the **Instant 10-second QR PWA** in **Settings** or onboarding (no App Store install required), or install the prebuilt **Android `.apk`** from [GitHub Releases](https://github.com/Gariqz/Orbis/releases/latest) over **Orbis Tunnel / Tailscale / LAN**.
-- **Interactive In-App Updater:** Polls `Gariqz/Orbis` releases every 30 minutes (plus focus checks with a 15-minute cooldown) with a floating update toast, changelog modal, live download progress, **Remind in 24h** / **Skip version** controls, **Settings → About**, **`Cmd+K` → Check for Updates**, and fail-closed `SHA256SUMS.txt` verification.
-- **`v0.5.2` Runtime &amp; CI Hardening:** Ships default `auto-unload` (`180s`), bounded V8 (`768 MiB`) &amp; SQLite (`32 MiB` WAL / `8 MiB` cache) ceilings, and hardened cross-platform CI (macOS, Windows `x64`/`arm64`, Linux, Android).
+  Verifies `SHA256SUMS.txt` fail-closed, backs up `statev2.sqlite`, atomically swaps `/Applications/Orbis.app`, strips quarantine attributes, and launches Orbis. For manual unsigned DMG installs, run `xattr -cr /Applications/Orbis.app && open /Applications/Orbis.app` or allow it in _System Settings → Privacy &amp; Security → Open Anyway_.
+- **Windows (`x64` &amp; `arm64`, No-UAC `.exe`):** `Orbis-Rust-<version>-x64-setup.exe` (`185.8 MiB` in `v0.5.2`) and `Orbis-Rust-<version>-arm64-setup.exe` (`158.4 MiB` in `v0.5.2`) — per-user NSIS installers with bundled Node.js and shared WebView2 (no admin prompt; unsigned builds may show Windows SmartScreen **More info → Run anyway**).
+- **Android &amp; Mobile Web (iOS `16.4+` / iPhone 11+ &amp; Android):** Install `Orbis-<version>-android.apk` (`145.2 MiB` in `v0.5.2`) from [GitHub Releases](https://github.com/Gariqz/Orbis/releases/latest), or scan the **10-second QR PWA** in **Settings** over **Orbis Tunnel / Tailscale / LAN**.
+- **In-App Updater:** Polls `Gariqz/Orbis` every 30 minutes (plus focus checks with a 15-minute cooldown), displays live progress and release notes, supports **Remind in 24h** / **Skip version** / `Cmd+K` → **Check for Updates**, and verifies `SHA256SUMS.txt` before applying.
 
 ---
 
@@ -51,11 +50,11 @@ Prebuilt desktop installers and release checksums are published on [GitHub Relea
 
 ## Why Orbis
 
-- **Light &amp; Battery-Friendly:** Native Rust Tauri v2 + OS WebView (`217.3 MiB` settled RSS, `0.1%` CPU on Apple M4) with default `180s` `auto-unload` tray sleep that evicts UI WebViews to `0 MiB` while keeping the backend and voice daemon alive.
-- **Every AI, Zero Lock-In:** Orchestrate Antigravity, Claude Code, Codex, OpenCode, Cursor, Kiro, Pi, Muse, and fx side-by-side, assign separate **Plan / Build** models, and recover rate limits automatically with ordered **Quota Auto-Failover**.
-- **Hands-Free `"Orbis"` Voice:** `0 MB` macOS native `SFSpeechRecognizer` + hardware AEC (`<150 ms` wake, `0 bytes` uploaded in standby), paired with a zero-key Cloudflare Workers AI relay for Windows, Web, iOS `16.4+` PWA, and Android.
-- **10-Second Phone &amp; Gateway Control:** Pair your phone via Instant QR PWA or connect **Telegram**, **Discord**, **Slack**, and **WhatsApp QR** with zero public IP to review diffs, approve runs, and dispatch `/goal` worktrees remotely.
-- **Privacy Firewall Built In:** Default-ON pre-storage PII/secret scrubber, strict `neverReadContacts` priority over opt-in context capture, SSRF-hardened read-only calendar sync, and a **"What did Orbis read today?"** audit log with 1-click pause/purge.
+- **Native Shell, Zero Chromium Bloat:** Built on Rust Tauri v2 + the host OS WebView (`WKWebView` / `WebView2`) rather than bundling Electron. After `180s` in the tray, `auto-unload` evicts the UI WebView to `0 MiB` while keeping the orchestrator and voice listener active.
+- **Every Provider, Zero Lock-In:** Orchestrate Antigravity, Claude Code, Codex, OpenCode, Cursor, Kiro, Pi, Muse, and fx from one timeline. Assign separate **Plan / Build** models, recover rate limits with ordered **Quota Auto-Failover**, and reuse workflows as portable `SKILL.md` files via **SkillForge**.
+- **Local-First Voice:** macOS uses in-process `SFSpeechRecognizer` + `AVAudioEngine` hardware AEC (`<150 ms` wake, `0 bytes` uploaded in standby). Windows, Web, iOS `16.4+` PWA, and Android fall back to a zero-key Cloudflare Workers AI relay or BYO speech keys.
+- **10-Second Phone, Messaging &amp; TLS Email:** Pair mobile clients via QR PWA or drive tasks through **Telegram**, **Discord**, **Slack**, **WhatsApp AI Auto-Responder** (`Draft Approval` default), and zero-dependency `node:tls` IMAP/SMTP email without exposing a public IP.
+- **Zero-Docker DAGs &amp; Privacy Firewall:** Compile English/Indonesian prompts into DAG workflows (`6` triggers, `8` actions) with dry-run inspection. Default-ON pre-storage PII/secret redaction, strict `neverReadContacts` drops, and a **"What did Orbis read today?"** audit log keep sensitive context off disk and out of prompts.
 
 ---
 
@@ -69,7 +68,7 @@ Prebuilt desktop installers and release checksums are published on [GitHub Relea
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="./.github/readme/benchmarks/bench-kpi-strip-dark.svg" />
     <source media="(prefers-color-scheme: light)" srcset="./.github/readme/benchmarks/bench-kpi-strip-light.svg" />
-    <img src="./.github/readme/benchmarks/bench-kpi-strip-light.svg" width="100%" alt="Orbis v0.5.1 key performance indicators: 68.5 MiB Rust shell, 217.3 MiB settled standby, 0 MiB UI WebView in tray, 804 ms warm cold start, 170.4 MiB macOS arm64 DMG" />
+    <img src="./.github/readme/benchmarks/bench-kpi-strip-light.svg" width="100%" alt="Orbis key performance indicators: 68.5 MiB Rust shell, 217.3 MiB settled desktop standby (v0.5.1), 0 MiB UI WebView in tray, 812 ms v0.6.0 Turbo cold start median (IQR 15 ms, -31.2% mean)" />
   </picture>
 </p>
 <p align="center">
@@ -81,37 +80,52 @@ Prebuilt desktop installers and release checksums are published on [GitHub Relea
 </p>
 
 <details open>
-<summary><strong>macOS (Apple Silicon M4) — Full Measured Breakdown &amp; Competitor Comparison</strong></summary>
+<summary><strong>Orbis `v0.6.0` Turbo vs. `v0.5.2` Baseline (Apple M4, N=5 Isolated Server Runs, 2026-12-25)</strong></summary>
 
-Measured on **Orbis `v0.5.1`** running on an **Apple M4 (`arm64`, 10-core, `16 GiB` RAM, `macOS 27.2.1 (26B131)`, bundled Node `v26.13.1`)** with default Wave 1 runtime bounds (`--max-old-space-size=768`, `UV_THREADPOOL_SIZE=4`, SQLite `8 MiB` page cache / `32 MiB` WAL cap, `tray_sleep_mode = "auto-unload"` at `180s`, and lazy-loaded workspace search index &amp; Claude Agent SDK).
+Measured `2026-12-25` via `bash scripts/bench-orbis.sh --json --runs 5` in isolated temporary directories on **Apple M4 (10-core, `16 GiB` RAM), `macOS 27.2.1 (26B131)`, Node `v26.13.1`, `--max-old-space-size=768`, `UV_THREADPOOL_SIZE=4`**:
 
-| Application        | Runtime                         | Installer / DMG                     | Idle / Background RSS                                     | Active Session RSS                                           | Cold Start (Ready)                        | Tray Standby UI                     | Source                      |
-| ------------------ | ------------------------------- | ----------------------------------- | --------------------------------------------------------- | ------------------------------------------------------------ | ----------------------------------------- | ----------------------------------- | --------------------------- |
-| **Orbis `v0.5.1`** | **Rust Tauri v2 + `WKWebView`** | **`170.4 MiB`** (`344 MiB` on disk) | **`217.3 MiB`** (`68.5` shell + `148.8` Node, `0.1%` CPU) | **`446.5 MiB`** (`71.8` shell + `374.7` Node, 3 ACP bridges) | **`804 ms`** warm-FS (`1,015 ms` cold-V8) | **`0 MiB` UI** (`180s` auto-unload) | `[Measured]` / `[Artifact]` |
-| Cursor             | Electron (Chromium + Node)      | `240–290 MiB`                       | `520–780 MiB`                                             | `1.1–2.4 GiB`                                                | `1,400–2,600 ms`                          | Full Chromium resident              | `[Electron Range]`          |
-| Windsurf           | Electron (Chromium + Node)      | `230–280 MiB`                       | `500–760 MiB`                                             | `1.0–2.2 GiB`                                                | `1,350–2,500 ms`                          | Full Chromium resident              | `[Electron Range]`          |
-| VS Code + AI       | Electron + Extension Host       | `210–245 MiB`                       | `460–720 MiB`                                             | `0.95–2.0 GiB`                                               | `1,100–2,100 ms`                          | Full Chromium resident              | `[Electron Range]`          |
-| Claude Desktop     | Electron (Chromium + Node)      | `190–235 MiB`                       | `380–620 MiB`                                             | `0.70–1.3 GiB`                                               | `1,200–2,200 ms`                          | Full Chromium resident              | `[Electron Range]`          |
+| Configuration                                                  |      Cold Start Median |           Cold Start Mean |                Cold Start IQR |          Min / Max (p25–p75) |                          2s Settled Server RSS Median (Mean) |        Idle CPU Median |
+| -------------------------------------------------------------- | ---------------------: | ------------------------: | ----------------------------: | ---------------------------: | -----------------------------------------------------------: | ---------------------: |
+| **`v0.5.2` Baseline** (uncached compile, `readerWorker: true`) |               `870 ms` |              `1,249.6 ms` |                      `596 ms` | `840–2,222 ms` (`860–1,456`) |                      `432.23 MiB` (`431.04 MiB`, IQR `0.81`) | `2.46%` (`2.64%` mean) |
+| **Wave 1 Turbo** (pre-4-subsystems)                            |               `821 ms` |                `858.2 ms` |                       `18 ms` |                      &mdash; |                                  `407.31 MiB` (`-24.92 MiB`) |                &mdash; |
+| **`Orbis v0.6.0` Turbo (Full Bundle, 4 new subsystems)**       | **`812 ms`** (`-6.7%`) | **`860.2 ms`** (`-31.2%`) | **`15 ms`** (`39.7x` tighter) |   `798–1,064 ms` (`806–821`) | **`409.80 MiB`** (`-22.43 MiB` / `-5.2%`, mean `415.11 MiB`) | `2.89%` (`2.81%` mean) |
+
+- **Raw Run Arrays (`N=5`):** `v0.5.2` cold start `[2222, 1456, 840, 860, 870] ms` &amp; 2s RSS `[426.06, 432.23, 432.56, 432.59, 431.75] MiB`; `v0.6.0` Turbo cold start `[1064, 812, 806, 821, 798] ms` &amp; 2s RSS `[435.30, 409.63, 411.84, 409.00, 409.80] MiB` (Run 1 warms the V8 compile cache; Runs 2–5 settle at `798–821 ms` and `409.00–411.84 MiB`).
+
+</details>
+
+<details open>
+<summary><strong>macOS (Apple Silicon M4) — Desktop Shell Snapshot (`v0.5.1`), `v0.5.2` DMG &amp; Competitor Comparison</strong></summary>
+
+Desktop standby, active multi-agent RSS, and installed footprint come from live `/Applications/Orbis.app` (`v0.5.1`) captures on **Apple M4 (`arm64`, 10-core, `16 GiB` RAM, `macOS 27.2.1 (26B131)`, bundled Node `v26.13.1`)** under default bounds (`--max-old-space-size=768`, `UV_THREADPOOL_SIZE=4`, `8 MiB` SQLite cache / `32 MiB` WAL cap, `180s` `auto-unload`), paired with the `v0.5.2` CI DMG (`172.1 MiB`) and `v0.6.0` Turbo cold start (`812 ms`).
+
+| Application                                               | Runtime                         | Installer / DMG                                            | Idle / Background Desktop RSS                                       | Active Session RSS                                                     | Cold Start (Ready)                                | Tray Standby UI                     | Source                      |
+| --------------------------------------------------------- | ------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------- | ----------------------------------- | --------------------------- |
+| **Orbis (`v0.6.0` Turbo / `v0.5.1` shell / `v0.5.2` CI)** | **Rust Tauri v2 + `WKWebView`** | **`172.1 MiB`** (`v0.5.2` DMG; `344 MiB` `v0.5.1` on disk) | **`217.3 MiB`** (`v0.5.1`: `68.5` shell + `148.8` Node, `0.1%` CPU) | **`446.5 MiB`** (`v0.5.1`: `71.8` shell + `374.7` Node, 3 ACP bridges) | **`812 ms`** (`v0.6.0` Turbo median, `15 ms` IQR) | **`0 MiB` UI** (`180s` auto-unload) | `[Measured]` / `[Artifact]` |
+| Cursor                                                    | Electron (Chromium + Node)      | `240–290 MiB`                                              | `520–780 MiB`                                                       | `1.1–2.4 GiB`                                                          | `1,400–2,600 ms`                                  | Full Chromium resident              | `[Electron Range]`          |
+| Windsurf                                                  | Electron (Chromium + Node)      | `230–280 MiB`                                              | `500–760 MiB`                                                       | `1.0–2.2 GiB`                                                          | `1,350–2,500 ms`                                  | Full Chromium resident              | `[Electron Range]`          |
+| VS Code + AI                                              | Electron + Extension Host       | `210–245 MiB`                                              | `460–720 MiB`                                                       | `0.95–2.0 GiB`                                                         | `1,100–2,100 ms`                                  | Full Chromium resident              | `[Electron Range]`          |
+| Claude Desktop                                            | Electron (Chromium + Node)      | `190–235 MiB`                                              | `380–620 MiB`                                                       | `0.70–1.3 GiB`                                                         | `1,200–2,200 ms`                                  | Full Chromium resident              | `[Electron Range]`          |
 
 </details>
 
 <details>
 <summary><strong>Windows 11 (x64 &amp; arm64) — Per-User No-UAC Installers &amp; Shared-WebView2 Comparison</strong></summary>
 
-| Application               | Runtime                    | Installer (`.exe`)                                          | Idle / Background RSS | Active Session RSS | Cold Start (Ready) | Tray Standby UI                     | Source                           |
-| ------------------------- | -------------------------- | ----------------------------------------------------------- | --------------------- | ------------------ | ------------------ | ----------------------------------- | -------------------------------- |
-| **Orbis (Rust Tauri v2)** | **Rust + Shared WebView2** | **`158.4 MiB`** (`arm64`) / **`185.7 MiB`** (`x64`), no UAC | **`210–260 MiB`**     | **`380–490 MiB`**  | **`850–1,150 ms`** | **`0 MiB` UI** (`180s` auto-unload) | `[Artifact]` / `[Est. WebView2]` |
-| Cursor                    | Electron (Chromium + Node) | `195–240 MiB`                                               | `540–820 MiB`         | `1.1–2.5 GiB`      | `1,500–2,800 ms`   | Full Chromium resident              | `[Electron Range]`               |
-| Windsurf                  | Electron (Chromium + Node) | `190–235 MiB`                                               | `510–790 MiB`         | `1.0–2.3 GiB`      | `1,400–2,600 ms`   | Full Chromium resident              | `[Electron Range]`               |
-| VS Code + AI              | Electron + Extension Host  | `160–205 MiB`                                               | `480–750 MiB`         | `0.98–2.1 GiB`     | `1,200–2,200 ms`   | Full Chromium resident              | `[Electron Range]`               |
-| Claude Desktop            | Electron (Chromium + Node) | `150–195 MiB`                                               | `410–650 MiB`         | `0.72–1.35 GiB`    | `1,300–2,300 ms`   | Full Chromium resident              | `[Electron Range]`               |
+| Application               | Runtime                    | Installer (`.exe`)                                                    | Idle / Background RSS | Active Session RSS | Cold Start (Ready) | Tray Standby UI                     | Source                           |
+| ------------------------- | -------------------------- | --------------------------------------------------------------------- | --------------------- | ------------------ | ------------------ | ----------------------------------- | -------------------------------- |
+| **Orbis (Rust Tauri v2)** | **Rust + Shared WebView2** | **`158.4 MiB`** (`arm64`) / **`185.8 MiB`** (`x64`), `v0.5.2`, no UAC | **`210–260 MiB`**     | **`380–490 MiB`**  | **`850–1,150 ms`** | **`0 MiB` UI** (`180s` auto-unload) | `[Artifact]` / `[Est. WebView2]` |
+| Cursor                    | Electron (Chromium + Node) | `195–240 MiB`                                                         | `540–820 MiB`         | `1.1–2.5 GiB`      | `1,500–2,800 ms`   | Full Chromium resident              | `[Electron Range]`               |
+| Windsurf                  | Electron (Chromium + Node) | `190–235 MiB`                                                         | `510–790 MiB`         | `1.0–2.3 GiB`      | `1,400–2,600 ms`   | Full Chromium resident              | `[Electron Range]`               |
+| VS Code + AI              | Electron + Extension Host  | `160–205 MiB`                                                         | `480–750 MiB`         | `0.98–2.1 GiB`     | `1,200–2,200 ms`   | Full Chromium resident              | `[Electron Range]`               |
+| Claude Desktop            | Electron (Chromium + Node) | `150–195 MiB`                                                         | `410–650 MiB`         | `0.72–1.35 GiB`    | `1,300–2,300 ms`   | Full Chromium resident              | `[Electron Range]`               |
 
-> **Windows Range Note:** Orbis Windows `.exe` installer sizes (`158.4 MiB` `arm64`, `185.7 MiB` `x64`) are exact `Gariqz/Orbis` CI artifacts. Windows runtime RSS and startup ranges (`[Est. WebView2]`) are projected shared-WebView2 estimates combined with typical published/observed multi-process Electron ranges; capture physical Windows 11 measurements locally with `scripts/bench-orbis.ps1`.
+> **Windows Range Note:** Orbis Windows `.exe` installer sizes (`158.4 MiB` `arm64`, `185.8 MiB` `x64`) are exact `v0.5.2` `Gariqz/Orbis` CI artifacts. Windows runtime RSS and startup ranges (`[Est. WebView2]`) are projected shared-WebView2 estimates paired with typical published/observed Electron ranges; capture local Windows 11 numbers with `scripts/bench-orbis.ps1`.
 
 </details>
 
 <details>
-<summary><strong>180s Tray Auto-Unload Curve, Installer Sizes &amp; Hands-Free Voice Pipeline</strong></summary>
+<summary><strong>180s Tray Auto-Unload Curve, Verified `v0.5.2` Artifacts &amp; Voice Pipeline</strong></summary>
 
 <p align="center">
   <picture>
@@ -128,9 +142,9 @@ Measured on **Orbis `v0.5.1`** running on an **Apple M4 (`arm64`, 10-core, `16 G
   </picture>
 </p>
 
-- **180s Tray Auto-Unload (`tray_sleep_mode = "auto-unload"`):** Evicts `WKWebView` / `WebView2` to **`0 MiB` UI RAM** after 180 seconds in the tray while keeping the `68.5 MiB` Rust shell, `148.8 MiB` settled Node orchestrator, and voice wake daemon active.
-- **Compact Native Installers:** `170.4 MiB` macOS `arm64` DMG (`344 MiB` installed with bundled Node `v26.13.1`) and per-user no-UAC Windows NSIS installers (`158.4 MiB` `arm64`, `185.7 MiB` `x64`).
-- **`0 MB` Native Voice &amp; Zero-Key Relay:** On-device macOS `SFSpeechRecognizer` + `AVAudioEngine` hardware AEC (`<150 ms` wake, `0 bytes` standby egress, `0%` idle GPU Orb HUD), paired with a zero-key Cloudflare Workers AI relay (`<400 ms`) for Windows, Web, iOS `16.4+` PWA, and Android.
+- **180s Tray Auto-Unload (`tray_sleep_mode = "auto-unload"`):** Evicts `WKWebView` / `WebView2` to **`0 MiB` UI RAM** after 180s in the tray while keeping the `68.5 MiB` Rust shell, `148.8 MiB` settled Node orchestrator, and wake daemon resident.
+- **Verified `v0.5.2` Release Artifacts:** `172.1 MiB` macOS `arm64` DMG, `158.4 MiB` Windows `arm64` NSIS, `185.8 MiB` Windows `x64` NSIS, and `145.2 MiB` Android `.apk`.
+- **Voice Standby Isolation:** On-device macOS `SFSpeechRecognizer` + `AVAudioEngine` hardware AEC (`<150 ms` wake, `0 bytes` standby egress, `0%` idle GPU Orb HUD), plus a zero-key Cloudflare Workers AI relay (`<400 ms`) for Windows, Web, iOS `16.4+` PWA, and Android.
 
 </details>
 
@@ -147,9 +161,9 @@ bash scripts/bench-orbis.sh --json
 pwsh -File scripts/bench-orbis.ps1 -Json
 ```
 
-- **Source legend:** `[Measured]` = empirical Apple M4 measurement via `scripts/bench-orbis.sh` · `[Artifact]` = exact `Gariqz/Orbis` release binary size · `[Est. WebView2]` = estimated shared-WebView2 Windows range · `[Electron Range]` = typical published/observed multi-process Electron range (not measured simultaneously on this M4 snapshot).
-- **Pre-GC vs. Steady-State &amp; Child Bridges:** Isolated cold-start runs sample `2s` post-boot pre-GC RSS (`432.2–432.4 MiB` across `131` SQLite migrations), whereas settled `/Applications/Orbis.app` background usage drops to **`217.3 MiB`** (`68.5` shell + `148.8` Node); active core RSS (`446.5 MiB`) excludes `3` external user-launched ACP child bridges (`216.8 MiB`).
-- **Full Technical Report:** Read [`docs/benchmarks/Orbis-Systems-Benchmark-2026.pdf`](./docs/benchmarks/Orbis-Systems-Benchmark-2026.pdf) (`ORBIS-TR-2026-01`), the [web research paper](https://gariqz.github.io/Orbis/paper), or [`docs/user/benchmarks.md`](./docs/user/benchmarks.md).
+- **Source Legend:** `[Measured]` = empirical Apple M4 measurement via `scripts/bench-orbis.sh` · `[Artifact]` = exact `Gariqz/Orbis` CI release binary size · `[Est. WebView2]` = estimated shared-WebView2 Windows range · `[Electron Range]` = typical published/observed multi-process Electron range (not captured simultaneously on M4).
+- **Standalone 2s Boot RSS vs. Settled Desktop RSS:** `bench-orbis.sh` samples pre-GC standalone server RSS `2s` after boot (`432.23 MiB` baseline vs. `409.80 MiB` `v0.6.0` Turbo), whereas settled `/Applications/Orbis.app` desktop standby (`v0.5.1`) drops post-GC to `217.3 MiB` (`68.5` shell + `148.8` Node); active core RSS (`446.5 MiB`) excludes `3` user-launched ACP child bridges (`216.8 MiB`).
+- **Full Technical Report:** Read [`docs/benchmarks/Orbis-Systems-Benchmark-2026.pdf`](./docs/benchmarks/Orbis-Systems-Benchmark-2026.pdf) (`ORBIS-TR-2026-01`, 16 verified IEEE/ACM/IETF references), the [web research paper](https://gariqz.github.io/Orbis/paper), or [`docs/user/benchmarks.md`](./docs/user/benchmarks.md).
 
 </details>
 
@@ -159,15 +173,31 @@ pwsh -File scripts/bench-orbis.ps1 -Json
 
 ## Core Capabilities
 
-- **Plan→Build Handoff &amp; Paired Models:** Toggle `Shift+Tab` between strict read-only **Plan** mode and **Build** mode, launch **Approve &amp; Build** or **Build in Worktree** from `PlanHandoffBar`, and assign separate planner/coder models in **Settings → Chat**.
-- **Roles, Pipelines &amp; Distributed `/goal` Autopilot:** Route turns via `@security`, `@architect`, `@coder`, `@reviewer`, `@researcher`, `@tester`, or `/pipeline <feature|bugfix|audit|research>`. Run `/goal` (`--worktree`, `--distribute`, `--dispatch`, `--max-retries=<n>`) or 1-click **Autopilot presets** across local worktrees and paired remote machines.
-- **Verification, HTTP &amp; Visual Regression Gates:** Combine shell checks (`typecheck`, `lint`, `test`, `build`), **HTTP assertion gates** (`expectedStatus`, `forbidText`), and zero-dependency **Visual pixel-diff gates** (Playwright screenshots, custom viewports, `.diff.png` previews) with server-side `VerificationLoopService` auto-fix retries (`0..5`) and SSRF/command guardrails.
-- **Quota Auto-Failover &amp; Hard Cost Budgets:** Recover rate limits automatically with headless server-side failover chains, enforce workspace `Soft limit` / `Hard cap` USD budgets (`CostBudgetGuard`) with inline 1-turn overrides, and track cache savings, effective $/1M tokens, and role evals on `/usage`.
-- **Memory v2, Messaging Gateways &amp; Harness Packs:** Index Obsidian Vaults + `AGENTS.md`/`CLAUDE.md` via SQLite FTS5 + BM25 (`<5 ms` recall, XML-framed injection, procedural skill crystallization). Control Orbis via **Telegram**, **Discord** (Gateway v10), **Slack** (Socket Mode), and **WhatsApp QR**, queue work via **Task backlog** &amp; event hooks, inspect PRs with **PR Autopilot**, and share sanitized `orbis-harness-pack.json` configs.
-- **Remote Drag-and-Drop &amp; Peer File Mesh:** Drag and drop any file onto the composer or file tree locally or remotely, and list, search, read, or transfer files across paired environments.
-- **Privacy Firewall, Calendar &amp; Safe OS Controls:** Default-ON pre-storage PII/secret redaction (OTPs, cards, KTP/NIK, NPWP, API keys), strict `neverReadContacts` priority, **"What did Orbis read today?"** audit log, SSRF-hardened read-only ICS/CalDAV sync, isolated incognito `browse_web`, and 2-step cancellable OS controls.
-- **`0-MB` macOS Native `"Orbis"` Voice + Zero-Key Relay + Mobile Parity:** In-process `SFSpeechRecognizer` + `AVAudioEngine` hardware AEC (`<150 ms` wake, `0 bytes` standby egress, `Cmd/Ctrl+Shift+O`, `0%` idle GPU Orb HUD), plus Cloudflare Workers AI free relay (`@cf/openai/whisper-large-v3-turbo`), BYO provider reuse, bilingual neural TTS, and full 2-way voice/approval parity on iOS `16.4+` (iPhone 11+) Safari PWA and Android.
-- **Everyday Super-Features (`0%` Idle Overhead):** `<50 ms` `/recall` time-travel memory search, Promise &amp; Commitment Radar, Receipt/Whiteboard snap-to-ledger, 30s spoken `/brief`, RAM-only 15m cross-device `/clip`, and `/bills` recurring reminders.
+### Runtime &amp; Performance
+
+- **Orbis Turbo Boot:** Native V8 `NODE_COMPILE_CACHE` and single-user `ORBIS_SQLITE_READER_WORKER=0` (with non-blocking `writerWorker: true`) cut compile jitter while trimming the dead Inter font import from the main UI bundle.
+- **Bounded Memory &amp; Lazy Subsystems:** Default `--max-old-space-size=768`, `UV_THREADPOOL_SIZE=4`, `8 MiB` SQLite page cache, `32 MiB` WAL cap, `180s` tray WebView `auto-unload`, and on-demand loading for `@ff-labs/fff-node`, Claude Agent SDK, and `playwright-core`.
+- **Lazy `orbis-hud` Lifecycle:** Pre-warms the floating voice HUD WebView only when needed and destroys it after `60s` idle in push-to-talk mode.
+
+### Automation, Bot &amp; Memory
+
+- **Zero-Docker Automation Studio:** Compile English or Indonesian prompts into DAG workflows with `8` templates, `6` triggers (`schedule`, `webhook`, `messaging`, `folder_watch`, `calendar_pre_meeting`, `git_event`), `8` actions (`condition`, `ai_agent`, `send_message`, `obsidian_note`, SSRF-guarded `http_request`, approval-gated `shell_cmd`, lazy `browser_task`, `approval_gate`), dry-run mode, and a live inspector.
+- **WhatsApp AI Auto-Responder:** Per-contact/group policies (`Off`, `Draft Approval` default, `Auto-Reply`, `Away Hours Only` + Calendar busy), `3.5s` burst coalescing, `0-LLM` FAQ rules, Obsidian RAG, voice-note mirror replies, `15m` human-takeover auto-pause, and a Web + Mobile approval queue.
+- **Zero-Dep `node:tls` Email Gateway:** Native TLS IMAP/SMTP with `0` extra npm dependencies, `0 MiB` &amp; zero network I/O when disabled, read-only `EXAMINE` + `BODY.PEEK` digests, CRLF-sanitized sends, and mandatory human approval.
+- **Memory v2 &amp; Everyday Tools:** Index Obsidian Vaults and `AGENTS.md`/`CLAUDE.md` via SQLite FTS5 + BM25 (`<5 ms` recall), plus `<50 ms` `/recall` search, Promise Radar, Receipt/Whiteboard snap-to-ledger, 30s `/brief`, RAM-only 15m `/clip`, and `/bills`.
+
+### Engineering Harness &amp; Providers
+
+- **Plan→Build &amp; Paired Models:** Toggle `Shift+Tab` between read-only **Plan** and **Build** modes, launch **Approve &amp; Build** or **Build in Worktree** from `PlanHandoffBar`, and assign separate planner/coder models.
+- **Roles, Pipelines &amp; `/goal` Autopilot:** Route turns via `@security`, `@architect`, `@coder`, `@reviewer`, `@researcher`, `@tester`, or `/pipeline <feature|bugfix|audit|research>`, and run `/goal` (`--worktree`, `--distribute`, `--dispatch`, `--max-retries=<n>`) or 1-click **Autopilot presets**.
+- **Verification &amp; Visual Regression Gates:** Enforce shell checks (`typecheck`, `lint`, `test`, `build`), HTTP assertions (`expectedStatus`, `forbidText`), and Playwright pixel-diff gates (`.diff.png` previews) with `VerificationLoopService` auto-fix retries (`0..5`).
+- **SkillForge, Quotas &amp; Cost Budgets:** Auto-crystallize portable `SKILL.md` skills (`agentskills.io`, top-3 progressive disclosure), recover rate limits with ordered **Quota Auto-Failover**, enforce workspace `Soft limit` / `Hard cap` USD budgets (`CostBudgetGuard`), and export sanitized `orbis-harness-pack.json` bundles.
+
+### Voice, Privacy &amp; Multi-Surface
+
+- **Hands-Free Voice &amp; Tier-1 Workflows:** macOS native `SFSpeechRecognizer` + `AVAudioEngine` AEC (`Cmd/Ctrl+Shift+O`, `0%` idle GPU Orb HUD) plus Cloudflare Workers AI (`@cf/openai/whisper-large-v3-turbo`), BYO speech fallback, bilingual neural TTS, and Tier-1 Voice-to-Workflow commands (ID/EN).
+- **Privacy Firewall &amp; Safe OS Controls:** Default-ON pre-storage PII/secret redaction (OTPs, cards, KTP/NIK, NPWP, API keys), pre-DB/LLM `neverReadContacts` drop, **"What did Orbis read today?"** audit log, read-only ICS/CalDAV sync, incognito `browse_web`, and 2-step cancellable OS actions.
+- **Messaging Gateways &amp; Peer File Mesh:** Drive sessions from **Telegram**, **Discord** (Gateway v10), **Slack** (Socket Mode), and **WhatsApp QR**, inspect PRs with **PR Autopilot**, and drag-and-drop or transfer files across paired machines with full Web + iOS `16.4+` PWA + Android parity.
 
 ---
 
@@ -224,14 +254,14 @@ pwsh -File scripts/bench-orbis.ps1 -Json
 
 ## Architecture
 
-| Surface / Package      | Purpose                                                                                                                                                                                                                                                                                            |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `apps/server`          | Bounded Node `v26.13.1` + Effect WebSocket orchestrator (`--max-old-space-size=768`, lazy `@ff-labs/fff-node` &amp; Claude Agent SDK, `8 MiB` SQLite page cache, `32 MiB` WAL cap), Privacy Firewall, read-only Calendar sync, `/ws/orbis-voice`, peer file mesh, OS controls, and Git checkpoints |
-| `native/desktop-tauri` | Native Rust **Tauri v2** shell (`tray_sleep_mode = "auto-unload"` at `180s`, `SFSpeechRecognizer` + `AVAudioEngine` AEC bridge, `DropGrantRegistry`, `Cmd/Ctrl+Shift+O` hotkey, LAN/Tailscale exposure, `SHA256SUMS.txt` GitHub updater, native preview capture)                                   |
-| `apps/web`             | React + Vite UI with frosted glass vibrancy, file drag-and-drop, Orbis Live Voice Orb + Safari PWA fallback, Privacy Firewall audit log, role pipelines, diff audits, and preview error capture                                                                                                    |
-| `apps/desktop`         | Optional Electron desktop wrapper for local builds                                                                                                                                                                                                                                                 |
-| `apps/mobile`          | React Native iOS (`16.4+` / iPhone 11+) &amp; Android companion client over **Orbis Tunnel / Tailscale / LAN**                                                                                                                                                                                     |
-| `packages/*`           | Shared Effect/Schema wire contracts, deterministic Privacy Firewall scrubber, client sync runtime, provider cores, and harness logic                                                                                                                                                               |
+| Surface / Package      | Purpose                                                                                                                                                            |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `apps/server`          | Bounded Node `v26.13.1` + Effect WebSocket orchestrator, Automation DAG engine, WhatsApp Bot, SkillForge, `node:tls` Email, Privacy Firewall, and Git checkpoints  |
+| `native/desktop-tauri` | Rust **Tauri v2** shell: tray `auto-unload`, lazy `orbis-hud`, `SFSpeechRecognizer` + `AVAudioEngine` AEC, `Cmd/Ctrl+Shift+O` hotkey, and `SHA256SUMS.txt` updater |
+| `apps/web`             | React + Vite UI with glass vibrancy, DAG editor, WhatsApp/Email settings, SkillForge Library, Voice Orb + Safari PWA fallback, and preview capture                 |
+| `apps/desktop`         | Optional Electron desktop wrapper for local builds                                                                                                                 |
+| `apps/mobile`          | React Native iOS (`16.4+` / iPhone 11+) &amp; Android companion over Orbis Tunnel / Tailscale / LAN with WhatsApp approval queue and SkillForge Library            |
+| `packages/*`           | Shared Effect/Schema wire contracts, Privacy Firewall scrubber, client sync runtime, provider adapters, and harness core                                           |
 
 ---
 
@@ -282,9 +312,9 @@ Packaged Rust Tauri v2 artifacts are written to `release/Orbis-Rust-<version>-ar
 
 ## Roadmap
 
-1. **Native APNs / FCM Direct Push Relay:** End-to-end signed background approval notifications with 1-tap biometric signing on native iOS &amp; Android builds.
-2. **Signed &amp; Notarized Release Credentials:** Production Apple Developer &amp; Windows Authenticode certificates in `.github/workflows/orbis-release.yml` for zero-prompt OS upgrades.
-3. **Interactive Visual Baseline Matrix:** Side-by-side baseline vs actual slider with 1-click baseline updates inside `VerificationGateBar`.
+1. **Native APNs / FCM Direct Push Relay:** Signed background approval notifications with 1-tap biometric signing on iOS &amp; Android.
+2. **Signed &amp; Notarized Release Credentials:** Apple Developer &amp; Windows Authenticode signing in `.github/workflows/orbis-release.yml` for zero-prompt OS upgrades.
+3. **Interactive Visual Baseline Matrix:** Side-by-side baseline vs. actual slider with 1-click baseline updates inside `VerificationGateBar`.
 4. **Team Shared Workspace RBAC:** Fine-grained environment roles, shared approval policies, and workspace audit trails.
 
 ---

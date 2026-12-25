@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="1120" height="496" viewBox="0 0 1120 496" role="img" aria-label="Memory footprint comparison between Orbis and Electron IDEs on macOS and Windows 11">
   <rect x="0.5" y="0.5" width="1119" height="495" rx="18" fill="#FFFFFF" stroke="#E5E5EA" stroke-width="1"/>
-  <text x="24" y="34" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18" font-weight="700" letter-spacing="-0.3" fill="#1D1D1F">Memory Footprint Comparison — Settled Standby vs Active Multi-Agent</text>
-  <text x="24" y="55" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#6E6E73">Apple M4 measured Orbis v0.5.1 vs typical Electron multi-process ranges (lower is better)</text>
-  <rect x="910" y="21" width="186" height="28" rx="14" fill="#E5F1FD" stroke="#0071E3" stroke-opacity="0.25" stroke-width="1"/>
-  <text x="1003" y="39" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#0071E3">Up to 3.8x lighter active</text>
+  <text x="24" y="34" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18" font-weight="700" letter-spacing="-0.3" fill="#1D1D1F">Memory Footprint Comparison: Settled Standby vs Active Multi-Agent</text>
+  <text x="24" y="55" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#6E6E73">Apple M4 measured Orbis v0.6.0 Turbo (812 ms boot, 409.80 MiB 2s RSS) &amp; 180s tray standby vs Electron ranges</text>
+  <rect x="660" y="21" width="236" height="28" rx="14" fill="#E8F5EC" stroke="#1D7A36" stroke-opacity="0.25" stroke-width="1"/>
+  <text x="778" y="39" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#1D7A36">v0.6.0 Turbo: 812 ms (-31.2% mean)</text>
+  <rect x="908" y="21" width="188" height="28" rx="14" fill="#E5F1FD" stroke="#0071E3" stroke-opacity="0.25" stroke-width="1"/>
+  <text x="1002" y="39" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#0071E3">Up to 3.8x lighter active</text>
   <rect x="24" y="76" width="528" height="372" rx="14" fill="#F5F5F7" stroke="#E5E5EA" stroke-width="1"/>
   <text x="42" y="104" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#1D1D1F">macOS Apple Silicon (M4)</text>
   <text x="536" y="104" text-anchor="end" font-family="'SF Mono', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" fill="#86868B">0 – 2,500 MiB</text>
@@ -139,5 +141,5 @@
   <text x="267.0" y="474" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="500" fill="#6E6E73">Electron Idle</text>
   <rect x="367.6" y="465" width="11" height="11" rx="3" fill="#AEAEB2" fill-opacity="1.0"/>
   <text x="383.6" y="474" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="500" fill="#6E6E73">Electron Active</text>
-  <text x="1096" y="474" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" fill="#86868B">Orbis macOS: scripts/bench-orbis.sh · Windows runtime: est. shared-WebView2 · Electron: published/observed ranges</text>
+  <text x="1096" y="474" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" fill="#86868B">Orbis v0.6.0 Turbo: 812 ms median (15 ms IQR), 409.80 MiB 2s RSS | Windows: est. WebView2 | Electron: typical ranges</text>
 </svg>

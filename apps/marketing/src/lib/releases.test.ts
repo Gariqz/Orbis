@@ -125,6 +125,52 @@ describe("findReleaseAsset", () => {
       "orbis-desktop-0.4.2-arm64.exe",
     );
   });
+
+  it("matches v0.6.0 release assets across desktop, Linux, Android, and SHA256SUMS", () => {
+    const v060Assets: ReleaseAsset[] = [
+      {
+        name: "Orbis-Rust-0.6.0-arm64.dmg.sig",
+        browser_download_url: "https://example.com/0.6.0.dmg.sig",
+      },
+      {
+        name: "Orbis-Rust-0.6.0-arm64.dmg",
+        browser_download_url: "https://example.com/0.6.0.dmg",
+      },
+      {
+        name: "Orbis-Rust-0.6.0-x64-setup.exe",
+        browser_download_url: "https://example.com/0.6.0-x64.exe",
+      },
+      {
+        name: "Orbis-Rust-0.6.0-arm64-setup.exe",
+        browser_download_url: "https://example.com/0.6.0-arm64.exe",
+      },
+      {
+        name: "Orbis-0.6.0-amd64.AppImage",
+        browser_download_url: "https://example.com/0.6.0.AppImage",
+      },
+      {
+        name: "Orbis-0.6.0-amd64.deb",
+        browser_download_url: "https://example.com/0.6.0.deb",
+      },
+      {
+        name: "orbis-0.6.0-arm64.apk",
+        browser_download_url: "https://example.com/0.6.0.apk",
+      },
+      {
+        name: "SHA256SUMS.txt",
+        browser_download_url: "https://example.com/SHA256SUMS.txt",
+      },
+    ];
+    expect(findReleaseAsset(v060Assets, "mac-arm64")?.name).toBe("Orbis-Rust-0.6.0-arm64.dmg");
+    expect(findReleaseAsset(v060Assets, "win-x64")?.name).toBe("Orbis-Rust-0.6.0-x64-setup.exe");
+    expect(findReleaseAsset(v060Assets, "win-arm64")?.name).toBe(
+      "Orbis-Rust-0.6.0-arm64-setup.exe",
+    );
+    expect(findReleaseAsset(v060Assets, "linux-appimage")?.name).toBe("Orbis-0.6.0-amd64.AppImage");
+    expect(findReleaseAsset(v060Assets, "linux-deb")?.name).toBe("Orbis-0.6.0-amd64.deb");
+    expect(findReleaseAsset(v060Assets, "android-apk")?.name).toBe("orbis-0.6.0-arm64.apk");
+    expect(findReleaseAsset(v060Assets, "checksums")?.name).toBe("SHA256SUMS.txt");
+  });
 });
 
 describe("formatBytes", () => {

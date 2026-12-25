@@ -11,6 +11,9 @@ export const browserApiCorsAllowedHeaders = [
 ] as const;
 
 export const DESKTOP_RENDERER_ORIGINS = [
+  "orbis://app",
+  "orbis-dev://app",
+  "orbis-preview://app",
   "t3code://app",
   "t3code-dev://app",
   "tauri://localhost",

@@ -19,10 +19,17 @@ const BIND_QUICK_SETTINGS_TILE_PERMISSION = "android.permission.BIND_QUICK_SETTI
 const QS_TILE_ACTION = "android.service.quicksettings.action.QS_TILE";
 const SHORTCUTS_META_NAME = "android.app.shortcuts";
 const SHORTCUTS_META_RESOURCE = "@xml/orbis_shortcuts";
-const DEFAULT_DEEP_LINK_URL = "t3code://settings/life-capture";
+const DEFAULT_ANDROID_PACKAGE = "app.orbis.mobile";
+const DEFAULT_DEEP_LINK_URL = "orbis://settings/life-capture";
+
+function resolveDeepLinkUrl(config) {
+  const rawScheme = Array.isArray(config?.scheme) ? config.scheme[0] : config?.scheme;
+  const scheme = typeof rawScheme === "string" ? rawScheme.trim() : "";
+  return scheme ? `${scheme}://settings/life-capture` : DEFAULT_DEEP_LINK_URL;
+}
 
 function buildOrbisVoiceTileServiceKt(
-  androidPackage = "com.t3tools.t3code",
+  androidPackage = DEFAULT_ANDROID_PACKAGE,
   deepLinkUrl = DEFAULT_DEEP_LINK_URL,
 ) {
   return `package ${androidPackage}
@@ -166,7 +173,11 @@ function writeIfChanged(filePath, contents) {
   return true;
 }
 
-function writeAndroidOrbisVoiceFiles(platformProjectRoot, androidPackage = "com.t3tools.t3code") {
+function writeAndroidOrbisVoiceFiles(
+  platformProjectRoot,
+  androidPackage = DEFAULT_ANDROID_PACKAGE,
+  deepLinkUrl = DEFAULT_DEEP_LINK_URL,
+) {
   const packageSegments = androidPackage.split(".").filter(Boolean);
   const servicePath = path.join(
     platformProjectRoot,
@@ -187,8 +198,11 @@ function writeAndroidOrbisVoiceFiles(platformProjectRoot, androidPackage = "com.
     SHORTCUTS_XML_NAME,
   );
 
-  const serviceWritten = writeIfChanged(servicePath, buildOrbisVoiceTileServiceKt(androidPackage));
-  const shortcutsWritten = writeIfChanged(shortcutsPath, buildOrbisShortcutsXml());
+  const serviceWritten = writeIfChanged(
+    servicePath,
+    buildOrbisVoiceTileServiceKt(androidPackage, deepLinkUrl),
+  );
+  const shortcutsWritten = writeIfChanged(shortcutsPath, buildOrbisShortcutsXml(deepLinkUrl));
 
   return {
     servicePath,
@@ -219,8 +233,12 @@ function withAndroidOrbisVoiceTile(config) {
   return withDangerousMod(config, [
     "android",
     (nextConfig) => {
-      const androidPackage = nextConfig.android?.package ?? "com.t3tools.t3code";
-      writeAndroidOrbisVoiceFiles(nextConfig.modRequest.platformProjectRoot, androidPackage);
+      const androidPackage = nextConfig.android?.package ?? DEFAULT_ANDROID_PACKAGE;
+      writeAndroidOrbisVoiceFiles(
+        nextConfig.modRequest.platformProjectRoot,
+        androidPackage,
+        resolveDeepLinkUrl(nextConfig),
+      );
       return nextConfig;
     },
   ]);
@@ -234,6 +252,8 @@ module.exports.FOREGROUND_SERVICE_MICROPHONE_PERMISSION = FOREGROUND_SERVICE_MIC
 module.exports.BIND_QUICK_SETTINGS_TILE_PERMISSION = BIND_QUICK_SETTINGS_TILE_PERMISSION;
 module.exports.SHORTCUTS_META_NAME = SHORTCUTS_META_NAME;
 module.exports.SHORTCUTS_META_RESOURCE = SHORTCUTS_META_RESOURCE;
+module.exports.DEFAULT_DEEP_LINK_URL = DEFAULT_DEEP_LINK_URL;
+module.exports.resolveDeepLinkUrl = resolveDeepLinkUrl;
 module.exports.buildOrbisVoiceTileServiceKt = buildOrbisVoiceTileServiceKt;
 module.exports.buildOrbisShortcutsXml = buildOrbisShortcutsXml;
 module.exports.applyAndroidManifestEdits = applyAndroidManifestEdits;

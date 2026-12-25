@@ -57,16 +57,22 @@ NodeTest.describe("withAndroidOrbisVoiceTile", () => {
   NodeTest.it(
     "generates OrbisVoiceTileService.kt and orbis_shortcuts.xml targeting life-capture deep link",
     () => {
-      const kotlin = buildOrbisVoiceTileServiceKt("com.t3tools.t3code.dev");
-      NodeAssert.ok(kotlin.includes("package com.t3tools.t3code.dev"));
+      const kotlin = buildOrbisVoiceTileServiceKt("app.orbis.mobile.dev");
+      NodeAssert.ok(kotlin.includes("package app.orbis.mobile.dev"));
       NodeAssert.ok(kotlin.includes("class OrbisVoiceTileService : TileService()"));
-      NodeAssert.ok(kotlin.includes("t3code://settings/life-capture"));
+      NodeAssert.ok(kotlin.includes("orbis://settings/life-capture"));
       NodeAssert.ok(kotlin.includes("startActivityAndCollapse"));
 
       const xml = buildOrbisShortcutsXml();
       NodeAssert.ok(xml.includes("<shortcuts"));
       NodeAssert.ok(xml.includes('android:shortcutId="orbis_voice_capture"'));
-      NodeAssert.ok(xml.includes('android:data="t3code://settings/life-capture"'));
+      NodeAssert.ok(xml.includes('android:data="orbis://settings/life-capture"'));
+
+      NodeAssert.equal(
+        plugin.resolveDeepLinkUrl({ scheme: "orbis-dev" }),
+        "orbis-dev://settings/life-capture",
+      );
+      NodeAssert.equal(plugin.resolveDeepLinkUrl({}), "orbis://settings/life-capture");
     },
   );
 
@@ -106,11 +112,11 @@ NodeTest.describe("withAndroidOrbisVoiceTile", () => {
     const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "android-orbis-tile-"));
     tempDirs.push(root);
 
-    const first = writeAndroidOrbisVoiceFiles(root, "com.t3tools.t3code");
+    const first = writeAndroidOrbisVoiceFiles(root, "app.orbis.mobile");
     NodeAssert.equal(first.changed, true);
     NodeAssert.equal(
       first.servicePath,
-      NodePath.join(root, "app/src/main/java/com/t3tools/t3code/OrbisVoiceTileService.kt"),
+      NodePath.join(root, "app/src/main/java/app/orbis/mobile/OrbisVoiceTileService.kt"),
     );
     NodeAssert.equal(
       first.shortcutsPath,
@@ -121,7 +127,7 @@ NodeTest.describe("withAndroidOrbisVoiceTile", () => {
     );
     NodeAssert.ok(NodeFS.readFileSync(first.shortcutsPath, "utf8").includes("orbis_voice_capture"));
 
-    const second = writeAndroidOrbisVoiceFiles(root, "com.t3tools.t3code");
+    const second = writeAndroidOrbisVoiceFiles(root, "app.orbis.mobile");
     NodeAssert.equal(second.changed, false);
   });
 });

@@ -5,6 +5,7 @@ import { msg } from "gt-react-native";
 import { m } from "../../i18n/messages";
 
 const MOBILE_PAIRING_URL_PARAM = "pairingUrl";
+const MOBILE_PAIRING_APP_LINK_PROTOCOL = /^(?:orbis|t3code)(?:-(?:dev|preview))?:$/;
 
 function isIpLiteral(host: string): boolean {
   try {
@@ -83,7 +84,7 @@ export function extractPairingUrlFromQrPayload(payload: string): string {
 
   try {
     const url = new URL(trimmed);
-    if (url.protocol === "t3code:") {
+    if (MOBILE_PAIRING_APP_LINK_PROTOCOL.test(url.protocol)) {
       const pairingUrl = url.searchParams.get(MOBILE_PAIRING_URL_PARAM)?.trim() ?? "";
       if (pairingUrl.length > 0) {
         return pairingUrl;

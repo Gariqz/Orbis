@@ -33,12 +33,18 @@ NodeTest.describe("withIosOrbisVoiceIntents", () => {
       NodeAssert.ok(swift.includes("import AppIntents"));
       NodeAssert.ok(swift.includes("struct OrbisQuickCaptureIntent: AppIntent"));
       NodeAssert.ok(swift.includes("static var openAppWhenRun: Bool = true"));
-      NodeAssert.ok(swift.includes("t3code://settings/life-capture"));
+      NodeAssert.ok(swift.includes("orbis://settings/life-capture"));
       NodeAssert.ok(swift.includes("struct OrbisVoiceShortcuts: AppShortcutsProvider"));
       NodeAssert.ok(swift.includes("Catat di Orbis"));
       NodeAssert.ok(swift.includes("Note in Orbis"));
       NodeAssert.ok(swift.includes("Tanya Orbis"));
       NodeAssert.ok(swift.includes("Ask Orbis"));
+
+      NodeAssert.equal(
+        plugin.resolveDeepLinkUrl({ scheme: "orbis-dev" }),
+        "orbis-dev://settings/life-capture",
+      );
+      NodeAssert.equal(plugin.resolveDeepLinkUrl({}), "orbis://settings/life-capture");
     },
   );
 
@@ -64,18 +70,18 @@ NodeTest.describe("withIosOrbisVoiceIntents", () => {
   NodeTest.it("writes OrbisVoiceIntents.swift into the iOS target folder idempotently", () => {
     const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "ios-orbis-intents-"));
     tempDirs.push(root);
-    const appDir = NodePath.join(root, "T3Code");
+    const appDir = NodePath.join(root, "Orbis");
     NodeFS.mkdirSync(appDir, { recursive: true });
     NodeFS.writeFileSync(NodePath.join(appDir, "AppDelegate.swift"), "// stub\n");
 
-    NodeAssert.equal(resolveIosAppTargetName(root, "T3 Code"), "T3Code");
+    NodeAssert.equal(resolveIosAppTargetName(root, "Orbis"), "Orbis");
 
-    const first = writeOrbisVoiceIntentsSwift(root, "T3 Code");
+    const first = writeOrbisVoiceIntentsSwift(root, "Orbis");
     NodeAssert.equal(first.changed, true);
     NodeAssert.equal(first.filePath, NodePath.join(appDir, SWIFT_FILE_NAME));
     NodeAssert.ok(NodeFS.readFileSync(first.filePath, "utf8").includes("OrbisQuickCaptureIntent"));
 
-    const second = writeOrbisVoiceIntentsSwift(root, "T3 Code");
+    const second = writeOrbisVoiceIntentsSwift(root, "Orbis");
     NodeAssert.equal(second.changed, false);
   });
 
@@ -85,7 +91,7 @@ NodeTest.describe("withIosOrbisVoiceIntents", () => {
         project: {
           objects: {
             PBXFileReference: {
-              1234: { path: "T3Code/OrbisVoiceIntents.swift", name: "OrbisVoiceIntents.swift" },
+              1234: { path: "Orbis/OrbisVoiceIntents.swift", name: "OrbisVoiceIntents.swift" },
               "1234_comment": "OrbisVoiceIntents.swift",
             },
           },
@@ -93,7 +99,7 @@ NodeTest.describe("withIosOrbisVoiceIntents", () => {
       },
     };
     NodeAssert.equal(
-      addSwiftSourceToXcodeProject(fakeProject, "T3Code/OrbisVoiceIntents.swift", "T3Code"),
+      addSwiftSourceToXcodeProject(fakeProject, "Orbis/OrbisVoiceIntents.swift", "Orbis"),
       false,
     );
   });

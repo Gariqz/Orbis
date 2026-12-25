@@ -12,29 +12,41 @@ import {
 } from "./appLinking";
 
 describe("shouldHandleAppLink", () => {
-  it.each(["t3code://", "t3code:///", "t3code-dev://", "t3code-preview://"])(
-    "ignores scheme-only URL %s",
-    (url) => {
-      expect(shouldHandleAppLink(url, true)).toBe(false);
-    },
-  );
+  it.each([
+    "orbis://",
+    "orbis:///",
+    "orbis-dev://",
+    "orbis-preview://",
+    "t3code://",
+    "t3code:///",
+    "t3code-dev://",
+    "t3code-preview://",
+  ])("ignores scheme-only URL %s", (url) => {
+    expect(shouldHandleAppLink(url, true)).toBe(false);
+  });
 
   it.each([
+    "orbis://threads/env-1/thread-1",
+    "orbis-dev://threads/env-1/thread-1/files/packages/expo-development-client.ts",
+    "orbis://pair?pairingUrl=x",
+    "orbis-dev://settings/usage?tab=limits",
     "t3code://threads/env-1/thread-1",
     "t3code-dev://threads/env-1/thread-1/files/packages/expo-development-client.ts",
     "t3code://pair?pairingUrl=x",
     "t3code-dev://settings/usage?tab=limits",
-    "https://app.t3.codes/threads/env/thread?prompt=Fix%20expo-development-client%20and%20t3code://expo-sharing",
+    "https://app.t3.codes/threads/env/thread?prompt=Fix%20expo-development-client%20and%20orbis://expo-sharing",
   ])("handles path-bearing URL %s", (url) => {
     expect(shouldHandleAppLink(url, true)).toBe(true);
   });
 
-  it.each(["t3code://expo-development-client/?url=x", "t3code://expo-sharing/anything"])(
-    "ignores lifecycle URL %s",
-    (url) => {
-      expect(shouldHandleAppLink(url, true)).toBe(false);
-    },
-  );
+  it.each([
+    "orbis://expo-development-client/?url=x",
+    "orbis://expo-sharing/anything",
+    "t3code://expo-development-client/?url=x",
+    "t3code://expo-sharing/anything",
+  ])("ignores lifecycle URL %s", (url) => {
+    expect(shouldHandleAppLink(url, true)).toBe(false);
+  });
 });
 
 describe("file deep links", () => {

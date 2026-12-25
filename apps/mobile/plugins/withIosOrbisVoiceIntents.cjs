@@ -10,9 +10,15 @@ const {
 } = require("expo/config-plugins");
 
 const SWIFT_FILE_NAME = "OrbisVoiceIntents.swift";
-const DEFAULT_DEEP_LINK_URL = "t3code://settings/life-capture";
+const DEFAULT_DEEP_LINK_URL = "orbis://settings/life-capture";
 const DEFAULT_MICROPHONE_USAGE_DESCRIPTION =
   "Allow Orbis to use your microphone for hands-free voice capture.";
+
+function resolveDeepLinkUrl(config) {
+  const rawScheme = Array.isArray(config?.scheme) ? config.scheme[0] : config?.scheme;
+  const scheme = typeof rawScheme === "string" ? rawScheme.trim() : "";
+  return scheme ? `${scheme}://settings/life-capture` : DEFAULT_DEEP_LINK_URL;
+}
 
 function buildOrbisVoiceIntentsSwift(deepLinkUrl = DEFAULT_DEEP_LINK_URL) {
   return `import AppIntents
@@ -96,8 +102,8 @@ function resolveIosAppTargetName(platformProjectRoot, appName) {
       }
     }
   }
-  const sanitized = IOSConfig.XcodeUtils.sanitizedName(appName || "T3Code");
-  return sanitized || "T3Code";
+  const sanitized = IOSConfig.XcodeUtils.sanitizedName(appName || "Orbis");
+  return sanitized || "Orbis";
 }
 
 function writeOrbisVoiceIntentsSwift(
@@ -147,7 +153,11 @@ function withIosOrbisVoiceIntents(config) {
   config = withDangerousMod(config, [
     "ios",
     (nextConfig) => {
-      writeOrbisVoiceIntentsSwift(nextConfig.modRequest.platformProjectRoot, nextConfig.name);
+      writeOrbisVoiceIntentsSwift(
+        nextConfig.modRequest.platformProjectRoot,
+        nextConfig.name,
+        buildOrbisVoiceIntentsSwift(resolveDeepLinkUrl(nextConfig)),
+      );
       return nextConfig;
     },
   ]);
@@ -169,6 +179,7 @@ function withIosOrbisVoiceIntents(config) {
 module.exports = withIosOrbisVoiceIntents;
 module.exports.SWIFT_FILE_NAME = SWIFT_FILE_NAME;
 module.exports.DEFAULT_DEEP_LINK_URL = DEFAULT_DEEP_LINK_URL;
+module.exports.resolveDeepLinkUrl = resolveDeepLinkUrl;
 module.exports.DEFAULT_MICROPHONE_USAGE_DESCRIPTION = DEFAULT_MICROPHONE_USAGE_DESCRIPTION;
 module.exports.buildOrbisVoiceIntentsSwift = buildOrbisVoiceIntentsSwift;
 module.exports.applyMicrophoneUsageDescription = applyMicrophoneUsageDescription;

@@ -10,6 +10,7 @@ mod os_control;
 mod paths;
 pub mod preview;
 mod settings;
+mod single_instance;
 pub mod updater;
 mod vibrancy;
 mod voice;
@@ -931,6 +932,9 @@ fn perform_explicit_quit(app: &AppHandle) {
     if let Some(state) = app.try_state::<AppState>() {
         state.explicit_quit.store(true, Ordering::Release);
     }
+    if let Some(guard) = app.try_state::<single_instance::SingleInstanceGuard>() {
+        guard.cleanup();
+    }
     if let Some(voice) = app.try_state::<voice::VoiceController>() {
         voice.stop_all();
     }
@@ -1540,6 +1544,22 @@ fn install_system_tray(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let initial_deep_links: Vec<String> = std::env::args()
+        .skip(1)
+        .filter_map(|arg| deeplink::normalize_deep_link_url(&arg))
+        .collect();
+    if let Ok(paths) = T3Paths::resolve() {
+        let state_dir = paths
+            .desktop_settings_path
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_else(|| paths.base_dir.join("userdata"));
+        if single_instance::try_notify_existing_instance(&state_dir, &initial_deep_links) {
+            eprintln!("[orbis-single-instance] Focusing existing Orbis window.");
+            return;
+        }
+    }
+
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
@@ -1668,6 +1688,33 @@ pub fn run() {
                     os_control::current_epoch_secs(),
                 ),
             });
+
+            let handle_for_single_instance = app.handle().clone();
+            match single_instance::start_single_instance_listener(
+                &state_dir,
+                move |forwarded_links| {
+                    if let Some(state) = handle_for_single_instance.try_state::<AppState>() {
+                        for link in forwarded_links {
+                            if let deeplink::DeepLinkEnqueueOutcome::Emit(normalized) =
+                                state.deep_links.enqueue(&link)
+                            {
+                                let _ = handle_for_single_instance.emit("t3:web-link", normalized);
+                            }
+                        }
+                    }
+                    let app_for_main = handle_for_single_instance.clone();
+                    let _ = handle_for_single_instance.run_on_main_thread(move || {
+                        reveal_main_window(&app_for_main);
+                    });
+                },
+            ) {
+                Ok(guard) => {
+                    app.manage(guard);
+                }
+                Err(err) => {
+                    eprintln!("[orbis-single-instance] Failed to start listener: {err}");
+                }
+            }
 
             let handle_for_voice = app.handle().clone();
             tauri::async_runtime::spawn_blocking(move || {
@@ -1842,6 +1889,9 @@ pub fn run() {
             }
         }
         RunEvent::Exit => {
+            if let Some(guard) = app_handle.try_state::<single_instance::SingleInstanceGuard>() {
+                guard.cleanup();
+            }
             if let Some(voice) = app_handle.try_state::<voice::VoiceController>() {
                 voice.stop_all();
             }

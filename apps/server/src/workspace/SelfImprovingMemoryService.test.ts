@@ -11,7 +11,7 @@ import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
-import Migration126MemoryChunksFts from "../persistence/Migrations/126_MemoryChunksFts.ts";
+import Migration10001MemoryChunksFts from "../persistence/Migrations/10001_MemoryChunksFts.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SelfImprovingMemoryService from "./SelfImprovingMemoryService.ts";
 
@@ -527,7 +527,7 @@ describe("SelfImprovingMemoryService", () => {
             const fs = yield* FileSystem.FileSystem;
             const path = yield* Path.Path;
             const sql = yield* SqlClient.SqlClient;
-            yield* Migration126MemoryChunksFts;
+            yield* Migration10001MemoryChunksFts;
 
             const svc = yield* SelfImprovingMemoryService.SelfImprovingMemoryService;
             yield* fs.makeDirectory(path.join(vaultDir, "Projects", "t3code"), { recursive: true });

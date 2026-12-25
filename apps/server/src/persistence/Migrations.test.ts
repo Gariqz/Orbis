@@ -252,6 +252,50 @@ describe("runMigrations", () => {
       assert.deepStrictEqual(yield* runMigrations(), []);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
+
+  it.effect(
+    "logs upstream compat migrations as info and unknown outside-range ids as warning",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations();
+        yield* sql`
+        INSERT INTO effect_sql_migrations (migration_id, name)
+        VALUES (126, 'ScheduledTaskPendingOutcome'), (99999, 'UnexpectedMigration')
+      `;
+        const messages: Array<{ readonly level: string; readonly message: string }> = [];
+        const captureLogger = Logger.make((options) => {
+          messages.push({
+            level: options.logLevel,
+            message: Array.isArray(options.message)
+              ? options.message.map(String).join(" ")
+              : String(options.message),
+          });
+        });
+
+        assert.deepStrictEqual(
+          yield* runMigrations().pipe(
+            Effect.provide(Logger.layer([captureLogger], { mergeWithExisting: false })),
+          ),
+          [],
+        );
+
+        assert.isTrue(
+          messages.some(
+            (entry) =>
+              entry.level === "Info" &&
+              entry.message === "Preserving upstream T3 Code migrations alongside Orbis schema",
+          ),
+        );
+        assert.isTrue(
+          messages.some(
+            (entry) =>
+              entry.level === "Warn" &&
+              entry.message.startsWith("Database migration history diverges from this build"),
+          ),
+        );
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
 });
 
 // The npm launcher reads the highest migration id from these file names.

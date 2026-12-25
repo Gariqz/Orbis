@@ -10,6 +10,12 @@ import {
   DATABASE_MIGRATIONS_STARTED_MESSAGE,
 } from "@t3tools/shared/databaseMigrationLog";
 import { reconcileV2PreviewMigration } from "./reconcileV2PreviewMigration.ts";
+import {
+  hasLegacyOrbisMigrations,
+  isUpstreamCompatMigrationId,
+  ORBIS_FIRST_MIGRATION_ID,
+  reconcileOrbisMigrations,
+} from "./reconcileOrbisMigrations.ts";
 
 import Migration0001 from "./Migrations/001_OrchestrationEvents.ts";
 import Migration0002 from "./Migrations/002_OrchestrationCommandReceipts.ts";
@@ -136,15 +142,15 @@ import Migration0122 from "./Migrations/122_WorkflowOpenedRunReceipts.ts";
 import Migration0123 from "./Migrations/123_WorkflowRunTagIndex.ts";
 import Migration0124 from "./Migrations/124_PullRequestThreadIndex.ts";
 import Migration0125 from "./Migrations/125_WorkflowRunReferenceLookup.ts";
-import Migration0126 from "./Migrations/126_MemoryChunksFts.ts";
-import Migration0127 from "./Migrations/127_TaskBacklog.ts";
-import Migration0128 from "./Migrations/128_AutomationPrimitives.ts";
-import Migration0129 from "./Migrations/129_LifeCaptures.ts";
-import Migration0130 from "./Migrations/130_OsControlAudit.ts";
-import Migration0131 from "./Migrations/131_PrivacyAndCalendar.ts";
-import Migration0132 from "./Migrations/132_WhatsAppAutoReplyInbox.ts";
-import Migration0133 from "./Migrations/133_AutomationFlows.ts";
-import Migration0134 from "./Migrations/134_SkillForgeAndEmail.ts";
+import Migration10001 from "./Migrations/10001_MemoryChunksFts.ts";
+import Migration10002 from "./Migrations/10002_TaskBacklog.ts";
+import Migration10003 from "./Migrations/10003_AutomationPrimitives.ts";
+import Migration10004 from "./Migrations/10004_LifeCaptures.ts";
+import Migration10005 from "./Migrations/10005_OsControlAudit.ts";
+import Migration10006 from "./Migrations/10006_PrivacyAndCalendar.ts";
+import Migration10007 from "./Migrations/10007_WhatsAppAutoReplyInbox.ts";
+import Migration10008 from "./Migrations/10008_AutomationFlows.ts";
+import Migration10009 from "./Migrations/10009_SkillForgeAndEmail.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -273,15 +279,15 @@ const migrationEntries = [
   [123, "WorkflowRunTagIndex", Migration0123],
   [124, "PullRequestThreadIndex", Migration0124],
   [125, "WorkflowRunReferenceLookup", Migration0125],
-  [126, "MemoryChunksFts", Migration0126],
-  [127, "TaskBacklog", Migration0127],
-  [128, "AutomationPrimitives", Migration0128],
-  [129, "LifeCaptures", Migration0129],
-  [130, "OsControlAudit", Migration0130],
-  [131, "PrivacyAndCalendar", Migration0131],
-  [132, "WhatsAppAutoReplyInbox", Migration0132],
-  [133, "AutomationFlows", Migration0133],
-  [134, "SkillForgeAndEmail", Migration0134],
+  [10001, "MemoryChunksFts", Migration10001],
+  [10002, "TaskBacklog", Migration10002],
+  [10003, "AutomationPrimitives", Migration10003],
+  [10004, "LifeCaptures", Migration10004],
+  [10005, "OsControlAudit", Migration10005],
+  [10006, "PrivacyAndCalendar", Migration10006],
+  [10007, "WhatsAppAutoReplyInbox", Migration10007],
+  [10008, "AutomationFlows", Migration10008],
+  [10009, "SkillForgeAndEmail", Migration10009],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -356,7 +362,11 @@ export const hasPendingMigrations = Effect.fn("hasPendingMigrations")(function* 
     FROM effect_sql_migrations
   `;
   const row = rows[0];
-  return (row?.latestId ?? 0) < latestMigrationId || (row?.previewRows ?? 0) > 0;
+  return (
+    (row?.latestId ?? 0) < latestMigrationId ||
+    (row?.previewRows ?? 0) > 0 ||
+    (yield* hasLegacyOrbisMigrations())
+  );
 });
 
 const run = Migrator.make({});
@@ -374,8 +384,13 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   if (hasPending) yield* Effect.log(DATABASE_MIGRATIONS_STARTED_MESSAGE);
   const includesV2 =
     toMigrationInclusive === undefined || toMigrationInclusive >= FIRST_V2_MIGRATION_ID;
+  const includesOrbis =
+    toMigrationInclusive === undefined || toMigrationInclusive >= ORBIS_FIRST_MIGRATION_ID;
   // The reconcile takes the write lock; CLI startup must not contend with the server for a no-op.
   const previewMigrations = includesV2 && hasPending ? yield* reconcileV2PreviewMigration() : [];
+  if (includesOrbis && hasPending) {
+    yield* reconcileOrbisMigrations();
+  }
   if (includesV2) {
     yield* assertV2MigrationsCanRun(toMigrationInclusive);
   }
@@ -427,15 +442,25 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
     readonly name: string;
   }>`SELECT migration_id, name FROM effect_sql_migrations`;
   const manifestNames = new Map<number, string>(migrationEntries.map(([id, name]) => [id, name]));
-  const divergent = recorded.flatMap((row) => {
+  const upstreamCompat: Array<string> = [];
+  const divergent: Array<string> = [];
+  for (const row of recorded) {
     const expected = manifestNames.get(row.migration_id);
     if (expected === undefined) {
-      return [`${row.migration_id}:${row.name} (unknown to this build)`];
+      if (isUpstreamCompatMigrationId(row.migration_id)) {
+        upstreamCompat.push(`${row.migration_id}:${row.name}`);
+      } else {
+        divergent.push(`${row.migration_id}:${row.name} (unknown to this build)`);
+      }
+    } else if (expected !== row.name) {
+      divergent.push(`${row.migration_id}:${row.name} (this build: ${expected})`);
     }
-    return expected === row.name
-      ? []
-      : [`${row.migration_id}:${row.name} (this build: ${expected})`];
-  });
+  }
+  if (upstreamCompat.length > 0) {
+    yield* Effect.logInfo("Preserving upstream T3 Code migrations alongside Orbis schema").pipe(
+      Effect.annotateLogs({ upstreamMigrations: upstreamCompat }),
+    );
+  }
   if (divergent.length > 0) {
     yield* Effect.logWarning(
       "Database migration history diverges from this build; recorded migration ids are skipped, not reconciled by name.",

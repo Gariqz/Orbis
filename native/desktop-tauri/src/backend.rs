@@ -129,6 +129,13 @@ fn should_log_stdout_line(line: &str) -> bool {
         || line.contains("Listening")
 }
 
+fn should_capture_stdout_error_line(line: &str) -> bool {
+    line.contains("ERROR")
+        || line.contains("FATAL")
+        || line.contains("MigrationError")
+        || line.contains("ServerAlreadyRunningError")
+}
+
 fn open_backend_log_file(log_path: &Path) -> Option<Arc<StdMutex<Option<File>>>> {
     let parent = log_path.parent()?;
     std::fs::create_dir_all(parent).ok()?;
@@ -220,13 +227,13 @@ fn hmac_sha256_hex(secret: &str, message: &str) -> String {
     hex::encode(mac.finalize().into_bytes())
 }
 
-fn random_hex_32() -> String {
+pub(crate) fn random_hex_32() -> String {
     let mut bytes = [0u8; 32];
     rand::rngs::OsRng.fill_bytes(&mut bytes);
     hex::encode(bytes)
 }
 
-fn constant_time_eq(a: &str, b: &str) -> bool {
+pub(crate) fn constant_time_eq(a: &str, b: &str) -> bool {
     let ab = a.as_bytes();
     let bb = b.as_bytes();
     if ab.len() != bb.len() {
@@ -632,10 +639,14 @@ impl BackendManager {
         }
 
         if let Some(stdout) = child.stdout.take() {
+            let stdout_buf = Arc::clone(&recent_stderr);
             let stdout_log = log_file.clone();
             tokio::spawn(async move {
                 let mut lines = BufReader::new(stdout).lines();
                 while let Ok(Some(line)) = lines.next_line().await {
+                    if should_capture_stdout_error_line(&line) {
+                        push_recent_stderr(&stdout_buf, line.clone());
+                    }
                     if should_log_stdout_line(&line) {
                         append_log_line(&stdout_log, "stdout", &line);
                     }
@@ -951,10 +962,16 @@ async fn poll_until_ready(inner: Arc<BackendInner>) {
         .unwrap_or_else(|_| inner.http.clone());
 
     loop {
-        if let Ok(mut guard) = inner.child.try_lock()
+        let early_exit_status = if let Ok(mut guard) = inner.child.try_lock()
             && let Some(child) = guard.as_mut()
             && let Ok(Some(status)) = child.try_wait()
         {
+            Some(status)
+        } else {
+            None
+        };
+        if let Some(status) = early_exit_status {
+            tokio::time::sleep(Duration::from_millis(25)).await;
             let is_quarantined = detect_macos_quarantine(&inner.node_bin)
                 || detect_macos_quarantine(&inner.server_entry);
             let msg = if is_quarantined {
@@ -1183,5 +1200,23 @@ mod tests {
         );
 
         assert!(default_turbo_node_env(cache_dir, |_| true).is_empty());
+    }
+
+    #[test]
+    fn should_capture_stdout_error_line_detects_effect_and_migration_errors() {
+        assert!(should_capture_stdout_error_line(
+            "timestamp=2026-12-25T00:00:00Z level=ERROR fiber=#0 cause=\"ERROR (#2): MigrationError: failed\""
+        ));
+        assert!(should_capture_stdout_error_line("ERROR (#2): MigrationError"));
+        assert!(should_capture_stdout_error_line(
+            "ServerAlreadyRunningError: another server owns the database"
+        ));
+        assert!(should_capture_stdout_error_line("FATAL: out of memory"));
+        assert!(!should_capture_stdout_error_line(
+            "timestamp=2026-12-25T00:00:00Z level=INFO message=\"Listening on 127.0.0.1:3773\""
+        ));
+        assert!(!should_capture_stdout_error_line(
+            "Listening on http://127.0.0.1:3773"
+        ));
     }
 }

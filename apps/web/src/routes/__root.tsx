@@ -283,6 +283,10 @@ const LOCAL_BACKEND_ERROR_MARKERS = [
   "Timed out waiting for local",
   "Desktop bootstrap is missing",
   "Primary environment request failed",
+  "ServerAlreadyRunningError",
+  "already owns",
+  "MigrationError",
+  "migration history",
 ] as const;
 
 interface DesktopBridgeDiagnosticsShape {
@@ -356,21 +360,35 @@ function RootRouteErrorView({ error }: ErrorComponentProps) {
 
   const combinedText = collectErrorText(error, backendDiagnostics);
   const isQuarantineFailure = combinedText.includes(MACOS_QUARANTINE_MARKER);
+  const isAlreadyRunningFailure =
+    combinedText.includes("ServerAlreadyRunningError") || combinedText.includes("already owns");
+  const isMigrationFailure =
+    combinedText.includes("MigrationError") || combinedText.includes("migration history");
   const isBackendFailure = LOCAL_BACKEND_ERROR_MARKERS.some((marker) =>
     combinedText.includes(marker),
   );
 
   if (isBackendFailure) {
-    const showFixCommand = isQuarantineFailure || isMacDesktopTauri();
+    const showFixCommand =
+      isQuarantineFailure ||
+      (isMacDesktopTauri() && !isAlreadyRunningFailure && !isMigrationFailure);
     const fullReport = backendDiagnostics
       ? `${report}\n\nLocal backend diagnostics:\n${backendDiagnostics}`
       : report;
     const recoveryTitle = isQuarantineFailure
       ? gt`macOS blocked Orbis's local engine`
-      : gt`Couldn't start Orbis locally`;
+      : isAlreadyRunningFailure
+        ? gt`Orbis is already running`
+        : isMigrationFailure
+          ? gt`Database upgrade needs attention`
+          : gt`Couldn't start Orbis locally`;
     const recoveryDescription = isQuarantineFailure
       ? gt`macOS quarantined the local Orbis engine when it was downloaded. Run the command below in Terminal to clear the block and reopen Orbis.`
-      : gt`The local background service couldn't start or stopped responding. Try again, or check the technical details below if this keeps happening.`;
+      : isAlreadyRunningFailure
+        ? gt`Another Orbis or T3 Code server is already using this data folder. Quit the other app from the menu bar, system tray, or Task Manager, then try again.`
+        : isMigrationFailure
+          ? gt`Orbis couldn't finish updating your local database schema. Your data was left unchanged. Check the technical details below or update to the latest Orbis release.`
+          : gt`The local background service couldn't start or stopped responding. Try again, or check the technical details below if this keeps happening.`;
 
     return (
       <StandalonePage>

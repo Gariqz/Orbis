@@ -2214,30 +2214,16 @@ export const layerWsRpc = (
                     )
                 : Effect.void
               ).pipe(
-                Effect.flatMap(() =>
-                  command.type === "message.dispatch" &&
-                  command.guestMessageId === undefined &&
-                  command.text.trim().length > 0
-                    ? selfImprovingMemory
-                        .augmentPromptForThread({
-                          threadId: command.threadId,
-                          text: command.text,
-                        })
-                        .pipe(Effect.map((text) => ({ ...command, text })))
-                    : Effect.succeed(command),
-                ),
-                Effect.andThen((effectiveCommand) =>
+                Effect.andThen(() =>
                   startup
                     .enqueueCommand(
-                      (effectiveCommand.type === "prepared-run.retry"
-                        ? threadLaunch.retryPreparation(effectiveCommand)
+                      (command.type === "prepared-run.retry"
+                        ? threadLaunch.retryPreparation(command)
                         : ThreadMessageIntake.dispatchCommand(
-                            ThreadManagementService.withCreationProvenance(effectiveCommand, {
+                            ThreadManagementService.withCreationProvenance(command, {
                               createdBy: "user",
                               creationSource:
-                                "creationSource" in effectiveCommand
-                                  ? effectiveCommand.creationSource
-                                  : "web",
+                                "creationSource" in command ? command.creationSource : "web",
                             }),
                             {
                               managesProviders:
@@ -2435,56 +2421,38 @@ export const layerWsRpc = (
                       }),
                     ),
                     Effect.flatMap((workspaceStrategy) =>
-                      (input.initialMessage !== undefined &&
-                      input.initialMessage.text.trim().length > 0
-                        ? selfImprovingMemory
-                            .augmentPromptForThread({
-                              projectId: input.projectId,
-                              text: input.initialMessage.text,
-                            })
-                            .pipe(
-                              Effect.map((text) => ({
-                                ...input.initialMessage!,
-                                text,
-                              })),
-                            )
-                        : Effect.succeed(input.initialMessage)
-                      ).pipe(
-                        Effect.flatMap((initialMessage) =>
-                          ThreadMessageIntake.launchThread({
-                            commandId: input.commandId,
-                            ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
-                            ...(input.reuseExistingThread === undefined
-                              ? {}
-                              : { reuseExistingThread: input.reuseExistingThread }),
-                            projectId: input.projectId,
-                            title: input.title,
-                            ...(input.generateTitle === undefined
-                              ? {}
-                              : { generateTitle: input.generateTitle }),
-                            modelSelection: input.modelSelection,
-                            runtimeMode: input.runtimeMode,
-                            interactionMode: input.interactionMode,
-                            workspaceStrategy,
-                            ...(initialMessage === undefined
-                              ? {}
-                              : {
-                                  initialMessage: {
-                                    ...(initialMessage.messageId === undefined
-                                      ? {}
-                                      : { messageId: initialMessage.messageId }),
-                                    text: initialMessage.text,
-                                    attachments: initialMessage.attachments,
-                                    ...(initialMessage.context === undefined
-                                      ? {}
-                                      : { context: initialMessage.context }),
-                                  },
-                                }),
-                            createdBy: "user",
-                            creationSource: input.creationSource ?? "web",
-                          }),
-                        ),
-                      ),
+                      ThreadMessageIntake.launchThread({
+                        commandId: input.commandId,
+                        ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
+                        ...(input.reuseExistingThread === undefined
+                          ? {}
+                          : { reuseExistingThread: input.reuseExistingThread }),
+                        projectId: input.projectId,
+                        title: input.title,
+                        ...(input.generateTitle === undefined
+                          ? {}
+                          : { generateTitle: input.generateTitle }),
+                        modelSelection: input.modelSelection,
+                        runtimeMode: input.runtimeMode,
+                        interactionMode: input.interactionMode,
+                        workspaceStrategy,
+                        ...(input.initialMessage === undefined
+                          ? {}
+                          : {
+                              initialMessage: {
+                                ...(input.initialMessage.messageId === undefined
+                                  ? {}
+                                  : { messageId: input.initialMessage.messageId }),
+                                text: input.initialMessage.text,
+                                attachments: input.initialMessage.attachments,
+                                ...(input.initialMessage.context === undefined
+                                  ? {}
+                                  : { context: input.initialMessage.context }),
+                              },
+                            }),
+                        createdBy: "user",
+                        creationSource: input.creationSource ?? "web",
+                      }),
                     ),
                     Effect.provide(intakeContext),
                   ),

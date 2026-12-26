@@ -241,6 +241,7 @@ jobs:
             file \
             libasound2-dev \
             libayatana-appindicator3-dev \
+            libfuse2t64 \
             libgtk-3-dev \
             librsvg2-dev \
             libssl-dev \
@@ -289,7 +290,7 @@ jobs:
             fi
             node native/desktop-tauri/scripts/stage-resources.mjs --skip-build --target-arch "$target_arch"
           else
-            node native/desktop-tauri/scripts/stage-resources.mjs --skip-build
+            ORBIS_BUNDLE_NODE="1" node native/desktop-tauri/scripts/stage-resources.mjs --skip-build
           fi
 
       - name: Build Tauri DMG (macOS arm64)
@@ -311,6 +312,9 @@ jobs:
       - name: Build Tauri bundles (Linux)
         if: matrix.target == 'linux-x64'
         shell: bash
+        env:
+          NO_STRIP: "true"
+          APPIMAGE_EXTRACT_AND_RUN: "1"
         run: |
           set -euo pipefail
           (cd native/desktop-tauri && vp dlx @tauri-apps/cli@2 build --bundles appimage,deb)

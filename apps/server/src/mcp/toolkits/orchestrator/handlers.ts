@@ -1,17 +1,67 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { OrchestratorMcpFailure, type ProjectId } from "@t3tools/contracts";
 import { OrchestratorToolkit } from "./tools.ts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
+import * as HarnessPipelineService from "../../../orchestration-v2/HarnessPipelineService.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../../peer/PeerLinks.ts";
 import * as RemoteDelegation from "../../../peer/RemoteDelegation.ts";
 import * as ThreadHandoff from "../../../peer/handoff/ThreadHandoff.ts";
-import { readCaller } from "../../threadAccess.ts";
+import { readCaller, unavailable } from "../../threadAccess.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as ThreadMetadataMcpService from "../../ThreadMetadataMcpService.ts";
+
+const getHarnessPipelineService = Effect.fn("OrchestratorToolkit.getHarnessPipelineService")(
+  function* () {
+    const harnessOpt = yield* Effect.serviceOption(HarnessPipelineService.HarnessPipelineService);
+    if (Option.isNone(harnessOpt)) {
+      return yield* new OrchestratorMcpFailure({
+        code: "orchestration_error",
+        message: "HarnessPipelineService is unavailable in this server configuration.",
+      });
+    }
+    return harnessOpt.value;
+  },
+);
+
+const resolveCallerProject = Effect.fn("OrchestratorToolkit.resolveCallerProject")(function* (
+  toolName: string,
+  requestedProjectId?: ProjectId | undefined,
+) {
+  const { scope, threads } = yield* readCaller();
+  const caller = yield* McpInvocationContext.requireThreadScope(scope, toolName);
+  const shell = yield* threads
+    .getThreadShell(caller.thread.threadId)
+    .pipe(Effect.mapError(unavailable));
+  if (requestedProjectId !== undefined) {
+    return {
+      callerThreadId: caller.thread.threadId,
+      projectId: requestedProjectId,
+      worktreePath: shell?.worktreePath ?? undefined,
+    };
+  }
+  if (shell === null) {
+    return yield* new OrchestratorMcpFailure({
+      code: "thread_not_found",
+      message: `Calling thread ${caller.thread.threadId} was not found.`,
+    });
+  }
+  return {
+    callerThreadId: caller.thread.threadId,
+    projectId: shell.projectId,
+    worktreePath: shell.worktreePath ?? undefined,
+  };
+});
+
+const mapHarnessError = (error: HarnessPipelineService.HarnessPipelineError) =>
+  new OrchestratorMcpFailure({
+    code: "orchestration_error",
+    message: error.message,
+  });
 
 const handlers = {
   orchestrator_capabilities: McpToolAccess.reads((input) =>
@@ -277,6 +327,71 @@ const handlers = {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
         return yield* service.interruptThread(scope, input);
       }),
+  ),
+  t3_harness_pipeline: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const harness = yield* getHarnessPipelineService();
+      const caller = yield* resolveCallerProject("t3_harness_pipeline", input.projectId);
+      const result = yield* harness
+        .runPipeline({
+          projectId: caller.projectId,
+          pipelineId: input.pipelineId,
+          prompt: input.prompt,
+          parentThreadId: input.parentThreadId ?? caller.callerThreadId,
+          ...(input.cwd !== undefined
+            ? { cwd: input.cwd }
+            : caller.worktreePath !== undefined
+              ? { cwd: caller.worktreePath }
+              : {}),
+          ...(input.baseRef !== undefined ? { baseRef: input.baseRef } : {}),
+          ...(input.runVerificationBetweenBuildAndReview !== undefined
+            ? { runVerificationBetweenBuildAndReview: input.runVerificationBetweenBuildAndReview }
+            : {}),
+        })
+        .pipe(Effect.mapError(mapHarnessError));
+      return {
+        kind: result.kind,
+        pipelineId: result.pipelineId,
+        projectId: result.projectId,
+        parentThreadId: result.parentThreadId,
+        passed: result.passed,
+        finalSummary: result.finalSummary,
+        stages: result.stages.map((stage) => ({
+          stageIndex: stage.stageIndex,
+          interactionMode: stage.interactionMode,
+          roles: stage.roles,
+          stageSummary: stage.stageSummary,
+          dispatches: stage.dispatches.map((dispatch) => ({
+            threadId: dispatch.threadId,
+            roleId: dispatch.roleId,
+            summary: dispatch.summary,
+            ok: dispatch.ok,
+            ...(dispatch.error !== undefined ? { error: dispatch.error } : {}),
+          })),
+        })),
+      };
+    }),
+  ),
+  t3_model_race: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const harness = yield* getHarnessPipelineService();
+      const caller = yield* resolveCallerProject("t3_model_race", input.projectId);
+      return yield* harness
+        .runModelRace({
+          ...(input.raceId !== undefined ? { raceId: input.raceId } : {}),
+          projectId: caller.projectId,
+          prompt: input.prompt,
+          baseRef: input.baseRef ?? "HEAD",
+          candidates: input.candidates,
+        })
+        .pipe(Effect.mapError(mapHarnessError));
+    }),
+  ),
+  t3_promote_race_winner: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const harness = yield* getHarnessPipelineService();
+      return yield* harness.promoteWinner(input).pipe(Effect.mapError(mapHarnessError));
+    }),
   ),
 } satisfies McpToolAccess.Handlers<typeof OrchestratorToolkit.tools>;
 

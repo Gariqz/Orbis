@@ -141,17 +141,19 @@ fn resolve_node_binary_with_override(
         }
     }
 
-    // GUI launches on macOS sometimes inherit a bare PATH without nvm/fnm/volta/homebrew shims.
-    #[cfg(not(target_os = "windows"))]
-    if let Ok(output) = std::process::Command::new("/bin/zsh")
-        .args(["-lc", "command -v node"])
-        .output()
-        && output.status.success()
+    // GUI launches on macOS/Linux sometimes inherit a bare PATH without nvm/fnm/volta/homebrew shims.
+    #[cfg(target_os = "macos")]
+    for shell in login_shell_candidates(None, true) {
+        if let Some(path) = probe_node_via_login_shell(&shell) {
+            return Ok(path);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
     {
-        let resolved = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        if !resolved.is_empty() {
-            let path = PathBuf::from(resolved);
-            if path.is_file() {
+        let shell_env = std::env::var("SHELL").ok();
+        for shell in login_shell_candidates(shell_env.as_deref(), false) {
+            if let Some(path) = probe_node_via_login_shell(&shell) {
                 return Ok(path);
             }
         }
@@ -181,6 +183,38 @@ fn resolve_node_binary_with_override(
         "Could not locate Node.js binary (`node`). Install Node >= 24.10 or set T3CODE_NODE_BIN."
             .to_string(),
     )
+}
+
+#[cfg(not(target_os = "windows"))]
+fn login_shell_candidates(shell_env: Option<&str>, is_macos: bool) -> Vec<String> {
+    if is_macos {
+        return vec!["/bin/zsh".to_string()];
+    }
+    let mut candidates = Vec::new();
+    if let Some(shell) = shell_env.map(str::trim).filter(|s| !s.is_empty()) {
+        candidates.push(shell.to_string());
+    }
+    if !candidates.iter().any(|s| s == "/bin/sh") {
+        candidates.push("/bin/sh".to_string());
+    }
+    candidates
+}
+
+#[cfg(not(target_os = "windows"))]
+fn probe_node_via_login_shell(shell: &str) -> Option<PathBuf> {
+    let output = std::process::Command::new(shell)
+        .args(["-lc", "command -v node"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let resolved = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if resolved.is_empty() {
+        return None;
+    }
+    let path = PathBuf::from(resolved);
+    path.is_file().then_some(path)
 }
 
 pub fn resolve_server_entry(resource_dir: Option<&Path>) -> Result<(PathBuf, PathBuf), String> {
@@ -445,5 +479,30 @@ mod tests {
         let public_parts: Vec<PathBuf> = std::env::split_paths(&public_augmented).collect();
         assert_eq!(public_parts.first(), Some(&unique_dir));
         assert_eq!(public_parts.iter().filter(|p| *p == &unique_dir).count(), 1);
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn login_shell_candidates_uses_zsh_on_macos_and_shell_then_sh_on_linux() {
+        assert_eq!(
+            login_shell_candidates(Some("/usr/bin/bash"), true),
+            vec!["/bin/zsh".to_string()]
+        );
+        assert_eq!(
+            login_shell_candidates(Some("  /usr/bin/bash  "), false),
+            vec!["/usr/bin/bash".to_string(), "/bin/sh".to_string()]
+        );
+        assert_eq!(
+            login_shell_candidates(None, false),
+            vec!["/bin/sh".to_string()]
+        );
+        assert_eq!(
+            login_shell_candidates(Some(""), false),
+            vec!["/bin/sh".to_string()]
+        );
+        assert_eq!(
+            login_shell_candidates(Some("/bin/sh"), false),
+            vec!["/bin/sh".to_string()]
+        );
     }
 }

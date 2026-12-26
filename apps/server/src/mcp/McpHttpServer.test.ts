@@ -476,7 +476,12 @@ it.effect.each([
             Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
             Effect.provideService(McpSchema.McpServerClient, client),
           );
-        const metadata = { ...page, title: `Snapshot ${call}`, screenshot };
+        const metadata = {
+          ...page,
+          title: `Snapshot ${call}`,
+          visibleText: `<preview_visible_text url="${page.url}">\n${page.visibleText}\n</preview_visible_text>`,
+          screenshot,
+        };
         const { accessibilityTree: _tree, ...boundedMetadata } = metadata;
         expect(snapshot.isError).toBe(false);
         expect(snapshot.structuredContent).toEqual({
@@ -992,7 +997,12 @@ it.effect("bounds large ARIA trees without dropping every server locator", () =>
         accessibilityTree: string;
         visibleText: string;
       };
-      expect(metadata.visibleText.slice(0, 1_000)).toBe(visibleText.slice(0, 1_000));
+      expect(metadata.visibleText.slice(0, 1_000)).toBe(
+        `<preview_visible_text url="${snapshotResult.url}">\n${visibleText}\n</preview_visible_text>`.slice(
+          0,
+          1_000,
+        ),
+      );
       expect(metadata.accessibilityTree).toContain("[ref=t3-snapshot-e0]");
       expect(metadata.accessibilityTree.length).toBeLessThan(accessibilityTree.length);
       const body = result.content[1];
@@ -1109,7 +1119,9 @@ it.effect("bounds page text made of wide characters before dropping locators", (
         readonly visibleText: string;
         readonly accessibilityTree: string;
       };
-      expect(parsed.visibleText).toMatch(/^界+…$/);
+      expect(parsed.visibleText).toMatch(
+        /^<preview_visible_text url="http:\/\/example\.test\/">\n界+…$/,
+      );
       expect(parsed.accessibilityTree).toBe(accessibilityTree);
       expect(notice?.type === "text" ? notice.text : "").toContain(
         "visibleText after 4000 characters",

@@ -24,7 +24,8 @@ import {
   type WhatsAppInboxMessageType,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
-import { evaluateContactPrivacyZone } from "@t3tools/shared/privacyFirewall";
+import { frameUntrustedText, stripUntrustedControlChars } from "@t3tools/shared/messagingGateways";
+import { evaluateContactPrivacyZone, scrubSensitiveContent } from "@t3tools/shared/privacyFirewall";
 import { resolveSpeechPostProcessingModelSelection } from "@t3tools/shared/serverSettings";
 import {
   buildPersonaSystemPrompt,
@@ -269,19 +270,26 @@ function buildAutoReplyPrompt(input: {
 
   if (input.knowledgeSnippets.length > 0) {
     const knowledgeBlock = input.knowledgeSnippets
-      .map((snippet, index) => `${index + 1}. [${snippet.title}] ${snippet.excerpt}`)
+      .map(
+        (snippet, index) =>
+          `${index + 1}. [${stripUntrustedControlChars(snippet.title)}] ${scrubSensitiveContent(snippet.excerpt, { strict: true }).scrubbedText}`,
+      )
       .join("\n");
-    sections.push(`<knowledge_context>\n${knowledgeBlock}\n</knowledge_context>`);
+    sections.push(frameUntrustedText("knowledge_context", undefined, knowledgeBlock));
   }
 
   if (input.recentMessages.length > 0) {
     const historyLines = input.recentMessages
-      .map((msg) => `${msg.direction === "in" ? "Contact" : "Orbis"}: ${msg.body}`)
+      .map(
+        (msg) =>
+          `${msg.direction === "in" ? "Contact" : "Orbis"}: ${scrubSensitiveContent(msg.body, { strict: true }).scrubbedText}`,
+      )
       .join("\n");
-    sections.push(`<recent_history>\n${historyLines}\n</recent_history>`);
+    sections.push(frameUntrustedText("recent_history", undefined, historyLines));
   }
 
-  sections.push(`<incoming_message>\n${input.incomingText}\n</incoming_message>`);
+  const scrubbedIncoming = scrubSensitiveContent(input.incomingText, { strict: true }).scrubbedText;
+  sections.push(frameUntrustedText("incoming_message", undefined, scrubbedIncoming));
   sections.push(
     'Return only a JSON object with a single "transcription" string containing the WhatsApp reply. Do not include markdown fences or commentary.',
   );

@@ -1,9 +1,5 @@
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
-import {
-  buildObsidianSessionSyncPrompt,
-  buildProjectMemoryInjectionPrefix,
-} from "@t3tools/shared/projectMemory";
-import { buildBuildAutoVerifySuffix } from "@t3tools/shared/verificationGates";
+import { buildObsidianSessionSyncPrompt } from "@t3tools/shared/projectMemory";
 import { copySnapshot } from "./copySnapshot";
 import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
@@ -2616,35 +2612,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       projectMemory: settings.projectMemory,
       projectName,
     });
-    const effectiveInteractionMode = roleResult.targetInteractionMode ?? interactionMode;
-    let nextPrompt = roleResult.finalPrompt;
-    if (
-      roleResult.resolvedKind !== "goal" &&
-      nextPrompt.trim().length > 0 &&
-      props.isFirstThreadTurn &&
-      settings.projectMemory.enabled &&
-      settings.projectMemory.autoInjectOnNewThread
-    ) {
-      const memoryPrefix = buildProjectMemoryInjectionPrefix({
-        config: settings.projectMemory,
-        projectName: projectName ?? "Workspace",
-      });
-      if (memoryPrefix) {
-        nextPrompt = `${memoryPrefix}\n\n${nextPrompt}`;
-      }
-    }
-    if (
-      roleResult.resolvedKind !== "goal" &&
-      nextPrompt.trim().length > 0 &&
-      effectiveInteractionMode === "default" &&
-      settings.verificationGates.enabled &&
-      settings.verificationGates.autoRunAfterBuild
-    ) {
-      const verifySuffix = buildBuildAutoVerifySuffix(settings.verificationGates);
-      if (verifySuffix) {
-        nextPrompt = `${nextPrompt}\n\n${verifySuffix}`;
-      }
-    }
+    const nextPrompt = roleResult.finalPrompt;
     if (nextPrompt !== rawPrompt) {
       promptRef.current = nextPrompt;
     }

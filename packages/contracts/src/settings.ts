@@ -1774,15 +1774,21 @@ export const DEFAULT_PROJECT_MEMORY: ProjectMemoryConfig = Schema.decodeSync(Pro
   {},
 );
 
+export const AutonomySandboxMode = Schema.Literals(["workspace-write", "unrestricted"]);
+export type AutonomySandboxMode = typeof AutonomySandboxMode.Type;
+
 export const AutonomyPolicyConfig = Schema.Struct({
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  sandboxMode: Schema.optional(AutonomySandboxMode).pipe(
+    Schema.withDecodingDefault(Effect.succeed("workspace-write" as const)),
+  ),
   denyCommandPatterns: Schema.Array(TrimmedNonEmptyString)
     .check(Schema.isMaxLength(64))
     .pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   askCommandPatterns: Schema.Array(TrimmedNonEmptyString)
     .check(Schema.isMaxLength(64))
     .pipe(Schema.withDecodingDefault(Effect.succeed([]))),
-  restrictWritesToWorkspace: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  restrictWritesToWorkspace: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   blockPrivateNetworkHttp: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
 });
 export type AutonomyPolicyConfig = typeof AutonomyPolicyConfig.Type;

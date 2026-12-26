@@ -791,11 +791,32 @@ const layerServerRestart = Layer.effect(
   }),
 );
 
+const layerSelfImprovingMemoryService = Layer.unwrap(
+  Effect.gen(function* () {
+    const textGenOpt = yield* Effect.serviceOption(TextGeneration.TextGeneration);
+    const serverSettings = yield* ServerSettings.ServerSettingsService;
+    const distillWithModel = Option.isSome(textGenOpt)
+      ? SelfImprovingMemoryService.makeTextGenMemoryDistiller({
+          textGeneration: textGenOpt.value,
+          getModelSelection: () =>
+            serverSettings.getSettings.pipe(
+              Effect.map((s) => s.textGenerationModelSelection),
+              Effect.orElseSucceed(() => undefined),
+            ),
+        })
+      : undefined;
+    return SelfImprovingMemoryService.makeLayerWithTranscriptReader(
+      undefined,
+      distillWithModel ? { distillWithModel } : undefined,
+    );
+  }),
+);
+
 const layerSelfImprovingMemory = Layer.effectDiscard(
   Effect.gen(function* () {
     yield* (yield* SelfImprovingMemoryService.SelfImprovingMemoryService).startMilestoneSubscriber;
   }),
-).pipe(Layer.provideMerge(SelfImprovingMemoryService.layer));
+).pipe(Layer.provideMerge(layerSelfImprovingMemoryService));
 
 const layerSpeechService = SpeechService.layer.pipe(
   Layer.provide(layerServerSettings),

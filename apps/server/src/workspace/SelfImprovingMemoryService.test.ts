@@ -768,9 +768,9 @@ describe("SelfImprovingMemoryService", () => {
             const hub = yield* MilestoneHub.MilestoneHub;
             yield* svc.startMilestoneSubscriber;
 
-            // Failed outcome must be ignored.
+            // Interrupted outcome must be ignored.
             yield* hub.publish({
-              id: MilestoneId.make("m-failed"),
+              id: MilestoneId.make("m-interrupted"),
               type: "thread.run_settled",
               occurredAt: "2026-12-07T01:00:00.000Z",
               projectId: ProjectId.make("proj-1"),
@@ -779,7 +779,7 @@ describe("SelfImprovingMemoryService", () => {
               actor: { type: "agent" },
               isSubagentChild: false,
               runId: RunId.make("run-1"),
-              outcome: "failed",
+              outcome: "interrupted",
             });
 
             // Completed outcome triggers consolidation.
@@ -818,5 +818,201 @@ describe("SelfImprovingMemoryService", () => {
         ).pipe(Effect.provide(layer));
       }),
     ),
+  );
+
+  it.effect(
+    "makeTextGenMemoryDistiller distills proposals with redaction and captureEvalCase writes sanitized NDJSON",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const vaultDir = yield* makeTempVaultDir().pipe(Effect.provide(NodeServices.layer));
+          const threadId = ThreadId.make("thread-eval-capture-1");
+          const runId = RunId.make("run-eval-capture-1");
+
+          const distiller = SelfImprovingMemoryService.makeTextGenMemoryDistiller({
+            textGeneration: {
+              generateTranscriptionPostProcessing: ({ prompt }) => {
+                expect(prompt).not.toContain("sk-distill-secret-1234567890abcdef");
+                expect(prompt).toContain("[REDACTED]");
+                return Effect.succeed({
+                  transcription: JSON.stringify([
+                    {
+                      kind: "pitfall",
+                      title: "Avoid raw SQL interpolation",
+                      content:
+                        "Always bind parameters instead of key sk-returned-secret-1234567890.",
+                      confidence: "high",
+                    },
+                  ]),
+                });
+              },
+            },
+            getModelSelection: () =>
+              Effect.succeed({
+                instanceId: "codex" as never,
+                model: "gpt-5.4",
+              }),
+          });
+
+          const layer = buildTestLayer({
+            projectMemory: {
+              obsidianVaultPath: vaultDir,
+              selfImproveMode: "auto-apply",
+              minTurnsBeforeConsolidate: 1,
+              enableLlmDistillation: true,
+            },
+            distillWithModel: distiller,
+            transcriptReader: () =>
+              Effect.succeed({
+                projectName: "t3code",
+                messages: [
+                  {
+                    role: "user",
+                    text: "Fix auth token sk-distill-secret-1234567890abcdef leak in test.",
+                  },
+                  { role: "assistant", text: "Typecheck failed on auth schema." },
+                ],
+                evidence: {
+                  failedCommands: [
+                    {
+                      command: "vp run typecheck",
+                      errorExcerpt: "TS2322 with token ghp_1234567890abcdef1234567890",
+                    },
+                  ],
+                },
+              }),
+          });
+
+          const outcome = yield* Effect.gen(function* () {
+            const svc = yield* SelfImprovingMemoryService.SelfImprovingMemoryService;
+            const consolidated = yield* svc.consolidateThread({ threadId });
+            const pitfallsDoc = yield* fs.readFileString(
+              path.join(vaultDir, "Projects", "t3code", "Pitfalls.md"),
+            );
+            const captured = yield* svc.captureEvalCase(threadId, runId);
+            const ndjson = captured.filePath ? yield* fs.readFileString(captured.filePath) : "";
+            return { consolidated, pitfallsDoc, captured, ndjson };
+          }).pipe(Effect.provide(layer));
+
+          expect(outcome.consolidated.writtenFiles).toContain("Projects/t3code/Pitfalls.md");
+          expect(outcome.pitfallsDoc).toContain("Avoid raw SQL interpolation");
+          expect(outcome.pitfallsDoc).not.toContain("sk-returned-secret-1234567890");
+          expect(outcome.captured.written).toBe(true);
+          expect(outcome.captured.filePath).toContain("evals/captured/");
+          expect(outcome.ndjson).not.toContain("sk-distill-secret-1234567890abcdef");
+          expect(outcome.ndjson).not.toContain("ghp_1234567890abcdef1234567890");
+
+          const line = JSON.parse(outcome.ndjson.trim()) as {
+            readonly id: string;
+            readonly threadId: string;
+            readonly runId: string | null;
+            readonly symptom: string;
+            readonly sanitizedPrompt: string;
+            readonly expectedChecks: ReadonlyArray<string>;
+          };
+          expect(line.threadId).toBe(threadId);
+          expect(line.runId).toBe(runId);
+          expect(line.sanitizedPrompt).toContain("[REDACTED]");
+          expect(line.symptom).toContain("vp run typecheck");
+          expect(line.expectedChecks).toContain("vp run typecheck");
+        }).pipe(Effect.provide(NodeServices.layer)),
+      ),
+  );
+
+  it.effect(
+    "subscribes to verification.exhausted and failed runs to extract root-cause pitfalls and capture evals",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const vaultDir = yield* makeTempVaultDir().pipe(Effect.provide(NodeServices.layer));
+          const exhaustedThreadId = ThreadId.make("thread-exhausted-1");
+          const failedThreadId = ThreadId.make("thread-failed-1");
+          const pitfallsWritten = yield* Deferred.make<void>();
+          const evalCaptured = yield* Deferred.make<void>();
+
+          const baseLayer = Layer.mergeAll(
+            makeSettingsLayer({
+              obsidianVaultPath: vaultDir,
+              selfImproveMode: "auto-apply",
+              minTurnsBeforeConsolidate: 2,
+            }),
+            MilestoneHub.layer,
+            NodeServices.layer,
+          );
+          const spiedFsLayer = Layer.succeed(FileSystem.FileSystem, {
+            ...fs,
+            rename: (oldPath, newPath) =>
+              fs.rename(oldPath, newPath).pipe(
+                Effect.tap(() => {
+                  if (newPath.endsWith("Pitfalls.md")) {
+                    return Deferred.succeed(pitfallsWritten, undefined).pipe(Effect.ignore);
+                  }
+                  if (newPath.includes("evals") && newPath.endsWith(".ndjson")) {
+                    return Deferred.succeed(evalCaptured, undefined).pipe(Effect.ignore);
+                  }
+                  return Effect.void;
+                }),
+              ),
+          });
+          const layer = SelfImprovingMemoryService.makeLayerWithTranscriptReader(() =>
+            Effect.succeed({
+              projectName: "t3code",
+              messages: [{ role: "user", text: "Fix failing verification suite." }],
+              evidence: {
+                failedCommands: [
+                  { command: "vp test run", errorExcerpt: "AssertionError: expected 1 to be 2" },
+                ],
+              },
+            }),
+          ).pipe(Layer.provideMerge(Layer.mergeAll(baseLayer, spiedFsLayer)));
+
+          const res = yield* Effect.scoped(
+            Effect.gen(function* () {
+              const svc = yield* SelfImprovingMemoryService.SelfImprovingMemoryService;
+              const hub = yield* MilestoneHub.MilestoneHub;
+              yield* svc.startMilestoneSubscriber;
+
+              yield* hub.publish({
+                id: MilestoneId.make("m-exhausted-1"),
+                type: "verification.exhausted",
+                occurredAt: "2026-12-26T02:00:00.000Z",
+                projectId: ProjectId.make("proj-1"),
+                threadId: exhaustedThreadId,
+                parentThreadId: null,
+                actor: { type: "system" },
+                isSubagentChild: false,
+                runId: RunId.make("run-exhausted-1"),
+                attempts: 3,
+                summary: "Verification exhausted on vp test run after 3 attempts.",
+              });
+
+              yield* hub.publish({
+                id: MilestoneId.make("m-failed-run-1"),
+                type: "thread.run_settled",
+                occurredAt: "2026-12-26T02:00:01.000Z",
+                projectId: ProjectId.make("proj-1"),
+                threadId: failedThreadId,
+                parentThreadId: null,
+                actor: { type: "agent" },
+                isSubagentChild: false,
+                runId: RunId.make("run-failed-1"),
+                outcome: "failed",
+              });
+
+              yield* Deferred.await(pitfallsWritten);
+              yield* Deferred.await(evalCaptured);
+              return yield* fs.readFileString(
+                path.join(vaultDir, "Projects", "t3code", "Pitfalls.md"),
+              );
+            }),
+          ).pipe(Effect.provide(layer));
+
+          expect(res).toContain("vp test run");
+        }).pipe(Effect.provide(NodeServices.layer)),
+      ),
   );
 });

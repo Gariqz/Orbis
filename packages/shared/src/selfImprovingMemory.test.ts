@@ -358,6 +358,33 @@ describe("extractMemoryCandidatesFromTranscript", () => {
     });
     expect(disabled.some((p) => p.kind === "skill")).toBe(false);
   });
+
+  it("extracts redacted root-cause pitfalls from failedCommands and failureSummary", () => {
+    const proposals = extractMemoryCandidatesFromTranscript(
+      [{ role: "user", text: "Run typecheck and tests for API client." }],
+      {
+        projectName: "t3code",
+        threadId: "thread-failed-1",
+        dateIso: "2026-12-26T10:00:00.000Z",
+        evidence: {
+          failedCommands: [
+            {
+              command: "vp run typecheck",
+              errorExcerpt: "TS2345 with token sk-1234567890abcdef123456",
+            },
+          ],
+          failureSummary: "Verification exhausted after 3 attempts due to missing schema export.",
+        },
+      },
+    );
+
+    const pitfalls = proposals.filter((p) => p.kind === "pitfall");
+    expect(pitfalls).toHaveLength(2);
+    expect(pitfalls[0]?.content).toContain("vp run typecheck");
+    expect(pitfalls[0]?.content).toContain("[REDACTED]");
+    expect(pitfalls[0]?.content).not.toContain("sk-1234567890abcdef123456");
+    expect(pitfalls[1]?.content).toContain("Verification exhausted after 3 attempts");
+  });
 });
 
 describe("upsertMemoryMarkdownSection & formatSkillMarkdownDocument", () => {

@@ -20,6 +20,8 @@ import {
   type SettingsSecretValue,
 } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import { frameUntrustedText, stripUntrustedControlChars } from "@t3tools/shared/messagingGateways";
+import { scrubSensitiveContent } from "@t3tools/shared/privacyFirewall";
 import { sanitizeEmailHeaderValue, validateEmailAddress } from "@t3tools/shared/skillForge";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -63,6 +65,11 @@ export interface EmailGatewayServiceTestOptions {
 
 export interface EmailGatewayDigestServiceResult extends EmailGatewayDigestResult {
   readonly enabled: boolean;
+  readonly framedDigest?: string | undefined;
+}
+
+export interface EmailGatewayDraftCreateServiceResult extends EmailGatewayDraftCreateResult {
+  readonly framedOriginalSnippet?: string | undefined;
 }
 
 const EmailDraftDbRow = Schema.Struct({
@@ -386,12 +393,18 @@ function extractDigestItemFromFetch(fetch: ImapFetchResponse): EmailDigestItem |
   }
 
   const parsedHeaders = parseEmailHeadersBlock(rawHeaders);
-  const snippet = rawText.replace(/\s+/g, " ").trim().slice(0, 2000);
+  const rawSnippet = rawText.replace(/\s+/g, " ").trim().slice(0, 2000);
+  const from = stripUntrustedControlChars(parsedHeaders.from);
+  const subject = stripUntrustedControlChars(parsedHeaders.subject);
+  const date = stripUntrustedControlChars(parsedHeaders.date);
+  const snippet = scrubSensitiveContent(stripUntrustedControlChars(rawSnippet), {
+    strict: true,
+  }).scrubbedText;
   return {
     uid,
-    from: parsedHeaders.from,
-    subject: parsedHeaders.subject,
-    date: parsedHeaders.date,
+    from,
+    subject,
+    date,
     snippet,
   };
 }
@@ -425,7 +438,7 @@ export class EmailGatewayService extends Context.Service<
     ) => Effect.Effect<EmailGatewayDraftsListResult, EmailGatewayError>;
     readonly createDraft: (
       input: EmailGatewayDraftCreateInput,
-    ) => Effect.Effect<EmailGatewayDraftCreateResult, EmailGatewayError>;
+    ) => Effect.Effect<EmailGatewayDraftCreateServiceResult, EmailGatewayError>;
     readonly approveAndSendDraft: (
       input: EmailGatewayDraftApproveSendInput,
     ) => Effect.Effect<EmailGatewayDraftApproveSendResult, EmailGatewayError>;
@@ -571,6 +584,7 @@ const makeLayer = (options?: EmailGatewayServiceTestOptions) =>
             items: [],
             fetchedAt,
             enabled: false,
+            framedDigest: "",
           };
         }
 
@@ -672,10 +686,33 @@ const makeLayer = (options?: EmailGatewayServiceTestOptions) =>
           },
         );
 
+        const framedDigest =
+          items.length === 0
+            ? ""
+            : frameUntrustedText(
+                "email_digest",
+                { count: items.length },
+                items
+                  .map((item) =>
+                    frameUntrustedText(
+                      "email_message",
+                      {
+                        uid: item.uid,
+                        from: item.from,
+                        subject: item.subject,
+                        date: item.date,
+                      },
+                      item.snippet,
+                    ),
+                  )
+                  .join("\n\n"),
+              );
+
         return {
           items,
           fetchedAt,
           enabled: true,
+          framedDigest,
         };
       });
 
@@ -783,7 +820,19 @@ const makeLayer = (options?: EmailGatewayServiceTestOptions) =>
           Effect.mapError((cause) => toEmailGatewayError("Failed to persist email draft.", cause)),
         );
 
-        return { draft };
+        const framedOriginalSnippet = frameUntrustedText(
+          "email_snippet",
+          {
+            uid: draft.uid,
+            from: stripUntrustedControlChars(draft.fromAddress),
+            subject: stripUntrustedControlChars(draft.subject),
+          },
+          scrubSensitiveContent(stripUntrustedControlChars(draft.originalSnippet), {
+            strict: true,
+          }).scrubbedText,
+        );
+
+        return { draft, framedOriginalSnippet };
       });
 
       const approveAndSendDraft: EmailGatewayService["Service"]["approveAndSendDraft"] = Effect.fn(
@@ -975,7 +1024,19 @@ const makeLayer = (options?: EmailGatewayServiceTestOptions) =>
               });
             }
             if (draft.status === "dismissed") {
-              return { draft };
+              const framedOriginalSnippet = frameUntrustedText(
+                "email_snippet",
+                {
+                  uid: draft.uid,
+                  from: stripUntrustedControlChars(draft.fromAddress),
+                  subject: stripUntrustedControlChars(draft.subject),
+                },
+                scrubSensitiveContent(stripUntrustedControlChars(draft.originalSnippet), {
+                  strict: true,
+                }).scrubbedText,
+              );
+
+              return { draft, framedOriginalSnippet };
             }
             yield* sql`
               UPDATE email_draft_replies

@@ -6625,6 +6625,10 @@
   "e3da1d6d6694b748": "Grupuj według repozytorium",
   "36831bc0db6942ef": "Grupuj według ścieżki repozytorium",
   "8d8e2265dc1a2795": "Zostaw osobno",
+  "273dd0a74077f8a0": "Ollama",
+  "cf392e12319a9226": "LM Studio",
+  "d0be0d1ad7666586": "MLX (mlx_lm.server)",
+  "11c30438fb2271ad": "llama.cpp (llama-server)",
   "9540ac14fc2ed0ee": "Niestandardowy (zgodny z OpenAI)",
   "ad2f325760285323": [
     "Kolor dla \"",
@@ -10878,7 +10882,19 @@
   "cd358c393d027b01": "Nie znaleziono umiejętności. Wpisz /, aby przeglądać polecenia dostawcy.",
   "9b58ae686ab3c847": "Brak pasujących plików lub folderów.",
   "c073826b4a985c97": "Brak pasującego polecenia.",
+  "0e41d5b23fff4d46": "Instrukcje",
+  "1cef9cac3afdc8e1": "Pamięć i skille",
+  "d214ea6f26024cf5": "Przekazanie",
+  "fb66cc58552f8b35": "Wyniki narzędzi",
   "e3bac3a65105c1e0": ["Context budget: ", ["percent"], "% used"],
+  "8d37779c7b5717ac": [
+    "Pamięć podręczna ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "%"
+  ],
   "40adfc70cce91c81": "Context budget",
   "e888395725d21116": [
     {
@@ -10887,6 +10903,9 @@
     },
     "% used"
   ],
+  "b39022a9afbc0426": "Wysokie ryzyko degradacji kontekstu",
+  "599a9cf860472f8d": "Podwyższone ryzyko degradacji kontekstu",
+  "268e7eea130b04c3": "Źródła kontekstu",
   "4441f3b4947dc9f1": "Used / limit",
   "d6c6785efcb57d23": "Remaining",
   "89e4f55f2e81f88a": [
@@ -10896,6 +10915,7 @@
     },
     " tokens"
   ],
+  "815efa2eddf408c8": "Czyste przekazanie",
   "bb131215712faa48": "Compact context",
   "4d6e99a8f2d89906": "Otwórz ustawienia dostawcy",
   "4a2910e1cc245da8": "Brak dostępnego dostawcy",
@@ -18099,6 +18119,8 @@
   "eb8e294106f693fc": "Connect an environment to configure command, file-write, and network guardrails.",
   "0b949b51564086d4": "Enforce autonomy guardrails",
   "752b7961ffca2f93": "Evaluate shell commands, file writes, and outbound HTTP calls against workspace guardrails during autonomous runs.",
+  "54244e00a6ad52eb": "Tryb piaskownicy wykonywania",
+  "387fb97c3a350e4b": "Ogranicza autonomiczne polecenia powłoki i weryfikacji do katalogu obszaru roboczego za pomocą piaskownicy systemu, gdy jest dostępna.",
   "f1b60bbef209561b": "Deny command patterns",
   "33944c843999e6bb": "Shell commands matching these patterns are blocked automatically without running.",
   "264c03ca78353191": "e.g. rm -rf /, git push --force, curl * | sh",
@@ -18114,6 +18136,8 @@
   "f9b890f7bef57d9d": "Block private-network HTTP",
   "101bccbb57151558": "Prevent autonomous HTTP requests to loopback, link-local, or private RFC1918 addresses.",
   "2c5c798252f91fdc": "Dodaj",
+  "7bd8f673d1ab928a": "Piaskownica obszaru roboczego (Zalecane)",
+  "11921b9f137c44f8": "Bez ograniczeń",
   "61918b75e76d6335": "Zrównoważony",
   "60be730d7d5032dc": "Wydajność",
   "1cf82eac83527dee": "Oszczędzanie baterii",
@@ -19850,6 +19874,13 @@
   "b7088cd1c566d9c9": "Replace",
   "48d9e67ad54218f8": "Appends non-duplicate roles, gates, and files.",
   "35876a54044f0cbd": "Replaces roles, gates, model pair, and files while keeping local vault path.",
+  "8c347ea32b028a25": "Potwierdź zmiany importowanego pakietu harness",
+  "2bbfe7c4e0c99f7a": "Ten pakiet aktualizuje polecenia wykonywania, instrukcje agentów lub automatyczne reguły pamięci. Sprawdź dokładne zmiany poniżej przed zastosowaniem.",
+  "76cc5c45ff85ee48": "Polecenia bramek weryfikacji",
+  "9ee5e4417046bbc0": "Instrukcje ról agentów",
+  "34f0a2d7d112521a": "Tryb samodoskonalenia pamięci projektu: auto-apply",
+  "604800f465cb67d5": "Wyodrębnione aktualizacje pamięci będą zapisywane automatycznie bez ręcznego przeglądu.",
+  "e33d42a492e6ca4a": "Potwierdź i zastosuj pakiet",
   "ec945e1cbd91d3da": "Agent roles",
   "675b40ed14ec68cd": "Plan / Build pair",
   "75730918eb6cc621": "Verification gates",
@@ -24286,7 +24317,6 @@
   "4aff6a945816a99f": "Nazwy i terminy zapisywane po Twojemu, zapisane na tym urządzeniu.",
   "745975a3581da25c": "Czyszczenie transkrypcji",
   "5d9225bd1bc83965": "Domyślnie wyłączone. Wysyła transkrypcję i pobliski tekst szkicu, nigdy audio, do modelu czyszczenia.",
-  "0e41d5b23fff4d46": "Instrukcje",
   "ce53e96e7b145637": "Twoje własne instrukcje czyszczenia.",
   "0c21176a74dca79a": "Poprawia interpunkcję, liczby, listy i mówione poprawki.",
   "4ce02140c8e4c830": "Instrukcje czyszczenia",

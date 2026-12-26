@@ -1,7 +1,11 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CheckpointId,
   CheckpointRef,
   ContextTransferId,
+  MessageId,
+  MilestoneId,
   ProjectId,
   ProviderInstanceId,
   RunId,
@@ -14,10 +18,23 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import * as GitWorkflowService from "../git/GitWorkflowService.ts";
+import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import * as HarnessPipelineService from "./HarnessPipelineService.ts";
+import * as ProjectStore from "./ProjectStore.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadForkService from "./ThreadForkService.ts";
+import * as ThreadLaunchService from "./ThreadLaunchService.ts";
 import {
   antigravityPermissionDisposition,
   evaluateAntigravityAutonomyPolicy,
@@ -516,4 +533,408 @@ describe("HarnessPipelineService", () => {
       ),
     ).toBe("allow");
   });
+
+  it.effect(
+    "runModelRace awaits candidate completion before running verification gates and handles non-completed outcomes",
+    () =>
+      Effect.gen(function* () {
+        const events: Array<string> = [];
+        const gateStartedFor: Array<string> = [];
+        const allowSettle = yield* Deferred.make<void>();
+
+        const layer = HarnessPipelineService.makeLayerForTest({
+          provisionWorktree: (input) =>
+            Effect.succeed({
+              branch: `race/${input.branchHint ?? "cand"}`,
+              worktreePath: `/tmp/race/${input.branchHint ?? "cand"}`,
+            }),
+          launchThread: (input) =>
+            Effect.sync(() => {
+              const model = input.modelSelection?.model ?? "unknown";
+              events.push(`launch:${model}`);
+              return {
+                threadId: ThreadId.make(`thread:${model}`),
+                runId: RunId.make(`run:${model}`),
+                branch:
+                  input.workspaceStrategy.type === "worktree"
+                    ? (input.workspaceStrategy.branch ?? null)
+                    : null,
+                worktreePath:
+                  input.workspaceStrategy.type === "worktree"
+                    ? (input.workspaceStrategy.worktreePath ?? null)
+                    : null,
+              };
+            }),
+          awaitThreadSettled: ({ threadId }) =>
+            Effect.gen(function* () {
+              yield* Deferred.await(allowSettle);
+              events.push(`settled:${threadId}`);
+              if (threadId === ThreadId.make("thread:model-timeout")) {
+                return {
+                  settled: false,
+                  outcome: "timed_out" as const,
+                  summary: "Timed out",
+                };
+              }
+              return {
+                settled: true,
+                outcome: "completed" as const,
+                summary: "Done",
+              };
+            }),
+          runVerificationGates: (input) =>
+            Effect.sync(() => {
+              events.push(`gates:${input.cwd}`);
+              gateStartedFor.push(input.cwd);
+              return {
+                passed: true,
+                totalDurationMs: 5,
+                results: input.commands.map((cmd) => ({
+                  id: cmd.id,
+                  label: cmd.label,
+                  command: cmd.command,
+                  status: "passed" as const,
+                  exitCode: 0,
+                  durationMs: 5,
+                  output: "ok",
+                })),
+              };
+            }),
+        });
+
+        const summary = yield* Effect.gen(function* () {
+          const service = yield* HarnessPipelineService.HarnessPipelineService;
+          const fiber = yield* service
+            .runModelRace({
+              raceId: "race-await",
+              projectId,
+              prompt: "Implement feature Y",
+              baseRef: "main",
+              verificationGates: [
+                { id: "test", label: "Test", command: "vp test run", enabled: true },
+              ],
+              candidates: [
+                { candidateId: "c-ok", providerInstanceId: "codex", model: "model-ok" },
+                {
+                  candidateId: "c-timeout",
+                  providerInstanceId: "claudeAgent",
+                  model: "model-timeout",
+                },
+              ],
+            })
+            .pipe(Effect.forkChild);
+
+          // Yield microtasks so launchThread runs; verification gates must NOT have started yet.
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+          expect(gateStartedFor).toEqual([]);
+
+          yield* Deferred.succeed(allowSettle, undefined);
+          return yield* Fiber.join(fiber);
+        }).pipe(Effect.provide(layer));
+
+        expect(events.indexOf("settled:thread:model-ok")).toBeLessThan(
+          events.indexOf("gates:/tmp/race/race-await-c-ok"),
+        );
+        expect(gateStartedFor).toEqual(["/tmp/race/race-await-c-ok"]);
+        const timedOutCandidate = summary.candidates.find((c) => c.candidateId === "c-timeout");
+        expect(timedOutCandidate?.verificationPassed).toBe(false);
+        expect(timedOutCandidate?.error).toContain("timed out");
+        expect(summary.recommendedWinnerThreadId).toBe(ThreadId.make("thread:model-ok"));
+      }),
+  );
+
+  it.effect(
+    "runCrossModelReview picks a different provider family, feeds blind diff, and parses JSON or fails closed on non-JSON",
+    () =>
+      Effect.gen(function* () {
+        const prompts: Array<string> = [];
+        const selectedModels: Array<ModelSelection | null | undefined> = [];
+        let nextReviewerOutput =
+          '```json\n{"verdict":"reject","findings":[{"file":"src/app.ts","line":42,"severity":"high","evidence":"Missing null check"}]}\n```';
+
+        const layer = HarnessPipelineService.makeLayerForTest({
+          getAvailableModels: () =>
+            Effect.succeed([
+              { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+              {
+                instanceId: ProviderInstanceId.make("claudeAgent"),
+                model: "claude-sonnet-4-5",
+              },
+            ]),
+          dispatchRole: (input) =>
+            Effect.sync(() => {
+              prompts.push(input.prompt);
+              selectedModels.push(input.role?.modelSelection);
+              return {
+                threadId: ThreadId.make("thread:cross-review"),
+                roleId: input.roleId,
+                summary: nextReviewerOutput,
+                ok: true,
+              };
+            }),
+        });
+
+        const { structuredResult, fallbackResult } = yield* Effect.gen(function* () {
+          const service = yield* HarnessPipelineService.HarnessPipelineService;
+          const structuredResult = yield* service.runCrossModelReview({
+            projectId,
+            authorModelSelection: {
+              instanceId: ProviderInstanceId.make("codex"),
+              model: "gpt-5.4",
+            },
+            diff: "diff --git a/src/app.ts b/src/app.ts\n+const x = foo.bar;",
+            taskCriteria: "Ensure foo is null-checked",
+          });
+
+          nextReviewerOutput = "Looks sketchy, probably broken around foo.bar without JSON";
+          const fallbackResult = yield* service.runCrossModelReview({
+            projectId,
+            authorModelSelection: {
+              instanceId: ProviderInstanceId.make("codex"),
+              model: "gpt-5.4",
+            },
+            diff: "diff --git a/src/app.ts b/src/app.ts\n+const x = foo.bar;",
+          });
+          return { structuredResult, fallbackResult };
+        }).pipe(Effect.provide(layer));
+
+        expect(structuredResult.differentFamilySelected).toBe(true);
+        expect(structuredResult.authorProviderFamily).toBe("openai");
+        expect(structuredResult.reviewerProviderFamily).toBe("anthropic");
+        expect(structuredResult.reviewerModelSelection).toEqual({
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          model: "claude-sonnet-4-5",
+        });
+        expect(structuredResult.verdict).toBe("reject");
+        expect(structuredResult.parseFallback).toBe(false);
+        expect(structuredResult.findings).toEqual([
+          {
+            file: "src/app.ts",
+            line: 42,
+            severity: "high",
+            evidence: "Missing null check",
+          },
+        ]);
+        expect(prompts[0]).toContain("diff --git a/src/app.ts b/src/app.ts");
+        expect(prompts[0]).toContain("Ensure foo is null-checked");
+        expect(prompts[0]).toContain("No author rationale or explanation is provided");
+
+        expect(fallbackResult.verdict).toBe("reject");
+        expect(fallbackResult.parseFallback).toBe(true);
+        expect(fallbackResult.findings).toHaveLength(1);
+        expect(fallbackResult.findings[0]?.severity).toBe("high");
+        expect(fallbackResult.findings[0]?.evidence).toContain("fail-closed");
+      }),
+  );
+
+  it.effect(
+    "HarnessPipelineService.layer honors role.isolation, awaits MilestoneHub thread.run_settled, and promotes winner branch with git",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
+          const repoDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-harness-promote-" });
+          const runGit = (cwd: string, args: ReadonlyArray<string>) =>
+            spawner.string(ChildProcess.make("git", args, { cwd }));
+
+          yield* runGit(repoDir, ["init", "-b", "main"]);
+          yield* runGit(repoDir, ["config", "user.email", "test@example.com"]);
+          yield* runGit(repoDir, ["config", "user.name", "Test User"]);
+          yield* fs.writeFileString(path.join(repoDir, "README.md"), "base\n");
+          yield* runGit(repoDir, ["add", "."]);
+          yield* runGit(repoDir, ["commit", "-m", "initial"]);
+
+          const wtDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-harness-wt-" });
+          yield* fs.remove(wtDir, { recursive: true, force: true });
+          yield* runGit(repoDir, ["worktree", "add", "-b", "race/winner-branch", wtDir, "main"]);
+          yield* fs.writeFileString(path.join(wtDir, "feature.txt"), "winner change\n");
+          yield* runGit(wtDir, ["add", "."]);
+          yield* runGit(wtDir, ["commit", "-m", "winner commit"]);
+
+          const launchedStrategies: Array<ThreadLaunchService.ThreadLaunchWorkspaceStrategy> = [];
+          const dispatchedThreadId = ThreadId.make("thread:live-role-1");
+          const dispatchedRunId = RunId.make("run:live-role-1");
+          const now = DateTime.makeUnsafe("2026-12-20T00:00:00.000Z");
+
+          const mockProjectStore = Layer.mock(ProjectStore.ProjectStoreV2)({
+            get: () =>
+              Effect.succeed(
+                Option.some({
+                  id: projectId,
+                  name: "Harness Test",
+                  workspaceRoot: repoDir,
+                  createdAt: now,
+                  updatedAt: now,
+                } as never),
+              ),
+          });
+          const mockProjectionStore = Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getThreadRecords: () =>
+              Effect.succeed({
+                thread: { id: dispatchedThreadId } as never,
+                runs: [
+                  {
+                    id: dispatchedRunId,
+                    threadId: dispatchedThreadId,
+                    ordinal: 1,
+                    status: "running",
+                    userMessageId: MessageId.make("msg:1"),
+                  } as never,
+                ],
+                messages: [
+                  {
+                    id: MessageId.make("msg:assistant:1"),
+                    threadId: dispatchedThreadId,
+                    runId: dispatchedRunId,
+                    turnId: null,
+                    role: "assistant",
+                    text: "Implemented in isolated worktree.",
+                    createdAt: now,
+                    updatedAt: now,
+                  } as never,
+                ],
+                turnItems: [],
+                providerTurns: [],
+              }),
+          });
+          const mockThreadLaunch = Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+            launch: (input) =>
+              Effect.sync(() => {
+                launchedStrategies.push(input.workspaceStrategy);
+                return {
+                  threadId: dispatchedThreadId,
+                  resumed: false,
+                  projection: {
+                    thread: {
+                      id: dispatchedThreadId,
+                      branch: input.workspaceStrategy.type === "worktree" ? "t3/role-wt" : null,
+                      worktreePath: input.workspaceStrategy.type === "worktree" ? wtDir : null,
+                    },
+                    runs: [{ id: dispatchedRunId, status: "running" }],
+                  } as never,
+                };
+              }),
+          });
+          const mockGitWorkflow = Layer.mock(GitWorkflowService.GitWorkflowService)({
+            createWorktree: () =>
+              Effect.succeed({
+                worktree: { path: wtDir, refName: "race/winner-branch" },
+              } as never),
+            listLocalBranchNames: () => Effect.succeed(["main", "race/winner-branch"]),
+            currentBranch: () => Effect.succeed("main"),
+            switchRef: () => Effect.succeed({ branch: "main" } as never),
+            invalidateStatus: () => Effect.void,
+          });
+
+          const layer = HarnessPipelineService.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                MilestoneHub.layer,
+                mockProjectStore,
+                mockProjectionStore,
+                mockThreadLaunch,
+                mockGitWorkflow,
+              ),
+            ),
+          );
+
+          const fullLayer = Layer.merge(layer, MilestoneHub.layer);
+
+          yield* Effect.gen(function* () {
+            const service = yield* HarnessPipelineService.HarnessPipelineService;
+            const hub = yield* MilestoneHub.MilestoneHub;
+
+            // Start a single-stage pipeline where role has isolation="worktree"
+            const pipelineFiber = yield* service
+              .runPipeline({
+                projectId,
+                pipelineId: "custom",
+                prompt: "Do work",
+                pipelines: [
+                  {
+                    id: "custom",
+                    name: "Custom",
+                    description: "Custom",
+                    stages: [{ roles: ["coder"], interactionMode: "default", summary: "Build" }],
+                  },
+                ],
+                roles: [
+                  {
+                    id: "coder" as never,
+                    name: "Coder",
+                    description: "Coder",
+                    modelSelection: null,
+                    interactionMode: "default",
+                    isolation: "worktree",
+                    instructions: "",
+                    color: "info",
+                    enabled: true,
+                  },
+                ],
+              })
+              .pipe(Effect.forkChild);
+
+            yield* Effect.yieldNow;
+            yield* Effect.yieldNow;
+            yield* hub.publish({
+              id: MilestoneId.make("m:role:1"),
+              type: "thread.run_settled",
+              occurredAt: "2026-12-20T00:00:01.000Z",
+              projectId,
+              threadId: dispatchedThreadId,
+              parentThreadId: null,
+              actor: { type: "agent" },
+              isSubagentChild: false,
+              runId: dispatchedRunId,
+              outcome: "completed",
+            });
+
+            const pipelineResult = yield* Fiber.join(pipelineFiber);
+            expect(launchedStrategies[0]).toEqual({ type: "worktree", baseRef: "HEAD" });
+            expect(pipelineResult.passed).toBe(true);
+            expect(pipelineResult.stages[0]?.dispatches[0]?.summary).toBe(
+              "Implemented in isolated worktree.",
+            );
+
+            // Now race + promote winner with real git ff-only merge!
+            const raceFiber = yield* service
+              .runModelRace({
+                raceId: "git-race-1",
+                projectId,
+                prompt: "Race",
+                baseRef: "main",
+                candidates: [{ candidateId: "c1", providerInstanceId: "codex", model: "gpt-5.4" }],
+              })
+              .pipe(Effect.forkChild);
+
+            yield* Effect.yieldNow;
+            yield* Effect.yieldNow;
+            yield* hub.publish({
+              id: MilestoneId.make("m:race:1"),
+              type: "thread.run_settled",
+              occurredAt: "2026-12-20T00:00:02.000Z",
+              projectId,
+              threadId: dispatchedThreadId,
+              parentThreadId: null,
+              actor: { type: "agent" },
+              isSubagentChild: false,
+              runId: dispatchedRunId,
+              outcome: "completed",
+            });
+
+            const raceSummary = yield* Fiber.join(raceFiber);
+            const promoted = yield* service.promoteWinner({
+              raceId: raceSummary.raceId,
+              winnerThreadId: raceSummary.recommendedWinnerThreadId!,
+            });
+            expect(promoted.promoted).toBe(true);
+            expect(yield* fs.exists(path.join(repoDir, "feature.txt"))).toBe(true);
+          }).pipe(Effect.provide(fullLayer));
+        }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+      ),
+  );
 });

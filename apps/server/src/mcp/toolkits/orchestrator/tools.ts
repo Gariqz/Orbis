@@ -1,4 +1,6 @@
 import {
+  HarnessRaceSummary,
+  HarnessRunKind,
   OrchestratorMcpCapabilitiesInput,
   OrchestratorMcpCapabilitiesResult,
   OrchestrationV2StopWorkflowInput,
@@ -36,6 +38,9 @@ import {
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadWaitInput,
   OrchestratorMcpThreadWaitResult,
+  ProjectId,
+  RuntimeMode,
+  ThreadId,
   ThreadMetadataMcpUpdateInput,
   ThreadMetadataMcpUpdateResult,
   TrimmedNonEmptyString,
@@ -381,6 +386,98 @@ const EnvironmentUnlinkTool = Tool.make("t3_environment_unlink", {
   .annotate(Tool.Idempotent, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileLinksOff);
 
+const HarnessPipelineTool = Tool.make("t3_harness_pipeline", {
+  description: "Run a multi-stage role pipeline with verification gates.",
+  parameters: Schema.Struct({
+    projectId: Schema.optional(ProjectId),
+    pipelineId: TrimmedNonEmptyString,
+    prompt: TrimmedNonEmptyString,
+    parentThreadId: Schema.optional(ThreadId),
+    cwd: Schema.optional(TrimmedNonEmptyString),
+    baseRef: Schema.optional(TrimmedNonEmptyString),
+    runVerificationBetweenBuildAndReview: Schema.optional(Schema.Boolean),
+  }),
+  success: Schema.Struct({
+    kind: HarnessRunKind,
+    pipelineId: Schema.String,
+    projectId: ProjectId,
+    parentThreadId: Schema.NullOr(ThreadId),
+    passed: Schema.Boolean,
+    finalSummary: Schema.String,
+    stages: Schema.Array(
+      Schema.Struct({
+        stageIndex: Schema.Int,
+        interactionMode: Schema.Literals(["plan", "default"]),
+        roles: Schema.Array(Schema.String),
+        stageSummary: Schema.String,
+        dispatches: Schema.Array(
+          Schema.Struct({
+            threadId: ThreadId,
+            roleId: Schema.String,
+            summary: Schema.String,
+            ok: Schema.Boolean,
+            error: Schema.optional(Schema.NullOr(Schema.String)),
+          }),
+        ),
+      }),
+    ),
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Run harness role pipeline")
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+const ModelRaceTool = Tool.make("t3_model_race", {
+  description: "Race multiple model candidates in isolated worktrees and score verification gates.",
+  parameters: Schema.Struct({
+    raceId: Schema.optional(TrimmedNonEmptyString),
+    projectId: Schema.optional(ProjectId),
+    prompt: TrimmedNonEmptyString,
+    baseRef: Schema.optional(TrimmedNonEmptyString),
+    candidates: Schema.Array(
+      Schema.Struct({
+        candidateId: Schema.optional(TrimmedNonEmptyString),
+        providerInstanceId: TrimmedNonEmptyString,
+        model: TrimmedNonEmptyString,
+        runtimeMode: Schema.optional(RuntimeMode),
+      }),
+    ).check(Schema.isMinLength(1), Schema.isMaxLength(8)),
+  }),
+  success: HarnessRaceSummary,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Run model race")
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+const PromoteRaceWinnerTool = Tool.make("t3_promote_race_winner", {
+  description: "Promote a winning model race branch into the target workspace.",
+  parameters: Schema.Struct({
+    raceId: TrimmedNonEmptyString,
+    winnerThreadId: ThreadId,
+  }),
+  success: Schema.Struct({
+    raceId: Schema.String,
+    winnerThreadId: ThreadId,
+    branch: Schema.NullOr(Schema.String),
+    worktreePath: Schema.NullOr(Schema.String),
+    promoted: Schema.Boolean,
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Promote race winner")
+  .annotate(Tool.Destructive, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
 export const OrchestratorToolkit = Toolkit.make(
   OrchestratorCapabilitiesTool,
   DelegateTaskTool,
@@ -403,4 +500,7 @@ export const OrchestratorToolkit = Toolkit.make(
   EnvironmentLinkTool,
   EnvironmentUnlinkTool,
   ThreadHandoffTool,
+  HarnessPipelineTool,
+  ModelRaceTool,
+  PromoteRaceWinnerTool,
 );

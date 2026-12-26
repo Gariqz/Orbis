@@ -161,8 +161,23 @@ export function shouldBundleNode(
 ) {
   return (
     !noBundleNodeFlag &&
-    (bundleNodeFlag || ((platform === "win32" || platform === "darwin") && envValue !== "0"))
+    (bundleNodeFlag ||
+      envValue === "1" ||
+      ((platform === "win32" || platform === "darwin") && envValue !== "0"))
   );
+}
+
+export function rustTargetTriple(platform, targetArch) {
+  if (platform === "win32") {
+    return targetArch === "arm64" ? "aarch64-pc-windows-msvc" : "x86_64-pc-windows-msvc";
+  }
+  if (platform === "darwin") {
+    return targetArch === "arm64" ? "aarch64-apple-darwin" : "x86_64-apple-darwin";
+  }
+  if (platform === "linux") {
+    return targetArch === "arm64" ? "aarch64-unknown-linux-gnu" : "x86_64-unknown-linux-gnu";
+  }
+  return null;
 }
 
 export function readPeMachine(filePath) {
@@ -752,16 +767,10 @@ function main() {
   const monitorBinaryName =
     platform === "win32" ? "t3-resource-monitor.exe" : "t3-resource-monitor";
   const monitorTargetDir = NodePath.join(repoRoot, "native", "resource-monitor", "target");
+  const targetTriple = rustTargetTriple(platform, targetArch);
   const monitorCandidates = [
-    ...(platform === "win32"
-      ? [
-          NodePath.join(
-            monitorTargetDir,
-            targetArch === "arm64" ? "aarch64-pc-windows-msvc" : "x86_64-pc-windows-msvc",
-            "release",
-            monitorBinaryName,
-          ),
-        ]
+    ...(targetTriple
+      ? [NodePath.join(monitorTargetDir, targetTriple, "release", monitorBinaryName)]
       : []),
     NodePath.join(monitorTargetDir, "release", monitorBinaryName),
   ];

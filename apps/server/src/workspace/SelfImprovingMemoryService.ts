@@ -2,7 +2,8 @@ import {
   MemoryConsolidateInput,
   type MemoryConsolidateResult,
   MemoryProposal,
-  type MemoryProposalKind,
+  MemoryProposalConfidence,
+  MemoryProposalKind,
   MemoryProposalResolveInput,
   type MemoryProposalResolveResult,
   type MemoryProposalsListResult,
@@ -11,7 +12,9 @@ import {
   type MemoryScope,
   MemoryServiceError,
   type MemorySnippet,
+  type ModelSelection,
   type ProjectId,
+  type RunId,
   type ThreadId,
   type UserStyleProfile,
 } from "@t3tools/contracts";
@@ -62,10 +65,12 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
 
+import * as ServerConfig from "../config.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import type * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as SkillForgeService from "./SkillForgeService.ts";
 
 const MAX_SQLITE_VAULT_FILES = 5_000;
@@ -156,6 +161,171 @@ interface RecallStatsEntry {
   readonly lastRecalledAt: string;
 }
 
+const MAX_PROPOSAL_DISTILL_MESSAGES = 24;
+const MAX_INJECTED_SKILL_TRACKED_THREADS = 500;
+const EVAL_CAPTURE_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const PROGRESSIVE_SKILL_LINE_RE = /^- ([a-z0-9-]+) \(/gm;
+
+const DistilledProposalItemSchema = Schema.Struct({
+  kind: MemoryProposalKind,
+  title: Schema.String,
+  content: Schema.String,
+  confidence: Schema.optional(MemoryProposalConfidence),
+});
+const decodeDistilledProposalArray = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Array(DistilledProposalItemSchema)),
+);
+
+function extractJsonArraySlice(raw: string): string {
+  const trimmed = raw
+    .trim()
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+  const start = trimmed.indexOf("[");
+  const end = trimmed.lastIndexOf("]");
+  if (start >= 0 && end > start) {
+    return trimmed.slice(start, end + 1);
+  }
+  return trimmed;
+}
+
+export interface TextGenMemoryDistillerInput {
+  readonly textGeneration: Pick<
+    TextGeneration.TextGeneration["Service"],
+    "generateTranscriptionPostProcessing"
+  >;
+  readonly getModelSelection: () => Effect.Effect<ModelSelection | null | undefined>;
+  readonly cwd?: string | undefined;
+}
+
+/**
+ * Wraps `TextGeneration.generateTranscriptionPostProcessing` into a `MemoryDistiller`
+ * hook for LLM-assisted memory distillation with secret redaction and safe JSON fallback.
+ */
+export function makeTextGenMemoryDistiller(deps: TextGenMemoryDistillerInput): MemoryDistiller {
+  return (input) =>
+    Effect.gen(function* () {
+      const modelSelection = yield* deps.getModelSelection();
+      if (!modelSelection) {
+        return [];
+      }
+
+      const transcriptBlock = input.messages
+        .slice(-MAX_PROPOSAL_DISTILL_MESSAGES)
+        .map((msg) => `[${msg.role}]: ${truncateMemoryExcerpt(redactMemorySecrets(msg.text), 400)}`)
+        .join("\n");
+
+      const evidenceParts: string[] = [];
+      if (input.evidence?.failedCommands && input.evidence.failedCommands.length > 0) {
+        evidenceParts.push(
+          `Failed commands: ${input.evidence.failedCommands
+            .slice(0, 4)
+            .map(
+              (c) =>
+                `${redactMemorySecrets(c.command)} (${redactMemorySecrets(c.errorExcerpt ?? "")})`,
+            )
+            .join("; ")}`,
+        );
+      }
+      if (input.evidence?.recoveredCommands && input.evidence.recoveredCommands.length > 0) {
+        evidenceParts.push(
+          `Recovered commands: ${input.evidence.recoveredCommands
+            .slice(0, 4)
+            .map((c) => redactMemorySecrets(c.command))
+            .join("; ")}`,
+        );
+      }
+      if (input.evidence?.failureSummary) {
+        evidenceParts.push(
+          `Failure summary: ${redactMemorySecrets(input.evidence.failureSummary)}`,
+        );
+      }
+
+      const existingHints = input.existingCorpus
+        .slice(0, 8)
+        .map((item) => truncateMemoryExcerpt(redactMemorySecrets(item), 120))
+        .join("\n");
+
+      const prompt = [
+        `Distill up to 4 high-signal, non-duplicate memory proposals for project "${input.projectName}".`,
+        'Return ONLY a JSON object {"transcription": "<json array>"} where the transcription string is a JSON array of objects with fields:',
+        `{"kind":"preference"|"decision"|"pitfall"|"journal"|"skill","title":"short title","content":"concise actionable lesson","confidence":"high"|"medium"|"low"}`,
+        "Do not include secrets, tokens, or redundant items already in existing memory.",
+        transcriptBlock.length > 0 ? `Transcript:\n${transcriptBlock}` : "",
+        evidenceParts.length > 0 ? `Evidence:\n${evidenceParts.join("\n")}` : "",
+        existingHints.length > 0 ? `Existing memory excerpts:\n${existingHints}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+
+      const generated = yield* deps.textGeneration.generateTranscriptionPostProcessing({
+        cwd: deps.cwd ?? ".",
+        prompt,
+        modelSelection,
+      });
+
+      const parsedOpt = decodeDistilledProposalArray(
+        extractJsonArraySlice(generated.transcription),
+      );
+      if (Option.isNone(parsedOpt)) {
+        return [];
+      }
+
+      const dateYmd = input.dateIso.slice(0, 10);
+      const proposals: MemoryProposal[] = [];
+      for (const item of parsedOpt.value.slice(0, 6)) {
+        const cleanTitle = redactMemorySecrets(item.title).trim();
+        const cleanContent = redactMemorySecrets(item.content).trim();
+        if (cleanTitle.length === 0 || cleanContent.length === 0) continue;
+        const targetFile = resolveTargetFileForMemoryProposal({
+          kind: item.kind,
+          projectName: input.projectName,
+          dateYmd,
+          title: cleanTitle,
+        });
+        const scope: MemoryScope =
+          item.kind === "skill" ? "skill" : item.kind === "preference" ? "global" : "project";
+        const id = `mem-${hashMemoryContent(`${item.kind}:${targetFile}:${cleanTitle.toLowerCase()}:${cleanContent.toLowerCase()}`).slice(0, 8)}`;
+        proposals.push({
+          id,
+          kind: item.kind,
+          title: cleanTitle,
+          content: cleanContent,
+          targetFile,
+          sourceThreadId: input.threadId,
+          createdAt: input.dateIso,
+          confidence: item.confidence ?? "medium",
+          scope,
+        });
+      }
+      return proposals;
+    });
+}
+
+const CapturedEvalCaseSchema = Schema.Struct({
+  id: Schema.String,
+  capturedAt: Schema.String,
+  threadId: Schema.String,
+  runId: Schema.NullOr(Schema.String),
+  symptom: Schema.String,
+  sanitizedPrompt: Schema.String,
+  expectedChecks: Schema.Array(Schema.String),
+});
+const encodeCapturedEvalCaseJson = Schema.encodeUnknownEffect(
+  Schema.fromJsonString(CapturedEvalCaseSchema),
+);
+
+export interface EvalCaptureOptions {
+  readonly symptom?: string | undefined;
+  readonly expectedChecks?: ReadonlyArray<string> | undefined;
+}
+
+export interface EvalCaptureResult {
+  readonly written: boolean;
+  readonly filePath: string | null;
+}
+
 export class SelfImprovingMemoryService extends Context.Service<
   SelfImprovingMemoryService,
   {
@@ -178,6 +348,11 @@ export class SelfImprovingMemoryService extends Context.Service<
     readonly resolveProposal: (
       input: MemoryProposalResolveInput,
     ) => Effect.Effect<MemoryProposalResolveResult, MemoryServiceError>;
+    readonly captureEvalCase: (
+      threadId: ThreadId,
+      runId: RunId | null,
+      options?: EvalCaptureOptions,
+    ) => Effect.Effect<EvalCaptureResult, MemoryServiceError>;
     readonly startMilestoneSubscriber: Effect.Effect<void, never, Scope.Scope>;
   }
 >()("t3/workspace/SelfImprovingMemoryService") {}
@@ -307,10 +482,12 @@ const make = Effect.fn("SelfImprovingMemoryService.make")(function* (
   const maybeProjectStore = yield* Effect.serviceOption(ProjectStore.ProjectStoreV2);
   const maybeSql = yield* Effect.serviceOption(SqlClient.SqlClient);
   const maybeSkillForge = yield* Effect.serviceOption(SkillForgeService.SkillForgeService);
+  const maybeServerConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
 
   const writeSemaphore = yield* Semaphore.make(1);
   const syncSemaphore = yield* Semaphore.make(1);
   const lastConsolidatedByThread = new Map<string, number>();
+  const injectedSkillSlugsByThread = new Map<string, ReadonlyArray<string>>();
   const fallbackFileCache = new Map<string, Map<string, CachedFallbackFile>>();
   const fallbackRecallStats = new Map<string, RecallStatsEntry>();
 
@@ -1221,6 +1398,22 @@ const make = Effect.fn("SelfImprovingMemoryService.make")(function* (
         return input.text;
       }
 
+      if (input.threadId !== undefined) {
+        const slugs: string[] = [];
+        for (const match of maybeResult.value.formattedContext.matchAll(
+          PROGRESSIVE_SKILL_LINE_RE,
+        )) {
+          if (match[1]) slugs.push(match[1]);
+        }
+        if (slugs.length > 0) {
+          if (injectedSkillSlugsByThread.size >= MAX_INJECTED_SKILL_TRACKED_THREADS) {
+            const oldestKey = injectedSkillSlugsByThread.keys().next().value;
+            if (oldestKey !== undefined) injectedSkillSlugsByThread.delete(oldestKey);
+          }
+          injectedSkillSlugsByThread.set(input.threadId, slugs);
+        }
+      }
+
       return `${maybeResult.value.formattedContext}\n\n${input.text}`;
     });
 
@@ -1251,9 +1444,12 @@ const make = Effect.fn("SelfImprovingMemoryService.make")(function* (
     return corpus;
   });
 
-  const consolidateThread: SelfImprovingMemoryService["Service"]["consolidateThread"] = Effect.fn(
-    "SelfImprovingMemoryService.consolidateThread",
-  )(function* (input) {
+  const consolidateThreadInternal = Effect.fn(
+    "SelfImprovingMemoryService.consolidateThreadInternal",
+  )(function* (
+    input: MemoryConsolidateInput,
+    failureContext?: { readonly summary?: string | undefined },
+  ): Effect.fn.Return<MemoryConsolidateResult, MemoryServiceError> {
     const decoded = yield* decodeMemoryConsolidateInput(input).pipe(
       Effect.mapError((error) => toMemoryServiceError("Invalid memory consolidate input.", error)),
     );
@@ -1305,7 +1501,10 @@ const make = Effect.fn("SelfImprovingMemoryService.make")(function* (
     }
 
     const transcript = yield* readTranscript(decoded.threadId);
-    if (transcript === null || transcript.messages.length === 0) {
+    if (
+      transcript === null ||
+      (transcript.messages.length === 0 && !failureContext?.summary && !transcript.evidence)
+    ) {
       return {
         mode: requestedMode,
         extractedCount: 0,
@@ -1327,7 +1526,7 @@ const make = Effect.fn("SelfImprovingMemoryService.make")(function* (
     const userTurnCount = transcript.messages.filter(
       (message) => message.role === "user" && message.text.trim().length > 0,
     ).length;
-    if (userTurnCount < minTurns) {
+    if (failureContext === undefined && userTurnCount < minTurns) {
       return {
         mode,
         extractedCount: 0,
@@ -1336,6 +1535,14 @@ const make = Effect.fn("SelfImprovingMemoryService.make")(function* (
         skippedReason: `Thread has ${userTurnCount} user turn(s), below minimum ${minTurns}.`,
       };
     }
+
+    const effectiveEvidence: MemoryRunEvidenceSummary | undefined =
+      failureContext?.summary && failureContext.summary.trim().length > 0
+        ? {
+            ...transcript.evidence,
+            failureSummary: failureContext.summary.trim(),
+          }
+        : transcript.evidence;
 
     const now = yield* DateTime.now;
     const dateIso = DateTime.formatIso(now);
@@ -1387,7 +1594,7 @@ const make = Effect.fn("SelfImprovingMemoryService.make")(function* (
               threadId: decoded.threadId,
               dateIso,
               messages: transcript.messages,
-              evidence: transcript.evidence,
+              evidence: effectiveEvidence,
               existingCorpus,
             }),
           );
@@ -1421,7 +1628,7 @@ const make = Effect.fn("SelfImprovingMemoryService.make")(function* (
             dateIso,
             redactSecrets: pm.redactSecrets,
             existingCorpus,
-            evidence: transcript.evidence,
+            evidence: effectiveEvidence,
             enableSkillCrystallization: pm.enableSkillCrystallization,
           });
         }
@@ -1524,6 +1731,12 @@ const make = Effect.fn("SelfImprovingMemoryService.make")(function* (
         };
       }),
     );
+  });
+
+  const consolidateThread: SelfImprovingMemoryService["Service"]["consolidateThread"] = Effect.fn(
+    "SelfImprovingMemoryService.consolidateThread",
+  )(function* (input) {
+    return yield* consolidateThreadInternal(input);
   });
 
   const saveMemory: SelfImprovingMemoryService["Service"]["saveMemory"] = Effect.fn(
@@ -1711,27 +1924,201 @@ const make = Effect.fn("SelfImprovingMemoryService.make")(function* (
     );
   });
 
+  const resolveEvalCaptureBaseDir = Effect.fn(
+    "SelfImprovingMemoryService.resolveEvalCaptureBaseDir",
+  )(function* (): Effect.fn.Return<string | null> {
+    if (Option.isSome(maybeServerConfig)) {
+      const stateRoot = path.resolve(maybeServerConfig.value.stateDir);
+      const info = yield* fs.lstat(stateRoot).pipe(Effect.orElseSucceed(() => null));
+      if (info !== null && info.type === "Directory") {
+        return stateRoot;
+      }
+    }
+    const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
+    if (settings !== null) {
+      const vaultRoot = yield* checkVaultDirectory(settings.projectMemory.obsidianVaultPath);
+      if (vaultRoot !== null) {
+        return vaultRoot;
+      }
+    }
+    return null;
+  });
+
+  const captureEvalCase: SelfImprovingMemoryService["Service"]["captureEvalCase"] = Effect.fn(
+    "SelfImprovingMemoryService.captureEvalCase",
+  )(function* (threadId, runId, evalOptions) {
+    const baseDir = yield* resolveEvalCaptureBaseDir();
+    if (baseDir === null) {
+      return { written: false, filePath: null };
+    }
+
+    const now = yield* DateTime.now;
+    const capturedAt = DateTime.formatIso(DateTime.toUtc(now));
+    const dateYmd = capturedAt.slice(0, 10);
+    if (!EVAL_CAPTURE_DATE_RE.test(dateYmd)) {
+      return yield* new MemoryServiceError({
+        message: `Invalid eval capture date "${dateYmd}".`,
+      });
+    }
+
+    const relPath = `evals/captured/${dateYmd}.ndjson`;
+    const targetPath = yield* assertSafeWriteTarget(baseDir, relPath);
+    const transcript = yield* readTranscript(threadId);
+
+    const rawPrompt =
+      transcript?.messages
+        .filter((msg) => msg.role === "user" && msg.text.trim().length > 0)
+        .map((msg) => msg.text.trim())
+        .slice(-2)
+        .join("\n") ?? "";
+    const sanitizedPrompt = redactMemorySecrets(rawPrompt).trim().slice(0, 1200);
+
+    const failedCommand = transcript?.evidence?.failedCommands?.[0];
+    const lastAssistant = transcript?.messages
+      .slice()
+      .reverse()
+      .find((msg) => msg.role === "assistant" && msg.text.trim().length > 0);
+    const rawSymptom =
+      evalOptions?.symptom?.trim() ||
+      (failedCommand
+        ? `Command \`${failedCommand.command}\` failed${failedCommand.errorExcerpt ? `: ${failedCommand.errorExcerpt}` : ""}`
+        : lastAssistant
+          ? truncateMemoryExcerpt(lastAssistant.text, 240)
+          : "Run failed or verification exhausted");
+    const symptom = redactMemorySecrets(rawSymptom).trim();
+
+    const checkSet = new Set<string>();
+    for (const check of evalOptions?.expectedChecks ?? []) {
+      const cleaned = redactMemorySecrets(check).trim();
+      if (cleaned.length > 0) checkSet.add(cleaned);
+    }
+    for (const cmd of transcript?.evidence?.failedCommands ?? []) {
+      const cleaned = redactMemorySecrets(cmd.command).trim();
+      if (cleaned.length > 0) checkSet.add(cleaned);
+    }
+    for (const cmd of transcript?.evidence?.passedCommands ?? []) {
+      const cleaned = redactMemorySecrets(cmd).trim();
+      if (cleaned.length > 0) checkSet.add(cleaned);
+    }
+    const expectedChecks = Array.from(checkSet).slice(0, 8);
+
+    const id = `eval-${hashMemoryContent(`${threadId}\0${runId ?? "none"}\0${capturedAt}`).slice(0, 12)}`;
+    const encoded = yield* encodeCapturedEvalCaseJson({
+      id,
+      capturedAt,
+      threadId,
+      runId: runId ?? null,
+      symptom,
+      sanitizedPrompt,
+      expectedChecks,
+    }).pipe(
+      Effect.mapError((error) =>
+        toMemoryServiceError("Failed to encode captured eval case.", error),
+      ),
+    );
+    const line = `${encoded}\n`;
+
+    yield* writeSemaphore.withPermits(1)(
+      Effect.gen(function* () {
+        const verifiedPath = yield* assertSafeWriteTarget(baseDir, relPath);
+        const existing = (yield* readFileIfExists(verifiedPath)) ?? "";
+        yield* writeVaultFileAtomically(verifiedPath, `${existing}${line}`).pipe(
+          Effect.mapError((error) =>
+            toMemoryServiceError("Failed to write captured eval case.", error),
+          ),
+        );
+      }),
+    );
+
+    return { written: true, filePath: targetPath };
+  });
+
   const startMilestoneSubscriber: SelfImprovingMemoryService["Service"]["startMilestoneSubscriber"] =
     Effect.gen(function* () {
-      const events = yield* milestoneHub.subscribe({ types: ["thread.run_settled"] });
+      const events = yield* milestoneHub.subscribe({
+        types: ["thread.run_settled", "verification.exhausted"],
+      });
       yield* events.pipe(
         Stream.runForEach((event) => {
-          if (event.type !== "thread.run_settled" || event.outcome !== "completed") {
-            return Effect.void;
-          }
           const threadId = event.threadId;
           if (threadId === null) {
             return Effect.void;
           }
-          return Effect.gen(function* () {
-            const nowMs = yield* Clock.currentTimeMillis;
-            const lastMs = lastConsolidatedByThread.get(threadId);
-            if (lastMs !== undefined && nowMs - lastMs < CONSOLIDATION_COOLDOWN_MS) {
-              return;
+
+          if (event.type === "thread.run_settled") {
+            if (event.outcome !== "completed" && event.outcome !== "failed") {
+              return Effect.void;
             }
-            lastConsolidatedByThread.set(threadId, nowMs);
-            yield* consolidateThread({ threadId }).pipe(Effect.ignore, Effect.forkScoped);
-          });
+            const isFailure = event.outcome === "failed";
+            return Effect.gen(function* () {
+              const trackedSlugs = injectedSkillSlugsByThread.get(threadId) ?? [];
+              if (Option.isSome(maybeSkillForge) && trackedSlugs.length > 0) {
+                for (const slug of trackedSlugs) {
+                  if (isFailure) {
+                    yield* maybeSkillForge.value
+                      .recordSkillOutcome(slug, "rollback", {
+                        correctionNote:
+                          "Run settled with failed outcome; verify prerequisites and checks.",
+                      })
+                      .pipe(Effect.ignore);
+                  } else {
+                    yield* maybeSkillForge.value
+                      .recordSkillOutcome(slug, "success")
+                      .pipe(Effect.ignore);
+                  }
+                }
+              }
+
+              const nowMs = yield* Clock.currentTimeMillis;
+              const cooldownKey = isFailure ? `${threadId}:failure` : `${threadId}:completed`;
+              const lastMs = lastConsolidatedByThread.get(cooldownKey);
+              if (lastMs === undefined || nowMs - lastMs >= CONSOLIDATION_COOLDOWN_MS) {
+                lastConsolidatedByThread.set(cooldownKey, nowMs);
+                yield* consolidateThreadInternal(
+                  { threadId },
+                  isFailure ? { summary: "Thread run failed." } : undefined,
+                ).pipe(Effect.ignore, Effect.forkScoped);
+              }
+              if (isFailure) {
+                yield* captureEvalCase(threadId, event.runId).pipe(
+                  Effect.ignore,
+                  Effect.forkScoped,
+                );
+              }
+            });
+          }
+
+          if (event.type === "verification.exhausted") {
+            const summary =
+              event.summary?.trim() || `Verification exhausted after ${event.attempts} attempt(s).`;
+            return Effect.gen(function* () {
+              const trackedSlugs = injectedSkillSlugsByThread.get(threadId) ?? [];
+              if (Option.isSome(maybeSkillForge) && trackedSlugs.length > 0) {
+                for (const slug of trackedSlugs) {
+                  yield* maybeSkillForge.value
+                    .recordSkillOutcome(slug, "rollback", { correctionNote: summary })
+                    .pipe(Effect.ignore);
+                }
+              }
+
+              const nowMs = yield* Clock.currentTimeMillis;
+              const cooldownKey = `${threadId}:failure`;
+              const lastMs = lastConsolidatedByThread.get(cooldownKey);
+              if (lastMs === undefined || nowMs - lastMs >= CONSOLIDATION_COOLDOWN_MS) {
+                lastConsolidatedByThread.set(cooldownKey, nowMs);
+                yield* consolidateThreadInternal({ threadId }, { summary }).pipe(
+                  Effect.ignore,
+                  Effect.forkScoped,
+                );
+              }
+              yield* captureEvalCase(threadId, event.runId, { symptom: summary }).pipe(
+                Effect.ignore,
+                Effect.forkScoped,
+              );
+            });
+          }
+
+          return Effect.void;
         }),
         Effect.forkScoped,
       );
@@ -1744,6 +2131,7 @@ const make = Effect.fn("SelfImprovingMemoryService.make")(function* (
     saveMemory,
     listProposals,
     resolveProposal,
+    captureEvalCase,
     startMilestoneSubscriber,
   });
 });
@@ -1759,5 +2147,3 @@ export const makeLayerWithTranscriptReader = (
   | FileSystem.FileSystem
   | Path.Path
 > => Layer.effect(SelfImprovingMemoryService, make(transcriptReader, options));
-
-export const layer = makeLayerWithTranscriptReader();

@@ -5878,6 +5878,10 @@
   "e3da1d6d6694b748": "Gruppera efter repo",
   "36831bc0db6942ef": "Gruppera efter sökväg till repo",
   "8d8e2265dc1a2795": "Håll isär",
+  "273dd0a74077f8a0": "Ollama",
+  "cf392e12319a9226": "LM Studio",
+  "d0be0d1ad7666586": "MLX (mlx_lm.server)",
+  "11c30438fb2271ad": "llama.cpp (llama-server)",
   "9540ac14fc2ed0ee": "Anpassad (OpenAI-kompatibel)",
   "ad2f325760285323": [
     "Färgen för ”",
@@ -9882,7 +9886,19 @@
   "cd358c393d027b01": "Inga färdigheter hittades. Prova / för att bläddra bland leverantörens kommandon.",
   "9b58ae686ab3c847": "Inga matchande filer eller mappar.",
   "c073826b4a985c97": "Inget matchande kommando.",
+  "0e41d5b23fff4d46": "Instruktioner",
+  "1cef9cac3afdc8e1": "Minne och skills",
+  "d214ea6f26024cf5": "Överlämning",
+  "fb66cc58552f8b35": "Verktygsutdata",
   "e3bac3a65105c1e0": ["Context budget: ", ["percent"], "% used"],
+  "8d37779c7b5717ac": [
+    "Cache ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "%"
+  ],
   "40adfc70cce91c81": "Context budget",
   "e888395725d21116": [
     {
@@ -9891,6 +9907,9 @@
     },
     "% used"
   ],
+  "b39022a9afbc0426": "Hög risk för kontextförsämring",
+  "599a9cf860472f8d": "Förhöjd risk för kontextförsämring",
+  "268e7eea130b04c3": "Kontextkällor",
   "4441f3b4947dc9f1": "Used / limit",
   "d6c6785efcb57d23": "Remaining",
   "89e4f55f2e81f88a": [
@@ -9900,6 +9919,7 @@
     },
     " tokens"
   ],
+  "815efa2eddf408c8": "Ren överlämning",
   "bb131215712faa48": "Compact context",
   "4d6e99a8f2d89906": "Öppna leverantörsinställningar",
   "4a2910e1cc245da8": "Ingen leverantör tillgänglig",
@@ -16706,6 +16726,8 @@
   "eb8e294106f693fc": "Connect an environment to configure command, file-write, and network guardrails.",
   "0b949b51564086d4": "Enforce autonomy guardrails",
   "752b7961ffca2f93": "Evaluate shell commands, file writes, and outbound HTTP calls against workspace guardrails during autonomous runs.",
+  "54244e00a6ad52eb": "Sandlådeläge för körning",
+  "387fb97c3a350e4b": "Begränsar autonoma skal- och verifieringskommandon till arbetsytans katalog med OS-sandlådan när den är tillgänglig.",
   "f1b60bbef209561b": "Deny command patterns",
   "33944c843999e6bb": "Shell commands matching these patterns are blocked automatically without running.",
   "264c03ca78353191": "e.g. rm -rf /, git push --force, curl * | sh",
@@ -16721,6 +16743,8 @@
   "f9b890f7bef57d9d": "Block private-network HTTP",
   "101bccbb57151558": "Prevent autonomous HTTP requests to loopback, link-local, or private RFC1918 addresses.",
   "2c5c798252f91fdc": "Lägg till",
+  "7bd8f673d1ab928a": "Arbetsyte-sandlåda (Rekommenderas)",
+  "11921b9f137c44f8": "Obegränsat",
   "61918b75e76d6335": "Balanserad",
   "60be730d7d5032dc": "Prestanda",
   "1cf82eac83527dee": "Batterisparläge",
@@ -18373,6 +18397,13 @@
   "b7088cd1c566d9c9": "Replace",
   "48d9e67ad54218f8": "Appends non-duplicate roles, gates, and files.",
   "35876a54044f0cbd": "Replaces roles, gates, model pair, and files while keeping local vault path.",
+  "8c347ea32b028a25": "Bekräfta ändringar i importerat harness-paket",
+  "2bbfe7c4e0c99f7a": "Det här paketet uppdaterar körningskommandon, agentinstruktioner eller automatiska minnesregler. Granska ändringarna nedan innan du tillämpar.",
+  "76cc5c45ff85ee48": "Verifieringskommandon",
+  "9ee5e4417046bbc0": "Instruktioner för agentroller",
+  "34f0a2d7d112521a": "Läge för självförbättring av projektminne: auto-apply",
+  "604800f465cb67d5": "Extraherade minnesuppdateringar skrivs automatiskt utan manuell granskning.",
+  "e33d42a492e6ca4a": "Bekräfta och tillämpa paket",
   "ec945e1cbd91d3da": "Agent roles",
   "675b40ed14ec68cd": "Plan / Build pair",
   "75730918eb6cc621": "Verification gates",
@@ -22719,7 +22750,6 @@
   "4aff6a945816a99f": "Namn och termer som ska stavas på ditt sätt, sparade på den här enheten.",
   "745975a3581da25c": "Rensa transkriptioner",
   "5d9225bd1bc83965": "Av som standard. Skickar transkriptionen och närliggande utkasttext, aldrig ljud, till rensningsmodellen.",
-  "0e41d5b23fff4d46": "Instruktioner",
   "ce53e96e7b145637": "Dina egna instruktioner för rensning.",
   "0c21176a74dca79a": "Rätta skiljetecken, siffror, listor och muntliga rättelser.",
   "4ce02140c8e4c830": "Instruktioner för rensning",

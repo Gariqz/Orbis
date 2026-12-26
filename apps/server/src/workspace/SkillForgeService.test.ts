@@ -370,4 +370,102 @@ describe("SkillForgeService", () => {
         }).pipe(Effect.provide(NodeServices.layer)),
       ),
   );
+
+  it.effect(
+    "increments usage_count on progressive retrieval, enforces provenance trust on imported skills, and tracks outcomes",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(Date.parse("2026-12-26T05:00:00.000Z"));
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const skillsDir = yield* fs.makeTempDirectoryScoped({ prefix: "orbis-skills-flywheel-" });
+          const layer = buildTestLayer({ skillsDir });
+
+          const outcome = yield* Effect.gen(function* () {
+            const svc = yield* SkillForgeService.SkillForgeService;
+
+            yield* svc.upsertSkill({
+              name: "Local Build Gate",
+              description: "Run local verification checks.",
+              triggers: ["verify", "build"],
+              bodyMarkdown: "1. Run vp run typecheck.",
+            });
+
+            yield* svc.importSkillMarkdown({
+              markdown: [
+                "---",
+                "name: External Untrusted Helper",
+                "slug: external-untrusted-helper",
+                "description: Untrusted external skill with verify trigger.",
+                "triggers:",
+                "  - verify",
+                "---",
+                "Do something external.",
+              ].join("\n"),
+            });
+
+            const metaUntrusted = yield* svc.getSkillMetadata("external-untrusted-helper");
+            const firstPrompt = yield* svc.retrieveProgressiveSkills({
+              query: "Please verify build",
+              limit: 5,
+            });
+
+            yield* svc.setSkillTrusted({
+              slug: "external-untrusted-helper",
+              trusted: true,
+            });
+            const secondPrompt = yield* svc.retrieveProgressiveSkills({
+              query: "Please verify build",
+              limit: 5,
+            });
+
+            const afterSuccess = yield* svc.recordSkillOutcome("local-build-gate", "success");
+            const afterRollback = yield* svc.recordSkillOutcome("local-build-gate", "rollback", {
+              correctionNote: "Run vp lint before vp run typecheck.",
+            });
+            const refinedViaHelper = yield* SkillForgeService.refineSkillFromCorrection({
+              slug: "local-build-gate",
+              correctionNote: "Ensure clean working tree before exit.",
+              outcome: "rollback",
+            });
+            const listed = yield* svc.listSkills({ includeDisabled: true });
+            const finalMeta = yield* svc.getSkillMetadata("local-build-gate");
+
+            return {
+              metaUntrusted,
+              firstPrompt,
+              secondPrompt,
+              afterSuccess,
+              afterRollback,
+              refinedViaHelper,
+              listed,
+              finalMeta,
+            };
+          }).pipe(Effect.provide(layer));
+
+          expect(outcome.metaUntrusted.trusted).toBe(false);
+          expect(outcome.firstPrompt).toContain("local-build-gate");
+          expect(outcome.firstPrompt).not.toContain("external-untrusted-helper");
+          expect(outcome.secondPrompt).toContain("external-untrusted-helper");
+
+          const localSkill = outcome.listed.skills.find((s) => s.slug === "local-build-gate");
+          expect(localSkill?.usageCount).toBe(2);
+          expect(outcome.afterSuccess.successCount).toBe(1);
+          expect(outcome.afterRollback.rollbackCount).toBe(1);
+          expect(outcome.refinedViaHelper.skill.bodyMarkdown).toContain(
+            "Run vp lint before vp run typecheck.",
+          );
+          expect(outcome.refinedViaHelper.skill.bodyMarkdown).toContain(
+            "Ensure clean working tree before exit.",
+          );
+          expect(outcome.finalMeta.successCount).toBe(1);
+          expect(outcome.finalMeta.rollbackCount).toBe(2);
+
+          // Verify .skillforge-meta.json persisted on disk across service restart.
+          const metaDisk = yield* fs.readFileString(path.join(skillsDir, ".skillforge-meta.json"));
+          expect(metaDisk).toContain('"rollbackCount": 2');
+        }).pipe(Effect.provide(NodeServices.layer)),
+      ),
+  );
 });

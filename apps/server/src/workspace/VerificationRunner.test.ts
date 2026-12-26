@@ -1,4 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { decodePngRgba, encodeRgbaPng } from "@t3tools/shared/visualDiff";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -1118,6 +1119,49 @@ it.layer(NodeServices.layer)("VerificationRunner autonomy policy and symlink con
       expect(Number.isInteger(grandchildPid)).toBe(true);
       expect(isProcessAlive(grandchildPid)).toBe(false);
     }),
+  );
+
+  it.effect(
+    "strips secret host environment variables and still runs shell gates under default workspace-write",
+    () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir();
+        const result = yield* Effect.gen(function* () {
+          const runner = yield* VerificationRunner.VerificationRunner;
+          return yield* runner.runGates({
+            cwd,
+            commands: [
+              {
+                id: "env-scrub-check",
+                label: "Env scrub check",
+                command:
+                  'node -e "console.log(JSON.stringify({ pathSet: Boolean(process.env.PATH), aws: process.env.AWS_SECRET_ACCESS_KEY ?? null, gh: process.env.GITHUB_TOKEN ?? null, orbis: process.env.ORBIS_INTERNAL_KEY ?? null, apiKey: process.env.OPENAI_API_KEY ?? null }))"',
+                enabled: true,
+              },
+            ],
+          });
+        }).pipe(
+          Effect.provide(VerificationRunner.layer),
+          Effect.provideService(HostProcess.Environment, {
+            ...process.env,
+            AWS_SECRET_ACCESS_KEY: "aws-super-secret",
+            GITHUB_TOKEN: "ghp_super_secret",
+            ORBIS_INTERNAL_KEY: "orbis-secret",
+            OPENAI_API_KEY: "sk-secret",
+          }),
+        );
+
+        expect(result.passed).toBe(true);
+        expect(result.results[0]?.status).toBe("passed");
+        const parsed = JSON.parse(result.results[0]?.output.trim() ?? "{}");
+        expect(parsed).toEqual({
+          pathSet: true,
+          aws: null,
+          gh: null,
+          orbis: null,
+          apiKey: null,
+        });
+      }),
   );
 });
 

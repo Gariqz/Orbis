@@ -1,5 +1,9 @@
 import { type EnvironmentId } from "@t3tools/contracts";
-import { DEFAULT_AUTONOMY_POLICY, type AutonomyPolicyConfig } from "@t3tools/contracts/settings";
+import {
+  DEFAULT_AUTONOMY_POLICY,
+  type AutonomyPolicyConfig,
+  type AutonomySandboxMode,
+} from "@t3tools/contracts/settings";
 import { T, useGT } from "gt-react";
 import { PlusIcon, ShieldAlertIcon, XIcon } from "lucide-react";
 import { useState } from "react";
@@ -10,6 +14,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
 const MAX_COMMAND_PATTERNS = 64;
@@ -145,6 +150,8 @@ function AutonomyPolicySettingsContent({
   };
 
   const isDirty = JSON.stringify(policy) !== JSON.stringify(DEFAULT_AUTONOMY_POLICY);
+  const sandboxMode: AutonomySandboxMode =
+    policy.sandboxMode ?? (policy.restrictWritesToWorkspace ? "workspace-write" : "unrestricted");
 
   return (
     <SettingsSection
@@ -176,6 +183,37 @@ function AutonomyPolicySettingsContent({
             aria-label={gt`Enforce autonomy guardrails`}
             onCheckedChange={(checked) => patchPolicy({ enabled: checked })}
           />
+        }
+      />
+
+      <SettingsRow
+        id="autonomy-policy-sandbox-mode"
+        title={gt`Execution sandbox mode`}
+        description={gt`Confine autonomous shell and verification commands to the workspace directory using the OS sandbox when available.`}
+        serverScoped
+        settingKeys={["autonomyPolicy"]}
+        control={
+          <ToggleGroup
+            aria-label={gt`Execution sandbox mode`}
+            variant="segmented"
+            value={[sandboxMode]}
+            onValueChange={(next) => {
+              const chosen = next[0];
+              if (chosen === "workspace-write" || chosen === "unrestricted") {
+                patchPolicy({
+                  sandboxMode: chosen,
+                  restrictWritesToWorkspace: chosen === "workspace-write",
+                });
+              }
+            }}
+          >
+            <Toggle value="workspace-write">
+              <T>Workspace Sandbox (Recommended)</T>
+            </Toggle>
+            <Toggle value="unrestricted">
+              <T>Unrestricted</T>
+            </Toggle>
+          </ToggleGroup>
         }
       />
 
@@ -258,7 +296,12 @@ function AutonomyPolicySettingsContent({
             checked={policy.restrictWritesToWorkspace}
             disabled={!policy.enabled}
             aria-label={gt`Restrict writes to workspace`}
-            onCheckedChange={(checked) => patchPolicy({ restrictWritesToWorkspace: checked })}
+            onCheckedChange={(checked) =>
+              patchPolicy({
+                restrictWritesToWorkspace: checked,
+                sandboxMode: checked ? "workspace-write" : "unrestricted",
+              })
+            }
           />
         }
       />

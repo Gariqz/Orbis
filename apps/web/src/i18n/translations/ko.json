@@ -5488,6 +5488,10 @@
   "e3da1d6d6694b748": "저장소별로 그룹화",
   "36831bc0db6942ef": "저장소 경로별로 그룹화",
   "8d8e2265dc1a2795": "따로 유지",
+  "273dd0a74077f8a0": "Ollama",
+  "cf392e12319a9226": "LM Studio",
+  "d0be0d1ad7666586": "MLX (mlx_lm.server)",
+  "11c30438fb2271ad": "llama.cpp (llama-server)",
   "9540ac14fc2ed0ee": "사용자 지정(OpenAI 호환)",
   "ad2f325760285323": [
     "\"",
@@ -9343,7 +9347,19 @@
   "cd358c393d027b01": "스킬을 찾을 수 없습니다. 제공자 명령을 둘러보려면 /를 입력하세요.",
   "9b58ae686ab3c847": "일치하는 파일이나 폴더가 없습니다.",
   "c073826b4a985c97": "일치하는 명령이 없습니다.",
+  "0e41d5b23fff4d46": "지침",
+  "1cef9cac3afdc8e1": "메모리 및 스킬",
+  "d214ea6f26024cf5": "인수인계",
+  "fb66cc58552f8b35": "도구 출력",
   "e3bac3a65105c1e0": ["Context budget: ", ["percent"], "% used"],
+  "8d37779c7b5717ac": [
+    "캐시 ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "%"
+  ],
   "40adfc70cce91c81": "Context budget",
   "e888395725d21116": [
     {
@@ -9352,6 +9368,9 @@
     },
     "% used"
   ],
+  "b39022a9afbc0426": "컨텍스트 저하 위험 높음",
+  "599a9cf860472f8d": "컨텍스트 저하 위험 상승",
+  "268e7eea130b04c3": "컨텍스트 출처",
   "4441f3b4947dc9f1": "Used / limit",
   "d6c6785efcb57d23": "Remaining",
   "89e4f55f2e81f88a": [
@@ -9361,6 +9380,7 @@
     },
     " tokens"
   ],
+  "815efa2eddf408c8": "깔끔한 인수인계",
   "bb131215712faa48": "Compact context",
   "4d6e99a8f2d89906": "제공자 설정 열기",
   "4a2910e1cc245da8": "사용 가능한 제공자 없음",
@@ -15932,6 +15952,8 @@
   "eb8e294106f693fc": "Connect an environment to configure command, file-write, and network guardrails.",
   "0b949b51564086d4": "Enforce autonomy guardrails",
   "752b7961ffca2f93": "Evaluate shell commands, file writes, and outbound HTTP calls against workspace guardrails during autonomous runs.",
+  "54244e00a6ad52eb": "실행 샌드박스 모드",
+  "387fb97c3a350e4b": "가능한 경우 OS 샌드박스를 사용하여 자율 셸 및 검증 명령을 워크스페이스 디렉터리로 제한합니다.",
   "f1b60bbef209561b": "Deny command patterns",
   "33944c843999e6bb": "Shell commands matching these patterns are blocked automatically without running.",
   "264c03ca78353191": "e.g. rm -rf /, git push --force, curl * | sh",
@@ -15947,6 +15969,8 @@
   "f9b890f7bef57d9d": "Block private-network HTTP",
   "101bccbb57151558": "Prevent autonomous HTTP requests to loopback, link-local, or private RFC1918 addresses.",
   "2c5c798252f91fdc": "추가",
+  "7bd8f673d1ab928a": "워크스페이스 샌드박스 (권장)",
+  "11921b9f137c44f8": "제한 없음",
   "61918b75e76d6335": "균형",
   "60be730d7d5032dc": "성능",
   "1cf82eac83527dee": "배터리 절약",
@@ -17551,6 +17575,13 @@
   "b7088cd1c566d9c9": "Replace",
   "48d9e67ad54218f8": "Appends non-duplicate roles, gates, and files.",
   "35876a54044f0cbd": "Replaces roles, gates, model pair, and files while keeping local vault path.",
+  "8c347ea32b028a25": "가져온 하니스 팩 변경 사항 확인",
+  "2bbfe7c4e0c99f7a": "이 팩은 실행 명령, 에이전트 지침 또는 자동 메모리 규칙을 업데이트합니다. 적용하기 전에 아래 변경 사항을 확인하세요.",
+  "76cc5c45ff85ee48": "검증 게이트 명령",
+  "9ee5e4417046bbc0": "에이전트 역할 지침",
+  "34f0a2d7d112521a": "프로젝트 메모리 자가 개선 모드: auto-apply",
+  "604800f465cb67d5": "추출된 메모리 업데이트가 수동 검토 없이 자동으로 기록됩니다.",
+  "e33d42a492e6ca4a": "확인 및 팩 적용",
   "ec945e1cbd91d3da": "Agent roles",
   "675b40ed14ec68cd": "Plan / Build pair",
   "75730918eb6cc621": "Verification gates",
@@ -21818,7 +21849,6 @@
   "4aff6a945816a99f": "원하는 철자로 표기할 이름과 용어입니다. 이 기기에 저장됩니다.",
   "745975a3581da25c": "받아쓰기 정리",
   "5d9225bd1bc83965": "기본적으로 꺼져 있습니다. 오디오는 보내지 않고 받아쓰기 내용과 주변 초안 텍스트를 정리 모델로 보냅니다.",
-  "0e41d5b23fff4d46": "지침",
   "ce53e96e7b145637": "정리에 사용할 사용자 지침입니다.",
   "0c21176a74dca79a": "문장 부호, 숫자, 목록, 말로 한 수정 사항을 바로잡습니다.",
   "4ce02140c8e4c830": "정리 지침",

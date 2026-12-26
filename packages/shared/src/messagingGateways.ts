@@ -594,8 +594,14 @@ export function formatGatewayApprovalPrompt(input: {
   return lines.join("\n");
 }
 
+const UNTRUSTED_CONTROL_CHARS_PATTERN = /[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g;
+
+export function stripUntrustedControlChars(value: string): string {
+  return value.replace(UNTRUSTED_CONTROL_CHARS_PATTERN, "");
+}
+
 function escapeXmlAttribute(value: string): string {
-  return value
+  return stripUntrustedControlChars(value)
     .replace(/[\r\n\t]+/g, " ")
     .replace(/&/g, "&amp;")
     .replace(/"/g, "&quot;")
@@ -604,16 +610,45 @@ function escapeXmlAttribute(value: string): string {
     .trim();
 }
 
+export function frameUntrustedText(
+  tag: string,
+  attrs: Readonly<Record<string, string | number | boolean | null | undefined>> | undefined,
+  body: string,
+): string {
+  const safeTag = tag.replace(/[^A-Za-z0-9_:-]/g, "_") || "untrusted_text";
+  const attrParts: Array<string> = [];
+  if (attrs !== undefined) {
+    for (const [rawKey, rawValue] of Object.entries(attrs)) {
+      if (rawValue === undefined || rawValue === null) {
+        continue;
+      }
+      const safeKey = rawKey.replace(/[^A-Za-z0-9_:-]/g, "_");
+      if (safeKey.length === 0) {
+        continue;
+      }
+      attrParts.push(`${safeKey}="${escapeXmlAttribute(String(rawValue))}"`);
+    }
+  }
+  const openTag = attrParts.length > 0 ? `<${safeTag} ${attrParts.join(" ")}>` : `<${safeTag}>`;
+  const cleanBody = stripUntrustedControlChars(body);
+  const closingPattern = new RegExp(`</${safeTag}(\\s*)>`, "gi");
+  const escapedBody = cleanBody.replace(closingPattern, `&lt;/${safeTag}$1&gt;`);
+  return `${openTag}\n${escapedBody}\n</${safeTag}>`;
+}
+
 export function frameRemoteChannelMessage(
   channel: MessagingGatewayChannel | string,
   sender: string,
   text: string,
 ): string {
-  const safeChannel = escapeXmlAttribute(channel) || "unknown";
-  const safeSender = escapeXmlAttribute(sender) || "unknown";
-  const escapedBody = text.replace(
-    /<\/remote_channel_message(\s*)>/gi,
-    "&lt;/remote_channel_message$1&gt;",
+  const safeChannel = escapeXmlAttribute(channel).length > 0 ? channel : "unknown";
+  const safeSender = escapeXmlAttribute(sender).length > 0 ? sender : "unknown";
+  return frameUntrustedText(
+    "remote_channel_message",
+    {
+      channel: safeChannel,
+      sender: safeSender,
+    },
+    text,
   );
-  return `<remote_channel_message channel="${safeChannel}" sender="${safeSender}">\n${escapedBody}\n</remote_channel_message>`;
 }

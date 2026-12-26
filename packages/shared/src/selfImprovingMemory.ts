@@ -41,6 +41,7 @@ export interface MemoryRunEvidenceSummary {
       }>
     | undefined;
   readonly passedCommands?: ReadonlyArray<string> | undefined;
+  readonly failureSummary?: string | undefined;
   readonly modifiedFiles?:
     | ReadonlyArray<{
         readonly fileName: string;
@@ -716,6 +717,10 @@ function sanitizeEvidenceSummary(
       errorExcerpt: item.errorExcerpt ? clean(item.errorExcerpt) : undefined,
     })),
     passedCommands: evidence.passedCommands?.map(clean).filter((cmd) => cmd.length > 0),
+    failureSummary:
+      evidence.failureSummary && clean(evidence.failureSummary).length > 0
+        ? clean(evidence.failureSummary)
+        : undefined,
     modifiedFiles: evidence.modifiedFiles?.filter((file) => file.fileName.trim().length > 0),
   };
 }
@@ -840,7 +845,7 @@ export function extractMemoryCandidatesFromTranscript(
 
   const hasJournalSlot = normalizedMessages.length >= 2;
 
-  // 1. Evidence-grounded pitfalls from failed -> passed command recovery cycles.
+  // 1. Evidence-grounded pitfalls from failed -> passed recovery cycles and unresolved failures.
   if (safeEvidence?.recoveredCommands) {
     for (const recovered of safeEvidence.recoveredCommands.slice(0, 2)) {
       if (candidates.length >= MAX_PROPOSALS_PER_RUN - (hasJournalSlot ? 1 : 0)) {
@@ -859,6 +864,40 @@ export function extractMemoryCandidatesFromTranscript(
         scope: "project",
       });
     }
+  }
+
+  if (safeEvidence?.failedCommands) {
+    for (const failed of safeEvidence.failedCommands.slice(0, 2)) {
+      if (candidates.length >= MAX_PROPOSALS_PER_RUN - (hasJournalSlot ? 1 : 0)) {
+        break;
+      }
+      const errDetail = failed.errorExcerpt
+        ? `: ${truncateMemoryExcerpt(failed.errorExcerpt, 160)}`
+        : "";
+      const content = `Command \`${failed.command}\` failed${errDetail}; diagnose and fix this root cause before re-running.`;
+      pushProposal({
+        kind: "pitfall",
+        title: deriveProposalTitle(`Fix ${failed.command}`, "Failed Command Pitfall"),
+        content,
+        targetFile: `Projects/${projectFolder}/Pitfalls.md`,
+        confidence: failed.errorExcerpt ? "high" : "medium",
+        scope: "project",
+      });
+    }
+  }
+
+  if (
+    safeEvidence?.failureSummary &&
+    candidates.length < MAX_PROPOSALS_PER_RUN - (hasJournalSlot ? 1 : 0)
+  ) {
+    pushProposal({
+      kind: "pitfall",
+      title: deriveProposalTitle(safeEvidence.failureSummary, "Verification Failure Pitfall"),
+      content: truncateMemoryExcerpt(safeEvidence.failureSummary, MAX_PROPOSAL_BODY_CHARS),
+      targetFile: `Projects/${projectFolder}/Pitfalls.md`,
+      confidence: "high",
+      scope: "project",
+    });
   }
 
   // 2. Transcript cues: preferences, user corrections, pitfalls, decisions, and procedural skills.

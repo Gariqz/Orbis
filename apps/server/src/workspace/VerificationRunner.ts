@@ -37,6 +37,10 @@ import {
   isCloudMetadataUrl,
   isResolvedPathInsideRoot,
 } from "../../../../packages/shared/src/autonomyPolicy.ts";
+import {
+  resolveOsSandboxInvocation,
+  scrubHostEnvForAgent,
+} from "../../../../packages/shared/src/osSandbox.ts";
 import * as ServerSettings from "../serverSettings.ts";
 
 const DEFAULT_TIMEOUT_MS = 120_000;
@@ -135,15 +139,69 @@ const runShellCommand = (
   cwd: string,
   timeoutMs: number,
   platform: NodeJS.Platform,
+  hostEnv: NodeJS.ProcessEnv,
+  autonomyPolicy: AutonomyPolicyConfig,
 ): Effect.Effect<SpawnOutcome> =>
   Effect.callback<SpawnOutcome>((resume) => {
-    const child = NodeChildProcess.spawn(command, {
-      cwd,
-      shell: true,
-      detached: platform !== "win32",
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
-    });
+    const scrubbedEnv = scrubHostEnvForAgent(hostEnv);
+    const useOsSandbox = platform !== "win32" && autonomyPolicy.sandboxMode !== "unrestricted";
+    const invocation = useOsSandbox
+      ? resolveOsSandboxInvocation({
+          command: "/bin/sh",
+          args: ["-c", command],
+          workspaceDir: cwd,
+          sandboxMode: autonomyPolicy.sandboxMode ?? "workspace-write",
+          platform,
+          allowNetwork: !autonomyPolicy.blockPrivateNetworkHttp,
+        })
+      : { command, args: [] as ReadonlyArray<string>, sandboxed: false };
+
+    let profileCleaned = false;
+    const cleanupProfile = () => {
+      if (profileCleaned || !invocation.cleanupProfilePath) {
+        return;
+      }
+      profileCleaned = true;
+      try {
+        NodeFS.rmSync(invocation.cleanupProfilePath, { force: true });
+      } catch {
+        // Best-effort temp Seatbelt profile cleanup.
+      }
+    };
+
+    let child: NodeChildProcess.ChildProcess;
+    try {
+      child = invocation.sandboxed
+        ? NodeChildProcess.spawn(invocation.command, [...invocation.args], {
+            cwd,
+            env: scrubbedEnv,
+            shell: false,
+            detached: platform !== "win32",
+            stdio: ["ignore", "pipe", "pipe"],
+            windowsHide: true,
+          })
+        : NodeChildProcess.spawn(command, {
+            cwd,
+            env: scrubbedEnv,
+            shell: true,
+            detached: platform !== "win32",
+            stdio: ["ignore", "pipe", "pipe"],
+            windowsHide: true,
+          });
+    } catch (error) {
+      cleanupProfile();
+      resume(
+        Effect.succeed({
+          status: "failed",
+          exitCode: null,
+          output: (error instanceof Error ? error.message : String(error)).slice(
+            0,
+            MAX_OUTPUT_CHARS,
+          ),
+        }),
+      );
+      return;
+    }
 
     let settled = false;
     let timedOut = false;
@@ -173,6 +231,7 @@ const runShellCommand = (
       }
       settled = true;
       clearTimers();
+      cleanupProfile();
       resume(Effect.succeed(outcome));
     };
 
@@ -216,6 +275,7 @@ const runShellCommand = (
     return Effect.sync(() => {
       settled = true;
       clearTimers();
+      cleanupProfile();
       terminateChildProcess(child, platform);
       // @effect-diagnostics-next-line globalTimersInEffect:off -- Escalates interruption cleanup to SIGKILL only for the spawned child PID.
       const interruptKillTimer = setTimeout(() => {
@@ -840,6 +900,7 @@ function createVerificationRunner(
     }
 
     const platform = yield* HostProcess.Platform;
+    const hostEnv = yield* HostProcess.Environment;
     const autonomyPolicy = yield* resolveAutonomyPolicy();
     const timeoutMs = clampTimeoutMs(input.timeoutMs);
     const enabledGates = new Set(getEnabledVerificationGates(input.commands));
@@ -883,7 +944,14 @@ function createVerificationRunner(
                 exitCode: null,
                 output: `Shell verification gate blocked by autonomy policy (${evaluation.decision}: ${evaluation.matchedPattern ?? "policy"})`,
               }
-            : yield* runShellCommand(trimmedCommand, cwd, timeoutMs, platform);
+            : yield* runShellCommand(
+                trimmedCommand,
+                cwd,
+                timeoutMs,
+                platform,
+                hostEnv,
+                autonomyPolicy,
+              );
       }
       const commandFinishedAt = yield* Clock.currentTimeMillis;
       results.push({

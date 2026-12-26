@@ -1,3 +1,5 @@
+import { buildProjectMemoryInjectionPrefix } from "@t3tools/shared/projectMemory";
+import { buildBuildAutoVerifySuffix } from "@t3tools/shared/verificationGates";
 import { WORKSPACE_MISSING_ERROR_CODE } from "@t3tools/contracts";
 import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
@@ -49,6 +51,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as SelfImprovingMemoryService from "../workspace/SelfImprovingMemoryService.ts";
 import {
   makeRestoreMissingWorktree,
   ThreadWorktreeRestore,
@@ -364,6 +367,20 @@ const RESUME_PROMPT = "Continue where you left off.";
 const START_GAVE_UP_MESSAGE =
   "T3 Code could not start this turn. Send the message again; if it keeps failing, check the server logs.";
 
+function buildEphemeralTurnContextBlock(sections: ReadonlyArray<string>): string {
+  const nonEmpty = sections
+    .map((section) => section.trim())
+    .filter((section) => section.length > 0);
+  if (nonEmpty.length === 0) return "";
+  return `<turn_context>\n${nonEmpty.join("\n\n")}\n</turn_context>`;
+}
+
+function appendTurnContextToTail(baseText: string, turnContextBlock: string): string {
+  if (turnContextBlock === "") return baseText;
+  if (baseText === "") return turnContextBlock;
+  return `${baseText}\n\n${turnContextBlock}`;
+}
+
 const startFailureMessage = (error: Error): string => {
   const nestedCause = "cause" in error ? error.cause : undefined;
   return (
@@ -436,6 +453,10 @@ export const layer: Layer.Layer<
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree;
     const worktreeRestore = yield* ThreadWorktreeRestore;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
+    const maybeServerSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+    const maybeSelfImprovingMemory = yield* Effect.serviceOption(
+      SelfImprovingMemoryService.SelfImprovingMemoryService,
+    );
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -1375,6 +1396,81 @@ export const layer: Layer.Layer<
         run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)
           ? messageText
           : `${messageText}\n\n${outputInstructions(run.outputSchema)}`;
+      let memoryPrefixSection = "";
+      let recalledMemorySection = "";
+      let verifySuffixSection = "";
+      if (
+        !slashCommand &&
+        !goalCommand &&
+        !isProviderCommand(providerMessage) &&
+        userText.trim().length > 0
+      ) {
+        const settings = Option.isSome(maybeServerSettings)
+          ? yield* maybeServerSettings.value.getSettings.pipe(Effect.orElseSucceed(() => null))
+          : null;
+        const isFirstThreadTurn =
+          !projection.runs.some(
+            (candidate) =>
+              candidate.id !== run.id &&
+              candidate.ordinal < run.ordinal &&
+              candidate.status !== "rolled_back",
+          ) && !projection.messages.some((candidate) => candidate.role === "assistant");
+        const needsProjectMemoryPrefix =
+          isFirstThreadTurn &&
+          settings?.projectMemory.enabled === true &&
+          settings.projectMemory.autoInjectOnNewThread === true &&
+          !userText.includes("<project_memory_context>");
+        const needsRecalledMemory =
+          Option.isSome(maybeSelfImprovingMemory) &&
+          !userText.includes("<recalled_obsidian_memory>");
+        const projectName =
+          needsProjectMemoryPrefix || needsRecalledMemory
+            ? yield* projects.getById(projection.thread.projectId, { includeDeleted: true }).pipe(
+                Effect.map(
+                  (project) => Option.getOrUndefined(project)?.title.trim() || "Workspace",
+                ),
+                Effect.orElseSucceed(() => "Workspace"),
+              )
+            : "Workspace";
+        if (needsProjectMemoryPrefix && settings !== null) {
+          memoryPrefixSection =
+            buildProjectMemoryInjectionPrefix({
+              config: settings.projectMemory,
+              projectName,
+            }) ?? "";
+        }
+        if (needsRecalledMemory && Option.isSome(maybeSelfImprovingMemory)) {
+          const augmented = yield* maybeSelfImprovingMemory.value
+            .augmentPromptForThread({
+              threadId: projection.thread.id,
+              projectId: projection.thread.projectId,
+              projectName,
+              text: userText,
+            })
+            .pipe(Effect.orElseSucceed(() => userText));
+          if (augmented !== userText && augmented.endsWith(`\n\n${userText}`)) {
+            recalledMemorySection = augmented
+              .slice(0, augmented.length - userText.length - 2)
+              .trim();
+          }
+        }
+        if (
+          projection.thread.interactionMode === "default" &&
+          settings?.verificationGates.enabled === true &&
+          settings.verificationGates.autoRunAfterBuild === true &&
+          !userText.includes("Before finishing, run these verification gates")
+        ) {
+          verifySuffixSection = buildBuildAutoVerifySuffix(settings.verificationGates) ?? "";
+        }
+      }
+      const ephemeralTurnContext = buildEphemeralTurnContextBlock([
+        memoryPrefixSection,
+        recalledMemorySection,
+        verifySuffixSection,
+      ]);
+      const turnPromptText = slashCommand
+        ? userText
+        : appendTurnContextToTail(userText, ephemeralTurnContext);
       // The provider turn marks cancellation work delivered; restart continuations use their own text or resume natively.
       const noteContinuation = isRestartNoteContinuation(
         run,
@@ -2551,7 +2647,12 @@ export const layer: Layer.Layer<
           // A resume that must be prompted still needs a request, or the agent has nothing to do.
           const requestText =
             turnInput.resume && prompted && userText === "" ? RESUME_PROMPT : userText;
-          const text = slashCommand ? userText : withInlineContext(context, requestText);
+          const baseText = slashCommand ? userText : withInlineContext(context, requestText);
+          const text = slashCommand
+            ? userText
+            : appendTurnContextToTail(baseText, ephemeralTurnContext);
+          const inlinePrefixLength =
+            slashCommand || baseText === userText ? 0 : baseText.length - userText.length;
           const operation =
             turnInput.resume && !prompted
               ? (session.resumeTurn?.({ ...resumeInput, messageId: resumeMessage.messageId }) ??
@@ -2570,9 +2671,7 @@ export const layer: Layer.Layer<
                       ? {}
                       : { attachments: [...missedAttachments, ...turnInput.message.attachments] }),
                   },
-                  ...(text === userText
-                    ? {}
-                    : { inlineContextLength: text.length - userText.length }),
+                  ...(inlinePrefixLength === 0 ? {} : { inlineContextLength: inlinePrefixLength }),
                 });
           yield* operation.pipe(
             // Clear pending handoff markers for refused prompts so the next turn retains the native session.
@@ -2797,7 +2896,7 @@ export const layer: Layer.Layer<
         loadUnsettledWork: runControls.loadUnsettledWork,
         message: {
           messageId: message.id,
-          text: userText,
+          text: turnPromptText,
           attachments: providerMessage.attachments,
           createdBy: message.createdBy,
           creationSource: message.creationSource,

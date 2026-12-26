@@ -30,7 +30,15 @@ import { formatEnvironmentQueryError } from "./state/query";
 import { serverEnvironment } from "./state/server";
 
 export interface TextGeneratorPreset {
-  readonly id: "openai" | "openrouter" | "anthropic" | "custom";
+  readonly id:
+    | "openai"
+    | "openrouter"
+    | "anthropic"
+    | "ollama"
+    | "lmstudio"
+    | "mlx"
+    | "llamacpp"
+    | "custom";
   readonly label: string;
   readonly kind: TextGeneratorKind;
   /** Empty for a custom server, whose URL the user enters. */
@@ -50,6 +58,30 @@ export const TEXT_GENERATOR_PRESETS: ReadonlyArray<TextGeneratorPreset> = [
     label: "Anthropic",
     kind: "anthropic",
     baseUrl: "https://api.anthropic.com/v1",
+  },
+  {
+    id: "ollama",
+    label: msg("Ollama"),
+    kind: "openaiCompatible",
+    baseUrl: "http://127.0.0.1:11434/v1",
+  },
+  {
+    id: "lmstudio",
+    label: msg("LM Studio"),
+    kind: "openaiCompatible",
+    baseUrl: "http://127.0.0.1:1234/v1",
+  },
+  {
+    id: "mlx",
+    label: msg("MLX (mlx_lm.server)"),
+    kind: "openaiCompatible",
+    baseUrl: "http://127.0.0.1:8080/v1",
+  },
+  {
+    id: "llamacpp",
+    label: msg("llama.cpp (llama-server)"),
+    kind: "openaiCompatible",
+    baseUrl: "http://127.0.0.1:8081/v1",
   },
   {
     id: "custom",

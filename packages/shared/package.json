@@ -806,6 +806,18 @@
     "./skillForge": {
       "types": "./src/skillForge.ts",
       "import": "./src/skillForge.ts"
+    },
+    "./modelPolicyRouter": {
+      "types": "./src/modelPolicyRouter.ts",
+      "import": "./src/modelPolicyRouter.ts"
+    },
+    "./osSandbox": {
+      "types": "./src/osSandbox.ts",
+      "import": "./src/osSandbox.ts"
+    },
+    "./autonomyPolicy": {
+      "types": "./src/autonomyPolicy.ts",
+      "import": "./src/autonomyPolicy.ts"
     }
   },
   "scripts": {

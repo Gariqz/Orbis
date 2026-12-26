@@ -1,4 +1,7 @@
 import {
+  type CheckpointId,
+  type CheckpointRef,
+  type CheckpointScopeId,
   CommandId,
   MAX_VERIFICATION_AUTO_FIX_RETRIES,
   MessageId,
@@ -7,6 +10,7 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
   type ProjectId,
+  type ProviderThreadId,
   type RunId,
   type ServerSettings as ServerSettingsValue,
   type ThreadId,
@@ -23,10 +27,13 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as VerificationRunner from "../workspace/VerificationRunner.ts";
+import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -40,6 +47,13 @@ const MAX_FOLLOW_UP_PROMPT_CHARS = 12_000;
 export interface VerificationPolicyHint {
   readonly enabled: boolean;
   readonly maxAutoFixRetries?: number | undefined;
+}
+
+export interface VerificationCheckpointRefInfo {
+  readonly checkpointId: CheckpointId;
+  readonly scopeId: CheckpointScopeId;
+  readonly providerThreadId: ProviderThreadId;
+  readonly ref?: CheckpointRef | undefined;
 }
 
 export interface VerificationLoopThreadContext {
@@ -63,6 +77,7 @@ export interface VerificationLoopThreadContext {
     | null;
   readonly latestRun: Pick<OrchestrationV2Run, "id" | "status" | "userMessageId"> | null;
   readonly cwd: string | null;
+  readonly checkpoint?: VerificationCheckpointRefInfo | null | undefined;
 }
 
 export interface VerificationLoopExhaustedEvent {
@@ -75,8 +90,20 @@ export interface VerificationLoopExhaustedEvent {
   readonly summary: string;
 }
 
+export interface VerificationRegressionTestWarningEvent {
+  readonly threadId: ThreadId;
+  readonly projectId: ProjectId | null;
+  readonly runId: RunId;
+  readonly changedFiles: ReadonlyArray<string>;
+  readonly warning: string;
+}
+
 export type VerificationLoopOnExhausted = (
   event: VerificationLoopExhaustedEvent,
+) => Effect.Effect<void>;
+
+export type VerificationLoopOnRegressionTestWarning = (
+  event: VerificationRegressionTestWarningEvent,
 ) => Effect.Effect<void>;
 
 type ThreadDispatchError = Effect.Error<
@@ -84,11 +111,24 @@ type ThreadDispatchError = Effect.Error<
 >;
 
 export type VerificationLoopOutcome =
-  | { readonly status: "passed" }
+  | {
+      readonly status: "passed";
+      readonly missingRegressionTest?: boolean | undefined;
+      readonly warning?: string | undefined;
+    }
   | {
       readonly status: "dispatched_fix";
       readonly retryAttempt: number;
       readonly maxAutoFixRetries: number;
+    }
+  | {
+      readonly status: "rolled_back";
+      readonly reason: "regression";
+      readonly rolledBack: boolean;
+      readonly rolledBackToCheckpointId?: CheckpointId | undefined;
+      readonly retriesUsed: number;
+      readonly previousBestFailingGates: number;
+      readonly currentFailingGates: number;
     }
   | {
       readonly status: "exhausted";
@@ -110,7 +150,16 @@ export interface VerificationLoopTestOptions {
   readonly dispatch: (
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
   ) => Effect.Effect<unknown, ThreadDispatchError>;
+  readonly rollbackToCheckpoint?: (input: {
+    readonly threadId: ThreadId;
+    readonly checkpoint: VerificationCheckpointRefInfo;
+  }) => Effect.Effect<boolean>;
+  readonly readChangedFiles?: (input: {
+    readonly cwd: string;
+    readonly baseRef?: CheckpointRef | undefined;
+  }) => Effect.Effect<ReadonlyArray<string> | null>;
   readonly onExhausted?: VerificationLoopOnExhausted | undefined;
+  readonly onRegressionTestWarning?: VerificationLoopOnRegressionTestWarning | undefined;
   readonly domainEvents?: Stream.Stream<OrchestrationV2DomainEvent> | undefined;
 }
 
@@ -191,6 +240,12 @@ export function buildVerificationFollowUpPrompt(input: {
     : `${joined.slice(0, MAX_FOLLOW_UP_PROMPT_CHARS - 16)}\n...[truncated]`;
 }
 
+const TEST_FILE_PATTERN = /(?:^|[/\\])[^/\\]+(?:\.(?:test|spec)\.[^./\\]+|_test\.[^./\\]+)$/iu;
+
+export function isTestFilePath(filePath: string): boolean {
+  return TEST_FILE_PATTERN.test(filePath.trim());
+}
+
 function summarizeExhaustedGates(
   failingGates: ReadonlyArray<VerificationGateCommandResult>,
   retriesUsed: number,
@@ -198,6 +253,15 @@ function summarizeExhaustedGates(
 ): string {
   const names = failingGates.map((gate) => `${gate.label} (${gate.status})`).join(", ");
   return `Verification failed after ${retriesUsed}/${maxAutoFixRetries} auto-fix retries: ${names}`;
+}
+
+interface ThreadHealingState {
+  readonly retriesUsed: number;
+  readonly bestFailingGateCount: number;
+  readonly bestPassingGateIds: ReadonlySet<string>;
+  readonly bestCheckpoint: VerificationCheckpointRefInfo | null;
+  readonly initialCheckpointRef?: CheckpointRef | undefined;
+  readonly initialGateFailed: boolean;
 }
 
 interface VerificationLoopDeps {
@@ -213,14 +277,23 @@ interface VerificationLoopDeps {
   readonly dispatch: (
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
   ) => Effect.Effect<unknown, ThreadDispatchError>;
+  readonly rollbackToCheckpoint?: (input: {
+    readonly threadId: ThreadId;
+    readonly checkpoint: VerificationCheckpointRefInfo;
+  }) => Effect.Effect<boolean>;
+  readonly readChangedFiles?: (input: {
+    readonly cwd: string;
+    readonly baseRef?: CheckpointRef | undefined;
+  }) => Effect.Effect<ReadonlyArray<string> | null>;
   readonly onExhausted?: VerificationLoopOnExhausted | undefined;
+  readonly onRegressionTestWarning?: VerificationLoopOnRegressionTestWarning | undefined;
   readonly domainEvents?: Stream.Stream<OrchestrationV2DomainEvent> | undefined;
 }
 
 function createVerificationLoopService(
   deps: VerificationLoopDeps,
 ): VerificationLoopService["Service"] {
-  const retriesByThread = new Map<ThreadId, number>();
+  const healingStateByThread = new Map<ThreadId, ThreadHealingState>();
   const inFlightThreads = new Set<ThreadId>();
   const processedRunIds = new Set<RunId>();
 
@@ -251,7 +324,7 @@ function createVerificationLoopService(
       }
 
       if (!isVerificationLoopMessageId(ctx.run.userMessageId)) {
-        retriesByThread.delete(input.threadId);
+        healingStateByThread.delete(input.threadId);
       }
 
       if (input.outcome !== undefined && input.outcome !== "completed") {
@@ -309,8 +382,59 @@ function createVerificationLoopService(
         return { status: "runner_error" };
       }
 
+      const priorState = healingStateByThread.get(input.threadId);
+
       if (gateOutcome.result.passed) {
-        retriesByThread.delete(input.threadId);
+        healingStateByThread.delete(input.threadId);
+
+        if (priorState?.initialGateFailed === true && deps.readChangedFiles !== undefined) {
+          const changedFiles = yield* deps
+            .readChangedFiles({
+              cwd,
+              ...(priorState.initialCheckpointRef === undefined
+                ? {}
+                : { baseRef: priorState.initialCheckpointRef }),
+            })
+            .pipe(Effect.catchCause(() => Effect.succeed(null)));
+
+          if (changedFiles !== null && !changedFiles.some(isTestFilePath)) {
+            const warning =
+              "Bugfix verification recovered and passed, but no modified test file (*.test.* / *.spec.* / *_test.*) was detected in git diff.";
+            yield* Effect.logWarning(
+              "orchestration-v2.verification-loop.bugfix-missing-regression-test",
+              {
+                threadId: input.threadId,
+                projectId: ctx.thread.projectId,
+                runId: input.runId,
+                changedFiles,
+              },
+            );
+            if (deps.onRegressionTestWarning !== undefined) {
+              yield* deps
+                .onRegressionTestWarning({
+                  threadId: input.threadId,
+                  projectId: ctx.thread.projectId,
+                  runId: input.runId,
+                  changedFiles,
+                  warning,
+                })
+                .pipe(
+                  Effect.catchCause((cause) =>
+                    Effect.logWarning(
+                      "orchestration-v2.verification-loop.on-regression-test-warning-failed",
+                      { threadId: input.threadId, runId: input.runId, cause },
+                    ),
+                  ),
+                );
+            }
+            return {
+              status: "passed",
+              missingRegressionTest: true,
+              warning,
+            };
+          }
+        }
+
         return { status: "passed" };
       }
 
@@ -323,10 +447,93 @@ function createVerificationLoopService(
         return { status: "skipped", reason: "superseded_during_verification" };
       }
 
-      const retriesUsed = retriesByThread.get(input.threadId) ?? 0;
+      const retriesUsed = priorState?.retriesUsed ?? 0;
       const failingGates = gateOutcome.result.results.filter(
         (result) => result.status === "failed" || result.status === "timed_out",
       );
+      const failingCount = failingGates.length;
+      const passingGateIds = new Set(
+        gateOutcome.result.results
+          .filter((result) => result.status === "passed" || result.status === "skipped")
+          .map((result) => result.id),
+      );
+
+      const introducedRegression =
+        priorState !== undefined &&
+        priorState.retriesUsed > 0 &&
+        (failingCount > priorState.bestFailingGateCount ||
+          failingGates.some((gate) => priorState.bestPassingGateIds.has(gate.id)));
+
+      if (introducedRegression && priorState !== undefined) {
+        let rolledBack = false;
+        let rolledBackToCheckpointId: CheckpointId | undefined;
+        if (priorState.bestCheckpoint !== null && deps.rollbackToCheckpoint !== undefined) {
+          rolledBack = yield* deps
+            .rollbackToCheckpoint({
+              threadId: input.threadId,
+              checkpoint: priorState.bestCheckpoint,
+            })
+            .pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("orchestration-v2.verification-loop.regression-rollback-failed", {
+                  threadId: input.threadId,
+                  runId: input.runId,
+                  checkpointId: priorState.bestCheckpoint?.checkpointId,
+                  cause,
+                }).pipe(Effect.as(false)),
+              ),
+            );
+          if (rolledBack) {
+            rolledBackToCheckpointId = priorState.bestCheckpoint.checkpointId;
+          }
+        }
+
+        healingStateByThread.delete(input.threadId);
+        yield* Effect.logWarning("orchestration-v2.verification-loop.regression-detected", {
+          threadId: input.threadId,
+          runId: input.runId,
+          retriesUsed,
+          previousBestFailingGates: priorState.bestFailingGateCount,
+          currentFailingGates: failingCount,
+          rolledBack,
+          rolledBackToCheckpointId,
+        });
+
+        if (deps.onExhausted !== undefined) {
+          const rollbackNote = rolledBack
+            ? `Rolled back to checkpoint ${rolledBackToCheckpointId}.`
+            : "Stopped auto-fix retries to prevent further regressions.";
+          yield* deps
+            .onExhausted({
+              threadId: input.threadId,
+              projectId: ctx.thread.projectId,
+              runId: input.runId,
+              retriesUsed,
+              maxAutoFixRetries,
+              failingGates,
+              summary: `Auto-fix attempt ${retriesUsed} regressed verification (${failingCount} failing vs best ${priorState.bestFailingGateCount}). ${rollbackNote}`,
+            })
+            .pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("orchestration-v2.verification-loop.on-exhausted-failed", {
+                  threadId: input.threadId,
+                  runId: input.runId,
+                  cause,
+                }),
+              ),
+            );
+        }
+
+        return {
+          status: "rolled_back",
+          reason: "regression",
+          rolledBack,
+          ...(rolledBackToCheckpointId === undefined ? {} : { rolledBackToCheckpointId }),
+          retriesUsed,
+          previousBestFailingGates: priorState.bestFailingGateCount,
+          currentFailingGates: failingCount,
+        };
+      }
 
       if (retriesUsed >= maxAutoFixRetries) {
         const summary = summarizeExhaustedGates(failingGates, retriesUsed, maxAutoFixRetries);
@@ -366,7 +573,18 @@ function createVerificationLoopService(
       }
 
       const nextRetry = retriesUsed + 1;
-      retriesByThread.set(input.threadId, nextRetry);
+      const currentCheckpoint = latestCtx.checkpoint ?? ctx.checkpoint ?? null;
+      const improved = priorState === undefined || failingCount < priorState.bestFailingGateCount;
+      healingStateByThread.set(input.threadId, {
+        retriesUsed: nextRetry,
+        bestFailingGateCount: improved ? failingCount : priorState.bestFailingGateCount,
+        bestPassingGateIds: improved ? passingGateIds : priorState.bestPassingGateIds,
+        bestCheckpoint: improved
+          ? (currentCheckpoint ?? priorState?.bestCheckpoint ?? null)
+          : priorState.bestCheckpoint,
+        initialCheckpointRef: priorState?.initialCheckpointRef ?? currentCheckpoint?.ref,
+        initialGateFailed: true,
+      });
 
       const prompt = buildVerificationFollowUpPrompt({
         results: gateOutcome.result.results,
@@ -443,7 +661,7 @@ function createVerificationLoopService(
                 event.payload.usageLimitContinuationOfRunId === undefined &&
                 event.payload.restartContinuationOfRunId === undefined
               ) {
-                retriesByThread.delete(event.threadId);
+                healingStateByThread.delete(event.threadId);
               }
             }),
           ),
@@ -503,10 +721,14 @@ function makeLayer(options?: { readonly onExhausted?: VerificationLoopOnExhauste
       const verificationRunner = yield* VerificationRunner.VerificationRunner;
       const threads = yield* ThreadManagement.ThreadManagementService;
       const orchestratorOpt = yield* Effect.serviceOption(Orchestrator.OrchestratorV2);
+      const checkpointRollbackOpt = yield* Effect.serviceOption(
+        CheckpointRollbackService.CheckpointRollbackServiceV2,
+      );
+      const spawnerOpt = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
 
       const getThreadContext = Effect.fnUntraced(function* (threadId: ThreadId, runId: RunId) {
         const records = yield* projections
-          .getThreadRecords(threadId, ["runs"], {
+          .getThreadRecords(threadId, ["runs", "checkpoints", "checkpointScopes"], {
             runIds: [runId],
             runStatuses: ["preparing", "queued", "starting", "running"],
             includeLatestRun: true,
@@ -539,12 +761,108 @@ function makeLayer(options?: { readonly onExhausted?: VerificationLoopOnExhauste
           cwd = Option.isSome(projectOpt) ? projectOpt.value.workspaceRoot : null;
         }
 
+        const providerThreadId = run?.providerThreadId ?? records.thread.activeProviderThreadId;
+        const threadScopeIds = new Set(
+          records.checkpointScopes
+            .filter((scope) => typeof scope.repositoryPath !== "string")
+            .map((scope) => scope.id),
+        );
+        const readyCheckpoints = records.checkpoints.filter(
+          (cp) =>
+            cp.status === "ready" && (threadScopeIds.size === 0 || threadScopeIds.has(cp.scopeId)),
+        );
+        const matchedCheckpoint =
+          (run?.checkpointId != null
+            ? readyCheckpoints.find((cp) => cp.id === run.checkpointId)
+            : undefined) ??
+          readyCheckpoints.find((cp) => cp.runId === runId) ??
+          readyCheckpoints.at(-1);
+        const checkpoint: VerificationCheckpointRefInfo | null =
+          matchedCheckpoint !== undefined && providerThreadId !== null
+            ? {
+                checkpointId: matchedCheckpoint.id,
+                scopeId: matchedCheckpoint.scopeId,
+                providerThreadId,
+                ref: matchedCheckpoint.ref,
+              }
+            : null;
+
         return {
           thread: records.thread,
           run,
           latestRun,
           cwd,
+          checkpoint,
         } satisfies VerificationLoopThreadContext;
+      });
+
+      const rollbackToCheckpoint: VerificationLoopDeps["rollbackToCheckpoint"] = Effect.fn(
+        "VerificationLoopService.rollbackToCheckpoint",
+      )(function* ({ threadId, checkpoint }) {
+        if (Option.isNone(checkpointRollbackOpt)) {
+          return false;
+        }
+        return yield* checkpointRollbackOpt.value
+          .execute({
+            threadId,
+            providerThreadId: checkpoint.providerThreadId,
+            checkpointId: checkpoint.checkpointId,
+            scopeId: checkpoint.scopeId,
+            restoreFiles: true,
+          })
+          .pipe(
+            Effect.as(true),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("orchestration-v2.verification-loop.checkpoint-rollback-failed", {
+                threadId,
+                checkpointId: checkpoint.checkpointId,
+                cause,
+              }).pipe(Effect.as(false)),
+            ),
+          );
+      });
+
+      const readChangedFiles: VerificationLoopDeps["readChangedFiles"] = Effect.fn(
+        "VerificationLoopService.readChangedFiles",
+      )(function* ({ cwd, baseRef }) {
+        if (Option.isNone(spawnerOpt)) {
+          return null;
+        }
+        const spawner = spawnerOpt.value;
+        const diffAgainstHead = yield* spawner
+          .string(ChildProcess.make("git", ["diff", "--name-only", "HEAD"], { cwd }))
+          .pipe(
+            Effect.catch(() =>
+              spawner.string(ChildProcess.make("git", ["diff", "--name-only"], { cwd })),
+            ),
+            Effect.map((output) => ({ ok: true as const, output })),
+            Effect.orElseSucceed(() => ({ ok: false as const, output: "" })),
+          );
+        if (!diffAgainstHead.ok) {
+          return null;
+        }
+        const untracked = yield* spawner
+          .string(ChildProcess.make("git", ["ls-files", "--others", "--exclude-standard"], { cwd }))
+          .pipe(Effect.orElseSucceed(() => ""));
+        const committedSinceCheckpoint =
+          baseRef !== undefined
+            ? yield* spawner
+                .string(
+                  ChildProcess.make("git", ["diff", "--name-only", `${baseRef}..HEAD`], { cwd }),
+                )
+                .pipe(Effect.orElseSucceed(() => ""))
+            : "";
+
+        const files = new Set<string>();
+        for (const chunk of [diffAgainstHead.output, untracked, committedSinceCheckpoint]) {
+          for (const rawLine of chunk.split(/\r?\n/u)) {
+            const trimmed = rawLine.trim();
+            if (trimmed.length > 0) {
+              files.add(trimmed);
+            }
+          }
+        }
+        return Array.from(files);
       });
 
       return createVerificationLoopService({
@@ -553,6 +871,8 @@ function makeLayer(options?: { readonly onExhausted?: VerificationLoopOnExhauste
         getThreadContext,
         runGates: (input) => verificationRunner.runGates(input),
         dispatch: (command) => threads.dispatch(command),
+        rollbackToCheckpoint,
+        readChangedFiles,
         onExhausted: options?.onExhausted,
         domainEvents: Option.isSome(orchestratorOpt)
           ? orchestratorOpt.value.streamDomainEvents.pipe(Stream.catch(() => Stream.empty))

@@ -1,5 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
+  CheckpointId,
+  CheckpointRef,
+  CheckpointScopeId,
   DEFAULT_SERVER_SETTINGS,
   DEFAULT_VERIFICATION_GATES,
   MessageId,
@@ -7,6 +10,7 @@ import {
   type OrchestrationV2Command,
   type OrchestrationV2DomainEvent,
   ProjectId,
+  ProviderThreadId,
   RunId,
   type ServerSettings as ServerSettingsValue,
   ThreadId,
@@ -23,10 +27,13 @@ import * as Stream from "effect/Stream";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import {
   buildVerificationFollowUpPrompt,
+  isTestFilePath,
   makeLayerForTest,
   VerificationLoopService,
+  type VerificationCheckpointRefInfo,
   type VerificationLoopExhaustedEvent,
   type VerificationLoopThreadContext,
+  type VerificationRegressionTestWarningEvent,
 } from "./VerificationLoopService.ts";
 
 const PROJECT_ID = ProjectId.make("project-verify-1");
@@ -69,6 +76,7 @@ function makeThreadContext(options?: {
   readonly sideChat?: boolean;
   readonly threadPolicy?: { readonly enabled: boolean; readonly maxAutoFixRetries?: number };
   readonly runPolicy?: { readonly enabled: boolean; readonly maxAutoFixRetries?: number };
+  readonly checkpoint?: VerificationCheckpointRefInfo | null;
 }): VerificationLoopThreadContext {
   const runId = options?.runId ?? RunId.make("run-1");
   const userMessageId = options?.userMessageId ?? MessageId.make("user-msg-1");
@@ -103,6 +111,7 @@ function makeThreadContext(options?: {
       userMessageId,
     },
     cwd: "/tmp/worktree-verify",
+    ...(options?.checkpoint !== undefined ? { checkpoint: options.checkpoint } : {}),
   };
 }
 
@@ -456,6 +465,217 @@ describe("VerificationLoopService", () => {
               retryAttempt: 1,
               maxAutoFixRetries: 5,
             });
+          }).pipe(Effect.provide(layer));
+        }),
+      ),
+  );
+
+  it.effect(
+    "rolls back to the better checkpoint when a retry increases failing gates or introduces regressions",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const bestCheckpoint: VerificationCheckpointRefInfo = {
+            checkpointId: CheckpointId.make("cp-best"),
+            scopeId: CheckpointScopeId.make("scope-1"),
+            providerThreadId: ProviderThreadId.make("pt-1"),
+            ref: CheckpointRef.make("refs/t3/orchestration-v2/checkpoints/cp-best"),
+          };
+          const regressedCheckpoint: VerificationCheckpointRefInfo = {
+            checkpointId: CheckpointId.make("cp-regressed"),
+            scopeId: CheckpointScopeId.make("scope-1"),
+            providerThreadId: ProviderThreadId.make("pt-1"),
+            ref: CheckpointRef.make("refs/t3/orchestration-v2/checkpoints/cp-regressed"),
+          };
+
+          let currentCtx = makeThreadContext({
+            runId: RunId.make("run-initial"),
+            userMessageId: MessageId.make("user-msg-heal"),
+            checkpoint: bestCheckpoint,
+          });
+          let nextGateResult: VerificationGateRunResult = {
+            passed: false,
+            totalDurationMs: 10,
+            results: [
+              {
+                id: "test",
+                label: "Unit Tests",
+                command: "vp test run",
+                status: "passed",
+                exitCode: 0,
+                durationMs: 5,
+                output: "ok",
+              },
+              {
+                id: "visual",
+                label: "Visual Home",
+                command: ".orbis/actual/home.png",
+                status: "failed",
+                exitCode: 1,
+                durationMs: 5,
+                output: "visual diff 5%",
+              },
+            ],
+          };
+
+          const rollbackCalls: Array<CheckpointId> = [];
+          const exhaustedEvents: Array<VerificationLoopExhaustedEvent> = [];
+          let dispatchCalls = 0;
+
+          const layer = makeLayerForTest({
+            getSettings: () => Effect.succeed(makeSettings({ maxAutoFixRetries: 3 })),
+            getThreadContext: () => Effect.succeed(currentCtx),
+            runGates: () => Effect.succeed(nextGateResult),
+            dispatch: () =>
+              Effect.sync(() => {
+                dispatchCalls += 1;
+              }),
+            rollbackToCheckpoint: ({ checkpoint }) =>
+              Effect.sync(() => {
+                rollbackCalls.push(checkpoint.checkpointId);
+                return true;
+              }),
+            onExhausted: (event) =>
+              Effect.sync(() => {
+                exhaustedEvents.push(event);
+              }),
+          }).pipe(Layer.provideMerge(MilestoneHub.layer));
+
+          yield* Effect.gen(function* () {
+            const service = yield* VerificationLoopService;
+
+            // 1. Initial attempt fails 1 gate ("visual"), "test" passes -> dispatches retry 1.
+            const first = yield* service.evaluateSettledRun({
+              threadId: THREAD_ID,
+              runId: RunId.make("run-initial"),
+              outcome: "completed",
+            });
+            expect(first).toEqual({
+              status: "dispatched_fix",
+              retryAttempt: 1,
+              maxAutoFixRetries: 3,
+            });
+            expect(dispatchCalls).toBe(1);
+
+            // 2. Retry 1 regresses: now BOTH "test" and "visual" fail (2 failing gates).
+            currentCtx = makeThreadContext({
+              runId: RunId.make("run-retry-1"),
+              userMessageId: MessageId.make("verification-loop:run-initial:retry-1"),
+              checkpoint: regressedCheckpoint,
+            });
+            nextGateResult = makeFailResult();
+            const regressed = yield* service.evaluateSettledRun({
+              threadId: THREAD_ID,
+              runId: RunId.make("run-retry-1"),
+              outcome: "completed",
+            });
+
+            expect(regressed).toEqual({
+              status: "rolled_back",
+              reason: "regression",
+              rolledBack: true,
+              rolledBackToCheckpointId: CheckpointId.make("cp-best"),
+              retriesUsed: 1,
+              previousBestFailingGates: 1,
+              currentFailingGates: 2,
+            });
+            expect(rollbackCalls).toEqual([CheckpointId.make("cp-best")]);
+            expect(dispatchCalls).toBe(1);
+            expect(exhaustedEvents).toHaveLength(1);
+            expect(exhaustedEvents[0]?.summary).toContain("regressed verification");
+            expect(exhaustedEvents[0]?.summary).toContain("cp-best");
+          }).pipe(Effect.provide(layer));
+        }),
+      ),
+  );
+
+  it.effect(
+    "checks changed files on recovered bugfix passes and warns when no test file was modified",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          expect(isTestFilePath("apps/server/src/foo.test.ts")).toBe(true);
+          expect(isTestFilePath("apps/web/src/Button.spec.tsx")).toBe(true);
+          expect(isTestFilePath("pkg/handler_test.go")).toBe(true);
+          expect(isTestFilePath("apps/server/src/foo.ts")).toBe(false);
+
+          let currentCtx = makeThreadContext({
+            runId: RunId.make("run-bug-1"),
+            userMessageId: MessageId.make("msg-bug-1"),
+          });
+          let nextGateResult: VerificationGateRunResult = makeFailResult();
+          let changedFiles: ReadonlyArray<string> = ["apps/server/src/foo.ts"];
+          const warnings: Array<VerificationRegressionTestWarningEvent> = [];
+
+          const layer = makeLayerForTest({
+            getSettings: () => Effect.succeed(makeSettings({ maxAutoFixRetries: 2 })),
+            getThreadContext: () => Effect.succeed(currentCtx),
+            runGates: () => Effect.succeed(nextGateResult),
+            dispatch: () => Effect.void,
+            readChangedFiles: () => Effect.succeed(changedFiles),
+            onRegressionTestWarning: (event) =>
+              Effect.sync(() => {
+                warnings.push(event);
+              }),
+          }).pipe(Layer.provideMerge(MilestoneHub.layer));
+
+          yield* Effect.gen(function* () {
+            const service = yield* VerificationLoopService;
+
+            // Case A: initial fails, retry passes WITHOUT any test file -> warning emitted.
+            expect(
+              (yield* service.evaluateSettledRun({
+                threadId: THREAD_ID,
+                runId: RunId.make("run-bug-1"),
+                outcome: "completed",
+              })).status,
+            ).toBe("dispatched_fix");
+
+            currentCtx = makeThreadContext({
+              runId: RunId.make("run-bug-1-fix"),
+              userMessageId: MessageId.make("verification-loop:run-bug-1:retry-1"),
+            });
+            nextGateResult = makePassResult();
+            const recoveredNoTest = yield* service.evaluateSettledRun({
+              threadId: THREAD_ID,
+              runId: RunId.make("run-bug-1-fix"),
+              outcome: "completed",
+            });
+            expect(recoveredNoTest.status).toBe("passed");
+            if (recoveredNoTest.status === "passed") {
+              expect(recoveredNoTest.missingRegressionTest).toBe(true);
+              expect(recoveredNoTest.warning).toContain("no modified test file");
+            }
+            expect(warnings).toHaveLength(1);
+            expect(warnings[0]?.changedFiles).toEqual(["apps/server/src/foo.ts"]);
+
+            // Case B: initial fails, retry passes WITH a modified test file -> no warning.
+            currentCtx = makeThreadContext({
+              runId: RunId.make("run-bug-2"),
+              userMessageId: MessageId.make("msg-bug-2"),
+            });
+            nextGateResult = makeFailResult();
+            expect(
+              (yield* service.evaluateSettledRun({
+                threadId: THREAD_ID,
+                runId: RunId.make("run-bug-2"),
+                outcome: "completed",
+              })).status,
+            ).toBe("dispatched_fix");
+
+            currentCtx = makeThreadContext({
+              runId: RunId.make("run-bug-2-fix"),
+              userMessageId: MessageId.make("verification-loop:run-bug-2:retry-1"),
+            });
+            nextGateResult = makePassResult();
+            changedFiles = ["apps/server/src/foo.ts", "apps/server/src/foo.test.ts"];
+            const recoveredWithTest = yield* service.evaluateSettledRun({
+              threadId: THREAD_ID,
+              runId: RunId.make("run-bug-2-fix"),
+              outcome: "completed",
+            });
+            expect(recoveredWithTest).toEqual({ status: "passed" });
+            expect(warnings).toHaveLength(1);
           }).pipe(Effect.provide(layer));
         }),
       ),

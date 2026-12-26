@@ -14,7 +14,13 @@ import {
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { compactBeforeSendTokens } from "./contextWindow.ts";
+import {
+  classifyContextRotRisk,
+  compactBeforeSendTokens,
+  computeCacheHitPercent,
+  deriveContextSourceBreakdown,
+  deriveLatestContextWindowSnapshot,
+} from "./contextWindow.ts";
 import type { ThreadStructure } from "./models.ts";
 import { v2Projection } from "./orchestrationV2TestFixtures.ts";
 
@@ -260,5 +266,252 @@ describe("compactBeforeSendTokens", () => {
     expect(compactBeforeSendTokens(sendInput(overrides as Parameters<typeof sendInput>[0]))).toBe(
       expected ? 293_611 : null,
     );
+  });
+});
+
+describe("computeCacheHitPercent", () => {
+  it("returns null when inputTokens is zero, negative, or missing", () => {
+    expect(computeCacheHitPercent(100, 0)).toBeNull();
+    expect(computeCacheHitPercent(100, -10)).toBeNull();
+    expect(computeCacheHitPercent(100, null)).toBeNull();
+    expect(computeCacheHitPercent(null, 100)).toBeNull();
+    expect(computeCacheHitPercent(-1, 100)).toBeNull();
+  });
+
+  it("computes rounded percentages clamped between 0 and 100", () => {
+    expect(computeCacheHitPercent(0, 1_000)).toBe(0);
+    expect(computeCacheHitPercent(845, 1_000)).toBe(85);
+    expect(computeCacheHitPercent(1_200, 1_000)).toBe(100);
+  });
+});
+
+describe("classifyContextRotRisk", () => {
+  it("returns low when all signals are within healthy thresholds", () => {
+    expect(
+      classifyContextRotRisk({
+        sourceBreakdown: {
+          instructions: 200,
+          memoryAndSkills: 100,
+          handoff: 50,
+          toolOutputs: 400,
+          conversation: 250,
+        },
+        cacheHitPercent: 75,
+        previousCacheHitPercent: 90,
+        isActiveSession: true,
+        failedRetryCount: 2,
+      }),
+    ).toBe("low");
+  });
+
+  it("flags elevated and high based on tool-output share thresholds", () => {
+    expect(
+      classifyContextRotRisk({
+        sourceBreakdown: {
+          instructions: 100,
+          memoryAndSkills: 0,
+          handoff: 0,
+          toolOutputs: 50,
+          conversation: 50,
+        },
+      }),
+    ).toBe("low");
+
+    expect(
+      classifyContextRotRisk({
+        sourceBreakdown: {
+          instructions: 10,
+          memoryAndSkills: 0,
+          handoff: 0,
+          toolOutputs: 55,
+          conversation: 35,
+        },
+      }),
+    ).toBe("elevated");
+
+    expect(
+      classifyContextRotRisk({
+        sourceBreakdown: {
+          instructions: 10,
+          memoryAndSkills: 0,
+          handoff: 0,
+          toolOutputs: 61,
+          conversation: 29,
+        },
+      }),
+    ).toBe("high");
+  });
+
+  it("flags elevated and high on cache hit drops for active sessions", () => {
+    expect(
+      classifyContextRotRisk({
+        cacheHitPercent: 60,
+        previousCacheHitPercent: 85,
+        isActiveSession: true,
+      }),
+    ).toBe("low");
+
+    expect(
+      classifyContextRotRisk({
+        cacheHitPercent: 59,
+        previousCacheHitPercent: 85,
+        isActiveSession: true,
+      }),
+    ).toBe("elevated");
+
+    expect(
+      classifyContextRotRisk({
+        cacheHitPercent: 40,
+        previousCacheHitPercent: 80,
+        isActiveSession: true,
+      }),
+    ).toBe("high");
+
+    expect(
+      classifyContextRotRisk({
+        cacheHitPercent: 20,
+        previousCacheHitPercent: 80,
+        isActiveSession: false,
+      }),
+    ).toBe("low");
+  });
+
+  it("flags elevated and high based on failed retry counts", () => {
+    expect(classifyContextRotRisk({ failedRetryCount: 2 })).toBe("low");
+    expect(classifyContextRotRisk({ failedRetryCount: 3 })).toBe("elevated");
+    expect(classifyContextRotRisk({ failedRetryCount: 4 })).toBe("high");
+  });
+});
+
+describe("deriveContextSourceBreakdown and deriveLatestContextWindowSnapshot", () => {
+  it("estimates byte-based source breakdown from active window items", () => {
+    const providerThreadId = ProviderThreadId.make("pt-active");
+    const retiredThreadId = ProviderThreadId.make("pt-retired");
+    const entries = [
+      {
+        item: {
+          type: "command_execution",
+          providerThreadId: retiredThreadId,
+          input: "cat huge.log",
+          output: "x".repeat(4_000),
+          status: "completed",
+        },
+      },
+      {
+        item: {
+          type: "user_message",
+          providerThreadId,
+          text: [
+            "<role_instructions>Role rules here</role_instructions>",
+            "Fix the cache bug",
+            "<turn_context><recalled_obsidian_memory>Note snippet</recalled_obsidian_memory></turn_context>",
+          ].join("\n"),
+          attachments: [],
+          status: "completed",
+        },
+      },
+      {
+        item: {
+          type: "handoff",
+          providerThreadId,
+          summary: "Earlier thread summary",
+          status: "completed",
+        },
+      },
+      {
+        item: {
+          type: "command_execution",
+          providerThreadId,
+          input: "vp test",
+          output: "y".repeat(400),
+          status: "completed",
+        },
+      },
+    ] as unknown as Parameters<typeof deriveContextSourceBreakdown>[0];
+
+    const breakdown = deriveContextSourceBreakdown(entries, { id: providerThreadId });
+    expect(breakdown).toBeDefined();
+    expect(breakdown!.instructions).toBeGreaterThan(0);
+    expect(breakdown!.memoryAndSkills).toBeGreaterThan(0);
+    expect(breakdown!.handoff).toBeGreaterThan(0);
+    expect(breakdown!.toolOutputs).toBeGreaterThan(95);
+    expect(breakdown!.conversation).toBeGreaterThan(0);
+
+    const snapshot = deriveLatestContextWindowSnapshot(
+      entries,
+      {
+        usedTokens: 12_000,
+        maxTokens: 200_000,
+        inputTokens: 10_000,
+        cachedInputTokens: 2_000,
+        updatedAt: lastTurnAt,
+      },
+      {
+        id: providerThreadId,
+        contextUsage: {
+          usedTokens: 8_000,
+          lastInputTokens: 8_000,
+          lastCachedInputTokens: 6_400,
+        },
+        updatedAt: DateTime.makeUnsafe(lastTurnAt),
+        status: "active",
+      },
+    );
+
+    expect(snapshot).toMatchObject({
+      cacheHitPercent: 20,
+      previousCacheHitPercent: 80,
+      sourceBreakdown: breakdown,
+      rotRisk: "high",
+    });
+  });
+
+  it("resets breakdown and failed retry counts after completed compaction", () => {
+    const providerThreadId = ProviderThreadId.make("pt-1");
+    const entries = [
+      {
+        item: {
+          type: "error",
+          providerThreadId,
+          title: "Fail",
+          failure: { message: "boom" },
+          status: "failed",
+        },
+      },
+      {
+        item: {
+          type: "command_execution",
+          providerThreadId,
+          input: "cmd",
+          output: "z".repeat(4_000),
+          status: "failed",
+        },
+      },
+      {
+        item: {
+          type: "compaction",
+          providerThreadId,
+          status: "completed",
+          beforeTokenCount: 50_000,
+          afterTokenCount: 4_000,
+          updatedAt: DateTime.makeUnsafe("2026-10-30T15:00:00.000Z"),
+        },
+      },
+    ] as unknown as Parameters<typeof deriveLatestContextWindowSnapshot>[0];
+
+    const snapshot = deriveLatestContextWindowSnapshot(entries, null, {
+      id: providerThreadId,
+      contextUsage: null,
+      updatedAt: DateTime.makeUnsafe("2026-10-30T15:00:00.000Z"),
+      status: "idle",
+    });
+
+    expect(snapshot).toMatchObject({
+      usedTokens: 4_000,
+      cacheHitPercent: null,
+      previousCacheHitPercent: null,
+      rotRisk: "low",
+    });
+    expect(snapshot?.sourceBreakdown).toBeUndefined();
   });
 });

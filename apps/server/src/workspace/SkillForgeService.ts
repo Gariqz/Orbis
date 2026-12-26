@@ -23,6 +23,7 @@ import {
   type UserStyleProfileUpdateResult,
 } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
 import {
   formatProgressiveSkillsPrompt,
   mergeSkillCorrection,
@@ -47,6 +48,25 @@ import * as ServerSettings from "../serverSettings.ts";
 
 const MAX_TRIGGERS = 32;
 const MAX_CODING_PREFERENCES = 50;
+const SKILL_METADATA_FILE = ".skillforge-meta.json";
+
+export type SkillForgeOutcome = "success" | "rollback";
+
+const SkillOutcomeMetaEntry = Schema.Struct({
+  slug: Schema.String,
+  trusted: Schema.Boolean,
+  successCount: Schema.Number,
+  rollbackCount: Schema.Number,
+  lastOutcome: Schema.NullOr(Schema.Literals(["success", "rollback"])),
+  lastOutcomeAt: Schema.NullOr(Schema.String),
+});
+export type SkillOutcomeMetadata = typeof SkillOutcomeMetaEntry.Type;
+
+const SkillMetaStoreSchema = Schema.Record(Schema.String, SkillOutcomeMetaEntry);
+const decodeSkillMetaStore = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(SkillMetaStoreSchema),
+);
+const encodeSkillMetaStore = Schema.encodeUnknownEffect(fromJsonStringPretty(SkillMetaStoreSchema));
 
 const SkillForgeDbRow = Schema.Struct({
   slug: Schema.String,
@@ -182,6 +202,15 @@ export interface SkillForgeRetrieveProgressiveInput {
   readonly projectKey?: string | null | undefined;
 }
 
+export interface SkillForgeSetTrustedInput {
+  readonly slug: string;
+  readonly trusted: boolean;
+}
+
+export interface SkillForgeRecordOutcomeOptions {
+  readonly correctionNote?: string | undefined;
+}
+
 export class SkillForgeService extends Context.Service<
   SkillForgeService,
   {
@@ -198,7 +227,7 @@ export class SkillForgeService extends Context.Service<
       input: SkillsDeleteInput,
     ) => Effect.Effect<SkillsDeleteResult, SkillForgeError>;
     readonly importSkillMarkdown: (
-      input: SkillsImportMarkdownInput,
+      input: SkillsImportMarkdownInput & { readonly trusted?: boolean | undefined },
     ) => Effect.Effect<SkillsImportMarkdownResult, SkillForgeError>;
     readonly exportSkillMarkdown: (
       input: SkillsExportMarkdownInput,
@@ -209,6 +238,17 @@ export class SkillForgeService extends Context.Service<
     readonly refineSkillFromCorrection: (
       input: SkillForgeRefineCorrectionInput,
     ) => Effect.Effect<SkillsUpsertResult, SkillForgeError>;
+    readonly recordSkillOutcome: (
+      slug: string,
+      outcome: SkillForgeOutcome,
+      options?: SkillForgeRecordOutcomeOptions,
+    ) => Effect.Effect<SkillOutcomeMetadata, SkillForgeError>;
+    readonly setSkillTrusted: (
+      input: SkillForgeSetTrustedInput,
+    ) => Effect.Effect<SkillOutcomeMetadata, SkillForgeError>;
+    readonly getSkillMetadata: (
+      slug: string,
+    ) => Effect.Effect<SkillOutcomeMetadata, SkillForgeError>;
     readonly retrieveProgressiveSkills: (
       input: SkillForgeRetrieveProgressiveInput,
     ) => Effect.Effect<string, SkillForgeError>;
@@ -233,6 +273,8 @@ const makeLayer = (options?: SkillForgeServiceTestOptions) =>
       const path = yield* Path.Path;
       const serverConfigOpt = yield* Effect.serviceOption(ServerConfig.ServerConfig);
       const writeSemaphore = yield* Semaphore.make(1);
+      const metadataCache = new Map<string, SkillOutcomeMetadata>();
+      let loadedMetaRoot: string | null = null;
 
       const decodeRowToEntry = Effect.fnUntraced(function* (
         row: SkillForgeDbRow,
@@ -305,6 +347,88 @@ const makeLayer = (options?: SkillForgeServiceTestOptions) =>
             }
           }
           return maybeTarget.value;
+        },
+      );
+
+      const resolveSafeMetaFilePath = Effect.fn("SkillForgeService.resolveSafeMetaFilePath")(
+        function* (skillsRoot: string): Effect.fn.Return<string, SkillForgeError> {
+          const resolvedRoot = path.resolve(skillsRoot);
+          const maybeTarget = path.resolveWithin(resolvedRoot, SKILL_METADATA_FILE);
+          if (Option.isNone(maybeTarget) || maybeTarget.value === resolvedRoot) {
+            return yield* new SkillForgeError({
+              message: "Skill metadata path escapes skills root.",
+            });
+          }
+          for (const candidate of [resolvedRoot, maybeTarget.value]) {
+            const info = yield* fs.lstat(candidate).pipe(Effect.orElseSucceed(() => null));
+            if (info !== null && info.type === "SymbolicLink") {
+              return yield* new SkillForgeError({
+                message: "Skill metadata path cannot target a symbolic link.",
+              });
+            }
+          }
+          return maybeTarget.value;
+        },
+      );
+
+      const defaultMetaFor = (slug: string, source: SkillForgeSource): SkillOutcomeMetadata => ({
+        slug,
+        trusted: source !== "imported",
+        successCount: 0,
+        rollbackCount: 0,
+        lastOutcome: null,
+        lastOutcomeAt: null,
+      });
+
+      const loadMetadataUnlocked = Effect.fn("SkillForgeService.loadMetadataUnlocked")(
+        function* (): Effect.fn.Return<void, SkillForgeError> {
+          const skillsRoot = yield* resolveSkillsRoot();
+          if (skillsRoot === null || loadedMetaRoot === skillsRoot) {
+            return;
+          }
+          const metaPath = yield* resolveSafeMetaFilePath(skillsRoot);
+          const raw = yield* fs.readFileString(metaPath).pipe(Effect.orElseSucceed(() => null));
+          if (raw !== null && raw.trim().length > 0) {
+            const decoded = yield* decodeSkillMetaStore(raw).pipe(
+              Effect.orElseSucceed(() => ({}) as Record<string, SkillOutcomeMetadata>),
+            );
+            for (const [slug, entry] of Object.entries(decoded)) {
+              if (!metadataCache.has(slug)) {
+                metadataCache.set(slug, entry);
+              }
+            }
+          }
+          loadedMetaRoot = skillsRoot;
+        },
+      );
+
+      const persistMetadataUnlocked = Effect.fn("SkillForgeService.persistMetadataUnlocked")(
+        function* (): Effect.fn.Return<void, SkillForgeError> {
+          const skillsRoot = yield* resolveSkillsRoot();
+          if (skillsRoot === null) {
+            return;
+          }
+          const metaPath = yield* resolveSafeMetaFilePath(skillsRoot);
+          const record: Record<string, SkillOutcomeMetadata> = {};
+          for (const [slug, entry] of metadataCache.entries()) {
+            record[slug] = entry;
+          }
+          const encoded = yield* encodeSkillMetaStore(record).pipe(
+            Effect.mapError((cause) =>
+              toSkillForgeError("Failed to serialize SkillForge metadata.", cause),
+            ),
+          );
+          yield* writeFileStringAtomically({
+            filePath: metaPath,
+            contents: `${encoded}\n`,
+          }).pipe(
+            Effect.provideService(FileSystem.FileSystem, fs),
+            Effect.provideService(Path.Path, path),
+            Effect.mapError((cause) =>
+              toSkillForgeError("Failed to write SkillForge metadata.", cause),
+            ),
+          );
+          loadedMetaRoot = skillsRoot;
         },
       );
 
@@ -390,6 +514,7 @@ const makeLayer = (options?: SkillForgeServiceTestOptions) =>
           readonly enabled?: boolean | undefined;
           readonly source?: SkillForgeSource | undefined;
           readonly explicitVersion?: number | undefined;
+          readonly trusted?: boolean | undefined;
         }): Effect.fn.Return<SkillForgeEntry, SkillForgeError> {
           const cleanName = input.name.trim();
           if (cleanName.length === 0) {
@@ -488,6 +613,21 @@ const makeLayer = (options?: SkillForgeServiceTestOptions) =>
           );
 
           yield* syncSkillMarkdownToDisk(entry);
+          yield* loadMetadataUnlocked();
+          const priorMeta =
+            metadataCache.get(entry.slug) ?? defaultMetaFor(entry.slug, entry.source);
+          const nextTrusted =
+            input.trusted !== undefined
+              ? input.trusted
+              : entry.source === "imported"
+                ? false
+                : priorMeta.trusted;
+          metadataCache.set(entry.slug, {
+            ...priorMeta,
+            slug: entry.slug,
+            trusted: nextTrusted,
+          });
+          yield* persistMetadataUnlocked();
           return entry;
         },
       );
@@ -566,6 +706,7 @@ const makeLayer = (options?: SkillForgeServiceTestOptions) =>
               projectKey: input.projectKey,
               enabled: input.enabled,
               source: input.source,
+              trusted: (input.source ?? "manual") !== "imported",
             });
             return { skill };
           }),
@@ -625,6 +766,10 @@ const makeLayer = (options?: SkillForgeServiceTestOptions) =>
               ),
             );
             yield* removeSkillMarkdownFromDisk(safeSlug);
+            yield* loadMetadataUnlocked();
+            if (metadataCache.delete(safeSlug)) {
+              yield* persistMetadataUnlocked();
+            }
             return { deleted: true };
           }),
         );
@@ -652,6 +797,7 @@ const makeLayer = (options?: SkillForgeServiceTestOptions) =>
                 input.projectKey !== undefined ? input.projectKey : (existing?.projectKey ?? null),
               enabled: input.enabled ?? existing?.enabled ?? true,
               source: "imported",
+              trusted: input.trusted === true,
               explicitVersion:
                 existing !== null
                   ? Math.max(existing.version + 1, parsed.skill.version)
@@ -692,11 +838,41 @@ const makeLayer = (options?: SkillForgeServiceTestOptions) =>
               projectKey: input.projectKey ?? null,
               enabled: true,
               source: "auto",
+              trusted: true,
             });
             return { skill };
           }),
         );
       });
+
+      const applyRefinementUnlocked = Effect.fn("SkillForgeService.applyRefinementUnlocked")(
+        function* (
+          existing: SkillForgeEntry,
+          correctionNote: string,
+        ): Effect.fn.Return<SkillForgeEntry, SkillForgeError> {
+          const now = yield* DateTime.now;
+          const nowIso = DateTime.formatIso(DateTime.toUtc(now));
+          const mergedBody = mergeSkillCorrection(existing.bodyMarkdown, correctionNote, nowIso);
+          if (mergedBody === existing.bodyMarkdown) {
+            return existing;
+          }
+          const priorMeta =
+            metadataCache.get(existing.slug) ?? defaultMetaFor(existing.slug, existing.source);
+          return yield* persistUpsertUnlocked({
+            slug: existing.slug,
+            name: existing.name,
+            description: existing.description,
+            triggers: existing.triggers,
+            bodyMarkdown: mergedBody,
+            scope: existing.scope,
+            projectKey: existing.projectKey,
+            enabled: existing.enabled,
+            source: existing.source,
+            explicitVersion: existing.version + 1,
+            trusted: priorMeta.trusted,
+          });
+        },
+      );
 
       const refineSkillFromCorrection: SkillForgeService["Service"]["refineSkillFromCorrection"] =
         Effect.fn("SkillForgeService.refineSkillFromCorrection")(function* (input) {
@@ -709,32 +885,88 @@ const makeLayer = (options?: SkillForgeServiceTestOptions) =>
                   message: `Skill "${safeSlug}" was not found.`,
                 });
               }
-              const now = yield* DateTime.now;
-              const nowIso = DateTime.formatIso(DateTime.toUtc(now));
-              const mergedBody = mergeSkillCorrection(
-                existing.bodyMarkdown,
-                input.correctionNote,
-                nowIso,
-              );
-              if (mergedBody === existing.bodyMarkdown) {
-                return { skill: existing };
-              }
-              const skill = yield* persistUpsertUnlocked({
-                slug: existing.slug,
-                name: existing.name,
-                description: existing.description,
-                triggers: existing.triggers,
-                bodyMarkdown: mergedBody,
-                scope: existing.scope,
-                projectKey: existing.projectKey,
-                enabled: existing.enabled,
-                source: existing.source,
-                explicitVersion: existing.version + 1,
-              });
+              yield* loadMetadataUnlocked();
+              const skill = yield* applyRefinementUnlocked(existing, input.correctionNote);
               return { skill };
             }),
           );
         });
+
+      const recordSkillOutcome: SkillForgeService["Service"]["recordSkillOutcome"] = Effect.fn(
+        "SkillForgeService.recordSkillOutcome",
+      )(function* (slug, outcome, outcomeOptions) {
+        const safeSlug = yield* validateSafeSlug(slug);
+        return yield* writeSemaphore.withPermits(1)(
+          Effect.gen(function* () {
+            const existing = yield* getSkillRowBySlug(safeSlug);
+            if (existing === null) {
+              return yield* new SkillForgeError({
+                message: `Skill "${safeSlug}" was not found.`,
+              });
+            }
+            yield* loadMetadataUnlocked();
+            const now = yield* DateTime.now;
+            const nowIso = DateTime.formatIso(DateTime.toUtc(now));
+            const prior = metadataCache.get(safeSlug) ?? defaultMetaFor(safeSlug, existing.source);
+            const nextMeta: SkillOutcomeMetadata = {
+              slug: safeSlug,
+              trusted: prior.trusted,
+              successCount: outcome === "success" ? prior.successCount + 1 : prior.successCount,
+              rollbackCount: outcome === "rollback" ? prior.rollbackCount + 1 : prior.rollbackCount,
+              lastOutcome: outcome,
+              lastOutcomeAt: nowIso,
+            };
+            metadataCache.set(safeSlug, nextMeta);
+            yield* persistMetadataUnlocked();
+
+            const note = outcomeOptions?.correctionNote?.trim();
+            if (outcome === "rollback" && note && note.length > 0) {
+              yield* applyRefinementUnlocked(existing, note);
+            }
+            return nextMeta;
+          }),
+        );
+      });
+
+      const setSkillTrusted: SkillForgeService["Service"]["setSkillTrusted"] = Effect.fn(
+        "SkillForgeService.setSkillTrusted",
+      )(function* (input) {
+        const safeSlug = yield* validateSafeSlug(input.slug);
+        return yield* writeSemaphore.withPermits(1)(
+          Effect.gen(function* () {
+            const existing = yield* getSkillRowBySlug(safeSlug);
+            if (existing === null) {
+              return yield* new SkillForgeError({
+                message: `Skill "${safeSlug}" was not found.`,
+              });
+            }
+            yield* loadMetadataUnlocked();
+            const prior = metadataCache.get(safeSlug) ?? defaultMetaFor(safeSlug, existing.source);
+            const nextMeta: SkillOutcomeMetadata = {
+              ...prior,
+              slug: safeSlug,
+              trusted: input.trusted,
+            };
+            metadataCache.set(safeSlug, nextMeta);
+            yield* persistMetadataUnlocked();
+            return nextMeta;
+          }),
+        );
+      });
+
+      const getSkillMetadata: SkillForgeService["Service"]["getSkillMetadata"] = Effect.fn(
+        "SkillForgeService.getSkillMetadata",
+      )(function* (slug) {
+        const safeSlug = yield* validateSafeSlug(slug);
+        const existing = yield* getSkillRowBySlug(safeSlug);
+        if (existing === null) {
+          return yield* new SkillForgeError({
+            message: `Skill "${safeSlug}" was not found.`,
+          });
+        }
+        yield* loadMetadataUnlocked();
+        return metadataCache.get(safeSlug) ?? defaultMetaFor(safeSlug, existing.source);
+      });
 
       const retrieveProgressiveSkills: SkillForgeService["Service"]["retrieveProgressiveSkills"] =
         Effect.fn("SkillForgeService.retrieveProgressiveSkills")(function* (input) {
@@ -743,8 +975,25 @@ const makeLayer = (options?: SkillForgeServiceTestOptions) =>
             ...(input.scope !== undefined ? { scope: input.scope } : {}),
             ...(input.projectKey !== undefined ? { projectKey: input.projectKey } : {}),
           });
+          yield* loadMetadataUnlocked();
+          const trustedSkills = skills.filter((skill) => {
+            const meta = metadataCache.get(skill.slug);
+            return meta !== undefined ? meta.trusted : skill.source !== "imported";
+          });
           const limit = input.limit ?? 3;
-          const selected = selectProgressiveSkills(input.query, skills, limit);
+          const selected = selectProgressiveSkills(input.query, trustedSkills, limit);
+          if (selected.length > 0) {
+            const selectedSlugs = selected.map((skill) => skill.slug);
+            yield* sql`
+              UPDATE skill_forge_entries
+              SET usage_count = usage_count + 1
+              WHERE slug IN ${sql.in(selectedSlugs)}
+            `.pipe(
+              Effect.mapError((cause) =>
+                toSkillForgeError("Failed to increment skill usage counts.", cause),
+              ),
+            );
+          }
           return formatProgressiveSkillsPrompt(selected);
         });
 
@@ -862,6 +1111,9 @@ const makeLayer = (options?: SkillForgeServiceTestOptions) =>
         exportSkillMarkdown,
         crystallizeFromRun,
         refineSkillFromCorrection,
+        recordSkillOutcome,
+        setSkillTrusted,
+        getSkillMetadata,
         retrieveProgressiveSkills,
         getUserStyleProfile,
         updateUserStyleProfile,
@@ -869,6 +1121,23 @@ const makeLayer = (options?: SkillForgeServiceTestOptions) =>
       });
     }),
   );
+
+export const refineSkillFromCorrection = Effect.fn("SkillForgeService.refineSkillFromCorrection")(
+  function* (
+    input: SkillForgeRefineCorrectionInput & {
+      readonly outcome?: SkillForgeOutcome | undefined;
+    },
+  ): Effect.fn.Return<SkillsUpsertResult, SkillForgeError, SkillForgeService> {
+    const svc = yield* SkillForgeService;
+    if (input.outcome !== undefined) {
+      yield* svc.recordSkillOutcome(input.slug, input.outcome);
+    }
+    return yield* svc.refineSkillFromCorrection({
+      slug: input.slug,
+      correctionNote: input.correctionNote,
+    });
+  },
+);
 
 export const layer = makeLayer();
 

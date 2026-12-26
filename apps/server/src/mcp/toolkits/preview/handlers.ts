@@ -23,6 +23,11 @@ import {
   type PreviewTabId,
 } from "@t3tools/contracts";
 
+import { frameUntrustedText } from "@t3tools/shared/messagingGateways";
+import { isPreviewUrlNormalizationError, normalizePreviewUrl } from "@t3tools/shared/preview";
+import { scrubSensitiveContent } from "@t3tools/shared/privacyFirewall";
+
+import { isBlockedPrivateOrMetadataUrl } from "../../../../../../packages/shared/src/autonomyPolicy.ts";
 import {
   parseAttachmentUuid,
   parseAttachmentFileExtension,
@@ -189,6 +194,58 @@ export const claimPreviewRecording = Effect.fn("PreviewToolkit.claimRecording")(
   return { ...recording, id: finalId, path: finalPath };
 });
 
+function sanitizePreviewSnapshotResult(
+  result: PreviewAutomationSnapshot | PreviewAutomationSnapshotMetadata,
+): PreviewAutomationSnapshot | PreviewAutomationSnapshotMetadata {
+  return {
+    ...result,
+    visibleText: frameUntrustedText(
+      "preview_visible_text",
+      result.url ? { url: result.url } : undefined,
+      scrubSensitiveContent(result.visibleText, { strict: true }).scrubbedText,
+    ),
+    consoleEntries: result.consoleEntries.map((entry) => ({
+      ...entry,
+      text: scrubSensitiveContent(entry.text, { strict: true }).scrubbedText,
+    })),
+  };
+}
+
+function sanitizePreviewEvaluateValue(value: unknown): unknown {
+  if (typeof value === "string") {
+    return frameUntrustedText(
+      "preview_evaluate_result",
+      undefined,
+      scrubSensitiveContent(value, { strict: true }).scrubbedText,
+    );
+  }
+  return value;
+}
+
+const validatePreviewTargetUrl = Effect.fn("PreviewToolkit.validateUrl")(function* (
+  rawUrl: string,
+) {
+  let normalizedUrl: string;
+  try {
+    normalizedUrl = normalizePreviewUrl(rawUrl);
+  } catch (error) {
+    const message = isPreviewUrlNormalizationError(error)
+      ? error.message
+      : `Invalid preview URL: ${rawUrl}`;
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message,
+    });
+  }
+  if (isBlockedPrivateOrMetadataUrl(normalizedUrl, true)) {
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message: `Blocked preview URL (private network or cloud metadata addresses are not allowed): ${normalizedUrl}`,
+    });
+  }
+  return normalizedUrl;
+});
+
 const handlers = {
   preview_dialog: McpToolAccess.actsAsCaller((input) =>
     invokeTargeted<PreviewAutomationStatus>("dialog", input),
@@ -199,10 +256,13 @@ const handlers = {
   // Models often pass a dev server as both `url` and `target`; the target knows the environment.
   preview_open: McpToolAccess.actsAsCaller(({ target, url, ...input }) =>
     Effect.gen(function* () {
+      const validatedUrl = url !== undefined ? yield* validatePreviewTargetUrl(url) : undefined;
       const opened = yield* invokeTargeted<PreviewAutomationStatus>(
         "open",
         normalizePreviewOpenInput(
-          target === undefined && url !== undefined ? { ...input, url } : input,
+          target === undefined && validatedUrl !== undefined
+            ? { ...input, url: validatedUrl }
+            : input,
         ),
       );
       if (target === undefined || opened.tabId === null) return opened;
@@ -213,7 +273,25 @@ const handlers = {
     }),
   ),
   preview_navigate: McpToolAccess.actsAsCaller((input) =>
-    invokeTargeted<PreviewAutomationStatus>("navigate", input, input.timeoutMs),
+    Effect.gen(function* () {
+      if (input.url !== undefined) {
+        const validatedUrl = yield* validatePreviewTargetUrl(input.url);
+        return yield* invokeTargeted<PreviewAutomationStatus>(
+          "navigate",
+          { ...input, url: validatedUrl },
+          input.timeoutMs,
+        );
+      }
+      if (input.target?.kind === "url") {
+        const validatedUrl = yield* validatePreviewTargetUrl(input.target.url);
+        return yield* invokeTargeted<PreviewAutomationStatus>(
+          "navigate",
+          { ...input, target: { ...input.target, url: validatedUrl } },
+          input.timeoutMs,
+        );
+      }
+      return yield* invokeTargeted<PreviewAutomationStatus>("navigate", input, input.timeoutMs);
+    }),
   ),
   preview_resize: McpToolAccess.actsAsCaller((input) =>
     invokeTargeted<PreviewAutomationResizeResult>("resize", input, input.timeoutMs),
@@ -231,7 +309,7 @@ const handlers = {
         ...(save === true ? { fullScreenshot: true } : {}),
         ...(includeImage === true || save === true ? {} : { pixelsRequired: false }),
       },
-    );
+    ).pipe(Effect.map(sanitizePreviewSnapshotResult));
   }),
   preview_act: McpToolAccess.actsAsCaller(({ action, ...input }) =>
     decodeActInput[action](input).pipe(
@@ -250,7 +328,7 @@ const handlers = {
   preview_evaluate: McpToolAccess.actsAsCaller(({ tabId, ...input }) =>
     invoke<unknown>("evaluate", input, undefined, tabId).pipe(
       Effect.map(({ result, toolIcon }) => ({
-        value: result ?? null,
+        value: sanitizePreviewEvaluateValue(result ?? null),
         ...(toolIcon ? { toolIcon } : {}),
       })),
     ),

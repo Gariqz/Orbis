@@ -6,6 +6,7 @@ import {
   parseHarnessPackJson,
   validateRemoteHarnessPackUrl,
   type HarnessPack,
+  type HarnessPackSettingsSlice,
 } from "@t3tools/shared/harnessPacks";
 import { msg, T, useGT, Var } from "gt-react";
 import {
@@ -25,6 +26,15 @@ import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hook
 import { cn } from "../../lib/utils";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { useEnvironmentScope } from "../../state/session";
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "../ui/alert-dialog";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -49,6 +59,87 @@ async function fetchRemoteHarnessPackResponse(url: string): Promise<Response> {
   } finally {
     window.clearTimeout(timeoutId);
   }
+}
+
+interface PendingPackConfirmation {
+  readonly pack: HarnessPack;
+  readonly mode: "merge" | "replace";
+  readonly clearEditor: boolean;
+  readonly changedCommands: ReadonlyArray<{
+    readonly id: string;
+    readonly label: string;
+    readonly command: string;
+    readonly kind?: string | undefined;
+  }>;
+  readonly changedRoleInstructions: ReadonlyArray<{
+    readonly id: string;
+    readonly name: string;
+    readonly instructions: string;
+  }>;
+  readonly autoApplyMemory: boolean;
+}
+
+function detectSensitivePackChanges(
+  currentSettings: HarnessPackSettingsSlice,
+  pack: HarnessPack,
+  mode: "merge" | "replace",
+): Omit<PendingPackConfirmation, "pack" | "mode" | "clearEditor"> {
+  const nextPatch = mergeHarnessPackIntoSettings({
+    currentSettings,
+    pack,
+    mode,
+  });
+
+  const existingGates = currentSettings.verificationGates.commands;
+  const nextGates = nextPatch.verificationGates?.commands ?? [];
+  const changedCommands = nextGates
+    .filter((gate) => {
+      const existingById = existingGates.find(
+        (candidate) => candidate.id.trim().toLowerCase() === gate.id.trim().toLowerCase(),
+      );
+      if (existingById === undefined) {
+        return !existingGates.some(
+          (candidate) =>
+            candidate.command.trim().replace(/\s+/g, " ").toLowerCase() ===
+            gate.command.trim().replace(/\s+/g, " ").toLowerCase(),
+        );
+      }
+      return (
+        existingById.command !== gate.command ||
+        existingById.kind !== gate.kind ||
+        existingById.enabled !== gate.enabled
+      );
+    })
+    .map((gate) => ({
+      id: gate.id,
+      label: gate.label,
+      command: gate.command,
+      kind: gate.kind,
+    }));
+
+  const existingRoles = currentSettings.agentRoles;
+  const nextRoles = nextPatch.agentRoles ?? [];
+  const changedRoleInstructions = nextRoles
+    .filter((role) => {
+      const trimmedInstructions = role.instructions.trim();
+      if (trimmedInstructions.length === 0) return false;
+      const existingById = existingRoles.find(
+        (candidate) => candidate.id.trim().toLowerCase() === role.id.trim().toLowerCase(),
+      );
+      if (existingById === undefined) return true;
+      return existingById.instructions.trim() !== trimmedInstructions;
+    })
+    .map((role) => ({
+      id: role.id,
+      name: role.name,
+      instructions: role.instructions,
+    }));
+
+  return {
+    changedCommands,
+    changedRoleInstructions,
+    autoApplyMemory: pack.projectMemoryOptions?.selfImproveMode === "auto-apply",
+  };
 }
 
 function buildPackFilename(packName: string): string {
@@ -102,6 +193,9 @@ function HarnessPackManagerContent({ environmentId }: { readonly environmentId: 
   const [remoteUrl, setRemoteUrl] = useState("");
   const [urlError, setUrlError] = useState<string | null>(null);
   const [isFetchingUrl, setIsFetchingUrl] = useState(false);
+  const [pendingConfirmation, setPendingConfirmation] = useState<PendingPackConfirmation | null>(
+    null,
+  );
 
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     target: {
@@ -304,6 +398,29 @@ function HarnessPackManagerContent({ environmentId }: { readonly environmentId: 
         });
       },
     });
+  };
+
+  const requestApplyImportedPack = (
+    pack: HarnessPack,
+    mode: "merge" | "replace",
+    clearEditor: boolean,
+  ) => {
+    if (!canWriteSettings) return;
+    const changes = detectSensitivePackChanges(currentPackSlice, pack, mode);
+    if (
+      changes.changedCommands.length > 0 ||
+      changes.changedRoleInstructions.length > 0 ||
+      changes.autoApplyMemory
+    ) {
+      setPendingConfirmation({
+        pack,
+        mode,
+        clearEditor,
+        ...changes,
+      });
+      return;
+    }
+    applyPack(pack, mode, clearEditor);
   };
 
   const trimmedInput = rawJson.trim();
@@ -656,7 +773,7 @@ function HarnessPackManagerContent({ environmentId }: { readonly environmentId: 
                     size="sm"
                     variant="default"
                     disabled={!canWriteSettings}
-                    onClick={() => applyPack(parsedResult.pack, importMode, true)}
+                    onClick={() => requestApplyImportedPack(parsedResult.pack, importMode, true)}
                   >
                     <T>Apply pack</T>
                   </Button>
@@ -666,6 +783,108 @@ function HarnessPackManagerContent({ environmentId }: { readonly environmentId: 
           ) : null}
         </div>
       </SettingsRow>
+
+      <AlertDialog
+        open={pendingConfirmation !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setPendingConfirmation(null);
+          }
+        }}
+      >
+        <AlertDialogPopup>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              <T>Confirm imported harness pack changes</T>
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              <T>
+                This pack updates execution commands, agent instructions, or automatic memory rules.
+                Review the exact changes below before applying.
+              </T>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {pendingConfirmation ? (
+            <div className="max-h-72 space-y-3 overflow-y-auto px-6 pb-4 text-xs">
+              {pendingConfirmation.changedCommands.length > 0 ? (
+                <div className="space-y-1.5">
+                  <p className="font-medium text-foreground">
+                    <T>Verification gate commands</T>
+                  </p>
+                  <ul className="space-y-1.5">
+                    {pendingConfirmation.changedCommands.map((gate) => (
+                      <li
+                        key={`${gate.id}:${gate.command}`}
+                        className="rounded-md border border-border/80 bg-muted/30 p-2"
+                      >
+                        <div className="font-medium text-foreground">
+                          {gate.label} ({gate.kind ?? "shell"})
+                        </div>
+                        <code className="mt-1 block break-all font-mono text-2xs text-muted-foreground">
+                          {gate.command}
+                        </code>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+
+              {pendingConfirmation.changedRoleInstructions.length > 0 ? (
+                <div className="space-y-1.5">
+                  <p className="font-medium text-foreground">
+                    <T>Agent role instructions</T>
+                  </p>
+                  <ul className="space-y-1.5">
+                    {pendingConfirmation.changedRoleInstructions.map((role) => (
+                      <li
+                        key={role.id}
+                        className="rounded-md border border-border/80 bg-muted/30 p-2"
+                      >
+                        <div className="font-medium text-foreground">
+                          {role.name} ({role.id})
+                        </div>
+                        <pre className="mt-1 max-h-28 overflow-y-auto whitespace-pre-wrap break-words font-mono text-2xs text-muted-foreground">
+                          {role.instructions}
+                        </pre>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+
+              {pendingConfirmation.autoApplyMemory ? (
+                <div className="rounded-md border border-warning/30 bg-warning/8 p-2.5 text-warning-foreground dark:bg-warning/16">
+                  <p className="font-medium">
+                    <T>Project memory self-improve mode: auto-apply</T>
+                  </p>
+                  <p className="mt-0.5 text-2xs opacity-90">
+                    <T>
+                      Extracted memory updates will be written automatically without manual review.
+                    </T>
+                  </p>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+          <AlertDialogFooter>
+            <AlertDialogClose render={<Button variant="outline" />}>
+              <T>Cancel</T>
+            </AlertDialogClose>
+            <Button
+              variant="destructive"
+              disabled={!canWriteSettings || pendingConfirmation === null}
+              onClick={() => {
+                if (pendingConfirmation === null) return;
+                const { pack, mode, clearEditor } = pendingConfirmation;
+                setPendingConfirmation(null);
+                applyPack(pack, mode, clearEditor);
+              }}
+            >
+              <T>Confirm and apply pack</T>
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
     </SettingsSection>
   );
 }

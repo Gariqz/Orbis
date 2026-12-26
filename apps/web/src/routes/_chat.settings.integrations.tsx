@@ -1,4 +1,16 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-// Renamed to /settings/browser; the settings route redirects old links.
-export const Route = createFileRoute("/_chat/settings/integrations")({});
+import { McpMarketplacePanel } from "../components/settings/McpMarketplacePanel";
+import { SettingsPageContainer } from "../components/settings/settingsLayout";
+
+function SettingsIntegrationsRoute() {
+  return (
+    <SettingsPageContainer>
+      <McpMarketplacePanel />
+    </SettingsPageContainer>
+  );
+}
+
+export const Route = createFileRoute("/_chat/settings/integrations")({
+  component: SettingsIntegrationsRoute,
+});

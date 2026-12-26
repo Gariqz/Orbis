@@ -18,6 +18,7 @@ import {
   BotIcon,
   Edit3Icon,
   FlaskConicalIcon,
+  GitBranchIcon,
   LayersIcon,
   PlayIcon,
   PlusIcon,
@@ -27,6 +28,11 @@ import {
   XIcon,
 } from "lucide-react";
 import { useEffect, useId, useState } from "react";
+
+import {
+  CODING_AUTOPILOT_PLAYBOOKS,
+  type CodingAutopilotPlaybook,
+} from "@t3tools/shared/sentryAutopilot";
 
 import { useClientSettings } from "../../hooks/useSettings";
 import { m as standaloneMessages } from "../../i18n/messages";
@@ -187,6 +193,7 @@ function AutomationFlowStudioContent({ environmentId }: { readonly environmentId
   const [editorBusyAction, setEditorBusyAction] = useState<"save" | "dry_run" | "run" | null>(null);
   const [editorError, setEditorError] = useState<string | null>(null);
   const [busyFlowId, setBusyFlowId] = useState<string | null>(null);
+  const [busyPlaybookId, setBusyPlaybookId] = useState<string | null>(null);
   const [inspectorFlowId, setInspectorFlowId] = useState<string | null>(null);
   const [studioError, setStudioError] = useState<string | null>(null);
   const [studioNotice, setStudioNotice] = useState<string | null>(null);
@@ -472,6 +479,39 @@ function AutomationFlowStudioContent({ environmentId }: { readonly environmentId
     );
   };
 
+  const handleQuickCreatePlaybook = async (playbook: CodingAutopilotPlaybook) => {
+    if (!canUpsertFlow || busyPlaybookId !== null) return;
+    setBusyPlaybookId(playbook.id);
+    setStudioError(null);
+    setStudioNotice(null);
+
+    const result = await upsertFlow({
+      environmentId,
+      input: {
+        name: playbook.name,
+        description: playbook.description,
+        enabled: true,
+        trigger: playbook.trigger,
+        steps: playbook.steps,
+      },
+    });
+    setBusyPlaybookId(null);
+
+    if (result._tag === "Success") {
+      setInspectorFlowId(result.value.flow.id);
+      setStudioNotice(gt`Created coding autopilot workflow "${{ name: result.value.flow.name }}".`);
+      await loadStudioData();
+      return;
+    }
+
+    setStudioError(
+      extractFailureMessage(
+        squashAtomCommandFailure(result),
+        gt`Failed to create playbook workflow.`,
+      ),
+    );
+  };
+
   const openInspectorForFlow = (flowId: string) => {
     setInspectorFlowId(flowId);
     document
@@ -611,6 +651,93 @@ function AutomationFlowStudioContent({ environmentId }: { readonly environmentId
           <p className="text-xs text-muted-foreground">
             <T>One-click multi-step workflows ready to customize.</T>
           </p>
+        </div>
+
+        <div className="space-y-2.5 rounded-xl border border-border/70 bg-muted/20 p-3.5">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <GitBranchIcon className="size-3.5 text-muted-foreground" aria-hidden />
+              <h4 className="text-xs font-semibold text-foreground">
+                <T>1-Click Coding Autopilot Playbooks</T>
+              </h4>
+              <Badge variant="outline" size="sm">
+                {CODING_AUTOPILOT_PLAYBOOKS.length}
+              </Badge>
+            </div>
+            <p className="text-2xs text-muted-foreground">
+              <T>
+                Pre-wired isolated worktree coding workflows that inspect, fix, test, and stage a
+                PR.
+              </T>
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+            {CODING_AUTOPILOT_PLAYBOOKS.map((playbook) => {
+              const isCreating = busyPlaybookId === playbook.id;
+              return (
+                <div
+                  key={playbook.id}
+                  className="flex flex-col justify-between gap-3 rounded-xl border border-border/70 bg-card/75 p-3.5"
+                >
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1">
+                        <Badge variant="secondary" size="sm">
+                          {m(TRIGGER_KIND_LABELS[playbook.trigger.kind])}
+                        </Badge>
+                        <Badge variant="outline" size="sm">
+                          <GitBranchIcon className="size-2.5" aria-hidden />
+                          <T>Worktree</T>
+                        </Badge>
+                      </div>
+                      <span className="font-mono text-2xs tabular-nums text-muted-foreground">
+                        {gt`${plural(
+                          { count: playbook.steps.length },
+                          {
+                            one: part`${{ count: playbook.steps.length }} step`,
+                            other: part`${{ count: playbook.steps.length }} steps`,
+                          },
+                        )}`}
+                      </span>
+                    </div>
+                    <div className="space-y-1">
+                      <p className="text-sm font-medium leading-snug text-foreground">
+                        {playbook.shortTitle}
+                      </p>
+                      <p className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+                        {playbook.description}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                    <span className="truncate text-2xs text-muted-foreground">
+                      {playbook.badge}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={!canUpsertFlow || busyPlaybookId !== null}
+                        onClick={() => openEditorWithDraft(draftFromTemplate(playbook))}
+                      >
+                        <T>Customize</T>
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="default"
+                        disabled={!canUpsertFlow || busyPlaybookId !== null}
+                        onClick={() => void handleQuickCreatePlaybook(playbook)}
+                      >
+                        {isCreating ? <T>Creating…</T> : <T>1-Click Add</T>}
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">

@@ -29,6 +29,173 @@ export const PREVIEW_TUNNEL_PORT_REFUSED_HEADER = "x-t3-tunnel-port-refused";
 export const PREVIEW_TUNNEL_DISABLED_HEADER = "x-t3-tunnel-disabled";
 
 const CONNECT_TIMEOUT = "5 seconds";
+const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
+const WHITESPACE_PATTERN = /\s/;
+const NUMERIC_PORT_PATTERN = /^\d+$/;
+const ALLOWED_TARGET_PROTOCOLS = new Set(["http:", "https:", "ws:", "wss:"]);
+
+export interface PreviewTunnelTarget {
+  readonly host: "127.0.0.1" | "localhost" | "::1";
+  readonly port: number;
+}
+
+export interface PreviewTunnelTargetInput {
+  readonly host?: string | undefined;
+  readonly port?: number | string | undefined;
+  readonly target?: string | undefined;
+}
+
+class PreviewTunnelInvalidTargetError extends Schema.TaggedError<PreviewTunnelInvalidTargetError>()(
+  "PreviewTunnelInvalidTargetError",
+  { reason: Schema.String },
+) {
+  override get message(): string {
+    return this.reason;
+  }
+}
+
+function rejectInvalidTarget(
+  reason: string,
+): Effect.Effect<never, PreviewTunnelInvalidTargetError> {
+  return Effect.fail(new PreviewTunnelInvalidTargetError({ reason }));
+}
+
+function hasUnsafeTargetChars(value: string): boolean {
+  return CONTROL_CHAR_PATTERN.test(value) || WHITESPACE_PATTERN.test(value);
+}
+
+function parseTunnelPort(
+  rawPort: number | string | undefined,
+): Effect.Effect<number, PreviewTunnelInvalidTargetError> {
+  if (typeof rawPort === "number") {
+    return Number.isInteger(rawPort) && rawPort >= 1 && rawPort <= 65_535
+      ? Effect.succeed(rawPort)
+      : rejectInvalidTarget("Tunnel port must be an integer between 1 and 65535.");
+  }
+  if (typeof rawPort === "string") {
+    if (hasUnsafeTargetChars(rawPort) || !NUMERIC_PORT_PATTERN.test(rawPort)) {
+      return rejectInvalidTarget("Tunnel port must be a valid numeric TCP port (1..65535).");
+    }
+    const port = Number(rawPort);
+    return Number.isInteger(port) && port >= 1 && port <= 65_535
+      ? Effect.succeed(port)
+      : rejectInvalidTarget("Tunnel port must be between 1 and 65535.");
+  }
+  return rejectInvalidTarget("Tunnel port is required.");
+}
+
+function parseLoopbackHost(
+  rawHost: string,
+): Effect.Effect<PreviewTunnelTarget["host"], PreviewTunnelInvalidTargetError> {
+  if (rawHost.length === 0 || hasUnsafeTargetChars(rawHost)) {
+    return rejectInvalidTarget("Tunnel host contains empty, whitespace, or control characters.");
+  }
+  if (
+    rawHost.includes("@") ||
+    rawHost.includes("/") ||
+    rawHost.includes("?") ||
+    rawHost.includes("#") ||
+    rawHost.includes("\\")
+  ) {
+    return rejectInvalidTarget("Tunnel host must not include credentials, paths, or queries.");
+  }
+  const normalized = rawHost.toLowerCase();
+  if (normalized === "127.0.0.1" || normalized === "localhost" || normalized === "::1") {
+    return Effect.succeed(normalized);
+  }
+  if (normalized === "[::1]") {
+    return Effect.succeed("::1");
+  }
+  return rejectInvalidTarget(
+    `Tunnel host "${rawHost}" is refused; only loopback targets (127.0.0.1, localhost, ::1) are allowed.`,
+  );
+}
+
+function splitAuthorityHostPort(
+  authority: string,
+): Effect.Effect<
+  { readonly rawHost: string; readonly rawPort: string },
+  PreviewTunnelInvalidTargetError
+> {
+  if (authority.includes("@") || hasUnsafeTargetChars(authority)) {
+    return rejectInvalidTarget("Tunnel target must not contain credentials or control characters.");
+  }
+  if (authority.startsWith("[")) {
+    const closeBracket = authority.indexOf("]");
+    if (closeBracket === -1 || authority.slice(closeBracket + 1, closeBracket + 2) !== ":") {
+      return rejectInvalidTarget("Tunnel IPv6 target must use [::1]:<port> format.");
+    }
+    return Effect.succeed({
+      rawHost: authority.slice(0, closeBracket + 1),
+      rawPort: authority.slice(closeBracket + 2),
+    });
+  }
+  const firstColon = authority.indexOf(":");
+  const lastColon = authority.lastIndexOf(":");
+  if (firstColon === -1 || firstColon !== lastColon) {
+    return rejectInvalidTarget("Tunnel target must specify <host>:<port>.");
+  }
+  return Effect.succeed({
+    rawHost: authority.slice(0, firstColon),
+    rawPort: authority.slice(firstColon + 1),
+  });
+}
+
+const validatePreviewTunnelTarget = Effect.fnUntraced(function* (
+  input: PreviewTunnelTargetInput,
+): Effect.fn.Return<PreviewTunnelTarget, PreviewTunnelInvalidTargetError> {
+  if (input.target !== undefined) {
+    const rawTarget = input.target;
+    if (rawTarget.length === 0 || hasUnsafeTargetChars(rawTarget) || rawTarget.includes("@")) {
+      return yield* rejectInvalidTarget(
+        "Tunnel target must not contain credentials, whitespace, or control characters.",
+      );
+    }
+    let authority = rawTarget;
+    const schemeIdx = rawTarget.indexOf("://");
+    if (schemeIdx !== -1) {
+      const parsed = URL.parse(rawTarget);
+      if (parsed === null || !ALLOWED_TARGET_PROTOCOLS.has(parsed.protocol)) {
+        return yield* rejectInvalidTarget("Tunnel target URL has an invalid scheme or syntax.");
+      }
+      if (parsed.username !== "" || parsed.password !== "") {
+        return yield* rejectInvalidTarget("Tunnel target URL must not contain credentials.");
+      }
+      if (
+        (parsed.pathname !== "" && parsed.pathname !== "/") ||
+        parsed.search !== "" ||
+        parsed.hash !== ""
+      ) {
+        return yield* rejectInvalidTarget(
+          "Tunnel target URL must not include a path, query, or fragment.",
+        );
+      }
+      const afterScheme = rawTarget.slice(schemeIdx + 3);
+      const slashIdx = afterScheme.indexOf("/");
+      authority = slashIdx === -1 ? afterScheme : afterScheme.slice(0, slashIdx);
+    } else if (
+      rawTarget.includes("/") ||
+      rawTarget.includes("?") ||
+      rawTarget.includes("#") ||
+      rawTarget.includes("\\")
+    ) {
+      return yield* rejectInvalidTarget("Tunnel target must not include paths or queries.");
+    }
+    const { rawHost, rawPort } = yield* splitAuthorityHostPort(authority);
+    const host = yield* parseLoopbackHost(rawHost);
+    const port = yield* parseTunnelPort(rawPort);
+    if (input.host !== undefined && (yield* parseLoopbackHost(input.host)) !== host) {
+      return yield* rejectInvalidTarget("Tunnel host does not match target host.");
+    }
+    if (input.port !== undefined && (yield* parseTunnelPort(input.port)) !== port) {
+      return yield* rejectInvalidTarget("Tunnel port does not match target port.");
+    }
+    return { host, port };
+  }
+  const host = input.host === undefined ? "127.0.0.1" : yield* parseLoopbackHost(input.host);
+  const port = yield* parseTunnelPort(input.port);
+  return { host, port };
+});
 
 export class PreviewTunnelPortRefusedError extends Schema.TaggedError<PreviewTunnelPortRefusedError>()(
   "PreviewTunnelPortRefusedError",
@@ -60,13 +227,21 @@ export class PreviewTunnelConnectError extends Schema.TaggedError<PreviewTunnelC
 export class PreviewTunnel extends Context.Service<
   PreviewTunnel,
   {
+    /** Validates a loopback tunnel target (`127.0.0.1`, `localhost`, `::1`) and TCP port (`1..65535`). */
+    readonly validateTarget: (
+      input: PreviewTunnelTargetInput,
+    ) => Effect.Effect<PreviewTunnelTarget, PreviewTunnelInvalidTargetError>;
     /** Connects to a loopback port. `servedPort` is the port the request arrived on. */
     readonly connect: (input: {
+      readonly host?: string | undefined;
       readonly port: number;
       readonly servedPort: number | undefined;
     }) => Effect.Effect<
       { readonly reader: Socket.Reader; readonly writer: Socket.Writer },
-      PreviewTunnelDisabledError | PreviewTunnelPortRefusedError | PreviewTunnelConnectError,
+      | PreviewTunnelDisabledError
+      | PreviewTunnelPortRefusedError
+      | PreviewTunnelConnectError
+      | PreviewTunnelInvalidTargetError,
       Scope.Scope
     >;
     /**
@@ -103,22 +278,32 @@ const make = Effect.gen(function* () {
     return { reader: yield* socket.reader, writer: yield* socket.writer };
   });
 
+  const validateTarget: PreviewTunnel["Service"]["validateTarget"] = Effect.fn(
+    "PreviewTunnel.validateTarget",
+  )(function* (input) {
+    return yield* validatePreviewTunnelTarget(input);
+  });
+
   const connect: PreviewTunnel["Service"]["connect"] = Effect.fn("PreviewTunnel.connect")(
-    function* ({ port, servedPort }) {
-      yield* Effect.annotateCurrentSpan({ port });
+    function* ({ host, port, servedPort }) {
+      const target = yield* validatePreviewTunnelTarget({ host, port });
+      yield* Effect.annotateCurrentSpan({ port: target.port, host: target.host });
       if (!(yield* enabled)) return yield* new PreviewTunnelDisabledError();
       // Tunnelling to this server would hand the page an unauthenticated loopback client.
-      if (port === servedPort) {
-        return yield* new PreviewTunnelPortRefusedError({ port });
+      if (target.port === servedPort) {
+        return yield* new PreviewTunnelPortRefusedError({ port: target.port });
       }
-      return yield* dial("127.0.0.1", port).pipe(
-        Effect.catch(() => dial("::1", port)),
-        Effect.mapError((cause) => new PreviewTunnelConnectError({ port, cause })),
+      const dialEffect =
+        host === undefined || target.host === "localhost"
+          ? dial("127.0.0.1", target.port).pipe(Effect.catch(() => dial("::1", target.port)))
+          : dial(target.host, target.port);
+      return yield* dialEffect.pipe(
+        Effect.mapError((cause) => new PreviewTunnelConnectError({ port: target.port, cause })),
       );
     },
   );
 
-  return PreviewTunnel.of({ connect, watchTurnedOff });
+  return PreviewTunnel.of({ validateTarget, connect, watchTurnedOff });
 });
 
 export const layer = Layer.effect(PreviewTunnel, make);
@@ -156,25 +341,39 @@ const pump =
 
 const handler = Effect.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
+  if (request.headers.upgrade?.toLowerCase() !== "websocket") {
+    return HttpServerResponse.text("Bad Request", { status: 400 });
+  }
   const url = requestUrl(request);
-  const port = Number(Option.getOrUndefined(url)?.searchParams.get("port") ?? Number.NaN);
-  if (
-    request.headers.upgrade?.toLowerCase() !== "websocket" ||
-    !Number.isInteger(port) ||
-    port < 1 ||
-    port > 65_535
-  ) {
+  const searchParams = Option.getOrUndefined(url)?.searchParams;
+  const hostParam = searchParams?.get("host") ?? undefined;
+  const portParam = searchParams?.get("port") ?? undefined;
+  const targetParam = searchParams?.get("target") ?? undefined;
+  const tunnel = yield* PreviewTunnel;
+  const validated = yield* tunnel
+    .validateTarget({
+      ...(hostParam === undefined ? {} : { host: hostParam }),
+      ...(portParam === undefined ? {} : { port: portParam }),
+      ...(targetParam === undefined ? {} : { target: targetParam }),
+    })
+    .pipe(Effect.option);
+  if (Option.isNone(validated)) {
     return HttpServerResponse.text("Bad Request", { status: 400 });
   }
   const session = yield* authenticateMediaRequest(AuthTerminalOperateScope);
   const sessions = yield* SessionStore.SessionStore;
-  const tunnel = yield* PreviewTunnel;
   const connection = NodeHttpServerRequest.toIncomingMessage(request).socket;
   const servedPort = connection.localPort;
   return yield* Effect.gen(function* () {
     const turnedOff = yield* tunnel.watchTurnedOff;
     // Dialled before the upgrade so a dead port fails the handshake instead of an open socket.
-    const upstream = yield* tunnel.connect({ port, servedPort });
+    const upstream = yield* tunnel.connect({
+      ...(hostParam === undefined && targetParam === undefined
+        ? {}
+        : { host: validated.value.host }),
+      port: validated.value.port,
+      servedPort,
+    });
     const client = yield* request.upgrade;
     const clientReader = yield* client.reader;
     const clientWriter = yield* client.writer;
@@ -194,6 +393,8 @@ const handler = Effect.gen(function* () {
   }).pipe(
     Effect.scoped,
     Effect.catchTags({
+      PreviewTunnelInvalidTargetError: (error) =>
+        Effect.succeed(HttpServerResponse.text(error.message, { status: 400 })),
       PreviewTunnelDisabledError: (error) =>
         Effect.succeed(
           HttpServerResponse.text(error.message, { status: 403, headers: DISABLED_HEADERS }),

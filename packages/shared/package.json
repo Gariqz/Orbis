@@ -826,6 +826,14 @@
     "./diffReviewTriage": {
       "types": "./src/diffReviewTriage.ts",
       "import": "./src/diffReviewTriage.ts"
+    },
+    "./mcpRegistry": {
+      "types": "./src/mcpRegistry.ts",
+      "import": "./src/mcpRegistry.ts"
+    },
+    "./sentryAutopilot": {
+      "types": "./src/sentryAutopilot.ts",
+      "import": "./src/sentryAutopilot.ts"
     }
   },
   "scripts": {

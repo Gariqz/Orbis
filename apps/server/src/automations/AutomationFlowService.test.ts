@@ -1,14 +1,16 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses node:fs/promises and node:path for real temp-dir fs.watch debounce verification.
+// @effect-diagnostics nodeBuiltinImport:off -- Uses node:fs/promises, node:path, and node:crypto for real temp-dir fs.watch debounce and HMAC verification.
+import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeCryptoPlatform from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
   type AutomationFlowStep,
   type AutomationFlowTrigger,
   type ProjectId,
+  ThreadId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
@@ -17,6 +19,7 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as ChannelGatewayService from "../workspace/ChannelGatewayService.ts";
@@ -37,7 +40,7 @@ function buildTestLayer(
       },
     }),
     NodeServices.layer,
-    NodeCrypto.layer,
+    NodeCryptoPlatform.layer,
   );
 
   const folderWatchLayer = FolderWatchTriggerService.layer;
@@ -784,5 +787,229 @@ describe("AutomationFlowService", () => {
         }),
       ).pipe(Effect.provide(layer));
     }),
+  );
+
+  it.effect(
+    "dispatches isolated worktree coding runs via ThreadLaunchService and runWorktreeCodingStep",
+    () =>
+      Effect.gen(function* () {
+        const launchCalls: Array<ThreadLaunchService.ThreadLaunchInput> = [];
+        const runnerCalls: Array<AutomationFlowService.WorktreeCodingStepInput> = [];
+        const projectId = "proj_coding_1" as ProjectId;
+
+        const mockThreadLaunch = {
+          isNonGitProject: () => Effect.succeed(false),
+          launch: (input: ThreadLaunchService.ThreadLaunchInput) => {
+            launchCalls.push(input);
+            return Effect.succeed({
+              threadId: ThreadId.make("thread_wt_1"),
+              projection: {
+                thread: {
+                  branch: "orbis/sentry-fix-42",
+                  worktreePath: "/tmp/worktrees/sentry-fix-42",
+                },
+              },
+              resumed: false,
+            } as unknown as ThreadLaunchService.ThreadLaunchResult);
+          },
+        } as unknown as ThreadLaunchService.ThreadLaunchService["Service"];
+
+        const layerWithThreadLaunch = buildTestLayer({
+          serviceOptions: {
+            threadLaunch: mockThreadLaunch,
+          },
+        });
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const service = yield* AutomationFlowService.AutomationFlowService;
+            const { flow } = yield* service.upsertFlow({
+              name: TrimmedNonEmptyString.make("Worktree Fix Flow"),
+              description: "Dispatches coding run in worktree",
+              enabled: true,
+              trigger: { kind: "webhook", hookId: "worktree-hook" },
+              steps: [
+                {
+                  id: TrimmedNonEmptyString.make("step_worktree_fix"),
+                  label: "Fix Bug in Worktree",
+                  kind: "ai_agent",
+                  promptTemplate: "[mode:worktree] Fix {{trigger.bugTitle}}",
+                  projectId,
+                  useObsidianMemory: false,
+                },
+              ],
+            });
+
+            const res = yield* service.runNow({
+              flowId: flow.id,
+              dryRun: false,
+              mockTriggerPayload: { bugTitle: "Null pointer in router" },
+            });
+
+            expect(res.run.status).toBe("ok");
+            expect(launchCalls).toHaveLength(1);
+            expect(launchCalls[0]?.workspaceStrategy).toEqual({
+              type: "worktree",
+              baseRef: "main",
+              startFromOrigin: true,
+            });
+            expect(launchCalls[0]?.initialMessage?.text).toContain("Null pointer in router");
+            expect(res.stepRuns[0]?.outputText).toContain("thread_wt_1");
+            expect(res.stepRuns[0]?.outputText).toContain("orbis/sentry-fix-42");
+          }),
+        ).pipe(Effect.provide(layerWithThreadLaunch));
+
+        const layerWithRunner = buildTestLayer({
+          serviceOptions: {
+            runWorktreeCodingStep: (input) => {
+              runnerCalls.push(input);
+              return Effect.succeed({
+                threadId: "thread_runner_9",
+                branch: "orbis/runner-fix",
+                worktreePath: "/tmp/wt/runner-fix",
+              });
+            },
+          },
+        });
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const service = yield* AutomationFlowService.AutomationFlowService;
+            const { flow } = yield* service.upsertFlow({
+              name: TrimmedNonEmptyString.make("Custom Worktree Runner Flow"),
+              description: "Uses injected worktree runner",
+              enabled: true,
+              trigger: { kind: "webhook", hookId: "runner-hook" },
+              steps: [
+                {
+                  id: TrimmedNonEmptyString.make("step_worktree_fix"),
+                  label: "Coding Autopilot",
+                  kind: "ai_agent",
+                  promptTemplate: "Fix issue {{trigger.title}}",
+                  projectId,
+                  useObsidianMemory: false,
+                },
+              ],
+            });
+
+            const res = yield* service.runNow({
+              flowId: flow.id,
+              dryRun: false,
+              mockTriggerPayload: { title: "Race condition in sync" },
+            });
+
+            expect(res.run.status).toBe("ok");
+            expect(runnerCalls).toHaveLength(1);
+            expect(runnerCalls[0]?.prompt).toBe("Fix issue Race condition in sync");
+            expect(res.stepRuns[0]?.outputText).toContain("thread_runner_9");
+          }),
+        ).pipe(Effect.provide(layerWithRunner));
+      }),
+  );
+
+  it.effect(
+    "ingestSentryWebhook verifies HMAC signatures, redacts secrets, and dispatches matching flows",
+    () =>
+      Effect.gen(function* () {
+        const worktreeCalls: Array<AutomationFlowService.WorktreeCodingStepInput> = [];
+        const layer = buildTestLayer({
+          serviceOptions: {
+            runWorktreeCodingStep: (input) => {
+              worktreeCalls.push(input);
+              return Effect.succeed({
+                threadId: "thread_sentry_fix",
+                branch: "orbis/sentry-9001",
+              });
+            },
+          },
+        });
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const service = yield* AutomationFlowService.AutomationFlowService;
+            const projectId = "proj_sentry_1" as ProjectId;
+
+            yield* service.upsertFlow({
+              name: TrimmedNonEmptyString.make("Sentry Autopilot Flow"),
+              description: "Fixes Sentry issues in worktree",
+              enabled: true,
+              trigger: { kind: "webhook", hookId: "sentry-issue-autopilot" },
+              steps: [
+                {
+                  id: TrimmedNonEmptyString.make("step_verify"),
+                  kind: "condition",
+                  field: "trigger.title",
+                  operator: "exists",
+                  value: "",
+                },
+                {
+                  id: TrimmedNonEmptyString.make("step_worktree_fix"),
+                  label: "Fix Sentry Issue in Worktree",
+                  kind: "ai_agent",
+                  promptTemplate: "{{trigger.autopilotPrompt}}",
+                  projectId,
+                  useObsidianMemory: false,
+                },
+              ],
+            });
+
+            const rawPayloadObj = {
+              action: "created",
+              data: {
+                issue: {
+                  id: "9001",
+                  shortId: "ORBIS-9001",
+                  title: "Crash for user@example.com with token sk-secretapikey1234567890",
+                  culprit: "apps/server/src/http.ts",
+                  level: "error",
+                  web_url: "https://sentry.io/organizations/orbis/issues/9001/",
+                  project: { slug: "orbis-server" },
+                },
+              },
+            };
+            const rawBody = JSON.stringify(rawPayloadObj);
+            const secret = "sentry_webhook_secret_42";
+            const validSignature = NodeCrypto.createHmac("sha256", secret)
+              .update(rawBody)
+              .digest("hex");
+
+            // 1. Invalid signature is rejected without running any flow
+            const badSig = yield* service.ingestSentryWebhook({
+              payload: rawPayloadObj,
+              rawBody,
+              signature: "0".repeat(64),
+              secret,
+              resourceHeader: "issue",
+            });
+            expect(badSig.accepted).toBe(false);
+            expect(badSig.signatureVerified).toBe(false);
+            expect(badSig.matchedFlowCount).toBe(0);
+            expect(worktreeCalls).toHaveLength(0);
+            expect(badSig.normalized.title).not.toContain("user@example.com");
+            expect(badSig.normalized.title).not.toContain("sk-secretapikey1234567890");
+
+            // 2. Valid signature dispatches flow with redacted payload
+            const okRes = yield* service.ingestSentryWebhook({
+              payload: rawPayloadObj,
+              rawBody,
+              signature: validSignature,
+              secret,
+              resourceHeader: "issue",
+            });
+            expect(okRes.accepted).toBe(true);
+            expect(okRes.signatureVerified).toBe(true);
+            expect(okRes.matchedFlowCount).toBe(1);
+            expect(okRes.runs).toHaveLength(1);
+            expect(okRes.runs[0]?.run.status).toBe("ok");
+            expect(okRes.runs[0]?.run.triggerPayloadJson).not.toContain("user@example.com");
+            expect(okRes.runs[0]?.run.triggerPayloadJson).not.toContain(
+              "sk-secretapikey1234567890",
+            );
+            expect(okRes.redactedCategories.length).toBeGreaterThan(0);
+            expect(worktreeCalls).toHaveLength(1);
+            expect(worktreeCalls[0]?.prompt).toContain("<sentry_issue ");
+          }),
+        ).pipe(Effect.provide(layer));
+      }),
   );
 });

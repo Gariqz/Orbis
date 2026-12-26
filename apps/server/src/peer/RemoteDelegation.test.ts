@@ -4,12 +4,15 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
+  EnvironmentCapabilities,
   EventId,
+  ExecutionEnvironmentDescriptor,
   MessageId,
   type ModelSelection,
   NodeId,
   type OrchestrationV2Run,
   type OrchestratorMcpThreadReadInput,
+  type OrchestratorMcpThreadReadResult,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -33,6 +36,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Tracer from "effect/Tracer";
@@ -113,6 +117,10 @@ interface BoxThread {
   readonly delegatedFrom: Ref.Ref<ThreadLaunch.ThreadLaunchInput["delegatedFrom"] | null>;
   /** The model and modes it was launched with. */
   readonly launchedWith: Ref.Ref<LaunchedWith | null>;
+  /** The workspace strategy it was launched with. */
+  readonly launchedWorkspaceStrategy: Ref.Ref<
+    ThreadLaunch.ThreadLaunchInput["workspaceStrategy"] | null
+  >;
   /** The first message the thread there was launched with. */
   readonly message: Ref.Ref<string | null>;
   readonly status: Ref.Ref<OrchestrationV2Run["status"]>;
@@ -174,6 +182,9 @@ const makeBoxThread = Effect.gen(function* () {
     ),
     delegatedFrom: yield* Ref.make<ThreadLaunch.ThreadLaunchInput["delegatedFrom"] | null>(null),
     launchedWith: yield* Ref.make<LaunchedWith | null>(null),
+    launchedWorkspaceStrategy: yield* Ref.make<
+      ThreadLaunch.ThreadLaunchInput["workspaceStrategy"] | null
+    >(null),
     message: yield* Ref.make<string | null>(null),
     status: yield* Ref.make<OrchestrationV2Run["status"]>("running"),
     reply: yield* Ref.make<string | null>("Working…"),
@@ -599,6 +610,7 @@ const boxToolkitLayer = (thread: BoxThread) => {
     sendToThread: (input) => there(mocked.sendToThread(input), (real) => real.sendToThread(input)),
   });
   const layerBoxLaunches = Layer.mock(ThreadLaunch.ThreadLaunchService)({
+    checkWorktreeBase: () => Effect.void,
     launch: (input) =>
       Ref.get(thread.runless).pipe(
         Effect.flatMap((runless) =>
@@ -612,6 +624,9 @@ const boxToolkitLayer = (thread: BoxThread) => {
                 runtimeMode: input.runtimeMode,
                 interactionMode: input.interactionMode,
               }),
+            ),
+            Effect.andThen(
+              Ref.set(thread.launchedWorkspaceStrategy, input.workspaceStrategy ?? null),
             ),
             Effect.andThen(Effect.flatten(Ref.get(thread.afterLaunch))),
             Effect.as({
@@ -759,6 +774,8 @@ const makeLaptop = (
   kept?: Context.Context<Layer.Success<ReturnType<typeof layerLinkingEnvironment>>>,
   /** Runs as each follow attempt here starts, on its follower's fiber. */
   beforeFollow: Effect.Effect<void, Orchestrator.OrchestratorV2Error> = Effect.void,
+  /** Optional wrapper for remote thread reads in tests. */
+  mapThreadRead?: (read: OrchestratorMcpThreadReadResult) => OrchestratorMcpThreadReadResult,
 ) =>
   Effect.gen(function* () {
     const linking = kept ?? (yield* layerLinkingEnvironment(laptop).pipe(Layer.build));
@@ -800,7 +817,23 @@ const makeLaptop = (
               }),
             ),
           ),
-          Layer.provideMerge(PeerForwarding.layer),
+          Layer.provideMerge(
+            mapThreadRead === undefined
+              ? PeerForwarding.layer
+              : Layer.effect(
+                  PeerForwarding.PeerForwarding,
+                  Effect.gen(function* () {
+                    const base = yield* PeerForwarding.PeerForwarding;
+                    return {
+                      ...base,
+                      readThread: (scope, environmentId, input) =>
+                        base
+                          .readThread(scope, environmentId, input)
+                          .pipe(Effect.map(mapThreadRead)),
+                    };
+                  }),
+                ).pipe(Layer.provideMerge(PeerForwarding.layer)),
+          ),
           Layer.provide(
             Layer.mock(ProjectService.ProjectService)({
               // A cold enrichment cache: the project itself reports no identity yet.
@@ -3098,6 +3131,150 @@ it.effect("cancelling a queued follow-up task there cancels only its own run", (
       });
       const resumed = yield* box_.orchestrator.getThreadProjection(remoteId);
       expect(resumed.runs.find((run) => run.id === queuedSent.runId)?.status).toBe("cancelled");
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it("decodes EnvironmentCapabilities cleanly for both new and legacy peer descriptors", () => {
+  const decodeCapabilities = Schema.decodeUnknownSync(EnvironmentCapabilities);
+  const decodeDescriptor = Schema.decodeUnknownSync(ExecutionEnvironmentDescriptor);
+
+  expect(decodeCapabilities({})).toEqual({});
+  expect(
+    decodeCapabilities({
+      supportsRemoteWorktree: true,
+      supportsPreviewTunnel: true,
+      hasGpu: true,
+      maxConcurrentWorktrees: 4,
+      supportedProviders: ["codex", "claudeAgent"],
+    }),
+  ).toEqual({
+    supportsRemoteWorktree: true,
+    supportsPreviewTunnel: true,
+    hasGpu: true,
+    maxConcurrentWorktrees: 4,
+    supportedProviders: ["codex", "claudeAgent"],
+  });
+
+  const legacyDescriptor = decodeDescriptor({
+    environmentId: "env-legacy",
+    label: "Legacy Box",
+    platform: { os: "linux", arch: "x64" },
+    serverVersion: "0.5.0",
+    capabilities: { repositoryIdentity: true },
+  });
+  expect(legacyDescriptor.capabilities.supportsRemoteWorktree).toBeUndefined();
+  expect(legacyDescriptor.capabilities.supportsPreviewTunnel).toBeUndefined();
+  expect(legacyDescriptor.capabilities.hasGpu).toBeUndefined();
+});
+
+it.effect("allows remote worktree isolation when the peer advertises supportsRemoteWorktree", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+      const worktreeBox = descriptorOf("environment-box", "Box", { supportsRemoteWorktree: true });
+      const b = yield* servePeer(worktreeBox, boxToolkitLayer(thread));
+      const offers = yield* SubscriptionRef.make<
+        ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+      >([]);
+      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      const a = yield* makeLaptop(database, offers);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedParent(a);
+
+      const result = yield* a.call("delegate_task", {
+        task: "Run tests in a remote worktree.",
+        target: { environmentId: worktreeBox.environmentId },
+        isolation: "worktree",
+        mode: "async",
+        clientRequestId: "remote-worktree-ok",
+      });
+      expect(result.isError, JSON.stringify(result.content)).toBe(false);
+      expect(yield* Ref.get(thread.launched)).not.toBeNull();
+      expect(yield* Ref.get(thread.launchedWorkspaceStrategy)).toEqual({
+        type: "worktree",
+        baseRef: "HEAD",
+        startFromOrigin: true,
+      });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "refuses remote worktree isolation when the peer sets supportsRemoteWorktree to false",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const thread = yield* makeBoxThread;
+        const disabledBox = descriptorOf("environment-box", "Box", {
+          supportsRemoteWorktree: false,
+        });
+        const b = yield* servePeer(disabledBox, boxToolkitLayer(thread));
+        const offers = yield* SubscriptionRef.make<
+          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+        >([]);
+        const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+        const a = yield* makeLaptop(database, offers);
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedParent(a);
+
+        const result = yield* a.call("delegate_task", {
+          task: "Run tests in a remote worktree.",
+          target: { environmentId: disabledBox.environmentId },
+          isolation: "worktree",
+          mode: "async",
+          clientRequestId: "remote-worktree-disabled",
+        });
+        expect(result.isError).toBe(true);
+        expect(JSON.stringify(result.content)).toContain("supportsRemoteWorktree: false");
+        expect(yield* Ref.get(thread.launched)).toBeNull();
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("propagates remote turn token and cost metadata into the delegation result", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+      const b = yield* serveBox(thread);
+      const offers = yield* SubscriptionRef.make<
+        ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+      >([]);
+      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      const a = yield* makeLaptop(database, offers, undefined, Effect.void, (read) => ({
+        ...read,
+        recentRuns: read.recentRuns.map((run) => ({
+          ...run,
+          inputTokens: 1200,
+          outputTokens: 340,
+          costUsd: 0.0456,
+        })),
+      }));
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedParent(a);
+
+      const delegated = yield* delegateToBox(a);
+      yield* Ref.set(thread.reply, "All remote checks passed.");
+      yield* Ref.set(thread.status, "completed");
+      yield* Deferred.succeed(thread.finished, undefined);
+
+      const settled = yield* taskResult(a, delegated.taskId);
+      expect(settled?.status).toBe("completed");
+      expect(settled?.result).toContain("All remote checks passed.");
+      expect(settled?.result).toContain("inputTokens=1200");
+      expect(settled?.result).toContain("outputTokens=340");
+      expect(settled?.result).toContain("costUsd=0.0456");
+
+      const status = yield* a.call("task_status", { taskId: delegated.taskId });
+      expect(status.structuredContent).toMatchObject({
+        status: "completed",
+        summary: expect.stringContaining("costUsd=0.0456"),
+      });
+      expect(yield* a.remote.getTaskUsage!(delegated.taskId)).toEqual({
+        inputTokens: 1200,
+        outputTokens: 340,
+        costUsd: 0.0456,
+      });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

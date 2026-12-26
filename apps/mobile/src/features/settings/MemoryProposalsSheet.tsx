@@ -25,6 +25,7 @@ import { SheetHeader } from "../../components/ui/SheetHeader";
 import { StatusPill, type StatusTone } from "../../components/StatusPill";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { McpRegistrySection } from "./McpRegistrySection";
 import { SkillForgeSection } from "./SkillForgeSection";
 
 type MemoryProposalsRouteParams = { readonly environmentId: EnvironmentId };
@@ -281,6 +282,7 @@ export function MemoryProposalsSheet({ route }: StaticScreenProps<MemoryProposal
           ) : null}
 
           <SkillForgeSection environmentId={environmentId} refreshNonce={skillRefreshNonce} />
+          <McpRegistrySection environmentId={environmentId} />
         </ScrollView>
       </ScreenContent>
     </View>

@@ -1,5 +1,6 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Bounded shell_cmd execution spawns child processes with explicit timeout and SIGTERM/SIGKILL cleanup.
+// @effect-diagnostics nodeBuiltinImport:off -- Bounded shell_cmd execution spawns child processes with explicit timeout/cleanup and Sentry webhook intake uses node:crypto HMAC timingSafeEqual.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 
 import {
   type AutomationFlow,
@@ -30,9 +31,12 @@ import {
   type AutomationFlowsUpsertInput,
   type AutomationFlowsUpsertResult,
   AutomationFlowTrigger,
+  CommandId,
+  DEFAULT_RUNTIME_MODE,
+  MessageId,
   type MilestoneEvent,
   type ModelSelection,
-  type ProjectId,
+  ProjectId,
 } from "@t3tools/contracts";
 import {
   compileNaturalLanguageFlowFallback,
@@ -44,6 +48,7 @@ import {
 import { nextCronOccurrence, validateCronExpression } from "@t3tools/shared/cron";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveSpeechPostProcessingModelSelection } from "@t3tools/shared/serverSettings";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -63,8 +68,17 @@ import * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
+import {
+  type NormalizedSentryPayload,
+  buildSentryAutopilotPrompt,
+  isCodingWorktreeAiStep,
+  parseSentryWebhookPayload,
+} from "@t3tools/shared/sentryAutopilot";
 import * as CalendarService from "../calendar/CalendarService.ts";
+import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as ChannelGatewayService from "../workspace/ChannelGatewayService.ts";
@@ -123,6 +137,7 @@ const AutomationFlowStepRunDbRow = Schema.Struct({
 });
 
 const PayloadRecordJsonSchema = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
+const UnknownJsonSchema = Schema.fromJsonString(Schema.Unknown);
 const TriggerJsonSchema = Schema.fromJsonString(AutomationFlowTrigger);
 const StepsJsonSchema = Schema.fromJsonString(Schema.Array(AutomationFlowStep));
 const DraftJsonSchema = Schema.fromJsonString(AutomationFlowDraft);
@@ -137,6 +152,7 @@ const decodeStepsJson = Schema.decodeUnknownEffect(StepsJsonSchema);
 const encodeStepsJson = Schema.encodeUnknownEffect(StepsJsonSchema);
 const decodePayloadJson = Schema.decodeUnknownEffect(PayloadRecordJsonSchema);
 const encodePayloadJson = Schema.encodeUnknownEffect(PayloadRecordJsonSchema);
+const encodeUnknownJson = Schema.encodeUnknownEffect(UnknownJsonSchema);
 const decodeDraftJson = Schema.decodeUnknownEffect(DraftJsonSchema);
 
 const decodeFlowStatus = Schema.decodeUnknownEffect(AutomationFlowStatus);
@@ -443,6 +459,30 @@ function mapMilestoneToGitEventKind(event: MilestoneEvent): AutomationFlowGitEve
   return null;
 }
 
+function verifySentryHmacSignature(input: {
+  readonly body: Uint8Array;
+  readonly signature: string;
+  readonly secret: string;
+}): boolean {
+  const trimmedSig = input.signature.trim();
+  if (trimmedSig.length === 0 || input.secret.trim().length === 0) {
+    return false;
+  }
+  const hexCandidate = trimmedSig
+    .replace(/^sha256=/i, "")
+    .trim()
+    .toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(hexCandidate)) {
+    return false;
+  }
+  const expected = NodeCrypto.createHmac("sha256", input.secret).update(input.body).digest();
+  const provided = Buffer.from(hexCandidate, "hex");
+  if (expected.length !== provided.length) {
+    return false;
+  }
+  return NodeCrypto.timingSafeEqual(expected, provided);
+}
+
 export interface DispatchMessagingEventInput {
   readonly channel: AutomationFlowMessagingChannel;
   readonly sender: string;
@@ -455,6 +495,45 @@ export interface DispatchGitEventInput {
   readonly eventKind: AutomationFlowGitEventKind;
   readonly projectId?: ProjectId | null | undefined;
   readonly payload?: Record<string, unknown> | undefined;
+}
+
+export interface WorktreeCodingStepInput {
+  readonly flowId: string;
+  readonly runId: string;
+  readonly stepId: string;
+  readonly title: string;
+  readonly prompt: string;
+  readonly projectId: ProjectId | null;
+  readonly model?: string | undefined;
+  readonly triggerPayload: Record<string, unknown>;
+}
+
+export interface WorktreeCodingStepOutcome {
+  readonly threadId: string;
+  readonly projectId?: ProjectId | undefined;
+  readonly branch?: string | undefined;
+  readonly worktreePath?: string | undefined;
+  readonly summary?: string | undefined;
+}
+
+export interface IngestSentryWebhookInput {
+  readonly payload: unknown;
+  readonly rawBody?: string | Uint8Array | undefined;
+  readonly signature?: string | null | undefined;
+  readonly secret?: string | null | undefined;
+  readonly hookId?: string | undefined;
+  readonly resourceHeader?: string | null | undefined;
+  readonly dryRun?: boolean | undefined;
+}
+
+export interface IngestSentryWebhookResult {
+  readonly accepted: boolean;
+  readonly signatureVerified: boolean;
+  readonly reason?: string | undefined;
+  readonly normalized: NormalizedSentryPayload;
+  readonly matchedFlowCount: number;
+  readonly runs: ReadonlyArray<AutomationFlowsRunNowResult>;
+  readonly redactedCategories: ReadonlyArray<string>;
 }
 
 export interface AutomationFlowServiceTestOptions {
@@ -473,6 +552,11 @@ export interface AutomationFlowServiceTestOptions {
         readonly selector?: string | undefined;
       }) => Effect.Effect<string, string>)
     | undefined;
+  readonly runWorktreeCodingStep?:
+    | ((input: WorktreeCodingStepInput) => Effect.Effect<WorktreeCodingStepOutcome, string>)
+    | undefined;
+  readonly threadLaunch?: ThreadLaunchService.ThreadLaunchService["Service"] | undefined;
+  readonly projectStore?: ProjectStore.ProjectStoreV2["Service"] | undefined;
   readonly textGeneration?: TextGeneration.TextGeneration["Service"] | undefined;
   readonly selfImprovingMemory?:
     | SelfImprovingMemoryService.SelfImprovingMemoryService["Service"]
@@ -519,6 +603,9 @@ export class AutomationFlowService extends Context.Service<
       hookId: string,
       payload?: Record<string, unknown>,
     ) => Effect.Effect<ReadonlyArray<AutomationFlowsRunNowResult>, AutomationFlowError>;
+    readonly ingestSentryWebhook: (
+      input: IngestSentryWebhookInput,
+    ) => Effect.Effect<IngestSentryWebhookResult, AutomationFlowError>;
     readonly dispatchMessagingEvent: (
       input: DispatchMessagingEventInput,
     ) => Effect.Effect<ReadonlyArray<AutomationFlowsRunNowResult>, AutomationFlowError>;
@@ -541,6 +628,9 @@ const makeWithOptions = Effect.fn("AutomationFlowService.make")(function* (
   const folderWatchOpt = yield* Effect.serviceOption(
     FolderWatchTriggerService.FolderWatchTriggerService,
   );
+  const threadLaunchOpt = yield* Effect.serviceOption(ThreadLaunchService.ThreadLaunchService);
+  const projectStoreOpt = yield* Effect.serviceOption(ProjectStore.ProjectStoreV2);
+  const gitWorkflowOpt = yield* Effect.serviceOption(GitWorkflowService.GitWorkflowService);
   const textGenOpt = yield* Effect.serviceOption(TextGeneration.TextGeneration);
   const memoryOpt = yield* Effect.serviceOption(
     SelfImprovingMemoryService.SelfImprovingMemoryService,
@@ -564,6 +654,9 @@ const makeWithOptions = Effect.fn("AutomationFlowService.make")(function* (
   );
 
   const resolveFolderWatch = () => options.folderWatch ?? Option.getOrUndefined(folderWatchOpt);
+  const resolveThreadLaunch = () => options.threadLaunch ?? Option.getOrUndefined(threadLaunchOpt);
+  const resolveProjectStore = () => options.projectStore ?? Option.getOrUndefined(projectStoreOpt);
+  const resolveGitWorkflow = () => Option.getOrUndefined(gitWorkflowOpt);
   const resolveTextGeneration = () => options.textGeneration ?? Option.getOrUndefined(textGenOpt);
   const resolveMemory = () => options.selfImprovingMemory ?? Option.getOrUndefined(memoryOpt);
   const resolveChannelGateway = () =>
@@ -1065,13 +1158,22 @@ const makeWithOptions = Effect.fn("AutomationFlowService.make")(function* (
 
       case "ai_agent": {
         const renderedPrompt = interpolateFlowTemplate(step.promptTemplate, context);
+        const wantsWorktreeCoding = isCodingWorktreeAiStep({
+          stepId: step.id,
+          label: step.label,
+          renderedPrompt,
+          triggerPayload: context.trigger,
+        });
         if (dryRun) {
-          const outputText = `[dry_run] AI agent prompt ready: ${renderedPrompt}`;
+          const outputText = wantsWorktreeCoding
+            ? `[dry_run] Isolated worktree coding step ready: ${renderedPrompt}`
+            : `[dry_run] AI agent prompt ready: ${renderedPrompt}`;
           const stepRunId = yield* recordCompleted({
             status: "dry_run",
             inputPayload: {
               prompt: renderedPrompt,
               useObsidianMemory: step.useObsidianMemory !== false,
+              ...(wantsWorktreeCoding ? { worktree: true } : {}),
             },
             outputText,
           });
@@ -1103,6 +1205,256 @@ const makeWithOptions = Effect.fn("AutomationFlowService.make")(function* (
           }
         }
 
+        const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
+
+        if (wantsWorktreeCoding) {
+          const fullPrompt = `${memoryContextBlock}${renderedPrompt}`;
+          const explicitProjectId =
+            step.projectId ??
+            (typeof context.trigger.projectId === "string" &&
+            context.trigger.projectId.trim().length > 0
+              ? ProjectId.make(context.trigger.projectId.trim())
+              : null);
+
+          if (options.runWorktreeCodingStep !== undefined) {
+            const runnerRes = yield* options
+              .runWorktreeCodingStep({
+                flowId: input.flow.id,
+                runId,
+                stepId: step.id,
+                title: step.label?.trim() || `${input.flow.name} (${step.id})`,
+                prompt: fullPrompt,
+                projectId: explicitProjectId,
+                ...(step.model?.trim() ? { model: step.model.trim() } : {}),
+                triggerPayload: context.trigger,
+              })
+              .pipe(Effect.result);
+
+            if (Result.isFailure(runnerRes)) {
+              const stepRunId = yield* recordCompleted({
+                status: "error",
+                inputPayload: {
+                  prompt: renderedPrompt,
+                  worktree: true,
+                  projectId: explicitProjectId,
+                },
+                outputText: runnerRes.failure,
+              });
+              return { outcome: "error", stepRunId, errorMessage: runnerRes.failure };
+            }
+
+            const outcome = runnerRes.success;
+            const outputText =
+              outcome.summary?.trim() ||
+              `Dispatched worktree coding run (thread ${outcome.threadId}${outcome.branch ? `, branch ${outcome.branch}` : ""}${outcome.worktreePath ? `, worktree ${outcome.worktreePath}` : ""})`;
+            const stepRunId = yield* recordCompleted({
+              status: "ok",
+              inputPayload: {
+                prompt: renderedPrompt,
+                worktree: true,
+                threadId: outcome.threadId,
+                ...((outcome.projectId ?? explicitProjectId)
+                  ? { projectId: outcome.projectId ?? explicitProjectId }
+                  : {}),
+                ...(outcome.branch ? { branch: outcome.branch } : {}),
+                ...(outcome.worktreePath ? { worktreePath: outcome.worktreePath } : {}),
+              },
+              outputText,
+            });
+            context.steps[step.id] = {
+              output: outputText,
+              threadId: outcome.threadId,
+              ...(outcome.branch ? { branch: outcome.branch } : {}),
+              ...(outcome.worktreePath ? { worktreePath: outcome.worktreePath } : {}),
+            };
+            return { outcome: "continue", stepRunId, outputText };
+          }
+
+          const threadLaunch = resolveThreadLaunch();
+          if (threadLaunch !== undefined) {
+            const projectStore = resolveProjectStore();
+            let targetProjectId: ProjectId | null =
+              explicitProjectId ?? settings?.messagingGateways.defaultProjectId ?? null;
+            if (targetProjectId === null && projectStore !== undefined) {
+              const projects = yield* projectStore.list().pipe(Effect.orElseSucceed(() => []));
+              const activeProject = projects.find(
+                (row) => row.archivedAt === null && row.deletedAt === null,
+              );
+              targetProjectId = activeProject?.projectId ?? null;
+            }
+
+            if (targetProjectId !== null) {
+              const projectRowOpt =
+                projectStore !== undefined
+                  ? yield* projectStore
+                      .get(targetProjectId)
+                      .pipe(Effect.orElseSucceed(() => Option.none()))
+                  : Option.none();
+              const resolved =
+                settings !== null
+                  ? resolveProjectSettings(
+                      settings,
+                      targetProjectId,
+                      Option.getOrUndefined(projectRowOpt),
+                    )
+                  : null;
+              const baseLaunchSelection =
+                resolved?.settings.defaultModelSelection ??
+                resolved?.settings.fallbackModelSelection ??
+                resolved?.settings.textGenerationModelSelection ??
+                (settings !== null
+                  ? resolveSpeechPostProcessingModelSelection(settings)
+                  : ({
+                      instanceId: "default",
+                      model: "default",
+                    } as unknown as ModelSelection));
+              const launchModelSelection: ModelSelection = step.model?.trim()
+                ? { ...baseLaunchSelection, model: step.model.trim() }
+                : baseLaunchSelection;
+
+              const isNonGit = yield* threadLaunch
+                .isNonGitProject(targetProjectId)
+                .pipe(Effect.orElseSucceed(() => false));
+              let workspaceStrategy: ThreadLaunchService.ThreadLaunchWorkspaceStrategy = {
+                type: "root",
+              };
+              if (!isNonGit) {
+                let baseRef = "main";
+                const gitWorkflow = resolveGitWorkflow();
+                if (gitWorkflow !== undefined && Option.isSome(projectRowOpt)) {
+                  const cwd = projectRowOpt.value.workspaceRoot;
+                  const conventional = ["main", "master"];
+                  const remoteName = yield* gitWorkflow
+                    .resolvePrimaryRemoteName(cwd)
+                    .pipe(Effect.orElseSucceed(() => null));
+                  let foundRef: string | null = null;
+                  if (remoteName !== null) {
+                    const remoteDefault = yield* gitWorkflow
+                      .resolveDefaultBranchName(cwd, remoteName)
+                      .pipe(Effect.orElseSucceed(() => null));
+                    for (const branch of remoteDefault === null
+                      ? conventional
+                      : [remoteDefault, ...conventional]) {
+                      if (
+                        yield* gitWorkflow
+                          .hasRefNamed({ cwd, refName: `refs/remotes/${remoteName}/${branch}` })
+                          .pipe(Effect.orElseSucceed(() => false))
+                      ) {
+                        foundRef = `${remoteName}/${branch}`;
+                        break;
+                      }
+                    }
+                  }
+                  if (foundRef === null) {
+                    for (const branch of conventional) {
+                      if (
+                        yield* gitWorkflow
+                          .hasRefNamed({ cwd, refName: `refs/heads/${branch}` })
+                          .pipe(Effect.orElseSucceed(() => false))
+                      ) {
+                        foundRef = branch;
+                        break;
+                      }
+                    }
+                  }
+                  if (foundRef === null) {
+                    const current = yield* gitWorkflow
+                      .currentBranch(cwd)
+                      .pipe(Effect.orElseSucceed(() => null));
+                    if (current !== null && current.trim().length > 0) {
+                      foundRef = current;
+                    }
+                  }
+                  if (foundRef !== null) {
+                    baseRef = foundRef;
+                  }
+                }
+                workspaceStrategy = {
+                  type: "worktree",
+                  baseRef,
+                  startFromOrigin: true,
+                };
+              }
+
+              const token = yield* secureRandom
+                .uuidV4()
+                .pipe(
+                  Effect.mapError((cause) =>
+                    toAutomationFlowError("Failed to allocate worktree launch token.", cause),
+                  ),
+                );
+              const launchResult = yield* threadLaunch
+                .launch({
+                  commandId: CommandId.make(`flow-worktree:${token}`),
+                  projectId: targetProjectId,
+                  title: step.label?.trim() || `${input.flow.name} (${step.id})`,
+                  titleRenamed: true,
+                  modelSelection: launchModelSelection,
+                  runtimeMode: resolved?.settings.defaultRuntimeMode ?? DEFAULT_RUNTIME_MODE,
+                  interactionMode: "default",
+                  workspaceStrategy,
+                  initialMessage: {
+                    messageId: MessageId.make(`flow-msg:${token}`),
+                    text: fullPrompt,
+                    attachments: [],
+                  },
+                  createdBy: "system",
+                  creationSource: "server",
+                })
+                .pipe(Effect.result);
+
+              if (Result.isFailure(launchResult)) {
+                const errorMessage = `Worktree coding dispatch failed: ${launchResult.failure.message}`;
+                const stepRunId = yield* recordCompleted({
+                  status: "error",
+                  inputPayload: {
+                    prompt: renderedPrompt,
+                    worktree: true,
+                    projectId: targetProjectId,
+                  },
+                  outputText: errorMessage,
+                });
+                return { outcome: "error", stepRunId, errorMessage };
+              }
+
+              const launched = launchResult.success;
+              const threadMeta = (
+                launched.projection as
+                  | {
+                      readonly thread?: {
+                        readonly branch?: string | null | undefined;
+                        readonly worktreePath?: string | null | undefined;
+                      };
+                    }
+                  | undefined
+              )?.thread;
+              const branch = threadMeta?.branch ?? undefined;
+              const worktreePath = threadMeta?.worktreePath ?? undefined;
+              const outputText = `Dispatched worktree coding run (thread ${launched.threadId}${branch ? `, branch ${branch}` : ""}${worktreePath ? `, worktree ${worktreePath}` : ""})`;
+              const stepRunId = yield* recordCompleted({
+                status: "ok",
+                inputPayload: {
+                  prompt: renderedPrompt,
+                  worktree: true,
+                  projectId: targetProjectId,
+                  threadId: launched.threadId,
+                  ...(branch ? { branch } : {}),
+                  ...(worktreePath ? { worktreePath } : {}),
+                },
+                outputText,
+              });
+              context.steps[step.id] = {
+                output: outputText,
+                threadId: launched.threadId,
+                projectId: targetProjectId,
+                ...(branch ? { branch } : {}),
+                ...(worktreePath ? { worktreePath } : {}),
+              };
+              return { outcome: "continue", stepRunId, outputText };
+            }
+          }
+        }
+
         const textGen = resolveTextGeneration();
         if (textGen === undefined) {
           const fallbackOutput = `AI generation unavailable (no TextGeneration provider configured). Prompt: ${renderedPrompt}`;
@@ -1115,7 +1467,6 @@ const makeWithOptions = Effect.fn("AutomationFlowService.make")(function* (
           return { outcome: "continue", stepRunId, outputText: fallbackOutput };
         }
 
-        const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
         const baseSelection =
           settings !== null
             ? resolveSpeechPostProcessingModelSelection(settings)
@@ -2416,6 +2767,135 @@ const makeWithOptions = Effect.fn("AutomationFlowService.make")(function* (
     );
   });
 
+  const ingestSentryWebhook: AutomationFlowService["Service"]["ingestSentryWebhook"] = Effect.fn(
+    "AutomationFlowService.ingestSentryWebhook",
+  )(function* (input) {
+    const normalized = parseSentryWebhookPayload(input.payload, {
+      resourceHeader: input.resourceHeader,
+    });
+    const autopilotPrompt = buildSentryAutopilotPrompt(normalized);
+
+    const fallbackBodyText =
+      input.rawBody !== undefined
+        ? null
+        : typeof input.payload === "string"
+          ? input.payload
+          : yield* encodeUnknownJson(input.payload ?? {}).pipe(Effect.orElseSucceed(() => "{}"));
+    const bodyBytes =
+      input.rawBody !== undefined
+        ? typeof input.rawBody === "string"
+          ? Buffer.from(input.rawBody, "utf8")
+          : Buffer.from(input.rawBody)
+        : Buffer.from(fallbackBodyText ?? "{}", "utf8");
+
+    const topSecret = input.secret?.trim() ?? "";
+    let signatureVerified = false;
+    if (topSecret.length > 0) {
+      const sig = input.signature?.trim() ?? "";
+      if (!verifySentryHmacSignature({ body: bodyBytes, signature: sig, secret: topSecret })) {
+        return {
+          accepted: false,
+          signatureVerified: false,
+          reason: "Invalid or missing Sentry webhook HMAC signature.",
+          normalized,
+          matchedFlowCount: 0,
+          runs: [],
+          redactedCategories: normalized.redactedCategories,
+        } satisfies IngestSentryWebhookResult;
+      }
+      signatureVerified = true;
+    }
+
+    const flows = yield* readAllFlows();
+    const targetHookId = input.hookId?.trim() ?? "";
+    const candidates = flows.filter((flow) => {
+      if (!flow.enabled || flow.trigger.kind !== "webhook") return false;
+      if (targetHookId.length > 0) {
+        return flow.trigger.hookId === targetHookId;
+      }
+      const lowerHook = flow.trigger.hookId.toLowerCase();
+      return lowerHook === "sentry" || lowerHook.includes("sentry");
+    });
+
+    const matching: Array<AutomationFlow> = [];
+    let rejectedByFlowSecret = false;
+    for (const flow of candidates) {
+      if (flow.trigger.kind !== "webhook") continue;
+      if (
+        flow.trigger.pathFilter &&
+        flow.trigger.pathFilter.trim().length > 0 &&
+        !(normalized.url ?? normalized.projectSlug ?? normalized.culprit).includes(
+          flow.trigger.pathFilter.trim(),
+        )
+      ) {
+        continue;
+      }
+      const flowSecret = flow.trigger.secretToken?.trim() ?? "";
+      if (flowSecret.length > 0 && topSecret.length === 0) {
+        const sig = input.signature?.trim() ?? "";
+        if (!verifySentryHmacSignature({ body: bodyBytes, signature: sig, secret: flowSecret })) {
+          rejectedByFlowSecret = true;
+          continue;
+        }
+        signatureVerified = true;
+      }
+      matching.push(flow);
+    }
+
+    if (matching.length === 0 && rejectedByFlowSecret) {
+      return {
+        accepted: false,
+        signatureVerified: false,
+        reason: "Invalid or missing Sentry webhook HMAC signature for matching flow.",
+        normalized,
+        matchedFlowCount: 0,
+        runs: [],
+        redactedCategories: normalized.redactedCategories,
+      } satisfies IngestSentryWebhookResult;
+    }
+
+    const redactedTriggerPayload: Record<string, unknown> = {
+      source: "sentry_webhook",
+      resource: normalized.resource,
+      action: normalized.action,
+      issueId: normalized.issueId,
+      shortId: normalized.shortId,
+      title: normalized.title,
+      culprit: normalized.culprit,
+      level: normalized.level,
+      projectSlug: normalized.projectSlug,
+      environment: normalized.environment,
+      release: normalized.release,
+      url: normalized.url ?? "",
+      message: normalized.message,
+      stackFrameCount: normalized.stackFrames.length,
+      breadcrumbCount: normalized.breadcrumbs.length,
+      hadRedactions: normalized.hadRedactions,
+      redactedCategories: normalized.redactedCategories,
+      autopilotPrompt,
+    };
+
+    const runs = yield* Effect.forEach(matching, (flow) =>
+      runNow({
+        flowId: flow.id,
+        dryRun: input.dryRun === true,
+        mockTriggerPayload: {
+          hookId: flow.trigger.kind === "webhook" ? flow.trigger.hookId : "sentry",
+          ...redactedTriggerPayload,
+        },
+      }),
+    );
+
+    return {
+      accepted: true,
+      signatureVerified,
+      normalized,
+      matchedFlowCount: matching.length,
+      runs,
+      redactedCategories: normalized.redactedCategories,
+    } satisfies IngestSentryWebhookResult;
+  });
+
   const dispatchMessagingEvent: AutomationFlowService["Service"]["dispatchMessagingEvent"] =
     Effect.fn("AutomationFlowService.dispatchMessagingEvent")(function* (event) {
       const flows = yield* readAllFlows();
@@ -2501,6 +2981,7 @@ const makeWithOptions = Effect.fn("AutomationFlowService.make")(function* (
     approveStep,
     runByName,
     dispatchWebhook,
+    ingestSentryWebhook,
     dispatchMessagingEvent,
     dispatchGitEvent,
   });

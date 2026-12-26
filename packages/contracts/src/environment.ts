@@ -5,6 +5,7 @@ import {
   EnvironmentId,
   ForwardCompatibleOptional,
   GitRefName,
+  NonNegativeInt,
   ProjectId,
   ThreadId,
   TrimmedNonEmptyString,
@@ -86,7 +87,17 @@ export const ServerSelfUpdateCapability = Schema.Literals([
 ]);
 export type ServerSelfUpdateCapability = typeof ServerSelfUpdateCapability.Type;
 
+export const EnvironmentCapabilities = Schema.Struct({
+  supportsRemoteWorktree: Schema.optionalKey(Schema.Boolean),
+  supportsPreviewTunnel: Schema.optionalKey(Schema.Boolean),
+  hasGpu: Schema.optionalKey(Schema.Boolean),
+  maxConcurrentWorktrees: Schema.optionalKey(NonNegativeInt),
+  supportedProviders: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+});
+export type EnvironmentCapabilities = typeof EnvironmentCapabilities.Type;
+
 export const ExecutionEnvironmentCapabilities = Schema.Struct({
+  ...EnvironmentCapabilities.fields,
   repositoryIdentity: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   connectionProbe: Schema.optionalKey(Schema.Boolean),
   /** A DPoP session from a pairing link renews at /oauth/token; pair with a bearer where absent. */

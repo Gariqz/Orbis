@@ -18,6 +18,7 @@ import {
   ProviderDriverKind,
   type ProviderInstanceConfig,
   ProviderInstanceId,
+  USAGE_CONTRACT_VERSION,
   UsageDay,
   type UsageSource,
   type UsageSummary,
@@ -4604,5 +4605,126 @@ describe("UsageService", () => {
         `interruption left the next matching request pending at scheduler check ${orphanedAt}`,
       );
     }),
+  );
+
+  it.effect(
+    "aggregates local and remote machine usage snapshots without mutating local queries",
+    () =>
+      Effect.gen(function* () {
+        const { transcript, settings, home } = yield* setup;
+        yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 20)));
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          const localBefore = yield* service.readSummary(WINDOW);
+
+          const remoteSummary = (input: {
+            readonly hostId: string;
+            readonly volumeId: string;
+            readonly costUsd: number;
+            readonly inputTokens: number;
+            readonly outputTokens: number;
+          }): UsageSummary => ({
+            contractVersion: USAGE_CONTRACT_VERSION,
+            readAt: "2026-08-02T00:00:00.000Z",
+            timeZone: "UTC",
+            sinceDay: WINDOW.sinceDay,
+            untilDay: WINDOW.untilDay,
+            buckets: [
+              {
+                day: UsageDay.make("2026-08-01"),
+                provider: "codex",
+                model: "gpt-5.4",
+                sourcePath: `/srv/${input.hostId}/.codex/sessions`,
+                totals: {
+                  uncachedInputTokens: input.inputTokens,
+                  cachedInputTokens: 0,
+                  cacheCreationTokens: 0,
+                  outputTokens: input.outputTokens,
+                  reasoningTokens: 0,
+                },
+                costUsd: input.costUsd,
+                cacheSavingsUsd: 0,
+                costSource: "modelPriced",
+                records: 2,
+                unpricedRecords: 0,
+                sessions: 1,
+              },
+            ],
+            sources: [
+              {
+                fingerprint: {
+                  hostId: input.hostId,
+                  provider: "codex",
+                  resolvedHomePath: `/srv/${input.hostId}/.codex/sessions`,
+                  volumeId: input.volumeId,
+                },
+                status: "ok",
+                scannedFiles: 1,
+                skippedFiles: 0,
+                malformedRecords: 0,
+                distinctSessions: 1,
+                message: null,
+              },
+            ],
+            pricing: {
+              status: "fresh",
+              source: "https://example.invalid/rates.json",
+              fetchedAt: "2026-08-02T00:00:00.000Z",
+              knownModels: 1,
+            },
+            scanDurationMs: 5,
+          });
+
+          const remotes = [
+            {
+              environmentId: EnvironmentId.make("env-gpu-1"),
+              label: "GPU Box",
+              summary: remoteSummary({
+                hostId: "gpu-box",
+                volumeId: "vol-gpu",
+                costUsd: 1.5,
+                inputTokens: 1000,
+                outputTokens: 250,
+              }),
+            },
+            {
+              environmentId: EnvironmentId.make("env-gpu-1-dup"),
+              label: "GPU Box Mirror",
+              summary: remoteSummary({
+                hostId: "gpu-box",
+                volumeId: "vol-gpu",
+                costUsd: 1.5,
+                inputTokens: 1000,
+                outputTokens: 250,
+              }),
+            },
+          ] as const;
+
+          const fleet = yield* service.aggregateFleetUsage({
+            summaryInput: WINDOW,
+            localEnvironmentId: EnvironmentId.make("env-local"),
+            localLabel: "Laptop",
+            remotes,
+          });
+
+          assert.strictEqual(fleet.costUsd, 1.5);
+          assert.strictEqual(fleet.uncachedInputTokens, 1010);
+          assert.strictEqual(fleet.outputTokens, 270);
+          assert.strictEqual(fleet.totalTokens, 1280);
+          assert.strictEqual(fleet.machines.length, 3);
+          assert.strictEqual(fleet.duplicateSources.length, 1);
+          assert.deepStrictEqual(fleet.contributingEnvironments, [
+            EnvironmentId.make("env-local"),
+            EnvironmentId.make("env-gpu-1"),
+          ]);
+
+          const localAfter = yield* service.readSummary(WINDOW);
+          assert.deepStrictEqual(localAfter.buckets, localBefore.buckets);
+          assert.deepStrictEqual(localAfter.sources, localBefore.sources);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(layerService({ prefix: "fleet-usage", home, settings })),
+        );
+      }),
   );
 });

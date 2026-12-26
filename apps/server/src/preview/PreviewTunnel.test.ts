@@ -294,3 +294,94 @@ it.effect("closes a tunnel the setting turns off while it is still dialling", ()
     yield* Effect.promise(() => Promise.all([clientClosed, upstreamClosed.promise]));
   }),
 );
+
+it.effect(
+  "validates strict loopback targets and ports and rejects SSRF, credentials, and control chars",
+  () =>
+    Effect.gen(function* () {
+      const settings = yield* makeSettings();
+      const serviceLayer = PreviewTunnel.layer.pipe(Layer.provide(settings.layer));
+      const tunnel = yield* PreviewTunnel.PreviewTunnel.pipe(Effect.provide(serviceLayer));
+
+      expect(yield* tunnel.validateTarget({ port: 3000 })).toEqual({
+        host: "127.0.0.1",
+        port: 3000,
+      });
+      expect(yield* tunnel.validateTarget({ host: "localhost", port: "5173" })).toEqual({
+        host: "localhost",
+        port: 5173,
+      });
+      expect(yield* tunnel.validateTarget({ host: "::1", port: 1 })).toEqual({
+        host: "::1",
+        port: 1,
+      });
+      expect(yield* tunnel.validateTarget({ host: "[::1]", port: 65_535 })).toEqual({
+        host: "::1",
+        port: 65_535,
+      });
+      expect(yield* tunnel.validateTarget({ target: "http://127.0.0.1:8080" })).toEqual({
+        host: "127.0.0.1",
+        port: 8080,
+      });
+      expect(yield* tunnel.validateTarget({ target: "[::1]:4000" })).toEqual({
+        host: "::1",
+        port: 4000,
+      });
+
+      const invalidCases: ReadonlyArray<PreviewTunnel.PreviewTunnelTargetInput> = [
+        { host: "169.254.169.254", port: 80 },
+        { target: "http://169.254.169.254:80" },
+        { host: "10.0.0.1", port: 3000 },
+        { host: "8.8.8.8", port: 443 },
+        { host: "0.0.0.0", port: 3000 },
+        { host: "2130706433", port: 3000 },
+        { host: "0177.0.0.1", port: 3000 },
+        { host: "evil.localhost", port: 3000 },
+        { target: "http://user:pass@127.0.0.1:3000" },
+        { host: "user@localhost", port: 3000 },
+        { host: "127.0.0.1\n", port: 3000 },
+        { host: "127.0.0.1", port: "3000\x00" },
+        { host: "127.0.0.1", port: 0 },
+        { host: "127.0.0.1", port: 65_536 },
+        { host: "127.0.0.1", port: "3000abc" },
+        { target: "ftp://127.0.0.1:21" },
+      ];
+      for (const bad of invalidCases) {
+        const failure = yield* Effect.flip(tunnel.validateTarget(bad));
+        expect(failure._tag).toBe("PreviewTunnelInvalidTargetError");
+      }
+    }),
+);
+
+it.effect(
+  "rejects SSRF hosts, URL credentials, and invalid ports at the tunnel route with 400 before dialling",
+  () =>
+    Effect.gen(function* () {
+      let dialled = 0;
+      const upstream = yield* listen((socket) => {
+        dialled++;
+        socket.destroy();
+      });
+      const tunnel = yield* serveTunnel();
+
+      for (const query of [
+        `port=80&host=169.254.169.254`,
+        `port=${upstream.port}&host=192.168.1.10`,
+        `target=${encodeURIComponent("http://user:pass@127.0.0.1:3000")}`,
+        `port=0`,
+        `port=65536`,
+        `port=${encodeURIComponent("3000\r\n")}`,
+      ]) {
+        const client = yield* openTunnel(`${tunnel.origin}/api/preview/tunnel?${query}`);
+        const response = yield* refusal(client);
+        expect(response).toEqual({ status: 400, portRefused: false });
+      }
+      expect(dialled).toBe(0);
+
+      const allowed = yield* openTunnel(
+        `${tunnel.origin}/api/preview/tunnel?port=${upstream.port}&host=localhost`,
+      );
+      yield* Effect.promise(() => new Promise((resolve) => allowed.once("open", resolve)));
+      expect(dialled).toBe(1);
+    }),
+);

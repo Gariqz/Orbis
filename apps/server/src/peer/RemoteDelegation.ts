@@ -1,5 +1,6 @@
 import {
   CommandId,
+  type EnvironmentCapabilities,
   type EnvironmentId,
   NodeId,
   OrchestratorMcpCapabilitiesInput,
@@ -7,12 +8,15 @@ import {
   OrchestratorMcpFailure,
   type OrchestratorMcpDelegateTaskInput,
   type OrchestratorMcpTaskCancelResult,
+  type OrchestratorMcpThreadReadResult,
   type OrchestratorMcpThreadRun,
   type OrchestratorMcpThreadSendInput,
   type OrchestratorMcpThreadSendResult,
   type OrchestratorMcpThreadTimelineItem,
   type OrchestrationV2RemoteTaskChild,
   type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadLaunchWorkspaceStrategy,
+  type PeerLinkError,
   type ProjectId,
   type ProviderInstanceId,
   ProviderDriverKind,
@@ -28,6 +32,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Tool from "effect/ai/Tool";
@@ -82,6 +87,104 @@ const RemoteCapabilitiesTool = Tool.make("orchestrator_capabilities", {
   failureMode: "return",
 });
 
+export interface RemoteTurnUsageSummary {
+  readonly inputTokens?: number;
+  readonly outputTokens?: number;
+  readonly costUsd?: number;
+}
+
+const NonNegativeFinite = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
+const RemoteUsageFields = Schema.Struct({
+  inputTokens: Schema.optionalKey(NonNegativeFinite),
+  outputTokens: Schema.optionalKey(NonNegativeFinite),
+  costUsd: Schema.optionalKey(NonNegativeFinite),
+  estimatedCostUsd: Schema.optionalKey(NonNegativeFinite),
+  uncachedInputTokens: Schema.optionalKey(NonNegativeFinite),
+  cachedInputTokens: Schema.optionalKey(NonNegativeFinite),
+  cacheCreationTokens: Schema.optionalKey(NonNegativeFinite),
+});
+const RemoteSnapshotUsageContainer = Schema.Struct({
+  inputTokens: Schema.optionalKey(NonNegativeFinite),
+  outputTokens: Schema.optionalKey(NonNegativeFinite),
+  costUsd: Schema.optionalKey(NonNegativeFinite),
+  estimatedCostUsd: Schema.optionalKey(NonNegativeFinite),
+  tokenUsage: Schema.optionalKey(RemoteUsageFields),
+  turnTokenUsage: Schema.optionalKey(RemoteUsageFields),
+  usage: Schema.optionalKey(RemoteUsageFields),
+});
+const decodeRemoteUsageContainer = Schema.decodeUnknownOption(RemoteSnapshotUsageContainer);
+
+function readUsageFields(
+  fields: typeof RemoteUsageFields.Type | undefined,
+): RemoteTurnUsageSummary | undefined {
+  if (fields === undefined) return undefined;
+  const hasSplitInput =
+    fields.uncachedInputTokens !== undefined ||
+    fields.cachedInputTokens !== undefined ||
+    fields.cacheCreationTokens !== undefined;
+  const inputTokens =
+    fields.inputTokens ??
+    (hasSplitInput
+      ? (fields.uncachedInputTokens ?? 0) +
+        (fields.cachedInputTokens ?? 0) +
+        (fields.cacheCreationTokens ?? 0)
+      : undefined);
+  const outputTokens = fields.outputTokens;
+  const costUsd = fields.costUsd ?? fields.estimatedCostUsd;
+  if (inputTokens === undefined && outputTokens === undefined && costUsd === undefined) {
+    return undefined;
+  }
+  return {
+    ...(inputTokens === undefined ? {} : { inputTokens }),
+    ...(outputTokens === undefined ? {} : { outputTokens }),
+    ...(costUsd === undefined ? {} : { costUsd }),
+  };
+}
+
+function extractRemoteUsageSummary(
+  ...candidates: ReadonlyArray<unknown>
+): RemoteTurnUsageSummary | undefined {
+  for (const candidate of candidates) {
+    if (candidate === undefined || candidate === null) continue;
+    const decoded = decodeRemoteUsageContainer(candidate);
+    if (Option.isNone(decoded)) continue;
+    const summary =
+      readUsageFields(decoded.value) ??
+      readUsageFields(decoded.value.tokenUsage) ??
+      readUsageFields(decoded.value.turnTokenUsage) ??
+      readUsageFields(decoded.value.usage);
+    if (summary !== undefined) return summary;
+  }
+  return undefined;
+}
+
+function appendRemoteUsageNote(result: string, usage: RemoteTurnUsageSummary | undefined): string {
+  if (usage === undefined) return result;
+  const parts: string[] = [];
+  if (usage.inputTokens !== undefined) parts.push(`inputTokens=${usage.inputTokens}`);
+  if (usage.outputTokens !== undefined) parts.push(`outputTokens=${usage.outputTokens}`);
+  if (usage.costUsd !== undefined) parts.push(`costUsd=${usage.costUsd}`);
+  if (parts.length === 0) return result;
+  const note = `[Remote usage: ${parts.join(", ")}]`;
+  return result.length === 0 ? note : `${result}\n\n${note}`;
+}
+
+function supportsRemoteWorktree(capabilities: EnvironmentCapabilities): boolean {
+  return capabilities.supportsRemoteWorktree === true;
+}
+
+function mapPeerLinkFailure(error: PeerLinkError): OrchestratorMcpFailure {
+  return new OrchestratorMcpFailure({
+    code:
+      error.reason === "unknown_link"
+        ? "invalid_request"
+        : error.reason === "expired" || error.reason === "incompatible"
+          ? "capability_denied"
+          : "orchestration_error",
+    message: error.message,
+  });
+}
+
 /**
  * `delegate_task` to a linked environment. The task's child is an ordinary
  * thread there, launched through the link; the parent here records the task
@@ -132,6 +235,7 @@ export class RemoteDelegation extends Context.Service<
       scope: ThreadScope,
       task: OrchestrationV2Subagent,
     ) => Effect.Effect<OrchestratorMcpThreadRun["status"] | null>;
+    readonly getTaskUsage?: (taskId: NodeId) => Effect.Effect<RemoteTurnUsageSummary | undefined>;
     /**
      * Follows every open remote task until it ends, including after a
      * restart, and a finished one again when a Stop here owes it a stop there.
@@ -170,6 +274,15 @@ const make = Effect.gen(function* () {
   );
   // Followers live as long as this service, so shutting down stops them.
   const followers = yield* Scope.Scope;
+  const taskUsageById = new Map<NodeId, RemoteTurnUsageSummary>();
+  const recordTaskUsage = (taskId: NodeId, usage: RemoteTurnUsageSummary | undefined) => {
+    if (usage === undefined) return;
+    if (taskUsageById.size >= 10_000) {
+      const oldest = taskUsageById.keys().next().value;
+      if (oldest !== undefined) taskUsageById.delete(oldest);
+    }
+    taskUsageById.set(taskId, usage);
+  };
 
   // One follower runs per open task and holds what it read across a wait of
   // up to FOLLOW_WAIT_MS, so it reads its own task, never the parent's whole
@@ -292,14 +405,21 @@ const make = Effect.gen(function* () {
       }
       const parentNodeId = parentRun.rootNodeId;
       const { target } = input;
-      // A worktree there would branch from a commit this checkout has and the
-      // other may not, so a remote task runs in that project's checkout.
+      let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
       if (input.isolation === "worktree") {
-        return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message:
-            'A task in a linked environment runs in that project\'s checkout; isolation "worktree" is not supported there. Omit isolation, or use t3_thread_launch with environmentId and a worktree workspaceStrategy.',
-        });
+        const resolved = yield* links
+          .resolve(target.environmentId)
+          .pipe(Effect.mapError(mapPeerLinkFailure));
+        if (!supportsRemoteWorktree(resolved.capabilities)) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message:
+              resolved.capabilities.supportsRemoteWorktree === false
+                ? `Linked environment "${resolved.link.label}" explicitly disables remote worktree isolation (supportsRemoteWorktree: false). Omit isolation, or use t3_thread_launch with environmentId and a worktree workspaceStrategy.`
+                : `Linked environment "${resolved.link.label}" does not advertise remote worktree isolation (supportsRemoteWorktree: true). Omit isolation, or use t3_thread_launch with environmentId and a worktree workspaceStrategy.`,
+          });
+        }
+        workspaceStrategy = { type: "worktree", baseRef: "HEAD" };
       }
       // The provider and model inherit as they do for a task here. Another
       // provider there has no model to inherit, so the caller names one.
@@ -376,6 +496,7 @@ const make = Effect.gen(function* () {
           modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
           ...(runtimeMode === undefined ? {} : { runtimeMode }),
           ...(interactionMode === undefined ? {} : { interactionMode }),
+          ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
           message: task,
           clientRequestId: `delegate:${scope.thread.threadId}:${key}`,
           // The thread there shows it is this thread's subagent, with a way back.
@@ -684,6 +805,7 @@ const make = Effect.gen(function* () {
     // older peers refuse -1.
     let afterPosition = 0;
     let run: OrchestratorMcpThreadRun | undefined;
+    let lastRead: OrchestratorMcpThreadReadResult | undefined;
     let remainingItems = 0;
     let tailProbed = false;
     while (true) {
@@ -697,6 +819,7 @@ const make = Effect.gen(function* () {
         maxCharsPerItem: failed && remainingItems > 100 ? 1 : 20_000,
         afterPosition,
       });
+      lastRead = read;
       run ??= read.recentRuns.find((candidate) => candidate.runId === runId);
       reply =
         read.items.findLast(
@@ -720,6 +843,7 @@ const make = Effect.gen(function* () {
             maxCharsPerItem: 20_000,
             afterPosition: tailPosition,
           });
+          lastRead = tail;
           const tailReply = tail.items.findLast(
             (item) => item.type === "assistant_message" && (runId === null || item.runId === runId),
           );
@@ -734,7 +858,8 @@ const make = Effect.gen(function* () {
     }
     reply = error ?? reply;
     const executedModel = run?.executedModel ?? undefined;
-    if (reply === undefined) return { text: undefined, executedModel };
+    const usage = extractRemoteUsageSummary(run, lastRead);
+    if (reply === undefined) return { text: undefined, executedModel, usage };
     let text = reply.text ?? "";
     let textOffset = reply.textTruncated ? (reply.nextTextOffset ?? null) : null;
     while (textOffset !== null) {
@@ -749,9 +874,12 @@ const make = Effect.gen(function* () {
       text += part.text ?? "";
       textOffset = part.textTruncated ? (part.nextTextOffset ?? null) : null;
     }
+    const withModel =
+      run === undefined ? text : withExecutedModelNote(text, run.model, run.executedModel);
     return {
-      text: run === undefined ? text : withExecutedModelNote(text, run.model, run.executedModel),
+      text: appendRemoteUsageNote(withModel, usage),
       executedModel,
+      usage,
     };
   });
 
@@ -915,11 +1043,16 @@ const make = Effect.gen(function* () {
     // thread there with none has nothing left to wait for.
     if (waited.runId === null) {
       const reply = yield* lastReply(scope, remote, null);
+      const usage = reply.usage ?? extractRemoteUsageSummary(waited);
+      recordTaskUsage(taskId, usage);
+      const resultText =
+        reply.text ??
+        appendRemoteUsageNote("The thread in the linked environment has no run to follow.", usage);
       yield* complete(
         parentThreadId,
         taskId,
         reply.text === undefined ? "failed" : "completed",
-        reply.text ?? "The thread in the linked environment has no run to follow.",
+        resultText,
         "ran-out",
       );
       return yield* settled(parentThreadId, taskId);
@@ -957,11 +1090,13 @@ const make = Effect.gen(function* () {
       resultRun.status === "failed",
       resultRun.status === "completed",
     );
+    const usage = result.usage ?? extractRemoteUsageSummary(waited);
+    recordTaskUsage(taskId, usage);
     yield* complete(
       parentThreadId,
       taskId,
       terminalStatus(resultRun.status),
-      result.text ?? noReply,
+      result.text ?? appendRemoteUsageNote(noReply, usage),
       "ran-out",
       undefined,
       result.executedModel,
@@ -1129,7 +1264,10 @@ const make = Effect.gen(function* () {
       }).pipe(Effect.ignoreCause({ log: true })),
     );
 
-  return RemoteDelegation.of({ delegate, followUp, cancel, runStatus, start });
+  const getTaskUsage: NonNullable<RemoteDelegation["Service"]["getTaskUsage"]> = (taskId) =>
+    Effect.sync(() => taskUsageById.get(taskId));
+
+  return RemoteDelegation.of({ delegate, followUp, cancel, runStatus, getTaskUsage, start });
 });
 
 /** A defect, logged, as a failure, so a retry covers it. */

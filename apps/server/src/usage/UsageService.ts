@@ -1,5 +1,6 @@
 import {
   defaultInstanceIdForDriver,
+  EnvironmentId,
   providerInstanceConfigEnabledFlag,
   ProviderInstanceId,
   resolveProviderInstanceEnabled,
@@ -32,6 +33,7 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { formatMalformedUsageWarning } from "@t3tools/shared/usageFormat";
+import { mergeUsage, type EnvironmentUsage, type MergedUsage } from "@t3tools/shared/usageMerge";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { BUILT_IN_USAGE_DRIVERS, type BuiltInUsageReadersEnv } from "../provider/builtInDrivers.ts";
@@ -167,11 +169,42 @@ const decodeCachedSources = Schema.decodeUnknownOption(
   }),
 );
 
+export interface FleetUsageMachineBreakdown {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly costUsd: number;
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly totalTokens: number;
+  readonly records: number;
+}
+
+export interface FleetUsageInput {
+  readonly local?:
+    | {
+        readonly environmentId: EnvironmentId;
+        readonly label?: string | undefined;
+        readonly summary: UsageSummary;
+      }
+    | undefined;
+  readonly summaryInput?: UsageSummaryInput | undefined;
+  readonly localEnvironmentId?: EnvironmentId | undefined;
+  readonly localLabel?: string | undefined;
+  readonly remotes: ReadonlyArray<EnvironmentUsage>;
+}
+
+export interface FleetUsageSummary extends MergedUsage {
+  readonly machines: ReadonlyArray<FleetUsageMachineBreakdown>;
+}
+
 export class UsageService extends Context.Service<
   UsageService,
   {
     readonly readSummary: (input: UsageSummaryInput) => Effect.Effect<UsageSummary, UsageReadError>;
     readonly refreshRates: Effect.Effect<UsagePricing>;
+    readonly aggregateFleetUsage?: (
+      input: FleetUsageInput,
+    ) => Effect.Effect<FleetUsageSummary, UsageReadError>;
   }
 >()("t3/usage/UsageService") {}
 
@@ -1349,7 +1382,60 @@ export const make = Effect.gen(function* () {
     return yield* Deferred.await(deferred);
   });
 
-  return { readSummary, refreshRates, awaitPersisted } as const;
+  const summarizeEnvironment = (entry: EnvironmentUsage): FleetUsageMachineBreakdown => {
+    let costUsd = 0;
+    let inputTokens = 0;
+    let outputTokens = 0;
+    let records = 0;
+    for (const bucket of entry.summary.buckets) {
+      costUsd += bucket.costUsd;
+      inputTokens +=
+        bucket.totals.uncachedInputTokens +
+        bucket.totals.cachedInputTokens +
+        bucket.totals.cacheCreationTokens;
+      outputTokens += bucket.totals.outputTokens;
+      records += bucket.records;
+    }
+    return {
+      environmentId: entry.environmentId,
+      label: entry.label,
+      costUsd,
+      inputTokens,
+      outputTokens,
+      totalTokens: inputTokens + outputTokens,
+      records,
+    };
+  };
+
+  const aggregateFleetUsage = Effect.fn("UsageService.aggregateFleetUsage")(function* (
+    input: FleetUsageInput,
+  ) {
+    const localEntry: EnvironmentUsage | undefined =
+      input.local !== undefined
+        ? {
+            environmentId: input.local.environmentId,
+            label: input.local.label ?? input.local.environmentId,
+            summary: input.local.summary,
+          }
+        : input.summaryInput !== undefined
+          ? {
+              environmentId: input.localEnvironmentId ?? EnvironmentId.make(hostId),
+              label: input.localLabel ?? hostname,
+              summary: yield* readSummary(input.summaryInput),
+            }
+          : undefined;
+    const environments: ReadonlyArray<EnvironmentUsage> = [
+      ...(localEntry === undefined ? [] : [localEntry]),
+      ...input.remotes,
+    ];
+    const merged = mergeUsage(environments, USAGE_CONTRACT_VERSION);
+    return {
+      ...merged,
+      machines: environments.map(summarizeEnvironment),
+    } satisfies FleetUsageSummary;
+  });
+
+  return { readSummary, refreshRates, awaitPersisted, aggregateFleetUsage } as const;
 });
 
 export const layer = Layer.effect(UsageService, make);

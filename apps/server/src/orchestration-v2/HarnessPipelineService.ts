@@ -675,7 +675,8 @@ function createService(deps: HarnessPipelineDependencies): HarnessPipelineServic
         input.runVerificationBetweenBuildAndReview !== false &&
         isBuildStage(stage) &&
         isReviewOrTestStage(nextStage) &&
-        stageVerificationCwd !== undefined
+        stageVerificationCwd !== undefined &&
+        stageVerificationCwd !== null
       ) {
         const gates =
           input.verificationGates ??
@@ -1746,7 +1747,7 @@ export const layer: Layer.Layer<HarnessPipelineService> = Layer.effect(
               .currentBranch(targetCwd)
               .pipe(Effect.orElseSucceed(() => null));
             if (current !== baseRef) {
-              yield* gitWorkflowOpt.value.switchRef({ cwd: targetCwd, branch: baseRef }).pipe(
+              yield* gitWorkflowOpt.value.switchRef({ cwd: targetCwd, refName: baseRef }).pipe(
                 Effect.mapError(
                   (cause) =>
                     new HarnessPipelineError({

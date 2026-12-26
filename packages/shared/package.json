@@ -87,6 +87,10 @@
       "types": "./src/verificationGates.ts",
       "import": "./src/verificationGates.ts"
     },
+    "./taskContract": {
+      "types": "./src/taskContract.ts",
+      "import": "./src/taskContract.ts"
+    },
     "./quotaFailover": {
       "types": "./src/quotaFailover.ts",
       "import": "./src/quotaFailover.ts"

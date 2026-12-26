@@ -10744,6 +10744,12 @@
   "02f5fe4d8cdfdfae": "Keep Plan mode active and refine the plan",
   "c5aed311e24af6b9": "Switch to Build mode and implement the plan in a new worktree",
   "2793d981a179272c": "Switch to Build mode and start implementing the plan",
+  "f5db63a587192bb3": "Nivel de lint rápido",
+  "9c8b4c76ea82676c": "Nivel de pruebas dirigidas",
+  "8120064120e24375": "Nivel de compilación completa",
+  "901b78128f4a2bb0": "Aprobado",
+  "6715d73c8c0ce47e": "Fallido",
+  "417865fd341e21db": "Pendiente",
   "07d225dd405d3055": "Plan ready",
   "287e92d8e5522f59": [
     "Build: ",
@@ -10752,9 +10758,29 @@
       "v": "v"
     }
   ],
+  "62a16cde88ac29fb": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "/",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " criterios"
+  ],
   "a6301eb71c64f113": "Revise",
   "78adad23aa745e14": "Build in Worktree",
   "91bf2a8a1551619a": "Approve & Build",
+  "1772e845d9809308": "Lista de aceptación",
+  "89dbdb4e59a009c0": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " falló"
+  ],
   "6235ffd3f9e6e53e": "La API del portapapeles no está disponible al copiar el plan.",
   "b2087513c8c98673": "No se pudo copiar el plan al portapapeles.",
   "4ec45d8f95fdcfe2": "No se pudo copiar el plan",
@@ -11366,13 +11392,6 @@
   "e9cc11706d0f04d4": "Más acciones del hilo",
   "e570baebc968676c": ["Chats laterales · ", ["runningSideChats"], " en curso"],
   "f3867dc4375508d8": "Chats laterales",
-  "89dbdb4e59a009c0": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " falló"
-  ],
   "df5fdc7a4d8c2be3": [
     "en ",
     {

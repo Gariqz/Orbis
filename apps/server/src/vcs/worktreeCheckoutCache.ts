@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - Git index stat data needs bigint lstat, which FileSystem lacks.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
 
 import { GitCommandError } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -80,7 +81,10 @@ function parentDirectories(paths: Iterable<string>): Set<string> {
 
 class WorktreeCheckoutCacheError extends Schema.TaggedError<WorktreeCheckoutCacheError>()(
   "WorktreeCheckoutCacheError",
-  { detail: Schema.String },
+  {
+    detail: Schema.String,
+    cause: Schema.optional(Schema.Defect()),
+  },
 ) {
   override get message(): string {
     return this.detail;
@@ -852,3 +856,387 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
 
   return { create, build, schedule, clear, currentGeneration };
 });
+
+// Sorted canonical order so the lockfile hash is deterministic across filesystems.
+const DEPENDENCY_LOCKFILES = [
+  "Cargo.lock",
+  "bun.lock",
+  "bun.lockb",
+  "package-lock.json",
+  "pnpm-lock.yaml",
+  "yarn.lock",
+] as const;
+
+export interface ComputeLockfileHashOptions {
+  readonly boundaryRoot?: string;
+}
+
+export interface SeedWorktreeDependenciesInput {
+  readonly sourceRoot: string;
+  readonly targetRoot: string;
+  readonly sourceBoundaryRoot?: string;
+  readonly targetBoundaryRoot?: string;
+  readonly dependencyDirs?: ReadonlyArray<string>;
+  readonly overwrite?: boolean;
+  readonly cloneOptions?: CheckoutCloner.CloneDirectoryCowOptions;
+}
+
+export interface SeedWorktreeDependenciesResult {
+  readonly lockfileHash: string | null;
+  readonly seededDirs: ReadonlyArray<string>;
+  readonly skippedReason?:
+    | "no-lockfile"
+    | "lockfile-mismatch"
+    | "no-source-deps"
+    | "target-already-populated";
+}
+
+function isPathInside(candidate: string, root: string): boolean {
+  const relative = NodePath.relative(root, candidate);
+  return relative !== "" && !relative.startsWith("..") && !NodePath.isAbsolute(relative);
+}
+
+function isPathSameOrInside(candidate: string, root: string): boolean {
+  const relative = NodePath.relative(root, candidate);
+  return relative === "" || (!relative.startsWith("..") && !NodePath.isAbsolute(relative));
+}
+
+function parseRelativeDependencySegments(relativeDir: string): ReadonlyArray<string> | null {
+  if (relativeDir.length === 0 || relativeDir.includes("\0")) return null;
+  if (NodePath.isAbsolute(relativeDir) || /^[a-zA-Z]:/u.test(relativeDir)) return null;
+  const trimmed = relativeDir.replace(/[/\\]+$/u, "");
+  if (trimmed.length === 0) return null;
+  const segments = trimmed.split(/[/\\]/u);
+  for (const segment of segments) {
+    if (segment.length === 0 || segment === "." || segment === "..") return null;
+  }
+  return segments;
+}
+
+async function resolveVerifiedDirectory(
+  directoryPath: string,
+  label: string,
+  boundaryRoot?: string,
+): Promise<string> {
+  const resolved = NodePath.resolve(directoryPath);
+  const stat = await NodeFSP.lstat(resolved);
+  if (stat.isSymbolicLink() || !stat.isDirectory()) {
+    throw new WorktreeCheckoutCacheError({
+      detail: `${label} must be a non-symlink directory.`,
+    });
+  }
+  const realDirectory = await NodeFSP.realpath(resolved);
+  if (boundaryRoot !== undefined) {
+    const resolvedBoundary = NodePath.resolve(boundaryRoot);
+    const boundaryStat = await NodeFSP.lstat(resolvedBoundary);
+    if (boundaryStat.isSymbolicLink() || !boundaryStat.isDirectory()) {
+      throw new WorktreeCheckoutCacheError({
+        detail: `${label} boundary root must be a non-symlink directory.`,
+      });
+    }
+    const realBoundary = await NodeFSP.realpath(resolvedBoundary);
+    if (!isPathSameOrInside(realDirectory, realBoundary)) {
+      throw new WorktreeCheckoutCacheError({
+        detail: `${label} escapes its configured boundary root.`,
+      });
+    }
+  }
+  return realDirectory;
+}
+
+async function verifySubpathContainment(
+  realRoot: string,
+  segments: ReadonlyArray<string>,
+): Promise<{ readonly exists: boolean; readonly path: string }> {
+  let current = realRoot;
+  for (let index = 0; index < segments.length; index++) {
+    current = NodePath.join(current, segments[index]!);
+    let stat: Awaited<ReturnType<typeof NodeFSP.lstat>>;
+    try {
+      stat = await NodeFSP.lstat(current);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        // Compute remaining static path without trusting missing segments.
+        const fullPath = NodePath.join(realRoot, ...segments);
+        return { exists: false, path: fullPath };
+      }
+      throw error;
+    }
+    if (stat.isSymbolicLink()) {
+      throw new WorktreeCheckoutCacheError({
+        detail: `Dependency path segment must not be a symlink: ${segments.slice(0, index + 1).join("/")}`,
+      });
+    }
+    if (!stat.isDirectory()) {
+      throw new WorktreeCheckoutCacheError({
+        detail: `Dependency path segment is not a directory: ${segments.slice(0, index + 1).join("/")}`,
+      });
+    }
+  }
+  const realLeaf = await NodeFSP.realpath(current);
+  if (!isPathInside(realLeaf, realRoot)) {
+    throw new WorktreeCheckoutCacheError({
+      detail: `Dependency path escapes root boundary: ${segments.join("/")}`,
+    });
+  }
+  return { exists: true, path: realLeaf };
+}
+
+/**
+ * Computes a deterministic SHA-256 digest over all supported lockfiles present at `rootDir`.
+ * Returns null when no recognized lockfile exists.
+ */
+export const computeLockfileHash = Effect.fn("WorktreeCheckoutCache.computeLockfileHash")(
+  function* (rootDir: string, options?: ComputeLockfileHashOptions) {
+    return yield* Effect.tryPromise({
+      try: async () => {
+        const realRoot = await resolveVerifiedDirectory(
+          rootDir,
+          "lockfile root",
+          options?.boundaryRoot,
+        );
+        const hash = NodeCrypto.createHash("sha256");
+        let found = 0;
+        for (const filename of DEPENDENCY_LOCKFILES) {
+          const candidate = NodePath.join(realRoot, filename);
+          let stat: Awaited<ReturnType<typeof NodeFSP.lstat>>;
+          try {
+            stat = await NodeFSP.lstat(candidate);
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+            throw error;
+          }
+          if (stat.isSymbolicLink()) {
+            const realCandidate = await NodeFSP.realpath(candidate);
+            if (!isPathInside(realCandidate, realRoot)) {
+              throw new WorktreeCheckoutCacheError({
+                detail: `Lockfile symlink escapes root boundary: ${filename}`,
+              });
+            }
+            const targetStat = await NodeFSP.stat(realCandidate);
+            if (!targetStat.isFile()) continue;
+          } else if (!stat.isFile()) {
+            continue;
+          }
+          const contents = await NodeFSP.readFile(candidate);
+          found++;
+          hash
+            .update(filename)
+            .update("\0")
+            .update(String(contents.byteLength))
+            .update("\0")
+            .update(contents)
+            .update("\0");
+        }
+        return found === 0 ? null : hash.digest("hex");
+      },
+      catch: (cause) =>
+        cause instanceof WorktreeCheckoutCacheError
+          ? cause
+          : new WorktreeCheckoutCacheError({
+              detail: "Failed to compute lockfile hash.",
+              cause,
+            }),
+    });
+  },
+);
+
+/**
+ * Clones matching dependency directories (e.g. `node_modules`) from `sourceRoot` to `targetRoot`
+ * via Copy-on-Write when their lockfile hashes match exactly and containment checks pass.
+ */
+export const seedWorktreeDependencies = Effect.fn("WorktreeCheckoutCache.seedWorktreeDependencies")(
+  function* (
+    input: SeedWorktreeDependenciesInput,
+  ): Effect.fn.Return<SeedWorktreeDependenciesResult, WorktreeCheckoutCacheError> {
+    const { realSourceRoot, realTargetRoot } = yield* Effect.tryPromise({
+      try: async () => {
+        const realSource = await resolveVerifiedDirectory(
+          input.sourceRoot,
+          "sourceRoot",
+          input.sourceBoundaryRoot,
+        );
+        const realTarget = await resolveVerifiedDirectory(
+          input.targetRoot,
+          "targetRoot",
+          input.targetBoundaryRoot,
+        );
+        if (realSource === realTarget) {
+          throw new WorktreeCheckoutCacheError({
+            detail: "sourceRoot and targetRoot must be distinct directories.",
+          });
+        }
+        return { realSourceRoot: realSource, realTargetRoot: realTarget };
+      },
+      catch: (cause) =>
+        cause instanceof WorktreeCheckoutCacheError
+          ? cause
+          : new WorktreeCheckoutCacheError({
+              detail: "Failed to validate dependency seeding roots.",
+              cause,
+            }),
+    });
+
+    const dependencyDirs = input.dependencyDirs ?? ["node_modules"];
+    const parsedDirs: Array<{
+      readonly relativeDir: string;
+      readonly segments: ReadonlyArray<string>;
+    }> = [];
+    for (const relativeDir of dependencyDirs) {
+      const segments = parseRelativeDependencySegments(relativeDir);
+      if (segments === null) {
+        return yield* new WorktreeCheckoutCacheError({
+          detail: `Invalid dependency directory path: ${relativeDir}`,
+        });
+      }
+      parsedDirs.push({ relativeDir, segments });
+    }
+
+    const [sourceHash, targetHash] = yield* Effect.all([
+      computeLockfileHash(realSourceRoot),
+      computeLockfileHash(realTargetRoot),
+    ]);
+    if (sourceHash === null || targetHash === null) {
+      return { lockfileHash: null, seededDirs: [], skippedReason: "no-lockfile" };
+    }
+    if (sourceHash !== targetHash) {
+      return { lockfileHash: targetHash, seededDirs: [], skippedReason: "lockfile-mismatch" };
+    }
+
+    const seededDirs: Array<string> = [];
+    let skippedPopulated = false;
+
+    for (const { relativeDir, segments } of parsedDirs) {
+      const paths = yield* Effect.tryPromise({
+        try: async () => {
+          const sourceInfo = await verifySubpathContainment(realSourceRoot, segments);
+          if (!sourceInfo.exists) return null;
+          const targetInfo = await verifySubpathContainment(realTargetRoot, segments);
+          if (
+            isPathSameOrInside(targetInfo.path, sourceInfo.path) ||
+            isPathSameOrInside(sourceInfo.path, targetInfo.path)
+          ) {
+            throw new WorktreeCheckoutCacheError({
+              detail: `Source and target dependency directories overlap: ${relativeDir}`,
+            });
+          }
+          let targetEntries = 0;
+          if (targetInfo.exists) {
+            targetEntries = (await NodeFSP.readdir(targetInfo.path)).length;
+          }
+          return {
+            sourcePath: sourceInfo.path,
+            targetPath: targetInfo.path,
+            targetExists: targetInfo.exists,
+            targetEntries,
+          };
+        },
+        catch: (cause) =>
+          cause instanceof WorktreeCheckoutCacheError
+            ? cause
+            : new WorktreeCheckoutCacheError({
+                detail: `Failed to verify dependency directory containment for ${relativeDir}.`,
+                cause,
+              }),
+      });
+
+      if (paths === null) continue;
+
+      if (paths.targetExists && paths.targetEntries > 0 && input.overwrite !== true) {
+        skippedPopulated = true;
+        continue;
+      }
+
+      yield* Effect.tryPromise({
+        try: () => NodeFSP.mkdir(NodePath.dirname(paths.targetPath), { recursive: true }),
+        catch: (cause) =>
+          new WorktreeCheckoutCacheError({
+            detail: `Failed to prepare dependency parent directory for ${relativeDir}.`,
+            cause,
+          }),
+      });
+
+      if (paths.targetExists && paths.targetEntries === 0 && input.overwrite !== true) {
+        yield* Effect.tryPromise({
+          try: () => NodeFSP.rmdir(paths.targetPath),
+          catch: (cause) =>
+            new WorktreeCheckoutCacheError({
+              detail: `Failed to clear empty dependency directory for ${relativeDir}.`,
+              cause,
+            }),
+        });
+      }
+
+      if (paths.targetExists && input.overwrite === true) {
+        const staging = NodePath.join(
+          NodePath.dirname(paths.targetPath),
+          `.t3-dep-seed-${NodeCrypto.randomUUID()}`,
+        );
+        const backup = NodePath.join(
+          NodePath.dirname(paths.targetPath),
+          `.t3-dep-old-${NodeCrypto.randomUUID()}`,
+        );
+        yield* CheckoutCloner.cloneDirectoryCow(paths.sourcePath, staging, input.cloneOptions).pipe(
+          Effect.mapError(
+            (cause) =>
+              new WorktreeCheckoutCacheError({
+                detail: `Failed to clone dependency directory ${relativeDir}.`,
+                cause,
+              }),
+          ),
+        );
+        yield* Effect.tryPromise({
+          try: async () => {
+            await NodeFSP.rename(paths.targetPath, backup);
+            try {
+              await NodeFSP.rename(staging, paths.targetPath);
+            } catch (error) {
+              await NodeFSP.rename(backup, paths.targetPath).catch(() => undefined);
+              throw error;
+            }
+            await NodeFSP.rm(backup, { recursive: true, force: true }).catch(() => undefined);
+          },
+          catch: (cause) =>
+            new WorktreeCheckoutCacheError({
+              detail: `Failed to replace dependency directory ${relativeDir}.`,
+              cause,
+            }),
+        }).pipe(
+          Effect.onExit(() =>
+            Effect.promise(() =>
+              NodeFSP.rm(staging, { recursive: true, force: true }).catch(() => undefined),
+            ),
+          ),
+        );
+      } else {
+        yield* CheckoutCloner.cloneDirectoryCow(
+          paths.sourcePath,
+          paths.targetPath,
+          input.cloneOptions,
+        ).pipe(
+          Effect.mapError(
+            (cause) =>
+              new WorktreeCheckoutCacheError({
+                detail: `Failed to clone dependency directory ${relativeDir}.`,
+                cause,
+              }),
+          ),
+        );
+      }
+
+      seededDirs.push(relativeDir);
+    }
+
+    if (seededDirs.length > 0) {
+      return { lockfileHash: targetHash, seededDirs };
+    }
+    if (skippedPopulated) {
+      return {
+        lockfileHash: targetHash,
+        seededDirs: [],
+        skippedReason: "target-already-populated",
+      };
+    }
+    return { lockfileHash: targetHash, seededDirs: [], skippedReason: "no-source-deps" };
+  },
+);

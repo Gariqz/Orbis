@@ -92,3 +92,4 @@ export * from "./orbisVoice.ts";
 export * from "./whatsappBot.ts";
 export * from "./automationFlows.ts";
 export * from "./skillForge.ts";
+export * from "./taskContract.ts";

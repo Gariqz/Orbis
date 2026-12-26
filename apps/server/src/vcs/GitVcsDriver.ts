@@ -1,4 +1,10 @@
 import * as NodeBuffer from "node:buffer";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Snapshot helpers use lstat/realpath/rm for symlink-safe containment checks.
+import * as NodeCrypto from "node:crypto";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Snapshot helpers use lstat/realpath/rm for symlink-safe containment checks.
+import * as NodeFSP from "node:fs/promises";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Snapshot helpers use path containment checks before Effect path resolution.
+import * as NodePath from "node:path";
 
 import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
@@ -2910,3 +2916,531 @@ export const make = Effect.gen(function* () {
 
 export const layerVcs = Layer.effect(VcsDriver.VcsDriver, makeVcsDriver);
 export const layer = Layer.effect(GitVcsDriver, make).pipe(Layer.provide(CheckoutCloner.layer));
+
+const DEFAULT_MAX_COW_SNAPSHOTS = 10;
+const SNAPSHOT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+export class WorkspaceCowSnapshotError extends Schema.TaggedError<WorkspaceCowSnapshotError>()(
+  "WorkspaceCowSnapshotError",
+  {
+    operation: Schema.String,
+    path: Schema.String,
+    reason: Schema.String,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    return `Workspace CoW snapshot ${this.operation} failed (${this.reason}): ${this.path}`;
+  }
+}
+
+export interface WorkspaceSnapshotCowHandle {
+  readonly snapshotId: string;
+  readonly snapshotRoot: string;
+  readonly snapshotPath: string;
+  readonly workspacePath: string;
+  readonly strategy: CheckoutCloner.CowCloneStrategy;
+}
+
+export interface CaptureWorkspaceSnapshotCowInput {
+  readonly workspacePath: string;
+  readonly snapshotRoot: string;
+  readonly snapshotId?: string;
+  readonly maxSnapshots?: number;
+  readonly cloneOptions?: CheckoutCloner.CloneDirectoryCowOptions;
+}
+
+export interface RestoreWorkspaceSnapshotCowInput {
+  readonly workspacePath: string;
+  readonly snapshotRoot: string;
+  readonly snapshotId: string;
+  readonly cloneOptions?: CheckoutCloner.CloneDirectoryCowOptions;
+}
+
+export interface DeleteWorkspaceSnapshotCowInput {
+  readonly snapshotRoot: string;
+  readonly snapshotId: string;
+}
+
+function isPathSameOrInside(candidate: string, root: string): boolean {
+  const relative = NodePath.relative(root, candidate);
+  return relative === "" || (!relative.startsWith("..") && !NodePath.isAbsolute(relative));
+}
+
+function isPathStrictlyInside(candidate: string, root: string): boolean {
+  const relative = NodePath.relative(root, candidate);
+  return relative !== "" && !relative.startsWith("..") && !NodePath.isAbsolute(relative);
+}
+
+function validateSnapshotId(snapshotId: string, operation: string, snapshotRoot: string): void {
+  if (
+    snapshotId === "." ||
+    snapshotId === ".." ||
+    !SNAPSHOT_ID_PATTERN.test(snapshotId) ||
+    snapshotId.includes("/") ||
+    snapshotId.includes("\\") ||
+    snapshotId.includes("\0")
+  ) {
+    throw new WorkspaceCowSnapshotError({
+      operation,
+      path: NodePath.join(snapshotRoot, snapshotId),
+      reason: "invalid-snapshot-id",
+    });
+  }
+}
+
+async function resolveNonSymlinkDirectory(
+  directoryPath: string,
+  operation: string,
+  createIfMissing: boolean,
+): Promise<string | null> {
+  if (directoryPath.trim().length === 0 || directoryPath.includes("\0")) {
+    throw new WorkspaceCowSnapshotError({
+      operation,
+      path: directoryPath,
+      reason: "invalid-path",
+    });
+  }
+  const resolved = NodePath.resolve(directoryPath);
+  let stat: Awaited<ReturnType<typeof NodeFSP.lstat>> | undefined;
+  try {
+    stat = await NodeFSP.lstat(resolved);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw new WorkspaceCowSnapshotError({
+        operation,
+        path: resolved,
+        reason: "stat-failed",
+        cause: error,
+      });
+    }
+  }
+  if (stat === undefined) {
+    if (!createIfMissing) return null;
+    await NodeFSP.mkdir(resolved, { recursive: true });
+    stat = await NodeFSP.lstat(resolved);
+  }
+  if (stat.isSymbolicLink() || !stat.isDirectory()) {
+    throw new WorkspaceCowSnapshotError({
+      operation,
+      path: resolved,
+      reason: stat.isSymbolicLink() ? "symlink-escape" : "not-a-directory",
+    });
+  }
+  return await NodeFSP.realpath(resolved);
+}
+
+async function resolveContainedSnapshotPath(
+  realSnapshotRoot: string,
+  snapshotId: string,
+  operation: string,
+): Promise<string> {
+  validateSnapshotId(snapshotId, operation, realSnapshotRoot);
+  const candidate = NodePath.resolve(realSnapshotRoot, snapshotId);
+  if (!isPathStrictlyInside(candidate, realSnapshotRoot)) {
+    throw new WorkspaceCowSnapshotError({
+      operation,
+      path: candidate,
+      reason: "path-escape",
+    });
+  }
+  try {
+    const stat = await NodeFSP.lstat(candidate);
+    if (stat.isSymbolicLink()) {
+      throw new WorkspaceCowSnapshotError({
+        operation,
+        path: candidate,
+        reason: "symlink-escape",
+      });
+    }
+  } catch (error) {
+    if (error instanceof WorkspaceCowSnapshotError) throw error;
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw new WorkspaceCowSnapshotError({
+        operation,
+        path: candidate,
+        reason: "stat-failed",
+        cause: error,
+      });
+    }
+  }
+  return candidate;
+}
+
+function assertNonOverlappingWorkspaceAndSnapshotRoot(
+  realWorkspacePath: string,
+  realSnapshotRoot: string,
+  operation: string,
+): void {
+  if (
+    isPathSameOrInside(realSnapshotRoot, realWorkspacePath) ||
+    isPathSameOrInside(realWorkspacePath, realSnapshotRoot)
+  ) {
+    throw new WorkspaceCowSnapshotError({
+      operation,
+      path: realSnapshotRoot,
+      reason: "overlapping-workspace-and-snapshot-root",
+    });
+  }
+}
+
+async function pruneSnapshotsBeyondLimit(
+  realSnapshotRoot: string,
+  keepSnapshotId: string,
+  maxSnapshots: number,
+): Promise<void> {
+  const maxOthers = Math.max(0, maxSnapshots - 1);
+  const names = await NodeFSP.readdir(realSnapshotRoot);
+  const candidates: Array<{
+    readonly name: string;
+    readonly path: string;
+    readonly mtimeNs: bigint;
+  }> = [];
+  for (const name of names) {
+    if (name === keepSnapshotId || !SNAPSHOT_ID_PATTERN.test(name)) continue;
+    const entryPath = NodePath.join(realSnapshotRoot, name);
+    if (!isPathStrictlyInside(entryPath, realSnapshotRoot)) continue;
+    const stat = await NodeFSP.lstat(entryPath, { bigint: true }).catch(() => null);
+    if (stat === null || stat.isSymbolicLink() || !stat.isDirectory()) continue;
+    candidates.push({ name, path: entryPath, mtimeNs: stat.mtimeNs });
+  }
+  if (candidates.length <= maxOthers) return;
+  candidates.sort((left, right) => {
+    if (left.mtimeNs !== right.mtimeNs) return left.mtimeNs < right.mtimeNs ? -1 : 1;
+    return left.name.localeCompare(right.name);
+  });
+  const excessCount = candidates.length - maxOthers;
+  for (const victim of candidates.slice(0, excessCount)) {
+    await NodeFSP.rm(victim.path, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+let cowSnapshotSequence = 0;
+
+function createAutoSnapshotId(): string {
+  cowSnapshotSequence += 1;
+  return `snap-${String(cowSnapshotSequence).padStart(8, "0")}-${NodeCrypto.randomUUID().slice(0, 8)}`;
+}
+
+async function replaceDirectoryContentsInPlace(
+  staging: string,
+  destination: string,
+): Promise<void> {
+  const existingEntries = await NodeFSP.readdir(destination);
+  for (const entry of existingEntries) {
+    await NodeFSP.rm(NodePath.join(destination, entry), { recursive: true, force: true });
+  }
+  const stagedEntries = await NodeFSP.readdir(staging);
+  for (const entry of stagedEntries) {
+    await NodeFSP.rename(NodePath.join(staging, entry), NodePath.join(destination, entry));
+  }
+}
+
+/**
+ * Captures an opt-in Copy-on-Write workspace snapshot into `input.snapshotRoot`, enforcing strict
+ * containment and bounded retention (`maxSnapshots`, default 10).
+ */
+export const captureWorkspaceSnapshotCow = Effect.fn("GitVcsDriver.captureWorkspaceSnapshotCow")(
+  function* (
+    input: CaptureWorkspaceSnapshotCowInput,
+  ): Effect.fn.Return<WorkspaceSnapshotCowHandle, WorkspaceCowSnapshotError> {
+    const operation = "capture";
+    const maxSnapshots = input.maxSnapshots ?? DEFAULT_MAX_COW_SNAPSHOTS;
+    if (!Number.isInteger(maxSnapshots) || maxSnapshots < 1) {
+      return yield* new WorkspaceCowSnapshotError({
+        operation,
+        path: input.snapshotRoot,
+        reason: "invalid-max-snapshots",
+      });
+    }
+
+    const { realWorkspacePath, realSnapshotRoot, snapshotId, snapshotPath } =
+      yield* Effect.tryPromise({
+        try: async () => {
+          const realWorkspace = await resolveNonSymlinkDirectory(
+            input.workspacePath,
+            operation,
+            false,
+          );
+          if (realWorkspace === null) {
+            throw new WorkspaceCowSnapshotError({
+              operation,
+              path: input.workspacePath,
+              reason: "workspace-not-found",
+            });
+          }
+          const realRoot = (await resolveNonSymlinkDirectory(input.snapshotRoot, operation, true))!;
+          assertNonOverlappingWorkspaceAndSnapshotRoot(realWorkspace, realRoot, operation);
+
+          const chosenId = input.snapshotId ?? createAutoSnapshotId();
+          const targetSnapshotPath = await resolveContainedSnapshotPath(
+            realRoot,
+            chosenId,
+            operation,
+          );
+          const alreadyExists = await NodeFSP.lstat(targetSnapshotPath).then(
+            () => true,
+            (error) => {
+              if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+              throw error;
+            },
+          );
+          if (alreadyExists) {
+            throw new WorkspaceCowSnapshotError({
+              operation,
+              path: targetSnapshotPath,
+              reason: "snapshot-already-exists",
+            });
+          }
+          return {
+            realWorkspacePath: realWorkspace,
+            realSnapshotRoot: realRoot,
+            snapshotId: chosenId,
+            snapshotPath: targetSnapshotPath,
+          };
+        },
+        catch: (cause) =>
+          cause instanceof WorkspaceCowSnapshotError
+            ? cause
+            : new WorkspaceCowSnapshotError({
+                operation,
+                path: input.snapshotRoot,
+                reason: "validation-failed",
+                cause,
+              }),
+      });
+
+    const strategy = yield* CheckoutCloner.cloneDirectoryCow(
+      realWorkspacePath,
+      snapshotPath,
+      input.cloneOptions,
+    ).pipe(
+      Effect.mapError(
+        (cause) =>
+          new WorkspaceCowSnapshotError({
+            operation,
+            path: snapshotPath,
+            reason: "clone-failed",
+            cause,
+          }),
+      ),
+    );
+
+    yield* Effect.tryPromise({
+      try: () => pruneSnapshotsBeyondLimit(realSnapshotRoot, snapshotId, maxSnapshots),
+      catch: () => undefined,
+    }).pipe(Effect.ignore);
+
+    return {
+      snapshotId,
+      snapshotRoot: realSnapshotRoot,
+      snapshotPath,
+      workspacePath: realWorkspacePath,
+      strategy,
+    };
+  },
+);
+
+/**
+ * Restores a workspace from a previously captured CoW snapshot under `input.snapshotRoot`.
+ * Clones to a staging sibling first so failed restores never corrupt the workspace.
+ */
+export const restoreWorkspaceSnapshotCow = Effect.fn("GitVcsDriver.restoreWorkspaceSnapshotCow")(
+  function* (
+    input: RestoreWorkspaceSnapshotCowInput,
+  ): Effect.fn.Return<WorkspaceSnapshotCowHandle, WorkspaceCowSnapshotError> {
+    const operation = "restore";
+    const { realWorkspacePath, realSnapshotRoot, snapshotPath, workspaceExists } =
+      yield* Effect.tryPromise({
+        try: async () => {
+          const realRoot = await resolveNonSymlinkDirectory(input.snapshotRoot, operation, false);
+          if (realRoot === null) {
+            throw new WorkspaceCowSnapshotError({
+              operation,
+              path: input.snapshotRoot,
+              reason: "snapshot-root-not-found",
+            });
+          }
+          const targetSnapshotPath = await resolveContainedSnapshotPath(
+            realRoot,
+            input.snapshotId,
+            operation,
+          );
+          const snapshotStat = await NodeFSP.lstat(targetSnapshotPath).catch((error) => {
+            if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+            throw error;
+          });
+          if (
+            snapshotStat === null ||
+            snapshotStat.isSymbolicLink() ||
+            !snapshotStat.isDirectory()
+          ) {
+            throw new WorkspaceCowSnapshotError({
+              operation,
+              path: targetSnapshotPath,
+              reason: snapshotStat === null ? "snapshot-not-found" : "invalid-snapshot",
+            });
+          }
+
+          if (input.workspacePath.trim().length === 0 || input.workspacePath.includes("\0")) {
+            throw new WorkspaceCowSnapshotError({
+              operation,
+              path: input.workspacePath,
+              reason: "invalid-path",
+            });
+          }
+          const resolvedWorkspace = NodePath.resolve(input.workspacePath);
+          const existingWorkspace = await resolveNonSymlinkDirectory(
+            resolvedWorkspace,
+            operation,
+            false,
+          );
+          let realWorkspace: string;
+          if (existingWorkspace !== null) {
+            realWorkspace = existingWorkspace;
+          } else {
+            const parentDir = NodePath.dirname(resolvedWorkspace);
+            const realParent = (await resolveNonSymlinkDirectory(parentDir, operation, true))!;
+            realWorkspace = NodePath.join(realParent, NodePath.basename(resolvedWorkspace));
+          }
+          assertNonOverlappingWorkspaceAndSnapshotRoot(realWorkspace, realRoot, operation);
+
+          return {
+            realWorkspacePath: realWorkspace,
+            realSnapshotRoot: realRoot,
+            snapshotPath: targetSnapshotPath,
+            workspaceExists: existingWorkspace !== null,
+          };
+        },
+        catch: (cause) =>
+          cause instanceof WorkspaceCowSnapshotError
+            ? cause
+            : new WorkspaceCowSnapshotError({
+                operation,
+                path: input.snapshotRoot,
+                reason: "validation-failed",
+                cause,
+              }),
+      });
+
+    const parentDir = NodePath.dirname(realWorkspacePath);
+    const staging = NodePath.join(parentDir, `.t3-restore-${NodeCrypto.randomUUID()}`);
+    const backup = NodePath.join(parentDir, `.t3-backup-${NodeCrypto.randomUUID()}`);
+
+    const strategy = yield* Effect.gen(function* () {
+      const clonedStrategy = yield* CheckoutCloner.cloneDirectoryCow(
+        snapshotPath,
+        staging,
+        input.cloneOptions,
+      ).pipe(
+        Effect.mapError(
+          (cause) =>
+            new WorkspaceCowSnapshotError({
+              operation,
+              path: realWorkspacePath,
+              reason: "clone-failed",
+              cause,
+            }),
+        ),
+      );
+
+      yield* Effect.tryPromise({
+        try: async () => {
+          if (!workspaceExists) {
+            await NodeFSP.rename(staging, realWorkspacePath);
+            return;
+          }
+          let renamedToBackup = false;
+          try {
+            await NodeFSP.rename(realWorkspacePath, backup);
+            renamedToBackup = true;
+            await NodeFSP.rename(staging, realWorkspacePath);
+          } catch (error) {
+            if (renamedToBackup) {
+              await NodeFSP.rename(backup, realWorkspacePath).catch(() => undefined);
+              throw error;
+            }
+            const code = (error as NodeJS.ErrnoException).code;
+            if (code === "EBUSY" || code === "EPERM" || code === "EXDEV") {
+              await replaceDirectoryContentsInPlace(staging, realWorkspacePath);
+              return;
+            }
+            throw error;
+          }
+          await NodeFSP.rm(backup, { recursive: true, force: true }).catch(() => undefined);
+        },
+        catch: (cause) =>
+          new WorkspaceCowSnapshotError({
+            operation,
+            path: realWorkspacePath,
+            reason: "swap-failed",
+            cause,
+          }),
+      });
+      return clonedStrategy;
+    }).pipe(
+      Effect.ensuring(
+        Effect.promise(() =>
+          NodeFSP.rm(staging, { recursive: true, force: true }).catch(() => undefined),
+        ),
+      ),
+    );
+
+    return {
+      snapshotId: input.snapshotId,
+      snapshotRoot: realSnapshotRoot,
+      snapshotPath,
+      workspacePath: realWorkspacePath,
+      strategy,
+    };
+  },
+);
+
+/**
+ * Deletes a previously captured CoW workspace snapshot inside `input.snapshotRoot`,
+ * enforcing strict path containment. Returns true when a snapshot was removed.
+ */
+export const deleteWorkspaceSnapshotCow = Effect.fn("GitVcsDriver.deleteWorkspaceSnapshotCow")(
+  function* (
+    input: DeleteWorkspaceSnapshotCowInput,
+  ): Effect.fn.Return<boolean, WorkspaceCowSnapshotError> {
+    const operation = "delete";
+    return yield* Effect.tryPromise({
+      try: async () => {
+        const realRoot = await resolveNonSymlinkDirectory(input.snapshotRoot, operation, false);
+        if (realRoot === null) {
+          validateSnapshotId(input.snapshotId, operation, input.snapshotRoot);
+          return false;
+        }
+        const targetSnapshotPath = await resolveContainedSnapshotPath(
+          realRoot,
+          input.snapshotId,
+          operation,
+        );
+        const stat = await NodeFSP.lstat(targetSnapshotPath).catch((error) => {
+          if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+          throw error;
+        });
+        if (stat === null) return false;
+        if (stat.isSymbolicLink() || !stat.isDirectory()) {
+          throw new WorkspaceCowSnapshotError({
+            operation,
+            path: targetSnapshotPath,
+            reason: stat.isSymbolicLink() ? "symlink-escape" : "not-a-directory",
+          });
+        }
+        await NodeFSP.rm(targetSnapshotPath, { recursive: true, force: true });
+        return true;
+      },
+      catch: (cause) =>
+        cause instanceof WorkspaceCowSnapshotError
+          ? cause
+          : new WorkspaceCowSnapshotError({
+              operation,
+              path: input.snapshotRoot,
+              reason: "delete-failed",
+              cause,
+            }),
+    });
+  },
+);

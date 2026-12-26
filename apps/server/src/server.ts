@@ -4,6 +4,7 @@ import type { RelayManagedEndpointRuntimeConfig } from "@t3tools/contracts/relay
 import * as Random from "effect/Random";
 import * as EnvironmentKeys from "./cloud/environmentKeys.ts";
 import * as AssetSigner from "./assets/AssetSigner.ts";
+import * as CredentialProxyService from "./auth/CredentialProxyService.ts";
 import * as WorkspacePreviewRevisions from "./assets/WorkspacePreviewRevisions.ts";
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
@@ -844,6 +845,7 @@ const layerLifeAndPrivacyServices = Layer.mergeAll(
   WhatsAppAutoReplyService.layer,
   SkillForgeService.layer,
   EmailGatewayService.layer,
+  CredentialProxyService.layer,
 ).pipe(Layer.provideMerge(Layer.mergeAll(PrivacyFirewallService.layer, CalendarService.layer)));
 
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(

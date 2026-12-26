@@ -224,7 +224,7 @@ describe("reconcileOrbisMigrations", () => {
         `;
 
         assert.isTrue(yield* hasLegacyOrbisMigrations());
-        assert.deepStrictEqual(yield* runMigrations(), []);
+        assert.deepStrictEqual(yield* runMigrations(), [[10010, "RepoSymbolGraph"]]);
         assert.isFalse(yield* hasLegacyOrbisMigrations());
 
         const historyRows = yield* sql<{
@@ -247,7 +247,7 @@ describe("reconcileOrbisMigrations", () => {
         }>`
           SELECT migration_id, created_at
           FROM effect_sql_migrations
-          WHERE migration_id >= ${ORBIS_FIRST_MIGRATION_ID}
+          WHERE migration_id BETWEEN ${ORBIS_FIRST_MIGRATION_ID} AND 10009
           ORDER BY migration_id
         `;
         assert.deepStrictEqual(

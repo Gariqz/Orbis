@@ -151,6 +151,7 @@ import Migration10006 from "./Migrations/10006_PrivacyAndCalendar.ts";
 import Migration10007 from "./Migrations/10007_WhatsAppAutoReplyInbox.ts";
 import Migration10008 from "./Migrations/10008_AutomationFlows.ts";
 import Migration10009 from "./Migrations/10009_SkillForgeAndEmail.ts";
+import Migration10010 from "./Migrations/10010_RepoSymbolGraph.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -288,6 +289,7 @@ const migrationEntries = [
   [10007, "WhatsAppAutoReplyInbox", Migration10007],
   [10008, "AutomationFlows", Migration10008],
   [10009, "SkillForgeAndEmail", Migration10009],
+  [10010, "RepoSymbolGraph", Migration10010],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

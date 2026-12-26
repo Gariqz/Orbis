@@ -10143,6 +10143,12 @@
   "02f5fe4d8cdfdfae": "Keep Plan mode active and refine the plan",
   "c5aed311e24af6b9": "Switch to Build mode and implement the plan in a new worktree",
   "2793d981a179272c": "Switch to Build mode and start implementing the plan",
+  "f5db63a587192bb3": "빠른 린트 단계",
+  "9c8b4c76ea82676c": "대상 테스트 단계",
+  "8120064120e24375": "전체 빌드 단계",
+  "901b78128f4a2bb0": "통과",
+  "6715d73c8c0ce47e": "실패",
+  "417865fd341e21db": "대기 중",
   "07d225dd405d3055": "Plan ready",
   "287e92d8e5522f59": [
     "Build: ",
@@ -10151,9 +10157,29 @@
       "v": "v"
     }
   ],
+  "62a16cde88ac29fb": [
+    "기준 ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "/",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "a6301eb71c64f113": "Revise",
   "78adad23aa745e14": "Build in Worktree",
   "91bf2a8a1551619a": "Approve & Build",
+  "1772e845d9809308": "인수 체크리스트",
+  "89dbdb4e59a009c0": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " 실패"
+  ],
   "6235ffd3f9e6e53e": "계획을 복사하는 중 클립보드 API를 사용할 수 없습니다.",
   "b2087513c8c98673": "계획을 클립보드에 복사하지 못했습니다.",
   "4ec45d8f95fdcfe2": "계획을 복사할 수 없습니다",
@@ -10741,13 +10767,6 @@
   "e9cc11706d0f04d4": "스레드 작업 더 보기",
   "e570baebc968676c": ["사이드 채팅 · ", ["runningSideChats"], "개 실행 중"],
   "f3867dc4375508d8": "사이드 채팅",
-  "89dbdb4e59a009c0": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " 실패"
-  ],
   "df5fdc7a4d8c2be3": [
     {
       "i": 1,

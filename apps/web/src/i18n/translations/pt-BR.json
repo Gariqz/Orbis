@@ -10781,6 +10781,12 @@
   "02f5fe4d8cdfdfae": "Keep Plan mode active and refine the plan",
   "c5aed311e24af6b9": "Switch to Build mode and implement the plan in a new worktree",
   "2793d981a179272c": "Switch to Build mode and start implementing the plan",
+  "f5db63a587192bb3": "Nível de lint rápido",
+  "9c8b4c76ea82676c": "Nível de testes direcionados",
+  "8120064120e24375": "Nível de build completo",
+  "901b78128f4a2bb0": "Aprovado",
+  "6715d73c8c0ce47e": "Falhou",
+  "417865fd341e21db": "Pendente",
   "07d225dd405d3055": "Plan ready",
   "287e92d8e5522f59": [
     "Build: ",
@@ -10789,9 +10795,29 @@
       "v": "v"
     }
   ],
+  "62a16cde88ac29fb": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "/",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " critérios"
+  ],
   "a6301eb71c64f113": "Revise",
   "78adad23aa745e14": "Build in Worktree",
   "91bf2a8a1551619a": "Approve & Build",
+  "1772e845d9809308": "Checklist de aceitação",
+  "89dbdb4e59a009c0": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " falhou"
+  ],
   "6235ffd3f9e6e53e": "A API da área de transferência não está disponível ao copiar o plano.",
   "b2087513c8c98673": "Falha ao copiar o plano para a área de transferência.",
   "4ec45d8f95fdcfe2": "Não foi possível copiar o plano",
@@ -11406,13 +11432,6 @@
   "e9cc11706d0f04d4": "Mais ações da thread",
   "e570baebc968676c": ["Chats paralelos · ", ["runningSideChats"], " em execução"],
   "f3867dc4375508d8": "Chats paralelos",
-  "89dbdb4e59a009c0": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " falhou"
-  ],
   "df5fdc7a4d8c2be3": [
     "em ",
     {

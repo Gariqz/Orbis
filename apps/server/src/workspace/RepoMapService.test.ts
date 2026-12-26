@@ -1,13 +1,17 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as SqlClient from "effect/sql/SqlClient";
 
+import { runMigrations } from "../persistence/Migrations.ts";
 import * as RepoMapService from "./RepoMapService.ts";
 
 const FUTURE_MTIME_MS = Date.parse("2030-01-01T00:00:00.000Z");
+const LATER_MTIME_MS = Date.parse("2031-01-01T00:00:00.000Z");
 
 const makeTempWorkspaceDir = Effect.fn("makeTempWorkspaceDir")(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -301,6 +305,412 @@ describe("RepoMapService", () => {
 
           expect(tiny.truncated).toBe(true);
           expect(tiny.map.length).toBeLessThanOrEqual(24);
+        }).pipe(Effect.provide(NodeServices.layer)),
+      ),
+  );
+
+  it.effect("indexes past 1,000 source files without a hard scan cap", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const repoDir = yield* makeTempWorkspaceDir();
+        const srcDir = path.join(repoDir, "src");
+        yield* fs.makeDirectory(srcDir, { recursive: true });
+
+        const totalFiles = 1_050;
+        for (let i = 0; i < totalFiles; i += 1) {
+          yield* fs.writeFileString(
+            path.join(srcDir, `m${String(i).padStart(4, "0")}.ts`),
+            `export const v${i} = ${i};\n`,
+          );
+        }
+
+        const result = yield* Effect.gen(function* () {
+          const svc = yield* RepoMapService.RepoMapService;
+          return yield* svc.getRepoMap({ workspaceRoot: repoDir });
+        }).pipe(Effect.provide(baseTestLayer));
+
+        expect(result.fileCount).toBe(totalFiles);
+        expect(result.parsedFiles).toBe(totalFiles);
+        expect(result.truncated).toBe(true);
+      }).pipe(Effect.provide(NodeServices.layer)),
+    ),
+  );
+
+  it.effect(
+    "persists incremental symbol graph to SQLite, reuses content hash, cleans deletions, and hydrates on cold start",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const repoDir = yield* makeTempWorkspaceDir();
+          yield* fs.makeDirectory(path.join(repoDir, "src"), { recursive: true });
+
+          const alphaPath = path.join(repoDir, "src", "alpha.ts");
+          const betaPath = path.join(repoDir, "src", "beta.ts");
+          const tempPath = path.join(repoDir, "src", "temp.ts");
+
+          yield* fs.writeFileString(alphaPath, "export function alphaInit() { return 1; }\n");
+          yield* fs.writeFileString(
+            betaPath,
+            'import { alphaInit } from "./alpha";\nexport function runBeta() { return alphaInit(); }\n',
+          );
+          yield* fs.writeFileString(tempPath, "export const temporaryFlag = true;\n");
+
+          const sqliteLayer = NodeSqliteClient.layer({ filename: ":memory:" });
+          const readCalls: Array<string> = [];
+          const spyingFsLayer = Layer.succeed(
+            FileSystem.FileSystem,
+            FileSystem.FileSystem.of({
+              ...fs,
+              readFileString: (filePath, encoding) => {
+                readCalls.push(filePath);
+                return fs.readFileString(filePath, encoding);
+              },
+            }),
+          );
+
+          yield* Effect.gen(function* () {
+            yield* runMigrations();
+            const sql = yield* SqlClient.SqlClient;
+
+            const serviceLayer1 = RepoMapService.layer.pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  NodeServices.layer,
+                  spyingFsLayer,
+                  Layer.succeed(SqlClient.SqlClient, sql),
+                ),
+              ),
+            );
+
+            const first = yield* Effect.gen(function* () {
+              const svc = yield* RepoMapService.RepoMapService;
+              return yield* svc.getRepoMap({ workspaceRoot: repoDir });
+            }).pipe(Effect.provide(serviceLayer1));
+
+            expect(first.fileCount).toBe(3);
+            expect(first.parsedFiles).toBe(3);
+            expect(readCalls.length).toBe(3);
+
+            const fileRows1 = yield* sql<{ readonly rel_path: string }>`
+              SELECT rel_path FROM repo_symbol_files WHERE repo_root = ${repoDir} ORDER BY rel_path
+            `;
+            expect(fileRows1.map((r) => r.rel_path)).toEqual([
+              "src/alpha.ts",
+              "src/beta.ts",
+              "src/temp.ts",
+            ]);
+
+            const edgeRows1 = yield* sql<{
+              readonly from_path: string;
+              readonly from_symbol: string;
+              readonly to_path: string;
+              readonly to_symbol: string;
+              readonly edge_kind: string;
+            }>`
+              SELECT from_path, from_symbol, to_path, to_symbol, edge_kind
+              FROM repo_symbol_edges
+              WHERE repo_root = ${repoDir}
+              ORDER BY edge_kind, to_symbol
+            `;
+            expect(edgeRows1).toEqual([
+              {
+                from_path: "src/beta.ts",
+                from_symbol: "runBeta",
+                to_path: "src/alpha.ts",
+                to_symbol: "alphaInit",
+                edge_kind: "call",
+              },
+              {
+                from_path: "src/beta.ts",
+                from_symbol: "",
+                to_path: "src/alpha.ts",
+                to_symbol: "alphaInit",
+                edge_kind: "import",
+              },
+            ]);
+
+            // Touch mtime of alpha.ts without changing content -> SHA-256 content_hash skips re-parse!
+            yield* fs.utimes(alphaPath, FUTURE_MTIME_MS, FUTURE_MTIME_MS);
+            const afterTouch = yield* Effect.gen(function* () {
+              const svc = yield* RepoMapService.RepoMapService;
+              return yield* svc.getRepoMap({ workspaceRoot: repoDir });
+            }).pipe(Effect.provide(serviceLayer1));
+
+            expect(afterTouch.parsedFiles).toBe(0);
+            expect(afterTouch.cachedFiles).toBe(3);
+
+            // Cold start with a brand-new RepoMapService layer sharing the same Sqlite DB:
+            // unchanged files should hydrate from SQLite without reading any files from disk.
+            const readsBeforeColdStart = readCalls.length;
+            const serviceLayer2 = RepoMapService.layer.pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  NodeServices.layer,
+                  spyingFsLayer,
+                  Layer.succeed(SqlClient.SqlClient, sql),
+                ),
+              ),
+            );
+
+            const coldResult = yield* Effect.gen(function* () {
+              const svc = yield* RepoMapService.RepoMapService;
+              return yield* svc.getRepoMap({ workspaceRoot: repoDir });
+            }).pipe(Effect.provide(serviceLayer2));
+
+            expect(readCalls.length).toBe(readsBeforeColdStart);
+            expect(coldResult.cachedFiles).toBe(3);
+            expect(coldResult.parsedFiles).toBe(0);
+
+            // Delete temp.ts and edit alpha.ts -> verify SQLite cleanup & update.
+            yield* fs.remove(tempPath);
+            yield* fs.writeFileString(
+              alphaPath,
+              "export function alphaInit() { return 1; }\nexport function alphaExtra() { return 2; }\n",
+            );
+            yield* fs.utimes(alphaPath, LATER_MTIME_MS, LATER_MTIME_MS);
+
+            const afterDelete = yield* Effect.gen(function* () {
+              const svc = yield* RepoMapService.RepoMapService;
+              return yield* svc.getRepoMap({ workspaceRoot: repoDir });
+            }).pipe(Effect.provide(serviceLayer2));
+
+            expect(afterDelete.fileCount).toBe(2);
+            expect(afterDelete.parsedFiles).toBe(1);
+            expect(afterDelete.cachedFiles).toBe(1);
+
+            const fileRows2 = yield* sql<{ readonly rel_path: string }>`
+              SELECT rel_path FROM repo_symbol_files WHERE repo_root = ${repoDir} ORDER BY rel_path
+            `;
+            expect(fileRows2.map((r) => r.rel_path)).toEqual(["src/alpha.ts", "src/beta.ts"]);
+
+            const tempSymbols = yield* sql`
+              SELECT id FROM repo_symbols WHERE repo_root = ${repoDir} AND rel_path = 'src/temp.ts'
+            `;
+            expect(tempSymbols).toEqual([]);
+
+            // Invalidate clears SQLite rows for the workspace.
+            yield* Effect.gen(function* () {
+              const svc = yield* RepoMapService.RepoMapService;
+              yield* svc.invalidate(repoDir);
+            }).pipe(Effect.provide(serviceLayer2));
+
+            const afterInvalidate = yield* sql`
+              SELECT rel_path FROM repo_symbol_files WHERE repo_root = ${repoDir}
+            `;
+            expect(afterInvalidate).toEqual([]);
+          }).pipe(Effect.provide(sqliteLayer));
+        }).pipe(Effect.provide(NodeServices.layer)),
+      ),
+  );
+
+  it.effect(
+    "resolves tsconfig.json paths and baseUrl aliases, plus Rust/Python edges, subgraph, and impact radius",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const repoDir = yield* makeTempWorkspaceDir();
+
+          yield* fs.makeDirectory(path.join(repoDir, "src", "core"), { recursive: true });
+          yield* fs.makeDirectory(path.join(repoDir, "src", "features"), { recursive: true });
+          yield* fs.makeDirectory(path.join(repoDir, "rust_pkg", "src"), { recursive: true });
+          yield* fs.makeDirectory(path.join(repoDir, "py_pkg"), { recursive: true });
+
+          yield* fs.writeFileString(
+            path.join(repoDir, "tsconfig.base.json"),
+            [
+              "{",
+              "  // Base tsconfig with JSONC comment",
+              '  "compilerOptions": {',
+              '    "baseUrl": ".",',
+              '    "paths": {',
+              '      "@core/*": ["src/core/*"],',
+              "    },",
+              "  },",
+              "}",
+            ].join("\n"),
+          );
+
+          yield* fs.writeFileString(
+            path.join(repoDir, "tsconfig.json"),
+            [
+              "{",
+              '  "extends": "./tsconfig.base.json",',
+              '  "compilerOptions": {',
+              '    "paths": {',
+              '      "@core/*": ["src/core/*"],',
+              '      "@shared": ["src/core/shared.ts"]',
+              "    }",
+              "  }",
+              "}",
+            ].join("\n"),
+          );
+
+          yield* fs.writeFileString(
+            path.join(repoDir, "src", "core", "shared.ts"),
+            [
+              "export function computeScore(x: number): number {",
+              "  return x * 2;",
+              "}",
+              "export function unusedHelper(): void {}",
+            ].join("\n"),
+          );
+
+          yield* fs.writeFileString(
+            path.join(repoDir, "src", "features", "scorer.ts"),
+            [
+              'import { computeScore } from "@shared";',
+              "export function evaluateItem(v: number): number {",
+              "  return computeScore(v);",
+              "}",
+            ].join("\n"),
+          );
+
+          yield* fs.writeFileString(
+            path.join(repoDir, "src", "features", "unrelated.ts"),
+            [
+              'import { unusedHelper } from "@core/shared";',
+              "export function runOther(): void {",
+              "  unusedHelper();",
+              "}",
+            ].join("\n"),
+          );
+
+          yield* fs.writeFileString(
+            path.join(repoDir, "src", "features", "scorer.test.ts"),
+            [
+              'import { evaluateItem } from "./scorer";',
+              "export function testEvaluate() { return evaluateItem(3); }",
+            ].join("\n"),
+          );
+
+          yield* fs.writeFileString(
+            path.join(repoDir, "src", "core", "shared.spec.ts"),
+            "// Naming-matched spec without direct import\nexport const specReady = true;\n",
+          );
+
+          yield* fs.writeFileString(
+            path.join(repoDir, "rust_pkg", "src", "store.rs"),
+            "pub struct Store {}\npub fn open_store() -> Store { Store {} }\n",
+          );
+          yield* fs.writeFileString(
+            path.join(repoDir, "rust_pkg", "src", "lib.rs"),
+            [
+              "pub mod store;",
+              "use self::store::{open_store, Store};",
+              "pub fn boot() -> Store {",
+              "    open_store()",
+              "}",
+            ].join("\n"),
+          );
+
+          yield* fs.writeFileString(
+            path.join(repoDir, "py_pkg", "helpers.py"),
+            '"""Docstring mentioning def fake_fn():"""\ndef clean_text(s: str) -> str:\n    return s.strip()\n',
+          );
+          yield* fs.writeFileString(
+            path.join(repoDir, "py_pkg", "runner.py"),
+            [
+              "from .helpers import (",
+              "    clean_text,",
+              ")",
+              "def execute(value: str) -> str:",
+              "    return clean_text(value)",
+            ].join("\n"),
+          );
+
+          const { subgraph, pySubgraph, impactAll, impactSymbol, cappedSubgraph } =
+            yield* Effect.gen(function* () {
+              const svc = yield* RepoMapService.RepoMapService;
+              const subgraph = yield* svc.querySubgraph({
+                workspaceRoot: repoDir,
+                symbol: "computeScore",
+                depth: 2,
+                maxNodes: 20,
+              });
+              const pySubgraph = yield* svc.querySubgraph({
+                workspaceRoot: repoDir,
+                filePath: "py_pkg/runner.py",
+                depth: 1,
+                maxNodes: 10,
+              });
+              const impactAll = yield* svc.computeImpactRadius({
+                workspaceRoot: repoDir,
+                changedFiles: ["src/core/shared.ts"],
+                maxDepth: 3,
+              });
+              const impactSymbol = yield* svc.computeImpactRadius({
+                workspaceRoot: repoDir,
+                changedFiles: ["src/core/shared.ts"],
+                changedSymbols: ["computeScore"],
+                maxDepth: 3,
+              });
+              const cappedSubgraph = yield* svc.querySubgraph({
+                workspaceRoot: repoDir,
+                filePath: "src/core/shared.ts",
+                depth: 2,
+                maxNodes: 2,
+              });
+              return { subgraph, pySubgraph, impactAll, impactSymbol, cappedSubgraph };
+            }).pipe(Effect.provide(baseTestLayer));
+
+          // Subgraph around computeScore includes shared.ts (0), scorer.ts & unrelated.ts (1), scorer.test.ts (2).
+          const nodePaths = subgraph.nodes.map((n) => n.filePath);
+          expect(nodePaths).toContain("src/core/shared.ts");
+          expect(nodePaths).toContain("src/features/scorer.ts");
+          expect(nodePaths).toContain("src/features/scorer.test.ts");
+          expect(
+            subgraph.edges.some(
+              (e) =>
+                e.fromPath === "src/features/scorer.ts" &&
+                e.fromSymbol === "evaluateItem" &&
+                e.toPath === "src/core/shared.ts" &&
+                e.toSymbol === "computeScore" &&
+                e.edgeKind === "call",
+            ),
+          ).toBe(true);
+
+          // Python subgraph resolves multiline parenthesized import and ignores docstring fake_fn.
+          expect(pySubgraph.nodes.map((n) => n.filePath)).toEqual([
+            "py_pkg/runner.py",
+            "py_pkg/helpers.py",
+          ]);
+          const pyHelperNode = pySubgraph.nodes.find((n) => n.filePath === "py_pkg/helpers.py");
+          expect(pyHelperNode?.symbols.map((s) => s.name)).toEqual(["clean_text"]);
+
+          // Impact radius with no symbol filter reaches both scorer.ts and unrelated.ts, plus scorer.test.ts.
+          expect(impactAll.affectedFiles.map((a) => a.filePath)).toEqual([
+            "src/features/scorer.ts",
+            "src/features/unrelated.ts",
+            "src/features/scorer.test.ts",
+          ]);
+          expect(impactAll.suggestedTestFiles).toEqual([
+            {
+              filePath: "src/core/shared.spec.ts",
+              reason: "naming_match",
+              distance: 1,
+            },
+            {
+              filePath: "src/features/scorer.test.ts",
+              reason: "transitive_dependent",
+              distance: 2,
+            },
+          ]);
+
+          // Impact radius filtered by changedSymbols: ["computeScore"] excludes unrelated.ts!
+          expect(impactSymbol.affectedFiles.map((a) => a.filePath)).toEqual([
+            "src/features/scorer.ts",
+            "src/features/scorer.test.ts",
+          ]);
+
+          // Bounded maxNodes marks truncated = true when neighbors exceed limit.
+          expect(cappedSubgraph.nodes.length).toBe(2);
+          expect(cappedSubgraph.truncated).toBe(true);
         }).pipe(Effect.provide(NodeServices.layer)),
       ),
   );

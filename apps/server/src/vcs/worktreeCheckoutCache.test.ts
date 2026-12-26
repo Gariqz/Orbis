@@ -8,15 +8,22 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, describe, it } from "@effect/vitest";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as ServerConfig from "../config.ts";
 import * as CheckoutCloner from "./CheckoutCloner.ts";
 import { makeGitVcsDriverCore } from "./GitVcsDriverCore.ts";
-import { makeWorktreeCheckoutCache } from "./worktreeCheckoutCache.ts";
+import {
+  computeLockfileHash,
+  makeWorktreeCheckoutCache,
+  seedWorktreeDependencies,
+} from "./worktreeCheckoutCache.ts";
 
 // Tests close their own scope first, so background cache builds finish before the temp folder goes.
 const layerTest = ServerConfig.layerTest(process.cwd(), {
@@ -398,5 +405,323 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
       assert.deepStrictEqual(snapshot(created), snapshot(stock));
       assert.equal(sh(created, ["status", "--porcelain"]), "");
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+});
+
+describe("cross-platform CoW cloner and dependency seeding", () => {
+  it("selects the expected CoW clone command per platform", () => {
+    assert.deepStrictEqual(CheckoutCloner.resolveCowCloneCommand("darwin", "/src", "/dst"), {
+      strategy: "apfs-cp",
+      command: "cp",
+      args: ["-cR", "/src", "/dst"],
+    });
+    assert.deepStrictEqual(CheckoutCloner.resolveCowCloneCommand("linux", "/src", "/dst"), {
+      strategy: "reflink-cp",
+      command: "cp",
+      args: ["-a", "--reflink=auto", "/src", "/dst"],
+    });
+    assert.deepStrictEqual(CheckoutCloner.resolveCowCloneCommand("win32", "C:\\src", "C:\\dst"), {
+      strategy: "robocopy",
+      command: "robocopy",
+      args: [
+        "C:\\src",
+        "C:\\dst",
+        "/E",
+        "/SL",
+        "/COPY:DAT",
+        "/DCOPY:T",
+        "/R:0",
+        "/W:0",
+        "/NFL",
+        "/NDL",
+        "/NJH",
+        "/NJS",
+        "/NP",
+      ],
+    });
+    assert.deepStrictEqual(CheckoutCloner.resolveCowCloneCommand("freebsd", "/src", "/dst"), {
+      strategy: "fs-cp",
+      command: null,
+      args: [],
+    });
+    assert.deepStrictEqual(CheckoutCloner.resolveCowCloneCommand("darwin", "-src", "/dst"), {
+      strategy: "apfs-cp",
+      command: "cp",
+      args: ["-cR", "--", "-src", "/dst"],
+    });
+  });
+
+  it.effect("cloneDirectoryCow clones nested directories and falls back cleanly on ENOTSUP", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cow-cloner-" });
+      const src = NodePath.join(root, "src");
+      NodeFS.mkdirSync(NodePath.join(src, "nested"), { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(src, "a.txt"), "alpha\n");
+      NodeFS.writeFileSync(NodePath.join(src, "nested", "b.txt"), "beta\n");
+      if (symlinksSupported) {
+        NodeFS.symlinkSync("a.txt", NodePath.join(src, "a-link"));
+      }
+
+      const platform = yield* HostProcess.Platform;
+      const nativeDst = NodePath.join(root, "native-dst");
+      const nativeStrategy = yield* CheckoutCloner.cloneDirectoryCow(src, nativeDst);
+      assert.strictEqual(
+        nativeStrategy,
+        platform === "darwin"
+          ? "apfs-cp"
+          : platform === "linux"
+            ? "reflink-cp"
+            : platform === "win32"
+              ? "robocopy"
+              : "fs-cp",
+      );
+      assert.strictEqual(NodeFS.readFileSync(NodePath.join(nativeDst, "a.txt"), "utf8"), "alpha\n");
+      assert.strictEqual(
+        NodeFS.readFileSync(NodePath.join(nativeDst, "nested", "b.txt"), "utf8"),
+        "beta\n",
+      );
+      if (symlinksSupported) {
+        assert.strictEqual(NodeFS.readlinkSync(NodePath.join(nativeDst, "a-link")), "a.txt");
+      }
+
+      // Simulate unsupported CoW filesystem (ENOTSUP / EXDEV) leaving partial files in staging.
+      const fallbackDst = NodePath.join(root, "fallback-dst");
+      const fallbackStrategy = yield* CheckoutCloner.cloneDirectoryCow(src, fallbackDst, {
+        platform: "linux",
+        runCommand: (_command, args) =>
+          Effect.sync(() => {
+            const stagingPath = args[args.length - 1]!;
+            NodeFS.mkdirSync(stagingPath, { recursive: true });
+            NodeFS.writeFileSync(NodePath.join(stagingPath, "partial.tmp"), "incomplete");
+            return { exitCode: 1, stderr: "cp: failed to clone: Operation not supported" };
+          }),
+      });
+      assert.strictEqual(fallbackStrategy, "fs-cp");
+      assert.isFalse(NodeFS.existsSync(NodePath.join(fallbackDst, "partial.tmp")));
+      assert.strictEqual(
+        NodeFS.readFileSync(NodePath.join(fallbackDst, "nested", "b.txt"), "utf8"),
+        "beta\n",
+      );
+      assert.deepStrictEqual(
+        NodeFS.readdirSync(root).filter((name) => name.startsWith(".t3-cow-")),
+        [],
+      );
+
+      // Non-CoW command error must fail without leaving destination or staging behind.
+      const failedDst = NodePath.join(root, "failed-dst");
+      const failedExit = yield* CheckoutCloner.cloneDirectoryCow(src, failedDst, {
+        platform: "darwin",
+        runCommand: (_command, args) =>
+          Effect.sync(() => {
+            const stagingPath = args[args.length - 1]!;
+            NodeFS.mkdirSync(stagingPath, { recursive: true });
+            NodeFS.writeFileSync(NodePath.join(stagingPath, "half.tmp"), "half");
+            return { exitCode: 1, stderr: "cp: permission denied" };
+          }),
+      }).pipe(Effect.exit);
+      assert.isTrue(Exit.isFailure(failedExit));
+      assert.isFalse(NodeFS.existsSync(failedDst));
+      assert.deepStrictEqual(
+        NodeFS.readdirSync(root).filter((name) => name.startsWith(".t3-cow-")),
+        [],
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("computes deterministic SHA-256 lockfile hashes across supported lockfiles", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "lockfile-hash-" });
+      const repoA = NodePath.join(root, "repo-a");
+      const repoB = NodePath.join(root, "repo-b");
+      NodeFS.mkdirSync(repoA);
+      NodeFS.mkdirSync(repoB);
+
+      assert.isNull(yield* computeLockfileHash(repoA));
+
+      NodeFS.writeFileSync(NodePath.join(repoA, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+      NodeFS.writeFileSync(NodePath.join(repoA, "Cargo.lock"), "version = 3\n");
+      NodeFS.writeFileSync(NodePath.join(repoB, "Cargo.lock"), "version = 3\n");
+      NodeFS.writeFileSync(NodePath.join(repoB, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+
+      const hashA = yield* computeLockfileHash(repoA);
+      const hashB = yield* computeLockfileHash(repoB);
+      assert.isNotNull(hashA);
+      assert.match(hashA!, /^[0-9a-f]{64}$/);
+      assert.strictEqual(hashA, hashB);
+
+      for (const extraLock of [
+        "package-lock.json",
+        "bun.lock",
+        "bun.lockb",
+        "yarn.lock",
+      ] as const) {
+        NodeFS.writeFileSync(NodePath.join(repoB, extraLock), `${extraLock}\n`);
+        const nextHash = yield* computeLockfileHash(repoB);
+        assert.notStrictEqual(nextHash, hashA);
+      }
+
+      if (symlinksSupported) {
+        const outside = NodePath.join(root, "outside.lock");
+        NodeFS.writeFileSync(outside, "secret\n");
+        const repoEscape = NodePath.join(root, "repo-escape");
+        NodeFS.mkdirSync(repoEscape);
+        NodeFS.symlinkSync(outside, NodePath.join(repoEscape, "pnpm-lock.yaml"));
+        const escapeExit = yield* computeLockfileHash(repoEscape).pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(escapeExit));
+      }
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "seedWorktreeDependencies clones matching deps via CoW and enforces containment and overwrite guards",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "seed-deps-" });
+        const sourceRoot = NodePath.join(root, "source");
+        const targetRoot = NodePath.join(root, "worktree");
+        NodeFS.mkdirSync(NodePath.join(sourceRoot, "node_modules", ".bin"), { recursive: true });
+        NodeFS.mkdirSync(NodePath.join(sourceRoot, "apps", "web", "node_modules", "pkg"), {
+          recursive: true,
+        });
+        NodeFS.mkdirSync(targetRoot, { recursive: true });
+
+        NodeFS.writeFileSync(
+          NodePath.join(sourceRoot, "pnpm-lock.yaml"),
+          "lockfileVersion: '9.0'\n",
+        );
+        NodeFS.writeFileSync(
+          NodePath.join(targetRoot, "pnpm-lock.yaml"),
+          "lockfileVersion: '9.0'\n",
+        );
+        NodeFS.writeFileSync(NodePath.join(sourceRoot, "node_modules", "dep.txt"), "v1\n");
+        NodeFS.writeFileSync(
+          NodePath.join(sourceRoot, "apps", "web", "node_modules", "pkg", "index.js"),
+          "export const ok = true;\n",
+        );
+        if (symlinksSupported) {
+          NodeFS.symlinkSync(
+            "../dep.txt",
+            NodePath.join(sourceRoot, "node_modules", ".bin", "dep"),
+          );
+        }
+
+        const seeded = yield* seedWorktreeDependencies({
+          sourceRoot,
+          targetRoot,
+          sourceBoundaryRoot: root,
+          targetBoundaryRoot: root,
+          dependencyDirs: ["node_modules", "apps/web/node_modules"],
+        });
+        assert.isNotNull(seeded.lockfileHash);
+        assert.deepStrictEqual(seeded.seededDirs, ["node_modules", "apps/web/node_modules"]);
+        assert.strictEqual(
+          NodeFS.readFileSync(NodePath.join(targetRoot, "node_modules", "dep.txt"), "utf8"),
+          "v1\n",
+        );
+        assert.strictEqual(
+          NodeFS.readFileSync(
+            NodePath.join(targetRoot, "apps", "web", "node_modules", "pkg", "index.js"),
+            "utf8",
+          ),
+          "export const ok = true;\n",
+        );
+        if (symlinksSupported) {
+          assert.strictEqual(
+            NodeFS.readlinkSync(NodePath.join(targetRoot, "node_modules", ".bin", "dep")),
+            "../dep.txt",
+          );
+        }
+
+        // Never overwrite an already-populated target dir unless explicitly requested.
+        NodeFS.writeFileSync(NodePath.join(targetRoot, "node_modules", "dep.txt"), "local-edit\n");
+        const skippedPopulated = yield* seedWorktreeDependencies({
+          sourceRoot,
+          targetRoot,
+          dependencyDirs: ["node_modules"],
+        });
+        assert.deepStrictEqual(skippedPopulated.seededDirs, []);
+        assert.strictEqual(skippedPopulated.skippedReason, "target-already-populated");
+        assert.strictEqual(
+          NodeFS.readFileSync(NodePath.join(targetRoot, "node_modules", "dep.txt"), "utf8"),
+          "local-edit\n",
+        );
+
+        const overwritten = yield* seedWorktreeDependencies({
+          sourceRoot,
+          targetRoot,
+          dependencyDirs: ["node_modules"],
+          overwrite: true,
+        });
+        assert.deepStrictEqual(overwritten.seededDirs, ["node_modules"]);
+        assert.strictEqual(
+          NodeFS.readFileSync(NodePath.join(targetRoot, "node_modules", "dep.txt"), "utf8"),
+          "v1\n",
+        );
+
+        // Lockfile mismatch skips cloning.
+        NodeFS.writeFileSync(
+          NodePath.join(targetRoot, "pnpm-lock.yaml"),
+          "lockfileVersion: '9.1'\n",
+        );
+        const mismatched = yield* seedWorktreeDependencies({ sourceRoot, targetRoot });
+        assert.deepStrictEqual(mismatched.seededDirs, []);
+        assert.strictEqual(mismatched.skippedReason, "lockfile-mismatch");
+
+        // Containment checks: reject traversal and boundary escapes.
+        NodeFS.writeFileSync(
+          NodePath.join(targetRoot, "pnpm-lock.yaml"),
+          "lockfileVersion: '9.0'\n",
+        );
+        const traversalExit = yield* seedWorktreeDependencies({
+          sourceRoot,
+          targetRoot,
+          dependencyDirs: ["../escape"],
+        }).pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(traversalExit));
+        if (Exit.isFailure(traversalExit)) {
+          const error = Cause.findErrorOption(traversalExit.cause);
+          assert.isTrue(Option.isSome(error) && error.value._tag === "WorktreeCheckoutCacheError");
+        }
+
+        const outsideTarget = NodePath.join(root, "outside-target");
+        NodeFS.mkdirSync(outsideTarget);
+        NodeFS.writeFileSync(
+          NodePath.join(outsideTarget, "pnpm-lock.yaml"),
+          "lockfileVersion: '9.0'\n",
+        );
+        const boundaryExit = yield* seedWorktreeDependencies({
+          sourceRoot,
+          targetRoot: outsideTarget,
+          sourceBoundaryRoot: sourceRoot,
+          targetBoundaryRoot: targetRoot,
+        }).pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(boundaryExit));
+
+        if (symlinksSupported) {
+          const outsideMods = NodePath.join(root, "outside-mods");
+          NodeFS.mkdirSync(outsideMods);
+          NodeFS.writeFileSync(NodePath.join(outsideMods, "leak.txt"), "secret\n");
+          const symTarget = NodePath.join(root, "sym-worktree");
+          NodeFS.mkdirSync(symTarget);
+          NodeFS.writeFileSync(
+            NodePath.join(symTarget, "pnpm-lock.yaml"),
+            "lockfileVersion: '9.0'\n",
+          );
+          NodeFS.symlinkSync(outsideMods, NodePath.join(symTarget, "node_modules"));
+          const symlinkExit = yield* seedWorktreeDependencies({
+            sourceRoot,
+            targetRoot: symTarget,
+            overwrite: true,
+          }).pipe(Effect.exit);
+          assert.isTrue(Exit.isFailure(symlinkExit));
+          assert.strictEqual(
+            NodeFS.readFileSync(NodePath.join(outsideMods, "leak.txt"), "utf8"),
+            "secret\n",
+          );
+        }
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 });

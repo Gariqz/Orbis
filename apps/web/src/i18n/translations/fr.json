@@ -10811,6 +10811,12 @@
   "02f5fe4d8cdfdfae": "Keep Plan mode active and refine the plan",
   "c5aed311e24af6b9": "Switch to Build mode and implement the plan in a new worktree",
   "2793d981a179272c": "Switch to Build mode and start implementing the plan",
+  "f5db63a587192bb3": "Niveau lint rapide",
+  "9c8b4c76ea82676c": "Niveau tests ciblés",
+  "8120064120e24375": "Niveau build complet",
+  "901b78128f4a2bb0": "Réussi",
+  "6715d73c8c0ce47e": "Échoué",
+  "417865fd341e21db": "En attente",
   "07d225dd405d3055": "Plan ready",
   "287e92d8e5522f59": [
     "Build: ",
@@ -10819,9 +10825,29 @@
       "v": "v"
     }
   ],
+  "62a16cde88ac29fb": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "/",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " critères"
+  ],
   "a6301eb71c64f113": "Revise",
   "78adad23aa745e14": "Build in Worktree",
   "91bf2a8a1551619a": "Approve & Build",
+  "1772e845d9809308": "Liste d’acceptation",
+  "89dbdb4e59a009c0": [
+    "Échec de ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "6235ffd3f9e6e53e": "L’API Presse-papiers n’est pas disponible pour copier le plan.",
   "b2087513c8c98673": "Impossible de copier le plan dans le presse-papiers.",
   "4ec45d8f95fdcfe2": "Impossible de copier le plan",
@@ -11443,13 +11469,6 @@
   "e9cc11706d0f04d4": "Plus d’actions sur le fil",
   "e570baebc968676c": ["Discussions annexes · ", ["runningSideChats"], " en cours"],
   "f3867dc4375508d8": "Discussions annexes",
-  "89dbdb4e59a009c0": [
-    "Échec de ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "df5fdc7a4d8c2be3": [
     "sur ",
     {

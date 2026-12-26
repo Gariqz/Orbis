@@ -1165,6 +1165,121 @@ it.layer(NodeServices.layer)("VerificationRunner autonomy policy and symlink con
   );
 });
 
+it.layer(layerTest)("VerificationRunner tiered verification", (it) => {
+  describe("runTieredVerification", () => {
+    it.effect("orders fast_lint gates before targeted_test and full_build", () =>
+      Effect.gen(function* () {
+        const runner = yield* VerificationRunner.VerificationRunner;
+        const cwd = yield* makeTempDir();
+
+        const result = yield* runner.runTieredVerification({
+          cwd,
+          commands: [
+            {
+              id: "build",
+              label: "Build",
+              command: "node -e \"console.log('tier-build')\"",
+              enabled: true,
+            },
+            {
+              id: "test",
+              label: "Unit test",
+              command: "node -e \"console.log('tier-test')\"",
+              enabled: true,
+            },
+            {
+              id: "lint",
+              label: "Lint",
+              command: "node -e \"console.log('tier-lint')\"",
+              enabled: true,
+            },
+          ],
+        });
+
+        expect(result.passed).toBe(true);
+        expect(result.results.map((entry) => entry.id)).toEqual(["lint", "test", "build"]);
+      }),
+    );
+
+    it.effect(
+      "filters gates by requested tiers and skips higher tiers when stopOnTierFailure is true",
+      () =>
+        Effect.gen(function* () {
+          const runner = yield* VerificationRunner.VerificationRunner;
+          const cwd = yield* makeTempDir();
+
+          const filtered = yield* runner.runTieredVerification({
+            cwd,
+            tiers: ["fast_lint", "targeted_test"],
+            commands: [
+              {
+                id: "build",
+                label: "Build",
+                command: 'node -e "process.exit(1)"',
+                enabled: true,
+              },
+              {
+                id: "test",
+                label: "Unit test",
+                command: "node -e \"console.log('ok-test')\"",
+                enabled: true,
+              },
+              {
+                id: "typecheck",
+                label: "Typecheck",
+                command: "node -e \"console.log('ok-typecheck')\"",
+                enabled: true,
+              },
+            ],
+          });
+
+          expect(filtered.passed).toBe(true);
+          expect(filtered.results.map((entry) => entry.id)).toEqual(["typecheck", "test"]);
+
+          const stoppedEarly = yield* runner.runTieredVerification({
+            cwd,
+            stopOnTierFailure: true,
+            commands: [
+              {
+                id: "build",
+                label: "Build",
+                command: "node -e \"console.log('should-not-run')\"",
+                enabled: true,
+              },
+              {
+                id: "lint",
+                label: "Lint",
+                command: 'node -e "process.exit(1)"',
+                enabled: true,
+              },
+              {
+                id: "typecheck",
+                label: "Typecheck",
+                command: "node -e \"console.log('same-tier-runs')\"",
+                enabled: true,
+              },
+              {
+                id: "test",
+                label: "Unit test",
+                command: "node -e \"console.log('should-not-run')\"",
+                enabled: true,
+              },
+            ],
+          });
+
+          expect(stoppedEarly.passed).toBe(false);
+          expect(stoppedEarly.results.map((entry) => [entry.id, entry.status])).toEqual([
+            ["lint", "failed"],
+            ["typecheck", "passed"],
+            ["test", "skipped"],
+            ["build", "skipped"],
+          ]);
+          expect(stoppedEarly.results[2]?.output).toContain("fast_lint");
+        }),
+    );
+  });
+});
+
 function isProcessAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);

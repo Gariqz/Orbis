@@ -11716,6 +11716,12 @@
   "02f5fe4d8cdfdfae": "Keep Plan mode active and refine the plan",
   "c5aed311e24af6b9": "Switch to Build mode and implement the plan in a new worktree",
   "2793d981a179272c": "Switch to Build mode and start implementing the plan",
+  "f5db63a587192bb3": "Szybki poziom lint",
+  "9c8b4c76ea82676c": "Poziom testów celowanych",
+  "8120064120e24375": "Poziom pełnego buildu",
+  "901b78128f4a2bb0": "Zaliczono",
+  "6715d73c8c0ce47e": "Niepowodzenie",
+  "417865fd341e21db": "Oczekujące",
   "07d225dd405d3055": "Plan ready",
   "287e92d8e5522f59": [
     "Build: ",
@@ -11724,9 +11730,29 @@
       "v": "v"
     }
   ],
+  "62a16cde88ac29fb": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "/",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " kryteriów"
+  ],
   "a6301eb71c64f113": "Revise",
   "78adad23aa745e14": "Build in Worktree",
   "91bf2a8a1551619a": "Approve & Build",
+  "1772e845d9809308": "Lista akceptacji",
+  "89dbdb4e59a009c0": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " zakończone niepowodzeniem"
+  ],
   "6235ffd3f9e6e53e": "Clipboard API jest niedostępne podczas kopiowania planu.",
   "b2087513c8c98673": "Nie udało się skopiować planu do schowka.",
   "4ec45d8f95fdcfe2": "Nie udało się skopiować planu",
@@ -12356,13 +12382,6 @@
   "e9cc11706d0f04d4": "Więcej akcji wątku",
   "e570baebc968676c": ["Czaty boczne · ", ["runningSideChats"], " w toku"],
   "f3867dc4375508d8": "Czaty boczne",
-  "89dbdb4e59a009c0": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " zakończone niepowodzeniem"
-  ],
   "df5fdc7a4d8c2be3": [
     "na ",
     {

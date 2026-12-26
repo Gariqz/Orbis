@@ -15,6 +15,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as Schema from "effect/Schema";
 import { ChildProcessSpawner } from "effect/process";
 import * as Metric from "effect/Metric";
 import { assert, it } from "@effect/vitest";
@@ -3615,4 +3616,154 @@ it.effect("git metrics count fsync fallback and transient retry subprocesses sep
     Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     Effect.provideService(Metric.MetricRegistry, new Map()),
   ),
+);
+
+it.effect("CoW workspace snapshot captures, restores, and deletes inside caller snapshotRoot", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const sandbox = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cow-snapshot-" });
+    const workspacePath = path.join(sandbox, "workspace");
+    const snapshotRoot = path.join(sandbox, "snapshots");
+    yield* fs.makeDirectory(path.join(workspacePath, "src"), { recursive: true });
+    yield* fs.writeFileString(path.join(workspacePath, "README.md"), "before\n");
+    yield* fs.writeFileString(path.join(workspacePath, "src", "app.ts"), "export const v = 1;\n");
+
+    const captured = yield* GitVcsDriver.captureWorkspaceSnapshotCow({
+      workspacePath,
+      snapshotRoot,
+      snapshotId: "turn-001",
+    });
+    assert.strictEqual(captured.snapshotId, "turn-001");
+    assert.isTrue(yield* fs.exists(captured.snapshotPath));
+
+    // Mutate workspace during simulated turn: edit, delete, and add untracked file.
+    yield* fs.writeFileString(path.join(workspacePath, "README.md"), "during-turn\n");
+    yield* fs.remove(path.join(workspacePath, "src", "app.ts"));
+    yield* fs.writeFileString(path.join(workspacePath, "extra.txt"), "untracked\n");
+
+    const restored = yield* GitVcsDriver.restoreWorkspaceSnapshotCow({
+      workspacePath,
+      snapshotRoot,
+      snapshotId: "turn-001",
+    });
+    assert.strictEqual(restored.snapshotId, "turn-001");
+    assert.strictEqual(yield* fs.readFileString(path.join(workspacePath, "README.md")), "before\n");
+    assert.strictEqual(
+      yield* fs.readFileString(path.join(workspacePath, "src", "app.ts")),
+      "export const v = 1;\n",
+    );
+    assert.isFalse(yield* fs.exists(path.join(workspacePath, "extra.txt")));
+    assert.deepStrictEqual(
+      (yield* fs.readDirectory(sandbox)).filter((name) => name.startsWith(".t3-")),
+      [],
+    );
+
+    assert.isTrue(
+      yield* GitVcsDriver.deleteWorkspaceSnapshotCow({
+        snapshotRoot,
+        snapshotId: "turn-001",
+      }),
+    );
+    assert.isFalse(yield* fs.exists(captured.snapshotPath));
+    assert.isFalse(
+      yield* GitVcsDriver.deleteWorkspaceSnapshotCow({
+        snapshotRoot,
+        snapshotId: "turn-001",
+      }),
+    );
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("CoW workspace snapshot enforces bounded retention and strict containment", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const sandbox = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cow-snapshot-bounds-" });
+    const workspacePath = path.join(sandbox, "workspace");
+    const snapshotRoot = path.join(sandbox, "snapshots");
+    yield* fs.makeDirectory(workspacePath);
+    yield* fs.writeFileString(path.join(workspacePath, "file.txt"), "initial\n");
+
+    yield* GitVcsDriver.captureWorkspaceSnapshotCow({
+      workspacePath,
+      snapshotRoot,
+      snapshotId: "snap-1",
+      maxSnapshots: 2,
+    });
+    yield* GitVcsDriver.captureWorkspaceSnapshotCow({
+      workspacePath,
+      snapshotRoot,
+      snapshotId: "snap-2",
+      maxSnapshots: 2,
+    });
+    yield* GitVcsDriver.captureWorkspaceSnapshotCow({
+      workspacePath,
+      snapshotRoot,
+      snapshotId: "snap-3",
+      maxSnapshots: 2,
+    });
+
+    const retained = (yield* fs.readDirectory(snapshotRoot)).toSorted();
+    assert.strictEqual(retained.length, 2);
+    assert.include(retained, "snap-3");
+
+    const isSnapshotError = Schema.is(GitVcsDriver.WorkspaceCowSnapshotError);
+
+    // Reject snapshotId traversal and invalid segments.
+    for (const badId of ["../escape", "nested/id", "..", ".", ""]) {
+      const exit = yield* GitVcsDriver.captureWorkspaceSnapshotCow({
+        workspacePath,
+        snapshotRoot,
+        snapshotId: badId,
+      }).pipe(Effect.exit);
+      assert.isTrue(Exit.isFailure(exit));
+      if (Exit.isFailure(exit)) {
+        const error = Cause.findErrorOption(exit.cause);
+        assert.isTrue(Option.isSome(error) && isSnapshotError(error.value));
+      }
+    }
+
+    // Reject overlapping snapshotRoot inside workspacePath.
+    const nestedExit = yield* GitVcsDriver.captureWorkspaceSnapshotCow({
+      workspacePath,
+      snapshotRoot: path.join(workspacePath, ".snapshots"),
+    }).pipe(Effect.exit);
+    assert.isTrue(Exit.isFailure(nestedExit));
+
+    // Failed restore leaves workspace untouched.
+    yield* fs.writeFileString(path.join(workspacePath, "file.txt"), "keep-me\n");
+    const missingRestore = yield* GitVcsDriver.restoreWorkspaceSnapshotCow({
+      workspacePath,
+      snapshotRoot,
+      snapshotId: "does-not-exist",
+    }).pipe(Effect.exit);
+    assert.isTrue(Exit.isFailure(missingRestore));
+    assert.strictEqual(yield* fs.readFileString(path.join(workspacePath, "file.txt")), "keep-me\n");
+
+    // Reject symlinked snapshot root / snapshot entry.
+    if (symlinksSupported) {
+      const symlinkRoot = path.join(sandbox, "symlink-root");
+      yield* fs.symlink(snapshotRoot, symlinkRoot);
+      const symRootExit = yield* GitVcsDriver.deleteWorkspaceSnapshotCow({
+        snapshotRoot: symlinkRoot,
+        snapshotId: "snap-3",
+      }).pipe(Effect.exit);
+      assert.isTrue(Exit.isFailure(symRootExit));
+
+      const outsideTarget = path.join(sandbox, "outside-target");
+      yield* fs.makeDirectory(outsideTarget);
+      yield* fs.writeFileString(path.join(outsideTarget, "victim.txt"), "safe\n");
+      yield* fs.symlink(outsideTarget, path.join(snapshotRoot, "sym-snap"));
+      const symEntryExit = yield* GitVcsDriver.deleteWorkspaceSnapshotCow({
+        snapshotRoot,
+        snapshotId: "sym-snap",
+      }).pipe(Effect.exit);
+      assert.isTrue(Exit.isFailure(symEntryExit));
+      assert.strictEqual(
+        yield* fs.readFileString(path.join(outsideTarget, "victim.txt")),
+        "safe\n",
+      );
+    }
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

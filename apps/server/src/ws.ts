@@ -2234,17 +2234,15 @@ export const layerWsRpc = (
                     )
                     .pipe(
                       Effect.tap((result) =>
-                        result.replayed
-                          ? Effect.void
-                          : recordClientCommandAnalytics(effectiveCommand),
+                        result.replayed ? Effect.void : recordClientCommandAnalytics(command),
                       ),
                       Effect.map((result) => ({ sequence: result.sequence })),
                       Effect.mapError((cause) => {
                         if (cause._tag === "EnvironmentAuthorizationError") return cause;
                         const detail = userFacingDispatchErrorMessage(cause);
                         return new OrchestrationV2DispatchCommandError({
-                          commandId: effectiveCommand.commandId,
-                          commandType: effectiveCommand.type,
+                          commandId: command.commandId,
+                          commandType: command.type,
                           message: detail ?? "Failed to dispatch orchestration V2 command",
                           ...(detail === undefined ? {} : { detail }),
                           cause,

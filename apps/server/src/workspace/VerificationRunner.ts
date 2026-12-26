@@ -13,8 +13,13 @@ import {
   type VerificationGateCommandStatus,
   type VerificationGateRunInput,
   type VerificationGateRunResult,
+  type VerificationTier,
 } from "@t3tools/contracts";
 import { DEFAULT_AUTONOMY_POLICY, type AutonomyPolicyConfig } from "@t3tools/contracts/settings";
+import {
+  classifyVerificationGateTier,
+  orderVerificationGatesByTier,
+} from "@t3tools/shared/taskContract";
 import { getEnabledVerificationGates } from "@t3tools/shared/verificationGates";
 import {
   buildVisualDiffOverlayPng,
@@ -846,11 +851,19 @@ const runVisualDiffGate = Effect.fn("VerificationRunner.runVisualDiffGate")(func
   };
 });
 
+export interface TieredVerificationRunInput extends VerificationGateRunInput {
+  readonly tiers?: ReadonlyArray<VerificationTier> | undefined;
+  readonly stopOnTierFailure?: boolean | undefined;
+}
+
 export class VerificationRunner extends Context.Service<
   VerificationRunner,
   {
     readonly runGates: (
       input: VerificationGateRunInput,
+    ) => Effect.Effect<VerificationGateRunResult, VerificationRunnerError>;
+    readonly runTieredVerification: (
+      input: TieredVerificationRunInput,
     ) => Effect.Effect<VerificationGateRunResult, VerificationRunnerError>;
   }
 >()("t3/workspace/VerificationRunner") {}
@@ -875,10 +888,13 @@ function createVerificationRunner(
     );
   });
 
-  const runGates: VerificationRunner["Service"]["runGates"] = Effect.fn(
-    "VerificationRunner.runGates",
-  )(function* (input: VerificationGateRunInput) {
-    const cwd = input.cwd.trim();
+  const executeGates = Effect.fnUntraced(function* (
+    rawCwd: string,
+    commands: ReadonlyArray<VerificationGateCommand>,
+    rawTimeoutMs: number | undefined,
+    stopOnTierFailure: boolean,
+  ) {
+    const cwd = rawCwd.trim();
     if (cwd.length === 0) {
       return yield* new VerificationRunnerError({
         message: "Verification working directory must not be empty.",
@@ -902,12 +918,27 @@ function createVerificationRunner(
     const platform = yield* HostProcess.Platform;
     const hostEnv = yield* HostProcess.Environment;
     const autonomyPolicy = yield* resolveAutonomyPolicy();
-    const timeoutMs = clampTimeoutMs(input.timeoutMs);
-    const enabledGates = new Set(getEnabledVerificationGates(input.commands));
+    const timeoutMs = clampTimeoutMs(rawTimeoutMs);
+    const enabledGates = new Set(getEnabledVerificationGates(commands));
     const totalStartedAt = yield* Clock.currentTimeMillis;
     const results: Array<VerificationGateCommandResult> = [];
+    let failedTier: VerificationTier | null = null;
 
-    for (const gate of input.commands) {
+    for (const gate of commands) {
+      const gateTier = classifyVerificationGateTier(gate);
+      if (stopOnTierFailure && failedTier !== null && gateTier !== failedTier) {
+        results.push({
+          id: gate.id,
+          label: gate.label,
+          command: gate.command,
+          status: "skipped",
+          exitCode: null,
+          durationMs: 0,
+          output: `Skipped after earlier ${failedTier} tier failure.`,
+        });
+        continue;
+      }
+
       if (!enabledGates.has(gate)) {
         results.push({
           id: gate.id,
@@ -967,6 +998,10 @@ function createVerificationRunner(
           ? { diffImageDataUrl: outcome.diffImageDataUrl }
           : {}),
       });
+
+      if (stopOnTierFailure && (outcome.status === "failed" || outcome.status === "timed_out")) {
+        failedTier ??= gateTier;
+      }
     }
 
     const totalFinishedAt = yield* Clock.currentTimeMillis;
@@ -981,7 +1016,25 @@ function createVerificationRunner(
     };
   });
 
-  return VerificationRunner.of({ runGates });
+  const runGates: VerificationRunner["Service"]["runGates"] = Effect.fn(
+    "VerificationRunner.runGates",
+  )(function* (input: VerificationGateRunInput) {
+    return yield* executeGates(input.cwd, input.commands, input.timeoutMs, false);
+  });
+
+  const runTieredVerification: VerificationRunner["Service"]["runTieredVerification"] = Effect.fn(
+    "VerificationRunner.runTieredVerification",
+  )(function* (input: TieredVerificationRunInput) {
+    const orderedCommands = orderVerificationGatesByTier(input.commands, input.tiers);
+    return yield* executeGates(
+      input.cwd,
+      orderedCommands,
+      input.timeoutMs,
+      input.stopOnTierFailure ?? false,
+    );
+  });
+
+  return VerificationRunner.of({ runGates, runTieredVerification });
 }
 
 const make = Effect.gen(function* () {

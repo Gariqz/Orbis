@@ -10251,6 +10251,12 @@
   "02f5fe4d8cdfdfae": "Keep Plan mode active and refine the plan",
   "c5aed311e24af6b9": "Switch to Build mode and implement the plan in a new worktree",
   "2793d981a179272c": "Switch to Build mode and start implementing the plan",
+  "f5db63a587192bb3": "高速 Lint ティア",
+  "9c8b4c76ea82676c": "対象テストティア",
+  "8120064120e24375": "フルビルドティア",
+  "901b78128f4a2bb0": "合格",
+  "6715d73c8c0ce47e": "失敗",
+  "417865fd341e21db": "保留中",
   "07d225dd405d3055": "Plan ready",
   "287e92d8e5522f59": [
     "Build: ",
@@ -10259,9 +10265,29 @@
       "v": "v"
     }
   ],
+  "62a16cde88ac29fb": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "/",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " 基準"
+  ],
   "a6301eb71c64f113": "Revise",
   "78adad23aa745e14": "Build in Worktree",
   "91bf2a8a1551619a": "Approve & Build",
+  "1772e845d9809308": "受け入れチェックリスト",
+  "89dbdb4e59a009c0": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " が失敗しました"
+  ],
   "6235ffd3f9e6e53e": "プランをコピーする際にクリップボード API を利用できませんでした。",
   "b2087513c8c98673": "プランをクリップボードにコピーできませんでした。",
   "4ec45d8f95fdcfe2": "プランをコピーできませんでした",
@@ -10879,13 +10905,6 @@
   "e9cc11706d0f04d4": "その他のスレッド操作",
   "e570baebc968676c": ["サイドチャット · ", ["runningSideChats"], " 件実行中"],
   "f3867dc4375508d8": "サイドチャット",
-  "89dbdb4e59a009c0": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " が失敗しました"
-  ],
   "df5fdc7a4d8c2be3": [
     {
       "i": 1,

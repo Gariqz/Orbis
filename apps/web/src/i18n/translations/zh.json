@@ -6186,18 +6186,15 @@
   "8188ab76f4bf694c": "正在刷新差异",
   "3858a2a5c20c7612": "刷新差异",
   "465febf92b6bed6c": "正在刷新差异…",
-  "a815cf9061406c28": "展开所有文件",
-  "b0d9a093a0157f79": "折叠所有文件",
   "19951ac86bb7bbd7": "差异布局",
   "f134aa83fccea1fb": "堆叠式差异视图",
   "ea5235830fac560a": "并排式差异视图",
-  "61fb244a5bcd94ed": "关闭差异自动换行",
-  "e3bb0984fbe0d8db": "开启差异自动换行",
+  "aaf7a36b7cd232e5": ["View options (", ["count"], " active)"],
+  "01bf8abbf9409627": "View options",
   "14971f92754134f4": "关闭自动换行",
   "a03251d945b936ec": "开启自动换行",
   "8efc1a41d8bcc24f": "显示空白字符改动",
   "952373cdc545df22": "隐藏空白字符改动",
-  "f6cda4f7a8ff1ba6": "隐藏测试文件",
   "ecbb9b90f0a72d45": [
     [
       "count",
@@ -6207,6 +6204,9 @@
       }
     ]
   ],
+  "f6cda4f7a8ff1ba6": "隐藏测试文件",
+  "a815cf9061406c28": "展开所有文件",
+  "b0d9a093a0157f79": "折叠所有文件",
   "af9108e599eef9ba": "隐藏文件树",
   "58087f17fa326f0f": "显示文件树",
   "d64c0657fcce691c": [["count"], " 项待处理"],
@@ -6281,6 +6281,14 @@
   "9cc4c84be333328c": "没有匹配的引用。",
   "98ff214e63fcf542": "自动",
   "e5463739226a8465": "仅远端",
+  "00513a3b28638818": "View",
+  "1f9c6e33c5fc4ef4": "View options",
+  "c6f9bb1c747cc0f0": "自动换行",
+  "d557695fd71042a8": "Hide whitespace",
+  "17c95978a968c151": "Hide test files",
+  "b0124aad73ba648f": "Expand all files",
+  "a6c3949f3155240a": "Collapse all files",
+  "6dcf585837a9d861": "折叠",
   "91d60479372e2ffe": "选择一个会话以查看轮次差异。",
   "5ddb7a524b64a923": "此项目不是 Git 仓库，无法查看轮次差异。",
   "bc426d9d8f686f71": "尚无已完成的轮次。",
@@ -6805,6 +6813,12 @@
   "f90f0350d232b28f": "筛选线程",
   "f262f270d424ba7b": "筛选线程、项目、机器...",
   "d8e68577548383d7": "看板分组方式",
+  "69b8eb588dd461a8": "Could not commit and open PR",
+  "b8c0338553254594": "Could not open PR",
+  "352b2d6ebab50809": "Failed to complete source control action.",
+  "4102356726b19802": "Pull request opened",
+  "29d39df3877fa2fd": "Could not open pull request",
+  "13255967dbf498b0": "Failed to open pull request link.",
   "f697c9a2e4862265": "无法批准请求",
   "a78c8455ab1af621": "无法提交审批决定。",
   "87bf5fac913854c3": "正在批准…",
@@ -6851,6 +6865,11 @@
   "3d5d5e3516c5fa94": "从侧边栏或命令面板启动线程以监控车队运行。",
   "5d89ff028bef23b3": "此泳道暂无线程",
   "747f6a07ad711181": "无线程",
+  "f70c953f20285068": "Committing & opening PR…",
+  "9736661869c1985b": "Commit & Open PR",
+  "c8637f54fb75e7a2": "Opening PR…",
+  "9cb196053b09c2b0": "Open PR",
+  "3114fd603719750b": "Review Diff",
   "c19132173a305a8e": "打开审阅",
   "6b7d91e89aafa124": "打开线程",
   "b9e49ec03efc8383": "没有打开的会话",
@@ -8396,6 +8415,43 @@
     " 以更改其设置。"
   ],
   "5c220a2521f7b9bf": "自动化工作室",
+  "33357eb0e2deb07b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " machine"],
+        "other": [["formatted"], " machines"]
+      }
+    ]
+  ],
+  "b1210d13ce533032": "Fleet Usage",
+  "fb8d1b27c581abb5": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["formatted"], " 个会话"]
+      }
+    ]
+  ],
+  "8e3c504aef0cb29a": "Fleet Usage",
+  "fe656b2f3ab3426a": [
+    "Total cost:",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "a3979201401790ca": [
+    "Tokens:",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "886648d451e3a22e": "预览仅在桌面应用中可用",
   "1f2f5e46195988be": "Open Orbis in the desktop app to use the in-app preview.",
   "ea57f4b5a0a6b25f": [
@@ -8918,7 +8974,10 @@
   "9d6375447af13236": "Launch at login",
   "0325345a208bc875": "Active",
   "bdec1421e8e57926": "Close to tray",
-  "4a2d439e2ccf49d8": "Unload WebView on tray close",
+  "447469e016646ce9": "Tray sleep mode",
+  "72a0178dd4212bb1": "Unload WebView",
+  "09bb09ba8318038a": "Auto-unload (3 min)",
+  "434e56cd74e98446": "Pause",
   "f20bf106a8d66566": "Background service",
   "711521f7b702d2b4": "Keep schedules and event hooks running 24/7 in the background without an open window.",
   "a957e4a5ef0adfed": "Desktop startup and tray",
@@ -8926,7 +8985,10 @@
   "d6d99856e390d805": "Start minimized to the system tray when you sign in.",
   "72e4e1615997a4c0": "Close to tray",
   "6744cc98326ed3ae": "Closing the window unloads the WebView while the service stays active.",
+  "725bde48c34c29f1": "托盘驻留 3 分钟后自动卸载",
   "df1996d3953c3400": "Closing the window hides it to the tray for instant reopen.",
+  "0e4510b0e45fc68f": "Pause (Recommended, instant reopen)",
+  "4327f5c259cf1ce6": "Unload WebView (Ultra-low RAM ~95–135 MB)",
   "927ba8fffc785304": "24/7 headless daemon",
   "88381ffa0843cad3": "Install the user background service (launchd, systemd, or Task Scheduler) and check its health:",
   "ec88119e5d2dfbe2": "全局",
@@ -9111,6 +9173,7 @@
   "27462e1470f4846e": "正在准备语音输入",
   "3711f35d0ee40449": "仍在把附加的上下文放入这条消息。",
   "1d6c2422201ab3f4": "标签加载完成后请再次发送。",
+  "7f80e1f41a815c4e": "Harness and telemetry",
   "62a79f2a27bb1017": ["回复 ", ["titles"]],
   "4735b9b3b4d00deb": "正在回复",
   "10f20fe7ed18a8e2": "取消回复",
@@ -9152,6 +9215,24 @@
   "895504c7c0816217": "Plan a change (read-only)… Press Shift+Tab for Build",
   "aa043d5d3cbc027c": "使用建议的提示词",
   "1729510a38d64340": "实时转写",
+  "191733cdbbea0571": "More",
+  "79c5885bf1f804aa": "Roles, pipelines, and context telemetry",
+  "5e1d0f342bf3f712": "Context & cache",
+  "8d37779c7b5717ac": [
+    "缓存 ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "%"
+  ],
+  "b39022a9afbc0426": "高上下文衰减风险",
+  "0a4b55082c0e67d7": "Context getting full",
+  "815efa2eddf408c8": "干净交接",
+  "bb131215712faa48": "Compact context",
+  "354200e4ad063523": "Roles",
+  "cdff9d02012caf12": "No enabled roles configured.",
+  "db17dee4c9bb0665": "Team Pipelines",
   "f8f53a7be3e36bb7": [
     "切换到",
     " ",
@@ -9286,14 +9367,6 @@
   "d214ea6f26024cf5": "交接",
   "fb66cc58552f8b35": "工具输出",
   "e3bac3a65105c1e0": ["Context budget: ", ["percent"], "% used"],
-  "8d37779c7b5717ac": [
-    "缓存 ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "%"
-  ],
   "40adfc70cce91c81": "Context budget",
   "e888395725d21116": [
     {
@@ -9302,7 +9375,6 @@
     },
     "% used"
   ],
-  "b39022a9afbc0426": "高上下文衰减风险",
   "599a9cf860472f8d": "上下文衰减风险升高",
   "268e7eea130b04c3": "上下文来源",
   "4441f3b4947dc9f1": "Used / limit",
@@ -9314,8 +9386,6 @@
     },
     " tokens"
   ],
-  "815efa2eddf408c8": "干净交接",
-  "bb131215712faa48": "Compact context",
   "4d6e99a8f2d89906": "打开提供方设置",
   "4a2910e1cc245da8": "没有可用的提供方",
   "bfe31dadc9126bc6": "复制 Codex 反馈会话 ID 时剪贴板 API 不可用。",
@@ -9399,10 +9469,7 @@
   "8151bc0cb67545ef": ["Role: ", ["roleName"], " (click to change)"],
   "09a6309c5ed9fbee": ["Pipeline: ", ["pipelineName"], " (click to change)"],
   "f0ff1a13f68b33c5": "Assign a specialist role or team pipeline (/role, @role, /pipeline)",
-  "354200e4ad063523": "Roles",
   "c934100ebaa2b51e": "Auto (Orchestrator)",
-  "cdff9d02012caf12": "No enabled roles configured.",
-  "db17dee4c9bb0665": "Team Pipelines",
   "10365074973908d6": "语音输入失败",
   "0c9a4cf1a81a384e": ["正在下载模型 ", ["percent"], "%"],
   "b40f317a248dc666": "正在录音",
@@ -9500,7 +9567,16 @@
   "afdcf9a76edcdcff": [["additions"], " 处新增，", ["deletions"], " 处删除"],
   "4c363d865e9f082e": "选择项目",
   "348af08b0abfeedd": "添加项目",
+  "2823eaa6991d346b": "Investigate and fix a bug: ",
+  "7bffb0d5c3555616": "Review my current git diff for bugs, edge cases, and code quality issues.",
+  "ac87e05d045336cc": "Explain the architecture, key directories, and entry points of this repository.",
+  "09cd800bf4c7461c": "Plan and implement a new feature: ",
+  "4ae25ddf8a14615d": "Starter prompts",
   "1bbfd30a652f7e0f": "或不使用项目开始",
+  "04bd052755dbf71c": "Fix a bug",
+  "33c385717a695ed5": "Review diff",
+  "bb3683813b8d17be": "Explain this repo",
+  "37a45131b2b1cbf4": "Build a feature",
   "f003a9f95602d5f5": [
     {
       "i": 1,
@@ -11810,6 +11886,7 @@
   "e478cfb05d78e01f": "关闭此选项后，仍可手动控制设备，但智能体无权访问。",
   "f37363c9cbd5debf": "两个平台可独立使用。修复其中一个平台的缺失组件时，仍可使用另一个平台。",
   "d04e26fd9c37bad3": "智能体工具已就绪。",
+  "af6d388cfa5c6bcb": "3D device frames removed in lightweight build",
   "45035e4e0f63b07a": ["iPhone Duo 3D 需要 Device Hub ", ["version"], " 或更高版本"],
   "9cd201985d0a5c45": "此浏览器不支持 3D",
   "aaa37f908cb78ba7": "3D 需要 H.264 视频流",
@@ -12263,8 +12340,8 @@
   "44dfefcb4f24688d": ["第 ", ["page"], " 页，共 ", ["count"], " 页"],
   "21038ca17de5679a": ["第 ", ["page"], " 个工作表，共 ", ["count"], " 个"],
   "145d4a6bf1680bd2": "仅显示单元格值。不显示图表、图片和格式。最多 500 行、50 列。",
-  "15c077af28a80771": "仅显示单元格值。不显示图表、图片和格式。预览最多 250,000 行、1,024 列，单元格文本有长度限制。",
   "05222a2449fdb67e": "仅显示单元格的值。不显示图表、图片和格式。",
+  "abb43f8e6487de6e": "Lightweight text and table preview. Open in your native app for full layout and editing.",
   "9fd5e1a67eef8abb": "显示文本和图片。版式和嵌入对象可能与原文档不同。",
   "4e847c438e6e8535": "此工作表为空。",
   "1b663256ff527feb": "无法渲染此 Office 文档。",
@@ -12909,11 +12986,13 @@
   "c437138069a08cb9": "这张图片太大或没有可用的尺寸，请改为保存。",
   "4f4ef19ac038646d": "此浏览器无法复制图片。",
   "d884ad0270324bcf": "无法将图片转换为 PNG。",
+  "73c30a6d51d2264e": "Loading Orbis",
   "4c55f95d7bf70897": "无法读取设置",
   "a88b5d1676f9a308": "仍在连接",
   "a57764994115b134": "无法加载你保存的设置。",
   "3f665a7be9ec203d": "Orbis could not confirm this workspace.",
   "cc423ba542c74378": "重新加载",
+  "8f0d11ef74100787": "Loading Orbis…",
   "d3552539c76d387a": "已达扫描上限，部分项目或对话可能缺失。",
   "27e2c59b9e59f246": "此连接无法导入项目或会话历史。",
   "5361d09fdf72c0cd": "这台电脑",
@@ -12931,23 +13010,9 @@
   ],
   "b56e9401514cd4dd": "无法完成设置",
   "33d42c9d59f5feb3": "无法保存你的设置，请重试。",
-  "aba29d437ae25c42": "偏好设置",
-  "349dac415fa44720": "AI 与项目",
-  "c9fdb65e43b1029c": "语音",
-  "37594e7aadec2c39": "手机",
   "271368293f28803c": "欢迎",
+  "3b59c75b4debc8c1": "Add-ons",
   "20ef7845b99603bb": "正在导入…",
-  "2e7e5f462ea1deea": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["导入 ", ["count"], " 个项目并完成"],
-        "other": ["导入 ", ["count"], " 个项目并完成"]
-      }
-    ]
-  ],
-  "5a61b6df14071c9e": "导入会话并完成",
   "e15b25bd53fb80a4": [
     [
       "count",
@@ -12961,6 +13026,7 @@
   "ac9167d5a510730a": "开始",
   "1c91c20dd24869e1": ["无法开启 ", ["agent"]],
   "3389f948f6b748a9": [["action"], "：", ["agent"]],
+  "acb2dde56f6e0bf1": "隐藏",
   "1f0fe4c400e5f57d": ["开启：", ["agent"]],
   "2fd5c6bab62300f4": "更新",
   "850c0ee1a4e84cdc": ["设置：", ["agent"]],
@@ -12972,6 +13038,34 @@
   "ee4d104c54e60bd3": "智能体",
   "179565d65b7426ab": "添加更多智能体",
   "df94c015517e1027": "设置智能体",
+  "74c6be60da5f8dab": "Ollama (Local, Free)",
+  "ae1bf426351f18de": ["Could not save ", ["agent"]],
+  "f152bf8183abf0ed": ["Configure ", ["agent"], " in your environment, then click Recheck."],
+  "3c75b1971a4b2982": "This connection cannot open folders as projects.",
+  "620d226cb8912472": "Could not open that folder.",
+  "297c313425bfe220": "Project checks enabled",
+  "c276bbe3aa0060ea": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Enabled ", ["count"], " verification check."],
+        "other": ["Enabled ", ["count"], " verification checks."]
+      }
+    ]
+  ],
+  "97322042db9d5983": "Workspace folder path",
+  "eb05cb5317933d9f": "/path/to/your/project",
+  "ee1a1ca9cbd7b897": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Detected ", ["count"], " project check"],
+        "other": ["Detected ", ["count"], " project checks"]
+      }
+    ]
+  ],
   "1f8486f9b5a75976": "无法保存用量访问设置",
   "76b95046237ec3d3": ["无法检查项目。", ["error"]],
   "86035892a3da1db2": [
@@ -12984,7 +13078,6 @@
     ]
   ],
   "c58ba8b3cb30b7ea": "导入项目及其会话",
-  "acb2dde56f6e0bf1": "隐藏",
   "cd12ee95288b3b73": [
     [
       "count",
@@ -13004,6 +13097,7 @@
     ]
   ],
   "7f07dbeb56cf7789": ["无法再次检查项目。", ["error"]],
+  "37594e7aadec2c39": "手机",
   "4d89fcf9564be3e2": "Orbis app for iPhone and Android",
   "d555ef79e7e50037": "检查 Orbis Tunnel",
   "13cf23e550bff7c3": "Orbis Tunnel 已开启，但应用无法访问这台电脑。",
@@ -13051,23 +13145,33 @@
     ]
   ],
   "e91952ce5869d80c": "刚刚",
-  "5a6418c7d21499ab": "您希望 Orbis 帮您做什么？",
-  "93df3e690be366c1": "您的 AI 与项目",
-  "11b3e19d7634ed79": "一键设置语音",
-  "b743fb119d649ec8": "在手机上使用 Orbis（可选）",
-  "83247cf11537ee92": "选择现在需要的功能，之后随时可在设置中更改。",
-  "83e745136d2dd605": [
-    "连接 AI 助手，并按需导入 ",
+  "845a166be46b4be1": "Start coding with Orbis",
+  "771197c0a1d2482e": [
+    "Connect an AI provider, open a folder on ",
     {
       "i": 1,
       "v": "v"
     },
-    " 上的文件夹。"
+    ", and start your first thread."
   ],
-  "1ae3af06e44016d9": "授权一次麦克风并选择语音引擎，或现在就开口试一试。",
-  "95a1071461703189": "扫描二维码即可在 10 秒内通过手机打开 Orbis，也可稍后再设置。",
-  "0dabc21f7ed48f80": "跳过设置",
-  "376b8e3b6cd0c472": "开始使用 Orbis",
+  "4b6b63a38fddccf0": "Optional Add-ons",
+  "ba63e05ce312e811": "Voice assistant, Obsidian vault, desktop control, and phone pairing.",
+  "8d1f8a64be5c7e15": "Voice microphone & live try-out",
+  "59ccec059a2a5c87": "Use Orbis on your phone (QR)",
+  "346176c9006b998d": [
+    "Opening",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
+  "61721f306b25f842": "You can configure providers or folders anytime in Settings.",
+  "f0f7279991795b67": "Start Coding",
   "c234640587c1b45c": "Welcome to Orbis",
   "85e54785ad23f0a9": [
     "正在设置",
@@ -13116,6 +13220,83 @@
   ],
   "41c978af6006ea19": "ACP Registry 中的更多智能体",
   "2e2db5059c528f47": "浏览",
+  "d373080b419361d7": "Ollama (Local, Free)",
+  "6ec6f0cce9dea5c6": "Zero API keys",
+  "4908c287648a0924": [
+    "Not running locally. Start Ollama (",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "ollama serve"
+    },
+    ") and retry."
+  ],
+  "c4cfae726a325042": [
+    "Detected ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " local models (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ") at",
+    " ",
+    {
+      "t": "code",
+      "i": 3,
+      "c": "127.0.0.1:11434"
+    },
+    "."
+  ],
+  "d36195310ca78285": [
+    "Running at ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "127.0.0.1:11434"
+    },
+    ". Pull a model with",
+    " ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "ollama pull"
+    },
+    "."
+  ],
+  "e8a26487faa8e371": [
+    "Configured at ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "127.0.0.1:11434"
+    },
+    "."
+  ],
+  "4d18b01e5275d356": [
+    "Run local models at ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "127.0.0.1:11434"
+    },
+    " with no cloud account."
+  ],
+  "2eb756ce7da7d95d": "就绪",
+  "95ac30684a50234b": "Detect Ollama",
+  "4f0b69908bd4d2a5": "Recheck",
+  "38b45c0aa0ce3763": "Workspace folder ready",
+  "f975412a5599b240": "Open a workspace folder",
+  "7c2a01b2ed12a767": "Pick a folder to start coding right away and detect project checks.",
+  "165b1e80e7911320": "Opening…",
+  "00573e23b1998c65": "Open Folder",
+  "115c69de3202f664": "打开",
+  "1bb775cb00f2c04b": "Checking project for test and lint scripts…",
+  "e1496740169ce019": "Applied",
+  "fda02cb2c2960263": "Apply detected project checks",
   "53d6f3510e1d2505": "导入你的项目",
   "e63dd5f974e41e49": [
     "Orbis can read your ",
@@ -13149,7 +13330,6 @@
   "7b10d40dd15938e5": "你的手机可以访问这台电脑。请在应用中登录同一账号。",
   "8330812e7b81f020": "这台电脑已开启 Orbis Tunnel。请在应用中登录同一账号。",
   "b625d6ba3be34a56": "先在这里登录 Orbis Tunnel，再在应用中登录同一账号。",
-  "2eb756ce7da7d95d": "就绪",
   "8ea6b18a95b11d41": [
     "在此终端中运行",
     " ",
@@ -13200,7 +13380,7 @@
   "2058e89937fbe4cb": "/Users/you/Documents/Obsidian Vault",
   "6ddb27b3b51c19d6": "随时对“Orbis”说话",
   "c49db69903435496": "随时说出“Orbis”即可记笔记、查看日程或运行智能体任务。",
-  "25f457f910ba96b7": "Recommended",
+  "da68ae5e6fe316bf": "Optional",
   "d0562d058968db1c": "在后台保持轻量化运行",
   "6333ef3bac996890": "让 Orbis 以极低内存占用在菜单栏静默运行。",
   "60f93e3145b4e362": "桌面应用",
@@ -13263,6 +13443,7 @@
     "…"
   ],
   "bba89820ed161f94": "智能且精准",
+  "25f457f910ba96b7": "Recommended",
   "7ec181441d073011": "优先复用您现有的 AI 服务商密钥，或离线准备 Qwen3-ASR 0.6B 模型。",
   "392745350f917403": "轻量离线版",
   "98b095d71be66f05": "使用体积更小的本地语音模型，适合较旧或内存较小的电脑。",
@@ -13806,6 +13987,8 @@
   "c9ad21889a59a7f5": "此差异的一部分未显示",
   "8a52f98a7c002b34": "请基于完整改动添加行内评论",
   "e92e5e418cebaf3e": "差异选项",
+  "61fb244a5bcd94ed": "关闭差异自动换行",
+  "e3bb0984fbe0d8db": "开启差异自动换行",
   "e6aa7d6cb8c10fb1": [
     "正在加载 ",
     [
@@ -13883,7 +14066,6 @@
   "0af8911d9ea884e3": "评论会锚定到整个改动，请切换到“全部提交”再写评论。",
   "41997756eb5309f0": "差异选项",
   "d9bb5198dee0cfb9": "隐藏空白字符改动",
-  "c6f9bb1c747cc0f0": "自动换行",
   "cc988b75573bfe24": "堆叠",
   "1ca9279177fc7377": "并排",
   "17767b6a57f72117": [
@@ -15552,6 +15734,8 @@
   "6d514bae93eaa6c6": "选择一个 ACP，或手动配置。",
   "41f5ded3b43327ed": "本地 ACP 命令",
   "f2c54a3cbb70d886": "本地 ACP",
+  "7271f7257afc387f": "Ollama added",
+  "ffd1577560498ccb": ["Connected Ollama (Local, Free) at ", ["url"], "."],
   "4d4bae0235d33bf5": "无法添加提供方实例",
   "bdd4f321d5e8a584": "设置更新失败。",
   "6b2748dff14da0f2": "已添加提供方实例",
@@ -15580,6 +15764,11 @@
     },
     " 上添加账户或配置提供方。"
   ],
+  "2bc3819674e31891": "Configured",
+  "2740210d1c347bfc": "No API key",
+  "844d0b58acce190d": "Adding…",
+  "593cbb89ac3fd522": "Add another",
+  "de5fd1dfabdda31d": "Add preset",
   "87885e38700e366f": "或从 ACP Registry 中选择",
   "2b69552f9e747c4e": "搜索注册表",
   "9588289bb956e0d6": "文档",
@@ -15628,9 +15817,9 @@
   "55c0507aa1336789": "Plan (read-only)",
   "bb1ad8c38f1e3884": "Build (execution)",
   "249e45d9cd980cf7": "Shared checkout",
-  "f79094dda98da63a": "Isolated worktree",
+  "659738efe524370d": "Separate branch copy",
   "d0751e7095c5cb2c": "Roles & Packs",
-  "d545aecb2e75227b": "Verification & Guardrails",
+  "35ce92cf6010d24a": "Checks & Permissions",
   "c9c586d06a03dc36": "Remote Gateways",
   "2139d41f0addde5a": "Project Memory",
   "f4a7ff4cd24c31cc": "Agent and automation settings sections",
@@ -15661,6 +15850,7 @@
   "9c6bac7f994120eb": "Connect an environment to configure custom agent roles.",
   "8578d52ec20a222a": "Load starter team",
   "dcbc3335a0af62ca": "Add role",
+  "59394c75365849d5": "Separate branch copy",
   "111a44209dc6e701": "移除",
   "73a9dba775a367c9": "Messaging Gateways moved to Connections",
   "494ee1ef27479f4e": "Configure Telegram, Discord, Slack, and WhatsApp channels directly from Settings → Connections.",
@@ -19920,9 +20110,9 @@
   "34e6a30e96e3a25c": "项目分组",
   "c1ad7ceaf68ebad5": "项目排序",
   "557a6e22489fb58d": "运行中分组",
-  "2cbe9321e5d8acd4": "自动收尾不活跃会话",
+  "ec9402d32b59c58c": "Auto-mark inactive threads as done",
   "388f38e8ab00ab3f": "保留有关联 PR 的会话",
-  "b30df6c651944a20": "合并后自动收尾会话",
+  "b1abae9ad1b73ef6": "Auto-mark merged threads as done",
   "0b9bf3c26e587da8": "用量限制解除后继续",
   "f969738f6417c716": "暂缓到用量限制重置",
   "d5110e041bd41b25": "暂缓选项",
@@ -19945,7 +20135,7 @@
   "786cf46a0c226dc5": "后台活动",
   "ed2b58aa84b4ca1c": "智能体工作时保持唤醒",
   "cdc4bd4153a3c440": "新会话模式",
-  "7977c8bfe083b169": "新工作树从远程分支开始",
+  "71aa57bc5d1720da": "New separate branch copies start from remote",
   "31024bdb03ce8c2e": "添加项目的起始目录",
   "0515115a707117e7": "克隆到主机文件夹",
   "40bd3f35b245e2d4": "取消置顶确认",
@@ -19957,7 +20147,7 @@
   "3536e53c8aeccfaa": "恢复默认设置？",
   "921adb918d97c345": ["将重置：", ["settings"], "。"],
   "ca14743711c0ef6a": "无法恢复主题设置",
-  "6fe6f36c8f891637": "自动收尾前的闲置天数",
+  "83ee21523bd45603": "Days of inactivity before marking done",
   "6274c9c302ffafc6": "侧边栏",
   "d3fcfd3978110b84": "重置项目分组为默认值",
   "dc07aa37cbf0c321": "项目分组",
@@ -20056,13 +20246,13 @@
   "487cb8e319034ca3": "暂缓",
   "537b13fd9a0e132a": "用量限制重置后自动继续会话。你可以在每个会话中取消自动继续。",
   "a2311e0445c5d648": "将会话暂缓到用量限制重置。开启自动继续后，智能体会在重置后接着工作。",
-  "c3f360650bc87130": "自动收尾",
-  "228fbe1ed8abbc08": "Pull request 合并后收尾会话。已关闭的 pull request 仍会自动收尾。",
-  "044afcb0ca6a65e0": "重置合并时自动收尾为默认值",
-  "b15891e39aabdcdc": "侧边栏中闲置达到此时长的会话会自动收尾。",
-  "f04a742044ab187f": "重置自动收尾为默认值",
-  "35529621835469c0": "会话有新活动时会自动取消收尾。",
-  "a615ef88ebb1a9d0": "闲置不会让有 pull request 的会话收尾，但合并和关闭仍会。",
+  "1507aa1e842de8bd": "Auto-mark as done",
+  "f17fd3805c94518e": "Mark a thread as done when its pull request merges. Closed pull requests still mark as done automatically.",
+  "e8f220c0d632b5b4": "Reset auto-mark merged threads as done to default",
+  "7ef66d864e781677": "Sidebar threads with no activity for this long are marked as done automatically.",
+  "91a6d8917a8df220": "Reset auto-mark inactive threads as done to default",
+  "9616410d19a8c331": "Any new activity marks a thread as active again automatically.",
+  "1bf49d9a83772bbb": "Inactivity does not mark threads with a pull request as done. Merge and close still do.",
   "2817cd8f9d90912d": "文本生成",
   "2853fd05d87932f7": "用于生成会话标题和其他文本。版本控制有单独的设置。“智能体提供方”中添加的文本生成器也会显示在这里。",
   "539e8eba01e1978b": "重置文本生成模型为默认值",
@@ -20085,7 +20275,6 @@
   "13d2d7e9926534f2": "Could not update launch at login",
   "4bfdb06c082b4465": "Failed to update startup registration.",
   "6f55457795c3def8": "Power & Startup",
-  "447469e016646ce9": "Tray sleep mode",
   "7577dc85ea8d5228": "Choose whether closing to the system tray keeps the window paused for instant reopen or unloads the WebView to minimize memory.",
   "7f7c5cb01cca8802": "Unload WebView (Ultra-low RAM ~95–135 MB)",
   "107d65dd8fb465a8": "托盘驻留 3 分钟后自动卸载",
@@ -20123,13 +20312,9 @@
   "54139af0114a2729": "红色与绿色（默认）",
   "8d4a851d370639e4": "蓝色与橙色",
   "b1d7c1ea891b7db5": "展开",
-  "6dcf585837a9d861": "折叠",
   "126a28a1ad4b2d57": "请连接一个环境以选择其文本生成模型。",
   "5fe5a45199fa9c07": "没有可用的文本生成提供方。",
   "99ceba64591c9257": "查看诊断",
-  "0e4510b0e45fc68f": "Pause (Recommended, instant reopen)",
-  "725bde48c34c29f1": "托盘驻留 3 分钟后自动卸载",
-  "4327f5c259cf1ce6": "Unload WebView (Ultra-low RAM ~95–135 MB)",
   "66647e8c8123a51f": "查看政策",
   "6d59e1e516e53d17": "查看许可证",
   "717fd012104018c8": "已归档",
@@ -22076,6 +22261,7 @@
   "bc8eac5a8919c85d": "维护",
   "65be55ab7a5695a0": "实验功能",
   "b9048fe222bb7936": "关于",
+  "c9fdb65e43b1029c": "语音",
   "b9bb3d505fb6423f": "版本控制与 issue",
   "b5833e5aa46f8faa": "共享与访问",
   "7d8874beb4af0268": "代理与模型",
@@ -22084,11 +22270,11 @@
   "216f07544e8fcfd2": "语音与采集",
   "b9ffed6cd6a28aed": [["label"], " 账户和 token"],
   "867dca6444e71536": [["label"], " 凭据"],
-  "02c2801b9dccd002": "任何 本地 文件 未提交 更改 已编辑 已跟踪 文件 忽略 env 构建 输出 清理",
+  "59dd74f99b5646d1": "any local files uncommitted changes edited tracked files ignored env build output cleanup separate branch copy separate branch copies",
   "12c1de79bb31a6e0": "存储 清理 立即运行 结果 报告 已移除 已保留 失败",
   "97338960aeefa5d8": "工作树清理",
-  "28bd74dbcf420b82": "磁盘 存储 自动 删除 已删除 已归档 会话 旧 不活跃 已合并 已收尾 未更改 工作树 保留 天数 项目 继承 关闭 自定义",
-  "f144f369ccedfeb3": "工作树 位置 文件夹 目录 路径 驱动器 外部 磁盘",
+  "0dcd17e2cd175933": "disk storage automatic delete deleted archived threads old inactive merged settled done unchanged worktrees separate branch copy separate branch copies retention days project inherit off custom",
+  "64146e11c8a80030": "worktree location separate branch copy separate branch copies folder directory path drive external disk",
   "4bd0a9f2670abf4d": "磁盘 存储 删除 旧 浏览器 产物 截图 捕获 轮换 日志 清理 保留",
   "86ec9e3898be8799": "项目默认设置与覆盖",
   "f16215f14985b810": "模型 工作区 环境 项目 继承 工作副本",
@@ -22114,7 +22300,7 @@
   "43641551d79f7e37": "宽 全宽 内嵌 页面 渲染 图表 仪表板 工件 居中",
   "817c75fd131771b6": "自定义 显示 隐藏 面板 卡片 环境 编辑器 脚本 分支 PR git 更改 服务器 自动化 谱系 用量 限制 5 小时 每周 配额 token 上下文窗口",
   "5b0e2687bc15a535": "侧边栏线程行",
-  "b5c67211f1634ede": "自定义 布局 侧边栏 线程 行 卡片 分支 工作树 环境 机器 项目 拉取请求 议题 终端 智能体 隐藏 移动",
+  "42fe667193c5680a": "customize layout sidebar thread row card line branch worktree separate branch copy environment machine project pull request issues terminals agents hide move",
   "a9c3ac6e1ee4a822": "推理强度 思考 条形 图表 文字 标签 级别 输入框",
   "d588ba32a73e7116": "latex tex katex 方程 公式 markdown",
   "083607c9731cf2e5": "dev nightly latest 渠道 插图 胶囊 标签 隐藏 无",
@@ -22143,7 +22329,7 @@
   "7e4e0b984dd8e00d": "测试版 tab 自动补全 预测 下一条消息 claude codex 幽灵文本",
   "6c09c8eca7fa5da8": "Simlock 设备主机（早期测试）",
   "f64cfb78d6194173": "测试版 alpha simlock callstack 模拟器 ios android 池 租用 网关",
-  "53893f6abff70b43": "测试版 快速工作树检出 克隆 apfs 写时复制 缓存 macos 速度",
+  "0d6d4b8ab721021a": "beta fast worktree checkout separate branch copy clone apfs copy-on-write cache macos speed",
   "7980d0b2268783f3": "发送 麦克风 音频 听写 目标 语音 stt 转写 环境 机器 授权 隐私 云 OpenAI Grok OpenRouter",
   "3645943f4c91d7ff": "麦克风 输入 音频 设备 顺序 优先级 首选",
   "a2fbf8687257120c": "语音 键盘 热键 长按 切换 自动",
@@ -22162,11 +22348,11 @@
   "52acf53fb73c5091": "测试 麦克风 音频 回放 回环 录音 输入电平",
   "5d7351a5d05c8872": "测试模型",
   "4ee4305040332225": "测试 语音 模型 转写 识别",
-  "6038bf222888a552": "侧边栏 不活跃 天数 无活动 自动",
-  "94f4f71d712505e4": "claude 上下文 压缩 空闲 缓存 token 用量 摘要 恢复",
-  "3792d438dd71b999": "PR 合并 关闭 自动 侧边栏",
-  "6481013eafb34fdb": "PR 不活跃 自动收尾 合并 关闭 侧边栏",
-  "f1c5283ef348ebb4": "会话 超时 活动 侧边栏",
+  "0a080bbe90fe17e9": "auto-settle settled sidebar inactivity days no activity automatically",
+  "acf89ffa8023934c": "claude context compaction idle cache tokens usage summary resume context rot context getting full clean handoff continue in fresh thread",
+  "18ca9678fb300096": "auto-settle settled pull request merge closed automatically sidebar",
+  "0ddf35ba9d12ca04": "auto-settle settled thread timeout activity sidebar",
+  "fb8204fea5cde55c": "pull request inactivity auto-settle settled done merge close sidebar",
   "06fc34ffaa476b64": "通知 声音 提醒 完成 输入 批准 桌面",
   "e53926e46882fb86": "通知 提示 弹窗 完成 输入 批准 失败",
   "5ac8ffe5a0115823": "语言 区域 翻译 english deutsch german español spanish français french português portuguese brasil brazilian chinese 中文 简体中文 japanese 日本語 korean 한국어 russian русский 瑞典语 swedish svenska sprache idioma langue 语言 言語 언어 язык",
@@ -22185,11 +22371,11 @@
   "e53f6cbec5550e10": "恢复 运行中 活跃 中断 工作 重启 重新启动 机器 崩溃 桌面 更新 自动",
   "613eaeb9848690c9": "caffeinate 睡眠 阻止 保持唤醒 电源 笔记本 盖子 抑制",
   "97da9f198299a802": "平衡 性能 省电 高级 git 获取 提供方 健康 刷新 主机 电源 监控 空闲 策略",
-  "2daed4667c7dad3b": "默认 工作区 模式 草稿 本地 工作树",
+  "af296bee8a78e553": "default workspace mode draft local worktree separate branch copy",
   "bc2c491bd598d957": "子模块",
-  "8eebb69fcd317398": "git 子模块 初始化 递归 顶层 无 工作树 orbis.json",
+  "f5560d4463124332": "git submodule init recursive top-level none worktree separate branch copy t3.json",
   "1e665270ce85b8a5": "从远程分支开始",
-  "67470327cb21eb7f": "新工作树 从远程开始 origin 最新 已获取 分支 本地",
+  "7876f1116e061c02": "new worktrees separate branch copy separate branch copies start remote origin latest fetched branch local",
   "00c6864b8b2efc98": "添加项目的起始目录",
   "c7b97f0636ba5228": "基础目录 文件夹 浏览器 路径 主目录",
   "3328b44c964ef58d": "ghq 克隆 目标 托管平台 所有者 仓库 根目录 布局",
@@ -22225,17 +22411,19 @@
   "5adabd515ad931c3": "用量来源 CLIProxyAPI CLI 代理 hub 配额 订阅 限制 管理 密钥 添加 移除",
   "9064800223f7e641": "文本生成器",
   "4789486105d5b4aa": "模型 api api 密钥 openai openrouter anthropic ollama lm studio 自定义 端点 base url 会话标题 提交信息",
-  "baefac779dffd842": "subagents team custom roles architect coder reviewer researcher tester model selection orchestrator",
-  "d5920fb100dda6d4": "Agent setup wizard",
-  "df90e0ae95ce9907": "harness setup wizard starter team onboarding preset packs",
-  "f59d6f2b06cb8d2e": "harness packs import export team bundle roles",
+  "de6368c245815830": "subagents team custom roles architect coder reviewer researcher tester model selection orchestrator worktree separate branch copy",
+  "516d3bd1d23cf67e": "Safety & check presets",
+  "4725e3c505fc90bf": "harness quick setup agent setup wizard starter team onboarding preset packs",
+  "a29ccc36db2e9b09": "harness packs starter packs import export team bundle roles",
+  "da4a1061714990fc": "Project checks",
   "129f50e15a5b4d0b": "verification gates guardrails check commands tests lint http assertion visual diff",
-  "77d9b51fdd18af24": "autonomy policy guardrails deny command patterns ask patterns restrict workspace writes block private network http",
+  "24482d862578a57c": "Permissions & guardrails",
+  "f7390dc29c335139": "autonomy policy guardrails permissions deny command patterns ask patterns restrict workspace writes block private network http",
   "e6c7ed71cfea9ec4": "Remote approval gateway",
   "701c559ff6508331": "remote gateways approval webhook ntfy discord slack high risk permissions",
   "41dd9e9e31195c86": "remote gateways pair channel whatsapp telegram discord slack qr code bot messaging notifications delivery",
   "61b2040a2d273422": "obsidian vault project memory instruction files recall self improve proposals",
-  "280de2779120abfb": "task backlog overnight queue priority worktree background tasks",
+  "b2c63f85f03a7907": "task backlog overnight queue priority worktree separate branch copy background tasks",
   "bab2eac5dd09441e": "task backlog event hooks ci failed review requested merged issue assigned trigger",
   "ba742ef27be1950e": "健康检查间隔",
   "17705d2a5c2f4986": "刷新 可用性 版本 认证状态 模型 后台 探测 秒 关闭",
@@ -22263,7 +22451,7 @@
   "c3b53d05717c10dd": "版本控制",
   "21eb8942d936fa12": "Git 获取间隔",
   "ae890328c0aa7f00": "自动 远程分支 刷新 后台 凭据 安全 密钥 秒 关闭",
-  "da27e07cec27dd20": "静态 语义 前缀 自定义 提示词 说明 feat fix refactor chore",
+  "83b6c304af23d9cd": "worktree separate branch copy static semantic prefix custom prompt instructions feat fix refactor chore",
   "52956114bc9bcded": "仓库 约定 conventional commits 自定义说明 提交信息 变更 pr PR MR 标题 描述 正文 风格 提示词 自己编写",
   "d94420806147a40b": "仓库 pr PR MR change request 描述 结构",
   "415cc4ee0699084f": "覆盖 生成 提交 change request pr 标题 描述 分支 书签",
@@ -22271,7 +22459,7 @@
   "6dcb9d27a381bc78": "PR pr 引导式 审查 指南 导览 测试版 实验性",
   "e8e2f9a0ecbe0493": "PR pr 引导式 审查 指南 简介 维护者",
   "2188f8c4a49df39f": "PR pr 引导式 审查 指南 偏好 品味 提示词 自定义",
-  "461a015c5a76d153": "命令 脚本 设置 运行 开发服务器 工作副本 工作树 orbis.json 导入",
+  "2cc81d2db6b613ea": "commands scripts setup run dev server checkout worktree separate branch copy t3.json import",
   "fa837fdbe5649031": "跟踪的文件夹 多仓库 工作区 code-workspace 重新扫描 添加文件夹",
   "56530cce23d87a06": "环境图标",
   "1101a5eddb2993e3": "机器 图标 侧边栏 mac mini studio 笔记本 台式机 服务器 云 vm",
@@ -22351,6 +22539,8 @@
   "2fbd421139ce3c29": "后退",
   "c4828c33d09ed09c": "前进",
   "2f6d9cc933b1c1a2": "Orbis 首页",
+  "5391def2909b10de": "Open on phone",
+  "06abf372e9160e87": "Phone install option",
   "55f6d36d28fc2b3a": [["count"], " 项需要输入"],
   "96530250d4cec085": [
     "Automations · ",
@@ -22365,6 +22555,9 @@
   ],
   "b1b6544a2908aef6": "issue",
   "883cb1fd1467ce6f": "用量",
+  "2a3bf3f3e6778e49": "Web App",
+  "d9a640b082ad4104": "Android APK",
+  "e1406ba400bc363e": "Pairing & network settings",
   "aba2fe3ecdb4e1ed": [
     [
       "count",
@@ -23156,15 +23349,6 @@
   "748868c96e771b99": "选择一个环境即可查看限制。",
   "9f69134e21a5865e": "选择一个环境即可查看用量。",
   "451292eabe8e5d5a": [["environment"], "：", ["error"]],
-  "fb8d1b27c581abb5": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["formatted"], " 个会话"]
-      }
-    ]
-  ],
   "d818fe0e2e529c56": "API 估算",
   "5966626a3cd05f14": "未定价用量的详情",
   "a9f93d88f46da966": ["占费用的 ", ["share"], " · ", ["tokens"], " token"],
@@ -23308,7 +23492,6 @@
   "631fe60a3ad238ed": "正在聆听…",
   "6be465e31582e1f2": "语音不可用",
   "9d09a11ff4697af5": "展开",
-  "115c69de3202f664": "打开",
   "89d0dee718013e69": "暂停麦克风",
   "508edd5e741cd801": "开始聆听",
   "c1665da428dd50e3": "取消静音 Orbis 语音回复",

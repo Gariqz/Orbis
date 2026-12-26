@@ -5,7 +5,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Tracer from "effect/Tracer";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
-import type * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpTraceContext from "effect/http/HttpTraceContext";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
@@ -14,18 +14,43 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as Metrics from "../observability/Metrics.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as Workflows from "../workflows/Workflows.ts";
+import * as AutomationFlowService from "../automations/AutomationFlowService.ts";
 import * as RelayDeliveryProof from "./RelayDeliveryProof.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 
 /** The relay enforces the same cap. */
 export const WEBHOOK_MAX_BODY_BYTES = 1024 * 1024;
+const SENTRY_WEBHOOK_ROUTE_PATH = "/api/webhooks/sentry/:flowId";
+export const SENTRY_WEBHOOK_MAX_BODY_BYTES = 256 * 1024;
+const SENTRY_WEBHOOK_PREFIX = "/api/webhooks/sentry/";
 
 // The relay records this outcome header.
 const WEBHOOK_OUTCOME_HEADER = "x-t3-hook-outcome";
 
+const decodeSentryJsonBody = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
+
+const extractSentryFlowId = (rawUrl: string): string | null => {
+  const pathname = rawUrl.split("?", 1)[0] ?? "";
+  if (!pathname.startsWith(SENTRY_WEBHOOK_PREFIX)) return null;
+  const segment = pathname.slice(SENTRY_WEBHOOK_PREFIX.length);
+  if (segment.length === 0 || segment.includes("/")) return null;
+  try {
+    const decoded = decodeURIComponent(segment).trim();
+    return decoded.length > 0 ? decoded : null;
+  } catch {
+    return null;
+  }
+};
+
+const isJsonObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
 const json = (
   status: number,
-  body: Record<string, string>,
+  body: Record<string, unknown>,
   outcome: string,
   headers?: Record<string, string>,
 ) =>
@@ -34,7 +59,7 @@ const json = (
     headers: { ...headers, [WEBHOOK_OUTCOME_HEADER]: outcome },
   });
 
-export const layer = HttpApiBuilder.group(
+const webhooksApiLayer = HttpApiBuilder.group(
   EnvironmentHttpApi,
   "webhooks",
   Effect.fnUntraced(function* (handlers) {
@@ -192,3 +217,124 @@ export const layer = HttpApiBuilder.group(
       .handleRaw("webhookGet", handler);
   }),
 );
+
+const sentryWebhookRouteLayer = Layer.unwrap(
+  Effect.gen(function* () {
+    const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
+    const automationFlowsOpt = yield* Effect.serviceOption(
+      AutomationFlowService.AutomationFlowService,
+    );
+
+    return HttpRouter.add(
+      "POST",
+      SENTRY_WEBHOOK_ROUTE_PATH,
+      Effect.gen(function* () {
+        const request = yield* HttpServerRequest.HttpServerRequest;
+        if (ManagedPolicy.deniedBy(managedPolicy, "webhookTasks") !== undefined) {
+          return json(403, { error: "blocked_by_policy" }, "blocked_by_policy");
+        }
+
+        const flowId = extractSentryFlowId(request.url);
+        if (flowId === null) {
+          return json(400, { error: "invalid_request" }, "invalid");
+        }
+
+        const contentLengthHeader = request.headers["content-length"];
+        if (contentLengthHeader !== undefined) {
+          const contentLength = Number(contentLengthHeader);
+          if (
+            !Number.isFinite(contentLength) ||
+            contentLength < 0 ||
+            contentLength > SENTRY_WEBHOOK_MAX_BODY_BYTES
+          ) {
+            return json(413, { error: "body_too_large" }, "body_too_large");
+          }
+        }
+
+        const body = yield* request.arrayBuffer.pipe(
+          Effect.map((buffer) => new Uint8Array(buffer)),
+          Effect.provideService(
+            HttpIncomingMessage.MaxBodySize,
+            ByteSize.bytes(SENTRY_WEBHOOK_MAX_BODY_BYTES),
+          ),
+          Effect.option,
+        );
+        if (Option.isNone(body) || body.value.byteLength > SENTRY_WEBHOOK_MAX_BODY_BYTES) {
+          return json(413, { error: "body_too_large" }, "body_too_large");
+        }
+
+        const bodyText = new TextDecoder().decode(body.value);
+        const decodedJson = yield* decodeSentryJsonBody(bodyText).pipe(Effect.option);
+        if (Option.isNone(decodedJson) || !isJsonObject(decodedJson.value)) {
+          return json(400, { error: "invalid_json" }, "invalid");
+        }
+
+        if (Option.isNone(automationFlowsOpt)) {
+          return json(404, { error: "flow_not_found" }, "not_found");
+        }
+        const automationFlows = automationFlowsOpt.value;
+        const listed = yield* automationFlows
+          .listFlows()
+          .pipe(Effect.catchCause(() => Effect.succeed(null)));
+        if (listed === null) {
+          return json(500, { error: "internal_error" }, "error");
+        }
+
+        const flow =
+          listed.flows.find((entry) => entry.id === flowId) ??
+          listed.flows.find(
+            (entry) => entry.trigger.kind === "webhook" && entry.trigger.hookId === flowId,
+          );
+        if (flow === undefined || !flow.enabled || flow.trigger.kind !== "webhook") {
+          return json(404, { error: "flow_not_found" }, "not_found");
+        }
+
+        const secret = flow.trigger.secretToken?.trim() ?? "";
+        if (secret.length === 0) {
+          return json(401, { error: "invalid_signature" }, "rejected_signature");
+        }
+
+        const signatureHeader =
+          request.headers["sentry-hook-signature"] ??
+          request.headers["x-sentry-hook-signature"] ??
+          null;
+        const resourceHeader = request.headers["sentry-hook-resource"] ?? null;
+
+        const ingested = yield* automationFlows
+          .ingestSentryWebhook({
+            payload: decodedJson.value,
+            rawBody: body.value,
+            signature: signatureHeader,
+            secret,
+            hookId: flow.trigger.hookId,
+            resourceHeader,
+          })
+          .pipe(Effect.result);
+
+        if (Result.isFailure(ingested)) {
+          yield* Effect.logWarning("Sentry webhook ingestion failed", {
+            flowId: flow.id,
+            cause: ingested.failure.message,
+          });
+          return json(500, { error: "internal_error" }, "error");
+        }
+
+        if (!ingested.success.accepted || !ingested.success.signatureVerified) {
+          return json(401, { error: "invalid_signature" }, "rejected_signature");
+        }
+
+        return json(
+          202,
+          {
+            accepted: true,
+            matchedFlowCount: ingested.success.matchedFlowCount,
+            runIds: ingested.success.runs.map((entry) => entry.run.id),
+          },
+          "accepted",
+        );
+      }),
+    );
+  }),
+);
+
+export const layer = Layer.merge(webhooksApiLayer, sentryWebhookRouteLayer);

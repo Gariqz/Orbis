@@ -17,13 +17,13 @@ const { t } = Astro.props;
 const v060Turbo = TURBO_V060_COMPARISON.find((row) => row.id === "v060-turbo");
 
 const kpis = [
-  { value: "68.5 MiB", label: "v0.5.1 tray shell · 0 MiB WebView" },
-  { value: "812 ms", label: "Turbo cold start median (2026-12-25)" },
+  { value: "55.65 MiB", label: "v0.8.0 web dist (-70.5% vs v0.7.0)" },
+  { value: "847.6 ms", label: "v0.8.0 Turbo cold start mean (N=5)" },
   {
     value: `${v060Turbo?.bootRss2sMedianMib.toFixed(2) ?? "409.80"} MiB`,
     label: "2s server RSS (-22.43 MiB vs v0.5.2)",
   },
-  { value: VERIFIED_RELEASE_ARTIFACTS.macArm64Dmg.size, label: "v0.6.0 macOS arm64 DMG" },
+  { value: "68.5 MiB", label: "v0.5.1 tray shell · 0 MiB WebView" },
 ] as const;
 
 const SOURCE_LABELS: Record<BenchmarkSource, string> = {

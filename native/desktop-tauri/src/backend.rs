@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, RwLock};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+#[cfg(target_os = "macos")]
+use std::time::Instant;
 
 use hmac::{Hmac, Mac};
 use rand::RngCore;
@@ -36,6 +38,7 @@ const MAX_LOG_FILE_BYTES: u64 = 2 * 1024 * 1024;
 const DEFAULT_NODE_MAX_OLD_SPACE_MB: u32 = 768;
 const MIN_NODE_MAX_OLD_SPACE_MB: u32 = 256;
 const MAX_NODE_MAX_OLD_SPACE_MB: u32 = 8192;
+#[cfg(target_os = "macos")]
 const QUARANTINE_CHECK_TIMEOUT: Duration = Duration::from_secs(3);
 const QUARANTINE_ERROR_PREFIX: &str = "[ORBIS_MACOS_QUARANTINE]";
 

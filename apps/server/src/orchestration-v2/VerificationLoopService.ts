@@ -17,7 +17,7 @@ import {
   type VerificationGateCommandResult,
   type VerificationGateRunInput,
   type VerificationGateRunResult,
-  type VerificationRunnerError,
+  VerificationRunnerError,
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { getEnabledVerificationGates } from "@t3tools/shared/verificationGates";
@@ -32,6 +32,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as RepoMapService from "../workspace/RepoMapService.ts";
 import * as VerificationRunner from "../workspace/VerificationRunner.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -120,6 +121,7 @@ export type VerificationLoopOutcome =
       readonly status: "dispatched_fix";
       readonly retryAttempt: number;
       readonly maxAutoFixRetries: number;
+      readonly impactSummary?: string | undefined;
     }
   | {
       readonly status: "rolled_back";
@@ -129,11 +131,13 @@ export type VerificationLoopOutcome =
       readonly retriesUsed: number;
       readonly previousBestFailingGates: number;
       readonly currentFailingGates: number;
+      readonly impactSummary?: string | undefined;
     }
   | {
       readonly status: "exhausted";
       readonly retriesUsed: number;
       readonly maxAutoFixRetries: number;
+      readonly impactSummary?: string | undefined;
     }
   | { readonly status: "runner_error" }
   | { readonly status: "skipped"; readonly reason: string };
@@ -144,8 +148,11 @@ export interface VerificationLoopTestOptions {
     threadId: ThreadId,
     runId: RunId,
   ) => Effect.Effect<VerificationLoopThreadContext | null>;
-  readonly runGates: (
+  readonly runGates?: (
     input: VerificationGateRunInput,
+  ) => Effect.Effect<VerificationGateRunResult, VerificationRunnerError>;
+  readonly runTieredVerification?: (
+    input: VerificationRunner.TieredVerificationRunInput,
   ) => Effect.Effect<VerificationGateRunResult, VerificationRunnerError>;
   readonly dispatch: (
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
@@ -213,6 +220,7 @@ export function buildVerificationFollowUpPrompt(input: {
   readonly results: ReadonlyArray<VerificationGateCommandResult>;
   readonly retryAttempt: number;
   readonly maxRetries: number;
+  readonly impactContext?: string | undefined;
 }): string {
   const failing = input.results.filter(
     (result) => result.status === "failed" || result.status === "timed_out",
@@ -234,10 +242,85 @@ export function buildVerificationFollowUpPrompt(input: {
     sections.push(gateBlock);
   }
 
+  const trimmedImpact = input.impactContext?.trim();
+  if (trimmedImpact !== undefined && trimmedImpact.length > 0) {
+    sections.push(trimmedImpact);
+  }
+
   const joined = sections.join("\n\n");
   return joined.length <= MAX_FOLLOW_UP_PROMPT_CHARS
     ? joined
     : `${joined.slice(0, MAX_FOLLOW_UP_PROMPT_CHARS - 16)}\n...[truncated]`;
+}
+
+function formatImpactRadiusPromptSection(
+  impact: RepoMapService.RepoMapImpactRadiusResult | null,
+): string | undefined {
+  if (
+    impact === null ||
+    (impact.affectedFiles.length === 0 && impact.suggestedTestFiles.length === 0)
+  ) {
+    return undefined;
+  }
+
+  const lines: Array<string> = [
+    `Impact radius for changed files (${impact.totalAffected} dependent ${impact.totalAffected === 1 ? "file" : "files"}):`,
+  ];
+  for (const file of impact.affectedFiles.slice(0, 8)) {
+    const symbolsSuffix =
+      file.matchedSymbols.length > 0
+        ? `, symbols: ${file.matchedSymbols.slice(0, 6).join(", ")}`
+        : "";
+    lines.push(`- ${file.filePath} (distance ${file.distance}, via ${file.via}${symbolsSuffix})`);
+  }
+  if (impact.affectedFiles.length > 8 || impact.truncated) {
+    const remaining = Math.max(0, impact.totalAffected - 8);
+    lines.push(
+      remaining > 0 ? `- ...and ${remaining} more affected files` : "- ...(impact graph truncated)",
+    );
+  }
+  if (impact.suggestedTestFiles.length > 0) {
+    const tests = impact.suggestedTestFiles
+      .slice(0, 5)
+      .map((entry) => entry.filePath)
+      .join(", ");
+    lines.push(`Suggested related tests: ${tests}`);
+  }
+  return lines.join("\n");
+}
+
+function formatImpactRadiusSummary(
+  impact: RepoMapService.RepoMapImpactRadiusResult | null,
+): string | undefined {
+  if (
+    impact === null ||
+    (impact.affectedFiles.length === 0 && impact.suggestedTestFiles.length === 0)
+  ) {
+    return undefined;
+  }
+
+  const parts: Array<string> = [];
+  if (impact.affectedFiles.length > 0) {
+    const filesPreview = impact.affectedFiles
+      .slice(0, 4)
+      .map((file) => file.filePath)
+      .join(", ");
+    const symbols = Array.from(
+      new Set(impact.affectedFiles.flatMap((file) => file.matchedSymbols)),
+    ).slice(0, 6);
+    const symbolNote = symbols.length > 0 ? ` (symbols: ${symbols.join(", ")})` : "";
+    parts.push(
+      `Impact radius: ${impact.totalAffected} dependent ${impact.totalAffected === 1 ? "file" : "files"} [${filesPreview}${impact.affectedFiles.length > 4 ? ", ..." : ""}]${symbolNote}`,
+    );
+  }
+  if (impact.suggestedTestFiles.length > 0) {
+    const testsPreview = impact.suggestedTestFiles
+      .slice(0, 3)
+      .map((entry) => entry.filePath)
+      .join(", ");
+    parts.push(`suggested tests: ${testsPreview}`);
+  }
+  return parts.join("; ");
 }
 
 const TEST_FILE_PATTERN = /(?:^|[/\\])[^/\\]+(?:\.(?:test|spec)\.[^./\\]+|_test\.[^./\\]+)$/iu;
@@ -271,9 +354,13 @@ interface VerificationLoopDeps {
     threadId: ThreadId,
     runId: RunId,
   ) => Effect.Effect<VerificationLoopThreadContext | null>;
-  readonly runGates: (
+  readonly runGates?: (
     input: VerificationGateRunInput,
   ) => Effect.Effect<VerificationGateRunResult, VerificationRunnerError>;
+  readonly runTieredVerification?: (
+    input: VerificationRunner.TieredVerificationRunInput,
+  ) => Effect.Effect<VerificationGateRunResult, VerificationRunnerError>;
+  readonly repoMapOpt?: Option.Option<RepoMapService.RepoMapService["Service"]> | undefined;
   readonly dispatch: (
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
   ) => Effect.Effect<unknown, ThreadDispatchError>;
@@ -368,7 +455,22 @@ function createVerificationLoopService(
         policy?.maxAutoFixRetries ?? gatesConfig.maxAutoFixRetries,
       );
 
-      const gateOutcome = yield* deps.runGates({ cwd, commands: enabledGates }).pipe(
+      const gateEffect =
+        deps.runTieredVerification !== undefined
+          ? deps.runTieredVerification({
+              cwd,
+              commands: enabledGates,
+              stopOnTierFailure: true,
+            })
+          : deps.runGates !== undefined
+            ? deps.runGates({ cwd, commands: enabledGates })
+            : Effect.fail(
+                new VerificationRunnerError({
+                  message: "No verification gate runner configured.",
+                }),
+              );
+
+      const gateOutcome = yield* gateEffect.pipe(
         Effect.map((result) => ({ ok: true as const, result })),
         Effect.catchCause((cause) =>
           Effect.logWarning("orchestration-v2.verification-loop.run-gates-failed", {
@@ -454,9 +556,40 @@ function createVerificationLoopService(
       const failingCount = failingGates.length;
       const passingGateIds = new Set(
         gateOutcome.result.results
-          .filter((result) => result.status === "passed" || result.status === "skipped")
+          .filter((result) => result.status === "passed")
           .map((result) => result.id),
       );
+
+      const currentCheckpoint = latestCtx.checkpoint ?? ctx.checkpoint ?? null;
+      const runtimeRepoMapOpt = yield* Effect.serviceOption(RepoMapService.RepoMapService);
+      const activeRepoMapOpt = Option.isSome(runtimeRepoMapOpt)
+        ? runtimeRepoMapOpt
+        : (deps.repoMapOpt ?? Option.none());
+
+      let impactResult: RepoMapService.RepoMapImpactRadiusResult | null = null;
+      if (Option.isSome(activeRepoMapOpt) && deps.readChangedFiles !== undefined) {
+        const baseRef = priorState?.initialCheckpointRef ?? currentCheckpoint?.ref;
+        const changedFiles = yield* deps
+          .readChangedFiles({
+            cwd,
+            ...(baseRef === undefined ? {} : { baseRef }),
+          })
+          .pipe(Effect.catchCause(() => Effect.succeed(null)));
+
+        if (changedFiles !== null && changedFiles.length > 0) {
+          impactResult = yield* Effect.suspend(() =>
+            activeRepoMapOpt.value.computeImpactRadius({
+              workspaceRoot: cwd,
+              changedFiles,
+              maxDepth: 2,
+              maxFiles: 20,
+            }),
+          ).pipe(Effect.catchCause(() => Effect.succeed(null)));
+        }
+      }
+
+      const impactPromptSection = formatImpactRadiusPromptSection(impactResult);
+      const impactSummary = formatImpactRadiusSummary(impactResult);
 
       const introducedRegression =
         priorState !== undefined &&
@@ -503,6 +636,7 @@ function createVerificationLoopService(
           const rollbackNote = rolledBack
             ? `Rolled back to checkpoint ${rolledBackToCheckpointId}.`
             : "Stopped auto-fix retries to prevent further regressions.";
+          const baseSummary = `Auto-fix attempt ${retriesUsed} regressed verification (${failingCount} failing vs best ${priorState.bestFailingGateCount}). ${rollbackNote}`;
           yield* deps
             .onExhausted({
               threadId: input.threadId,
@@ -511,7 +645,8 @@ function createVerificationLoopService(
               retriesUsed,
               maxAutoFixRetries,
               failingGates,
-              summary: `Auto-fix attempt ${retriesUsed} regressed verification (${failingCount} failing vs best ${priorState.bestFailingGateCount}). ${rollbackNote}`,
+              summary:
+                impactSummary === undefined ? baseSummary : `${baseSummary} ${impactSummary}`,
             })
             .pipe(
               Effect.catchCause((cause) =>
@@ -532,11 +667,14 @@ function createVerificationLoopService(
           retriesUsed,
           previousBestFailingGates: priorState.bestFailingGateCount,
           currentFailingGates: failingCount,
+          ...(impactSummary === undefined ? {} : { impactSummary }),
         };
       }
 
       if (retriesUsed >= maxAutoFixRetries) {
-        const summary = summarizeExhaustedGates(failingGates, retriesUsed, maxAutoFixRetries);
+        const baseSummary = summarizeExhaustedGates(failingGates, retriesUsed, maxAutoFixRetries);
+        const summary =
+          impactSummary === undefined ? baseSummary : `${baseSummary}. ${impactSummary}`;
         yield* Effect.logWarning("orchestration-v2.verification-loop.retries-exhausted", {
           threadId: input.threadId,
           runId: input.runId,
@@ -569,11 +707,15 @@ function createVerificationLoopService(
               ),
             );
         }
-        return { status: "exhausted", retriesUsed, maxAutoFixRetries };
+        return {
+          status: "exhausted",
+          retriesUsed,
+          maxAutoFixRetries,
+          ...(impactSummary === undefined ? {} : { impactSummary }),
+        };
       }
 
       const nextRetry = retriesUsed + 1;
-      const currentCheckpoint = latestCtx.checkpoint ?? ctx.checkpoint ?? null;
       const improved = priorState === undefined || failingCount < priorState.bestFailingGateCount;
       healingStateByThread.set(input.threadId, {
         retriesUsed: nextRetry,
@@ -590,6 +732,7 @@ function createVerificationLoopService(
         results: gateOutcome.result.results,
         retryAttempt: nextRetry,
         maxRetries: maxAutoFixRetries,
+        impactContext: impactPromptSection,
       });
 
       const commandId = CommandId.make(
@@ -631,6 +774,7 @@ function createVerificationLoopService(
         status: "dispatched_fix",
         retryAttempt: nextRetry,
         maxAutoFixRetries,
+        ...(impactSummary === undefined ? {} : { impactSummary }),
       };
     },
   );
@@ -725,6 +869,7 @@ function makeLayer(options?: { readonly onExhausted?: VerificationLoopOnExhauste
         CheckpointRollbackService.CheckpointRollbackServiceV2,
       );
       const spawnerOpt = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
+      const repoMapOpt = yield* Effect.serviceOption(RepoMapService.RepoMapService);
 
       const getThreadContext = Effect.fnUntraced(function* (threadId: ThreadId, runId: RunId) {
         const records = yield* projections
@@ -869,7 +1014,8 @@ function makeLayer(options?: { readonly onExhausted?: VerificationLoopOnExhauste
         milestoneHub,
         getSettings: () => serverSettings.getSettings.pipe(Effect.orDie),
         getThreadContext,
-        runGates: (input) => verificationRunner.runGates(input),
+        runTieredVerification: (input) => verificationRunner.runTieredVerification(input),
+        repoMapOpt,
         dispatch: (command) => threads.dispatch(command),
         rollbackToCheckpoint,
         readChangedFiles,
@@ -889,8 +1035,10 @@ export function makeLayerForTest(options: VerificationLoopTestOptions) {
     VerificationLoopService,
     Effect.gen(function* () {
       const milestoneHub = yield* MilestoneHub.MilestoneHub;
+      const repoMapOpt = yield* Effect.serviceOption(RepoMapService.RepoMapService);
       return createVerificationLoopService({
         milestoneHub,
+        repoMapOpt,
         ...options,
       });
     }),

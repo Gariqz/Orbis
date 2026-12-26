@@ -863,7 +863,48 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ).pipe(Layer.provideMerge(layerApprovalGateway)),
   Layer.effectDiscard(
     Effect.gen(function* () {
-      yield* (yield* ChannelGatewayService.ChannelGatewayService).startRuntime;
+      const channelGateway = yield* ChannelGatewayService.ChannelGatewayService;
+      const serverSettings = yield* ServerSettings.ServerSettingsService;
+      const layerScope = yield* Scope.Scope;
+      const hasEnabledChannel = (settings: {
+        readonly messagingGateways: {
+          readonly enabled: boolean;
+          readonly telegram: { readonly enabled: boolean };
+          readonly discord: { readonly enabled: boolean };
+          readonly slack: { readonly enabled: boolean };
+          readonly whatsapp: { readonly enabled: boolean };
+        };
+      }) =>
+        settings.messagingGateways.enabled &&
+        (settings.messagingGateways.telegram.enabled ||
+          settings.messagingGateways.discord.enabled ||
+          settings.messagingGateways.slack.enabled ||
+          settings.messagingGateways.whatsapp.enabled);
+      const initialSettings = yield* serverSettings.getSettings.pipe(
+        Effect.orElseSucceed(() => null),
+      );
+      if (initialSettings !== null && hasEnabledChannel(initialSettings)) {
+        yield* channelGateway.startRuntime;
+        return;
+      }
+      // Defer gateway event-stream subscriptions until at least one messaging channel is enabled.
+      yield* Effect.gen(function* () {
+        const settingsChanges = yield* serverSettings.subscribeChanges;
+        const latestSettings = yield* serverSettings.getSettings.pipe(
+          Effect.orElseSucceed(() => null),
+        );
+        if (latestSettings !== null && hasEnabledChannel(latestSettings)) {
+          yield* Effect.provideService(channelGateway.startRuntime, Scope.Scope, layerScope);
+          return;
+        }
+        yield* settingsChanges.pipe(
+          Stream.filter(hasEnabledChannel),
+          Stream.take(1),
+          Stream.runForEach(() =>
+            Effect.provideService(channelGateway.startRuntime, Scope.Scope, layerScope),
+          ),
+        );
+      }).pipe(Effect.forkScoped);
     }),
   ).pipe(Layer.provideMerge(layerChannelGateway)),
   Layer.effectDiscard(

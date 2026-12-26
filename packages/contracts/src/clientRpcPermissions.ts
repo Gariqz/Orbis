@@ -2,7 +2,9 @@ import * as Schema from "effect/Schema";
 import { GitPreparePullRequestThreadInput, GitRunStackedActionInput } from "./git.ts";
 import {
   AuthAccessWriteScope,
+  AuthDiagnosticsReadScope,
   AuthEnvironmentMaintainScope,
+  AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthPreviewOperateScope,
@@ -140,6 +142,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.workspaceAddTaskFolderRepository]: AuthSourceControlWriteScope,
   // The server runs an approved layout command: approving one is running code there, as a terminal does.
   [WS_METHODS.workspaceApproveLayoutCommands]: AuthTerminalOperateScope,
+  [WS_METHODS.workspaceSuggestChecks]: AuthFilesystemReadScope,
+  [WS_METHODS.usageFleetAggregate]: AuthDiagnosticsReadScope,
   [WS_METHODS.vcsCreateRef]: AuthSourceControlWriteScope,
   [WS_METHODS.vcsSwitchRef]: AuthSourceControlWriteScope,
   [WS_METHODS.vcsInit]: AuthSourceControlWriteScope,

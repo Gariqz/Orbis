@@ -85,6 +85,8 @@ export const layer = Layer.effect(
   }),
 );
 
+export const DEFAULT_WORKTREE_SEED_DEPENDENCY_DIRS = ["node_modules", ".venv", "target"] as const;
+
 export type CowCloneStrategy = "apfs-cp" | "reflink-cp" | "robocopy" | "fs-cp";
 
 export interface CowCloneCommand {

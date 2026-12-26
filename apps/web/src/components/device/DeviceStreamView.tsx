@@ -155,6 +155,7 @@ export function DeviceStreamView(props: {
   // MJPEG draws into an <img> that goes blank while it reconnects, so only a canvas is kept.
   const retainingCanvasFrame = retainingFrame && !mjpegUrl;
   const showPhone =
+    model !== null &&
     props.allowPhoneView &&
     (status === "streaming" || retainingFrame) &&
     props.visible &&
@@ -230,15 +231,17 @@ export function DeviceStreamView(props: {
   };
 
   const phoneUnavailableReason =
-    isDuo && !screen?.supportsHingeAngle
-      ? gt`iPhone Duo 3D requires Device Hub ${{ version: "0.11.0" }} or newer`
-      : phoneUnavailable
-        ? gt`3D is unavailable on this browser`
-        : mjpegUrl
-          ? gt`3D requires the H.264 stream`
-          : props.axOverlay
-            ? gt`Turn off accessibility frames to use 3D`
-            : null;
+    model === null
+      ? gt`3D device frames removed in lightweight build`
+      : isDuo && !screen?.supportsHingeAngle
+        ? gt`iPhone Duo 3D requires Device Hub ${{ version: "0.11.0" }} or newer`
+        : phoneUnavailable
+          ? gt`3D is unavailable on this browser`
+          : mjpegUrl
+            ? gt`3D requires the H.264 stream`
+            : props.axOverlay
+              ? gt`Turn off accessibility frames to use 3D`
+              : null;
 
   const keyboardSource = deviceKeyboard(props.platform, props.deviceName ?? "");
   const resetView = () => {
@@ -431,7 +434,7 @@ export function DeviceStreamView(props: {
         ) : session && showPhone ? (
           <DevicePhoneViewport
             profile={profile}
-            model={deviceModel(props.platform, props.deviceName ?? "")}
+            model={model}
             accessory={keyboardAttached ? keyboardSource : null}
             source={session.canvas}
             onFrameListener={session.setFrameListener}

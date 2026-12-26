@@ -1,7 +1,9 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Computes synchronous SHA-256 content hashes for incremental file cache validation.
 import * as NodeCrypto from "node:crypto";
 import * as NodeModule from "node:module";
 import * as ByteSize from "effect/ByteSize";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -9,6 +11,8 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+
+const decodeUnknownJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const DEFAULT_MAX_CHARS = 6_000;
 const MAX_FILE_BYTES = 128n * 1024n;
@@ -706,7 +710,11 @@ function extractTsWithCompiler(
             });
           }
         }
-      } else if (cur.kind === sk.NewExpression && cur.expression?.kind === sk.Identifier) {
+      } else if (
+        cur.kind === sk.NewExpression &&
+        cur.expression !== undefined &&
+        cur.expression.kind === sk.Identifier
+      ) {
         const name = cur.expression.text;
         if (name && !CALL_IGNORED_IDENTIFIERS.has(name)) {
           rawCalls.push({ fromSymbol: enclosingSymbol, calleeName: name });
@@ -778,7 +786,11 @@ function extractTsWithCompiler(
       continue;
     }
 
-    if (stmt.kind === sk.ExportAssignment && stmt.expression?.kind === sk.Identifier) {
+    if (
+      stmt.kind === sk.ExportAssignment &&
+      stmt.expression !== undefined &&
+      stmt.expression.kind === sk.Identifier
+    ) {
       if (stmt.expression.text) exportedNames.add(stmt.expression.text);
       continue;
     }
@@ -2144,12 +2156,7 @@ const make = Effect.gen(function* () {
     if (raw === null) {
       return { baseUrlRel: null, paths: {} };
     }
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(stripJsonc(raw));
-    } catch {
-      return { baseUrlRel: null, paths: {} };
-    }
+    const parsed = yield* decodeUnknownJson(stripJsonc(raw)).pipe(Effect.orElseSucceed(() => null));
     if (typeof parsed !== "object" || parsed === null) {
       return { baseUrlRel: null, paths: {} };
     }
@@ -2222,7 +2229,7 @@ const make = Effect.gen(function* () {
       const sql = maybeSql.value;
       if (!(yield* hasSymbolGraphTables(sql))) return;
 
-      const indexedAt = new Date().toISOString();
+      const indexedAt = DateTime.formatIso(yield* DateTime.now);
       yield* sql
         .withTransaction(
           Effect.gen(function* () {

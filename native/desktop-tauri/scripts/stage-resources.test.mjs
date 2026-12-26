@@ -209,6 +209,9 @@ NodeTest.describe("pruneNonRuntimeArtifacts", () => {
           "playwright-core/lib/tools/cli.js",
           "playwright-core/lib/vite/index.js",
           "playwright-core/types/types.d.ts",
+          "@cursor/sdk/dist/esm/index.js",
+          "@cursor/sdk/dist/bundled/index.js",
+          "@cursor/sdk/dist/cjs/index.js",
           "@statsig/client-core/index.js",
           "@statsig/client-core/src/__tests__/client.test.js",
           "@statsig/client-core/empty-parent/nested/only.d.mts",
@@ -295,6 +298,18 @@ NodeTest.describe("pruneNonRuntimeArtifacts", () => {
         );
         NodeAssert.equal(
           NodeFS.existsSync(NodePath.join(nodeModules, "playwright-core/types")),
+          false,
+        );
+        NodeAssert.equal(
+          NodeFS.existsSync(NodePath.join(nodeModules, "@cursor/sdk/dist/esm/index.js")),
+          true,
+        );
+        NodeAssert.equal(
+          NodeFS.existsSync(NodePath.join(nodeModules, "@cursor/sdk/dist/bundled")),
+          false,
+        );
+        NodeAssert.equal(
+          NodeFS.existsSync(NodePath.join(nodeModules, "@cursor/sdk/dist/cjs")),
           false,
         );
         NodeAssert.equal(

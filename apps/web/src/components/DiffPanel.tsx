@@ -29,6 +29,7 @@ import {
   ImageIcon,
   PilcrowIcon,
   Rows3Icon,
+  SlidersHorizontalIcon,
   TextWrapIcon,
   ChevronRightIcon,
   ChevronsDownUpIcon,
@@ -128,14 +129,18 @@ import {
 } from "./ui/combobox";
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
+  MenuItemDetail,
 } from "./ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
@@ -1334,6 +1339,11 @@ export default function DiffPanel({
   // Two pickers leave no room for these in a phone-width panel, where a split view cannot fit anyway.
   const narrowHeaderHidden =
     repositorySections.length > 0 ? "@max-[30rem]/diff-header:hidden" : undefined;
+  const activeViewOptionCount =
+    (wordWrap ? 1 : 0) +
+    (diffIgnoreWhitespace ? 1 : 0) +
+    (testFileCount > 0 && hideTestFiles ? 1 : 0) +
+    (diffFileKeys.length > 0 && allDiffFilesCollapsed ? 1 : 0);
   const headerRow = (
     <>
       <div className="@container/diff-refs flex min-w-0 flex-1 items-center gap-3 [-webkit-app-region:no-drag]">
@@ -1840,26 +1850,6 @@ export default function DiffPanel({
             <RefreshIcon size="sm" refreshing={isRefreshingDiff} />
           </SharedTooltipTrigger>
         )}
-        {diffFileKeys.length > 0 && (
-          <SharedTooltipTrigger
-            render={
-              <Button
-                type="button"
-                size="icon-sm"
-                variant="ghost"
-                aria-label={allDiffFilesCollapsed ? gt`Expand all files` : gt`Collapse all files`}
-                onClick={toggleDiffFileCollapse}
-              />
-            }
-            label={allDiffFilesCollapsed ? gt`Expand all files` : gt`Collapse all files`}
-          >
-            {allDiffFilesCollapsed ? (
-              <ChevronsUpDownIcon className="size-3.5" />
-            ) : (
-              <ChevronsDownUpIcon className="size-3.5" />
-            )}
-          </SharedTooltipTrigger>
-        )}
         <span className={cn("contents", narrowHeaderHidden)}>
           <ToggleGroup
             aria-label={gt`Diff layout`}
@@ -1881,66 +1871,127 @@ export default function DiffPanel({
             </Toggle>
           </ToggleGroup>
         </span>
-        <SharedTooltipTrigger
-          render={
-            <Toggle
-              aria-label={wordWrap ? gt`Disable diff line wrapping` : gt`Enable diff line wrapping`}
-              variant="ghost"
-              size="sm"
-              pressed={wordWrap}
-              onPressedChange={(pressed) => {
-                setWordWrapOverride(Boolean(pressed));
-              }}
-            />
-          }
-          label={wordWrap ? gt`Disable line wrapping` : gt`Enable line wrapping`}
-        >
-          <TextWrapIcon className="size-3.5" />
-        </SharedTooltipTrigger>
-        <SharedTooltipTrigger
-          render={
-            <Toggle
-              aria-label={
-                diffIgnoreWhitespace ? gt`Show whitespace changes` : gt`Hide whitespace changes`
-              }
-              variant="ghost"
-              size="sm"
-              pressed={diffIgnoreWhitespace}
-              onPressedChange={(pressed) => {
-                useDiffPanelSessionStore.getState().setIgnoreWhitespace(Boolean(pressed));
-              }}
-            />
-          }
-          label={diffIgnoreWhitespace ? gt`Show whitespace changes` : gt`Hide whitespace changes`}
-        >
-          <PilcrowIcon className="size-3.5" />
-        </SharedTooltipTrigger>
-        {testFileCount > 0 && (
+        <DropdownMenu>
           <SharedTooltipTrigger
             render={
-              <Toggle
-                aria-label={gt`Hide test files`}
-                variant="ghost"
-                size="sm"
-                pressed={hideTestFiles}
-                onPressedChange={(pressed) => setHideTestFiles(Boolean(pressed))}
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant={activeViewOptionCount > 0 ? "secondary" : "ghost"}
+                    aria-label={
+                      activeViewOptionCount > 0
+                        ? gt`View options (${{ count: activeViewOptionCount }} active)`
+                        : gt`View options`
+                    }
+                  />
+                }
               />
             }
-            label={
-              hideTestFiles
-                ? gt`${plural(
-                    { count: testFileCount },
-                    {
-                      one: part`Show ${{ count: testFileCount }} hidden test file`,
-                      other: part`Show ${{ count: testFileCount }} hidden test files`,
-                    },
-                  )}`
-                : gt`Hide test files`
-            }
+            label={gt`View options`}
           >
-            <FlaskConicalOffIcon className="size-3.5" />
+            <SlidersHorizontalIcon className="size-3.5" aria-hidden />
+            <span className="@max-[24rem]/diff-header:hidden">
+              <T>View</T>
+            </span>
+            {activeViewOptionCount > 0 ? (
+              <Badge size="sm" variant="info">
+                {activeViewOptionCount}
+              </Badge>
+            ) : null}
+            <ChevronDownIcon className="size-3 opacity-70" aria-hidden />
           </SharedTooltipTrigger>
-        )}
+          <DropdownMenuContent align="end">
+            <DropdownMenuLabel>
+              <T>View options</T>
+            </DropdownMenuLabel>
+            <DropdownMenuCheckboxItem
+              variant="switch"
+              checked={wordWrap}
+              title={wordWrap ? gt`Disable line wrapping` : gt`Enable line wrapping`}
+              onCheckedChange={(checked) => {
+                setWordWrapOverride(Boolean(checked));
+              }}
+            >
+              <span className="inline-flex items-center gap-2">
+                <TextWrapIcon className="size-3.5 text-muted-foreground" aria-hidden />
+                <span>
+                  <T>Wrap lines</T>
+                </span>
+              </span>
+            </DropdownMenuCheckboxItem>
+            <DropdownMenuCheckboxItem
+              variant="switch"
+              checked={diffIgnoreWhitespace}
+              title={
+                diffIgnoreWhitespace ? gt`Show whitespace changes` : gt`Hide whitespace changes`
+              }
+              onCheckedChange={(checked) => {
+                useDiffPanelSessionStore.getState().setIgnoreWhitespace(Boolean(checked));
+              }}
+            >
+              <span className="inline-flex items-center gap-2">
+                <PilcrowIcon className="size-3.5 text-muted-foreground" aria-hidden />
+                <span>
+                  <T>Hide whitespace</T>
+                </span>
+              </span>
+            </DropdownMenuCheckboxItem>
+            {testFileCount > 0 && (
+              <DropdownMenuCheckboxItem
+                variant="switch"
+                checked={hideTestFiles}
+                title={
+                  hideTestFiles
+                    ? gt`${plural(
+                        { count: testFileCount },
+                        {
+                          one: part`Show ${{ count: testFileCount }} hidden test file`,
+                          other: part`Show ${{ count: testFileCount }} hidden test files`,
+                        },
+                      )}`
+                    : gt`Hide test files`
+                }
+                onCheckedChange={(checked) => setHideTestFiles(Boolean(checked))}
+              >
+                <span className="inline-flex items-center gap-2">
+                  <FlaskConicalOffIcon className="size-3.5 text-muted-foreground" aria-hidden />
+                  <span>
+                    <T>Hide test files</T>
+                  </span>
+                  <span className="text-2xs text-muted-foreground tabular-nums">
+                    ({testFileCount})
+                  </span>
+                </span>
+              </DropdownMenuCheckboxItem>
+            )}
+            {diffFileKeys.length > 0 && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  closeOnClick={false}
+                  title={allDiffFilesCollapsed ? gt`Expand all files` : gt`Collapse all files`}
+                  onClick={toggleDiffFileCollapse}
+                >
+                  {allDiffFilesCollapsed ? (
+                    <ChevronsUpDownIcon className="size-3.5" aria-hidden />
+                  ) : (
+                    <ChevronsDownUpIcon className="size-3.5" aria-hidden />
+                  )}
+                  <span>
+                    {allDiffFilesCollapsed ? <T>Expand all files</T> : <T>Collapse all files</T>}
+                  </span>
+                  {allDiffFilesCollapsed ? (
+                    <MenuItemDetail>
+                      <T>Collapsed</T>
+                    </MenuItemDetail>
+                  ) : null}
+                </DropdownMenuItem>
+              </>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
         {diffFileKeys.length > 0 && (
           <SharedTooltipTrigger
             render={

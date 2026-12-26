@@ -3,6 +3,7 @@ import { describe, expect, it } from "@effect/vitest";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto has no generateKeyPairSync.
 import * as NodeCrypto from "node:crypto";
 import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -19,6 +20,7 @@ import {
   EnvironmentId,
   ScheduledTaskWebhookDeliveryId,
   ScheduledTaskError,
+  TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import {
   ScheduledTaskService,
@@ -29,10 +31,14 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { CLOUD_MINT_PUBLIC_KEY, RELAY_ISSUER_SECRET } from "../cloud/config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as RelayDeliveryProof from "./RelayDeliveryProof.ts";
-import { WEBHOOK_MAX_BODY_BYTES } from "./webhookRoute.ts";
+import { SENTRY_WEBHOOK_MAX_BODY_BYTES, WEBHOOK_MAX_BODY_BYTES } from "./webhookRoute.ts";
 import * as WebhookRoute from "./webhookRoute.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as Workflows from "../workflows/Workflows.ts";
+import * as AutomationFlowService from "../automations/AutomationFlowService.ts";
+import * as FolderWatchTriggerService from "../automations/FolderWatchTriggerService.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ServerSettings from "../serverSettings.ts";
 
 class WebhookTestApi extends HttpApi.make("environment").add(EnvironmentHttpApi.groups.webhooks) {}
 
@@ -361,4 +367,186 @@ describe("webhook route", () => {
       }
     }
   });
+});
+
+const sentryHandlerFor = (
+  automationLayer: Layer.Layer<AutomationFlowService.AutomationFlowService>,
+) =>
+  HttpRouter.toWebHandler(
+    HttpApiBuilder.layer(WebhookTestApi).pipe(
+      Layer.provide(WebhookRoute.layer),
+      Layer.provide(RelayDeliveryProof.layer),
+      Layer.provide(
+        Layer.mock(ScheduledTaskService)({
+          triggerWebhook: () => Effect.succeed({ _tag: "not_found" }),
+        }),
+      ),
+      Layer.provide([hooks, ManagedPolicy.layerTest()]),
+      Layer.provide(
+        Layer.mock(ServerSecretStore.ServerSecretStore)({
+          get: () => Effect.succeedNone,
+        }),
+      ),
+      Layer.provide(
+        Layer.mock(ServerEnvironment.ServerEnvironment)({
+          getEnvironmentId: Effect.succeed(environmentId),
+        }),
+      ),
+      Layer.provide(automationLayer),
+      Layer.provide(
+        HttpPlatform.layer.pipe(
+          Layer.provideMerge(NodeServices.layer),
+          Layer.provideMerge(Etag.layerWeak),
+        ),
+      ),
+      Layer.provide([NodeServices.layer, PlatformNodeCrypto.layerSignature]),
+    ),
+    { disableLogger: true },
+  );
+
+describe("sentry webhook route", () => {
+  const buildSentryAutomationLayer = () => {
+    const baseLayer = Layer.mergeAll(
+      SqlitePersistence.layerMemory,
+      ServerSettings.ServerSettingsService.layerTest(),
+      NodeServices.layer,
+      PlatformNodeCrypto.layer,
+    );
+    return AutomationFlowService.makeLayerForTest().pipe(
+      Layer.provideMerge(FolderWatchTriggerService.layer),
+      Layer.provideMerge(baseLayer),
+    );
+  };
+
+  it.live(
+    "verifies HMAC signatures, rejects invalid HMAC (401), oversized bodies (413), and unknown flows (404)",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const secret = "sentry-route-secret-123";
+          const automationLayer = buildSentryAutomationLayer();
+          const ctx = yield* Layer.build(automationLayer);
+          const service = Context.get(ctx, AutomationFlowService.AutomationFlowService);
+          const created = yield* service.upsertFlow({
+            name: TrimmedNonEmptyString.make("Sentry Route Flow"),
+            description: "Handles Sentry webhooks over HTTP",
+            enabled: true,
+            trigger: {
+              kind: "webhook",
+              hookId: TrimmedNonEmptyString.make("sentry-http-route"),
+              secretToken: secret,
+            },
+            steps: [
+              {
+                id: TrimmedNonEmptyString.make("step_cond"),
+                kind: "condition",
+                field: "trigger.title",
+                operator: "exists",
+                value: "",
+              },
+            ],
+          });
+          const flowId = created.flow.id;
+
+          const { handler, dispose } = sentryHandlerFor(
+            Layer.succeed(AutomationFlowService.AutomationFlowService, service),
+          );
+          try {
+            const payload = JSON.stringify({
+              action: "created",
+              data: {
+                issue: {
+                  id: "42",
+                  shortId: "ORB-42",
+                  title: "Unhandled error in worker",
+                  culprit: "apps/server/src/ws.ts",
+                  level: "error",
+                  project: { slug: "t3code" },
+                },
+              },
+            });
+            const validSig = NodeCrypto.createHmac("sha256", secret).update(payload).digest("hex");
+
+            // 1. Unknown flow -> 404
+            const unknownRes = yield* Effect.promise(() =>
+              handler(
+                post("/api/webhooks/sentry/missing-flow-id", payload, {
+                  "sentry-hook-signature": validSig,
+                }),
+              ),
+            );
+            expect(unknownRes.status).toBe(404);
+
+            // 2. Invalid HMAC -> 401
+            const invalidSigRes = yield* Effect.promise(() =>
+              handler(
+                post(`/api/webhooks/sentry/${flowId}`, payload, {
+                  "sentry-hook-signature": "0".repeat(64),
+                }),
+              ),
+            );
+            expect(invalidSigRes.status).toBe(401);
+
+            // 3. Oversized payload (> 256 KiB) -> 413
+            const big = new Uint8Array(SENTRY_WEBHOOK_MAX_BODY_BYTES + 1);
+            const oversizedRes = yield* Effect.promise(() =>
+              handler(
+                post(`/api/webhooks/sentry/${flowId}`, big, {
+                  "sentry-hook-signature": validSig,
+                }),
+              ),
+            );
+            expect(oversizedRes.status).toBe(413);
+
+            // Streamed oversized payload without content-length -> 413
+            const chunked = new ReadableStream<Uint8Array>({
+              start(controller) {
+                for (let sent = 0; sent <= SENTRY_WEBHOOK_MAX_BODY_BYTES; sent += 64 * 1024) {
+                  controller.enqueue(new Uint8Array(64 * 1024));
+                }
+                controller.close();
+              },
+            });
+            const streamedOversized = yield* Effect.promise(() =>
+              handler(
+                new Request(`http://env.local/api/webhooks/sentry/${flowId}`, {
+                  method: "POST",
+                  body: chunked,
+                  headers: { "sentry-hook-signature": validSig },
+                  duplex: "half",
+                }),
+              ),
+            );
+            expect(streamedOversized.status).toBe(413);
+
+            // 4. Malformed JSON -> 400
+            const malformedRes = yield* Effect.promise(() =>
+              handler(
+                post(`/api/webhooks/sentry/${flowId}`, "{not-json", {
+                  "sentry-hook-signature": validSig,
+                }),
+              ),
+            );
+            expect(malformedRes.status).toBe(400);
+
+            // 5. Valid HMAC -> 202
+            const validRes = yield* Effect.promise(() =>
+              handler(
+                post(`/api/webhooks/sentry/${flowId}`, payload, {
+                  "sentry-hook-signature": validSig,
+                  "sentry-hook-resource": "issue",
+                }),
+              ),
+            );
+            expect(validRes.status).toBe(202);
+            const body = yield* Effect.promise(() => validRes.json());
+            expect(body).toMatchObject({
+              accepted: true,
+            });
+          } finally {
+            yield* Effect.promise(() => dispose());
+          }
+        }),
+      ),
+  );
 });

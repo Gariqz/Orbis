@@ -587,7 +587,14 @@ import {
   ProviderConsumeResetCreditInput,
   ProviderConsumeResetCreditResult,
 } from "./providerUsageLimits.ts";
-import { UsagePricing, UsageReadError, UsageSummary, UsageSummaryInput } from "./usage.ts";
+import {
+  UsagePricing,
+  UsageProviderKind,
+  UsageReadError,
+  UsageSummary,
+  UsageSummaryInput,
+  UsageTokenTotals,
+} from "./usage.ts";
 import {
   StorageCleanupReport,
   DatabaseReclaimError,
@@ -598,6 +605,7 @@ import {
   ListTextGeneratorModelsInput,
   ListTextGeneratorModelsResult,
   TextGeneratorError,
+  VerificationGateCommand,
 } from "./settings.ts";
 import {
   WorkflowAnswerInput,
@@ -686,6 +694,7 @@ export const WS_METHODS = {
   workspaceAddTaskFolderRepository: "workspace.addTaskFolderRepository",
   workspaceLayoutCommands: "workspace.layoutCommands",
   workspaceApproveLayoutCommands: "workspace.approveLayoutCommands",
+  workspaceSuggestChecks: "workspace.suggestChecks",
   filesystemGetMetadata: "filesystem.getMetadata",
   agentSessionsScan: "agentSessions.scan",
   agentSessionsImport: "agentSessions.import",
@@ -887,6 +896,7 @@ export const WS_METHODS = {
   serverReportClientActivity: "server.reportClientActivity",
   serverGetUsageSummary: "server.getUsageSummary",
   serverRefreshUsageRates: "server.refreshUsageRates",
+  usageFleetAggregate: "server.usage.fleetAggregate",
 
   workflowsSubscribe: "workflows.subscribe",
   workflowsCounts: "workflows.counts",
@@ -1840,6 +1850,134 @@ const WsServerRefreshUsageRatesRpc = Rpc.make(WS_METHODS.serverRefreshUsageRates
   error: EnvironmentAuthorizationError,
 });
 
+export const UsageFleetEnvironmentInput = Schema.Struct({
+  environmentId: EnvironmentId,
+  label: TrimmedNonEmptyString,
+  summary: UsageSummary,
+});
+export type UsageFleetEnvironmentInput = typeof UsageFleetEnvironmentInput.Type;
+
+export const UsageFleetAggregateInput = Schema.Struct({
+  local: Schema.optional(
+    Schema.Struct({
+      environmentId: EnvironmentId,
+      label: Schema.optional(TrimmedNonEmptyString),
+      summary: UsageSummary,
+    }),
+  ),
+  summaryInput: Schema.optional(UsageSummaryInput),
+  localEnvironmentId: Schema.optional(EnvironmentId),
+  localLabel: Schema.optional(TrimmedNonEmptyString),
+  remotes: Schema.optional(Schema.Array(UsageFleetEnvironmentInput)),
+});
+export type UsageFleetAggregateInput = typeof UsageFleetAggregateInput.Type;
+
+export const UsageFleetMachineBreakdown = Schema.Struct({
+  environmentId: EnvironmentId,
+  label: TrimmedNonEmptyString,
+  costUsd: Schema.Number,
+  inputTokens: NonNegativeInt,
+  outputTokens: NonNegativeInt,
+  totalTokens: NonNegativeInt,
+  records: NonNegativeInt,
+});
+export type UsageFleetMachineBreakdown = typeof UsageFleetMachineBreakdown.Type;
+
+const UsageFleetProviderPeriodTotals = Schema.Struct({
+  costUsd: Schema.Number,
+  totalTokens: NonNegativeInt,
+});
+
+export const UsageFleetAggregateResult = Schema.Struct({
+  costUsd: Schema.Number,
+  uncachedInputTokens: NonNegativeInt,
+  cachedInputTokens: NonNegativeInt,
+  cacheCreationTokens: NonNegativeInt,
+  outputTokens: NonNegativeInt,
+  reasoningTokens: NonNegativeInt,
+  totalTokens: NonNegativeInt,
+  records: NonNegativeInt,
+  sessions: NonNegativeInt,
+  providers: Schema.Array(
+    Schema.Struct({
+      provider: UsageProviderKind,
+      costUsd: Schema.Number,
+      totalTokens: NonNegativeInt,
+      records: NonNegativeInt,
+      sessions: NonNegativeInt,
+      costShare: Schema.Number,
+      tokenShare: Schema.Number,
+    }),
+  ),
+  models: Schema.Array(
+    Schema.Struct({
+      model: Schema.String,
+      provider: UsageProviderKind,
+      costUsd: Schema.Number,
+      totalTokens: NonNegativeInt,
+      tokens: UsageTokenTotals,
+      records: NonNegativeInt,
+      unpricedRecords: NonNegativeInt,
+      unpricedTokens: Schema.Number,
+      costShare: Schema.Number,
+      tokenShare: Schema.Number,
+    }),
+  ),
+  daily: Schema.Array(
+    Schema.Struct({
+      day: Schema.String,
+      costUsd: Schema.Number,
+      totalTokens: NonNegativeInt,
+      byProvider: Schema.Record(Schema.String, UsageFleetProviderPeriodTotals),
+    }),
+  ),
+  hourly: Schema.Array(
+    Schema.Struct({
+      day: Schema.String,
+      hourStart: Schema.String,
+      costUsd: Schema.Number,
+      totalTokens: NonNegativeInt,
+      byProvider: Schema.Record(Schema.String, UsageFleetProviderPeriodTotals),
+    }),
+  ),
+  costQuality: Schema.Struct({
+    providerReportedShare: Schema.Number,
+    modelPricedShare: Schema.Number,
+    unpricedShare: Schema.Number,
+    cacheSavingsUsd: Schema.Number,
+  }),
+  categoryCost: Schema.Struct({
+    input: Schema.Number,
+    cacheRead: Schema.Number,
+    cacheWrite: Schema.Number,
+    output: Schema.Number,
+    unsplit: Schema.Number,
+  }),
+  speedCost: Schema.Struct({
+    standard: Schema.Number,
+    fast: Schema.Number,
+    ultrafast: Schema.Number,
+    premium: Schema.Number,
+  }),
+  duplicateSources: Schema.Array(Schema.String),
+  contributingEnvironments: Schema.Array(EnvironmentId),
+  contractMismatches: Schema.Array(
+    Schema.Struct({
+      environmentId: EnvironmentId,
+      direction: Schema.Literals(["serverBehind", "clientBehind"]),
+      contractVersion: Schema.Number,
+    }),
+  ),
+  machines: Schema.Array(UsageFleetMachineBreakdown),
+});
+export type UsageFleetAggregateResult = typeof UsageFleetAggregateResult.Type;
+
+const WsUsageFleetAggregateRpc = Rpc.make(WS_METHODS.usageFleetAggregate, {
+  payload: UsageFleetAggregateInput,
+  success: UsageFleetAggregateResult,
+  error: Schema.Union([EnvironmentAuthorizationError, UsageReadError]),
+});
+
 const WsServerSignalProcessRpc = Rpc.make(WS_METHODS.serverSignalProcess, {
   payload: ServerSignalProcessInput,
   success: ServerSignalProcessResult,
@@ -2411,6 +2549,22 @@ const WsWorkspaceApproveLayoutCommandsRpc = Rpc.make(WS_METHODS.workspaceApprove
   payload: WorkspaceApproveLayoutCommandsInput,
   success: WorkspaceLayoutCommandsResult,
   error: Schema.Union([TaskFolderError, EnvironmentAuthorizationError]),
+});
+
+export const WorkspaceSuggestChecksInput = Schema.Struct({
+  cwd: TrimmedNonEmptyString.check(Schema.isMaxLength(512)),
+});
+export type WorkspaceSuggestChecksInput = typeof WorkspaceSuggestChecksInput.Type;
+
+export const WorkspaceSuggestChecksResult = Schema.Struct({
+  gates: Schema.Array(VerificationGateCommand),
+});
+export type WorkspaceSuggestChecksResult = typeof WorkspaceSuggestChecksResult.Type;
+
+const WsWorkspaceSuggestChecksRpc = Rpc.make(WS_METHODS.workspaceSuggestChecks, {
+  payload: WorkspaceSuggestChecksInput,
+  success: WorkspaceSuggestChecksResult,
+  error: EnvironmentAuthorizationError,
 });
 
 const WsAgentSessionsScanRpc = Rpc.make(WS_METHODS.agentSessionsScan, {
@@ -3253,6 +3407,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerPrepareTriageRpc,
   WsServerGetUsageSummaryRpc,
   WsServerRefreshUsageRatesRpc,
+  WsUsageFleetAggregateRpc,
   WsServerSignalProcessRpc,
   WsWorkflowsSubscribeRpc,
   WsWorkflowsCountsRpc,
@@ -3408,6 +3563,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkspaceAddTaskFolderRepositoryRpc,
   WsWorkspaceLayoutCommandsRpc,
   WsWorkspaceApproveLayoutCommandsRpc,
+  WsWorkspaceSuggestChecksRpc,
   WsFilesystemGetMetadataRpc,
   WsAgentSessionsScanRpc,
   WsAgentSessionsImportRpc,

@@ -1,5 +1,6 @@
 use tauri::Theme;
 
+#[cfg(any(target_os = "macos", test))]
 pub fn backdrop_needs_native_vibrancy(style: &str) -> bool {
     matches!(style, "macos-glass" | "macos-hud")
 }

@@ -4,11 +4,13 @@ import {
   CalendarError,
   ClipboardHandoffError,
   EmailGatewayError,
+  EnvironmentId,
   GitCommandError,
   OrchestrationDispatchCommandError,
   PrivacyFirewallError,
   ProactivePredictionError,
   SkillForgeError,
+  USAGE_CONTRACT_VERSION,
   WhatsAppBotError,
 } from "@t3tools/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
@@ -337,6 +339,9 @@ import {
   sameUsageLimitCommandCoverage,
   withUsageLimitsCommands,
 } from "@t3tools/shared/usageLimits";
+import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+import { mergeUsage, type EnvironmentUsage } from "@t3tools/shared/usageMerge";
+import { suggestVerificationGatesFromFiles } from "@t3tools/shared/verificationGates";
 import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
 import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
@@ -344,6 +349,13 @@ import { requestUrl } from "./requestUrl.ts";
 
 const CONFIG_DISCOVERY_TIMEOUT = Duration.seconds(5);
 const isProviderUploadFeedbackError = Schema.is(ProviderUploadFeedbackError);
+const decodePackageJsonScripts = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      scripts: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+    }),
+  ),
+);
 
 const resolveDiscoveryForConfig = <A, E, R>(
   discovery: Effect.Effect<A, E, R>,
@@ -3627,6 +3639,86 @@ export const layerWsRpc = (
           resourceTelemetry.readHistory(input),
         [WS_METHODS.serverGetUsageSummary]: (input) => usage.readSummary(input),
         [WS_METHODS.serverRefreshUsageRates]: (_input) => usage.refreshRates,
+        [WS_METHODS.usageFleetAggregate]: Effect.fnUntraced(function* (input) {
+          const descriptor = yield* serverEnvironment.getDescriptor.pipe(
+            Effect.orElseSucceed(() => null),
+          );
+          const fleetInput: UsageService.FleetUsageInput = {
+            ...(input.local !== undefined ? { local: input.local } : {}),
+            ...(input.summaryInput !== undefined ? { summaryInput: input.summaryInput } : {}),
+            localEnvironmentId:
+              input.localEnvironmentId ?? descriptor?.environmentId ?? EnvironmentId.make("local"),
+            localLabel: input.localLabel ?? descriptor?.label ?? "Local",
+            remotes: input.remotes ?? [],
+          };
+          const aggregated = yield* usage.aggregateFleetUsage !== undefined
+            ? usage.aggregateFleetUsage(fleetInput)
+            : Effect.gen(function* () {
+                const localEntry: EnvironmentUsage | undefined =
+                  fleetInput.local !== undefined
+                    ? {
+                        environmentId: fleetInput.local.environmentId,
+                        label: fleetInput.local.label ?? fleetInput.local.environmentId,
+                        summary: fleetInput.local.summary,
+                      }
+                    : fleetInput.summaryInput !== undefined
+                      ? {
+                          environmentId:
+                            fleetInput.localEnvironmentId ?? EnvironmentId.make("local"),
+                          label: fleetInput.localLabel ?? "Local",
+                          summary: yield* usage.readSummary(fleetInput.summaryInput),
+                        }
+                      : undefined;
+                const environments: ReadonlyArray<EnvironmentUsage> = [
+                  ...(localEntry === undefined ? [] : [localEntry]),
+                  ...fleetInput.remotes,
+                ];
+                const merged = mergeUsage(environments, USAGE_CONTRACT_VERSION);
+                return {
+                  ...merged,
+                  machines: environments.map((entry) => {
+                    let costUsd = 0;
+                    let inputTokens = 0;
+                    let outputTokens = 0;
+                    let records = 0;
+                    for (const bucket of entry.summary.buckets) {
+                      costUsd += bucket.costUsd;
+                      inputTokens +=
+                        bucket.totals.uncachedInputTokens +
+                        bucket.totals.cachedInputTokens +
+                        bucket.totals.cacheCreationTokens;
+                      outputTokens += bucket.totals.outputTokens;
+                      records += bucket.records;
+                    }
+                    return {
+                      environmentId: entry.environmentId,
+                      label: entry.label,
+                      costUsd,
+                      inputTokens,
+                      outputTokens,
+                      totalTokens: inputTokens + outputTokens,
+                      records,
+                    };
+                  }),
+                };
+              });
+          return {
+            ...aggregated,
+            daily: aggregated.daily.map((entry) => ({
+              day: entry.day,
+              costUsd: entry.costUsd,
+              totalTokens: entry.totalTokens,
+              byProvider: Object.fromEntries(entry.byProvider),
+            })),
+            hourly: aggregated.hourly.map((entry) => ({
+              day: entry.day,
+              hourStart: entry.hourStart,
+              costUsd: entry.costUsd,
+              totalTokens: entry.totalTokens,
+              byProvider: Object.fromEntries(entry.byProvider),
+            })),
+          };
+        }),
         [WS_METHODS.serverRetryResourceTelemetry]: (_input) => resourceTelemetry.retry,
         [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),
         [WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),
@@ -3968,6 +4060,68 @@ export const layerWsRpc = (
               layoutCommandApprovalWrites.set({ projectId: input.projectId, ...approval }),
             { discard: true },
           ).pipe(Effect.andThen(taskFolders.layoutCommands(input.projectId))),
+        [WS_METHODS.workspaceSuggestChecks]: Effect.fnUntraced(function* (input) {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const homeDir = yield* HostProcess.HomeDirectory;
+          const resolvedRoot = path.resolve(expandHomePath(input.cwd.trim(), homeDir));
+          const realRoot = yield* fileSystem
+            .realPath(resolvedRoot)
+            .pipe(Effect.catchCause(() => Effect.succeed(null)));
+          if (realRoot === null) {
+            return { gates: [] };
+          }
+          const rootStat = yield* fileSystem
+            .stat(realRoot)
+            .pipe(Effect.catchCause(() => Effect.succeed(null)));
+          if (rootStat === null || rootStat.type !== "Directory") {
+            return { gates: [] };
+          }
+          const rootFileNames = yield* fileSystem
+            .readDirectory(realRoot)
+            .pipe(Effect.catchCause(() => Effect.succeed(null)));
+          if (rootFileNames === null) {
+            return { gates: [] };
+          }
+          let packageJsonScripts: Record<string, string> | undefined;
+          if (rootFileNames.includes("package.json")) {
+            const pkgPath = path.join(realRoot, "package.json");
+            const realPkgPath = yield* fileSystem
+              .realPath(pkgPath)
+              .pipe(Effect.catchCause(() => Effect.succeed(null)));
+            const rel = realPkgPath === null ? null : path.relative(realRoot, realPkgPath);
+            const insideRoot =
+              rel !== null &&
+              rel !== ".." &&
+              !rel.startsWith(`..${path.sep}`) &&
+              !path.isAbsolute(rel);
+            if (insideRoot && realPkgPath !== null) {
+              const pkgStat = yield* fileSystem
+                .stat(realPkgPath)
+                .pipe(Effect.catchCause(() => Effect.succeed(null)));
+              if (pkgStat !== null && pkgStat.type === "File" && pkgStat.size <= 512 * 1024) {
+                const pkgRaw = yield* fileSystem
+                  .readFileString(realPkgPath)
+                  .pipe(Effect.catchCause(() => Effect.succeed(null)));
+                if (pkgRaw !== null) {
+                  const decoded = yield* decodePackageJsonScripts(pkgRaw).pipe(Effect.option);
+                  if (Option.isSome(decoded) && decoded.value.scripts !== undefined) {
+                    const scripts: Record<string, string> = {};
+                    for (const [key, value] of Object.entries(decoded.value.scripts)) {
+                      if (typeof value === "string") {
+                        scripts[key] = value;
+                      }
+                    }
+                    packageJsonScripts = scripts;
+                  }
+                }
+              }
+            }
+          }
+          return {
+            gates: [...suggestVerificationGatesFromFiles(rootFileNames, packageJsonScripts)],
+          };
+        }),
         [WS_METHODS.attachmentsCreateUploadUrl]: (input) => issueAttachmentUploadUrl(input),
         [WS_METHODS.attachmentsDelete]: (input) => deletePendingAttachment(input.attachmentId),
         [WS_METHODS.agentSessionsScan]: () => agentSessionScanner.scan,

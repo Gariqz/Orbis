@@ -314,7 +314,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     scope: "project-defaults",
     searchTerms: [
       msg(
-        "any local files uncommitted changes edited tracked files ignored env build output cleanup",
+        "any local files uncommitted changes edited tracked files ignored env build output cleanup separate branch copy separate branch copies",
       ),
     ],
   },
@@ -333,7 +333,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [
       msg("Delete worktrees with deleted threads"),
       msg(
-        "disk storage automatic delete deleted archived threads old inactive merged settled unchanged worktrees retention days project inherit off custom",
+        "disk storage automatic delete deleted archived threads old inactive merged settled done unchanged worktrees separate branch copy separate branch copies retention days project inherit off custom",
       ),
     ],
   },
@@ -342,7 +342,11 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: msg("Worktree location"),
     to: "/settings/worktrees",
     scope: "environment-defaults",
-    searchTerms: [msg("worktree location folder directory path drive external disk")],
+    searchTerms: [
+      msg(
+        "worktree location separate branch copy separate branch copies folder directory path drive external disk",
+      ),
+    ],
   },
   {
     id: "storage-artifacts",
@@ -490,7 +494,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/appearance",
     searchTerms: [
       msg(
-        "customize layout sidebar thread row card line branch worktree environment machine project pull request issues terminals agents hide move",
+        "customize layout sidebar thread row card line branch worktree separate branch copy environment machine project pull request issues terminals agents hide move",
       ),
     ],
   },
@@ -701,7 +705,11 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/labs",
     scope: "environment",
     fastWorktreeCheckoutOnly: true,
-    searchTerms: [msg("beta fast worktree checkout clone apfs copy-on-write cache macos speed")],
+    searchTerms: [
+      msg(
+        "beta fast worktree checkout separate branch copy clone apfs copy-on-write cache macos speed",
+      ),
+    ],
   },
   {
     id: "voice-transcription-destination",
@@ -819,9 +827,9 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "auto-settle-inactive-threads",
-    title: msg("Auto-settle inactive threads"),
+    title: msg("Auto-mark inactive threads as done"),
     to: "/settings/threads",
-    searchTerms: [msg("sidebar inactivity days no activity automatically")],
+    searchTerms: [msg("auto-settle settled sidebar inactivity days no activity automatically")],
     requiresThreadAutoSettlement: true,
     scope: "project-defaults",
   },
@@ -830,13 +838,26 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: msg("Compact idle threads"),
     to: "/settings/providers",
     scope: "environment-defaults",
-    searchTerms: [msg("claude context compaction idle cache tokens usage summary resume")],
+    searchTerms: [
+      msg(
+        "claude context compaction idle cache tokens usage summary resume context rot context getting full clean handoff continue in fresh thread",
+      ),
+    ],
   },
   {
     id: "auto-settle-merged-threads",
-    title: msg("Auto-settle merged threads"),
+    title: msg("Auto-mark merged threads as done"),
     to: "/settings/threads",
-    searchTerms: [msg("pull request merge closed automatically sidebar")],
+    searchTerms: [msg("auto-settle settled pull request merge closed automatically sidebar")],
+    requiresThreadAutoSettlement: true,
+    scope: "project-defaults",
+  },
+  {
+    id: "days-before-auto-settle",
+    title: msg("Days of inactivity before marking done"),
+    to: "/settings/threads",
+    targetId: "auto-settle-inactive-threads",
+    searchTerms: [msg("auto-settle settled thread timeout activity sidebar")],
     requiresThreadAutoSettlement: true,
     scope: "project-defaults",
   },
@@ -845,16 +866,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: msg("Keep threads with a PR"),
     to: "/settings/threads",
     targetId: "auto-settle-inactive-threads",
-    searchTerms: [msg("pull request inactivity auto-settle merge close sidebar")],
-    requiresThreadAutoSettlement: true,
-    scope: "project-defaults",
-  },
-  {
-    id: "days-before-auto-settle",
-    title: msg("Days of inactivity before auto-settle"),
-    to: "/settings/threads",
-    targetId: "auto-settle-inactive-threads",
-    searchTerms: [msg("thread timeout activity sidebar")],
+    searchTerms: [msg("pull request inactivity auto-settle settled done merge close sidebar")],
     requiresThreadAutoSettlement: true,
     scope: "project-defaults",
   },
@@ -996,21 +1008,27 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: msg("New threads"),
     to: "/settings/threads",
     scope: "project-defaults",
-    searchTerms: [msg("default workspace mode draft local worktree")],
+    searchTerms: [msg("default workspace mode draft local worktree separate branch copy")],
   },
   {
     id: "worktree-submodules",
     title: msg("Submodules"),
     to: "/settings/worktrees",
     scope: "project-defaults",
-    searchTerms: [msg("git submodule init recursive top-level none worktree t3.json")],
+    searchTerms: [
+      msg("git submodule init recursive top-level none worktree separate branch copy t3.json"),
+    ],
   },
   {
     id: "start-from-origin",
     title: msg("Start from remote"),
     to: "/settings/worktrees",
     scope: "project-defaults",
-    searchTerms: [msg("new worktrees start remote origin latest fetched branch local")],
+    searchTerms: [
+      msg(
+        "new worktrees separate branch copy separate branch copies start remote origin latest fetched branch local",
+      ),
+    ],
   },
   {
     id: "add-project-starts-in",
@@ -1233,28 +1251,30 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/agent-roles",
     searchTerms: [
       msg(
-        "subagents team custom roles architect coder reviewer researcher tester model selection orchestrator",
+        "subagents team custom roles architect coder reviewer researcher tester model selection orchestrator worktree separate branch copy",
       ),
     ],
     providerSettingsOnly: true,
   },
   {
     id: "harness-setup-wizard",
-    title: msg("Agent setup wizard"),
+    title: msg("Safety & check presets"),
     to: "/settings/agent-roles",
-    searchTerms: [msg("harness setup wizard starter team onboarding preset packs")],
+    searchTerms: [
+      msg("harness quick setup agent setup wizard starter team onboarding preset packs"),
+    ],
     providerSettingsOnly: true,
   },
   {
     id: "harness-packs",
     title: msg("Harness packs"),
     to: "/settings/agent-roles",
-    searchTerms: [msg("harness packs import export team bundle roles")],
+    searchTerms: [msg("harness packs starter packs import export team bundle roles")],
     providerSettingsOnly: true,
   },
   {
     id: "verification-gates",
-    title: msg("Verification gates"),
+    title: msg("Project checks"),
     to: "/settings/agent-roles",
     searchTerms: [
       msg("verification gates guardrails check commands tests lint http assertion visual diff"),
@@ -1263,11 +1283,11 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "autonomy-policy",
-    title: msg("Autonomy policy & guardrails"),
+    title: msg("Permissions & guardrails"),
     to: "/settings/agent-roles",
     searchTerms: [
       msg(
-        "autonomy policy guardrails deny command patterns ask patterns restrict workspace writes block private network http",
+        "autonomy policy guardrails permissions deny command patterns ask patterns restrict workspace writes block private network http",
       ),
     ],
     providerSettingsOnly: true,
@@ -1301,7 +1321,9 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "task-backlog",
     title: msg("Overnight task backlog"),
     to: "/settings/agent-roles",
-    searchTerms: [msg("task backlog overnight queue priority worktree background tasks")],
+    searchTerms: [
+      msg("task backlog overnight queue priority worktree separate branch copy background tasks"),
+    ],
     providerSettingsOnly: true,
   },
   {
@@ -1492,7 +1514,11 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "worktree-branch-naming",
     title: msg("Worktree branch naming"),
     to: "/settings/worktrees",
-    searchTerms: [msg("static semantic prefix custom prompt instructions feat fix refactor chore")],
+    searchTerms: [
+      msg(
+        "worktree separate branch copy static semantic prefix custom prompt instructions feat fix refactor chore",
+      ),
+    ],
     environmentOnly: true,
     scope: "project-defaults",
   },
@@ -1558,7 +1584,11 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: msg("Actions"),
     to: "/settings/projects",
     scope: "project-defaults",
-    searchTerms: [msg("commands scripts setup run dev server checkout worktree t3.json import")],
+    searchTerms: [
+      msg(
+        "commands scripts setup run dev server checkout worktree separate branch copy t3.json import",
+      ),
+    ],
   },
   {
     id: "project-repositories",

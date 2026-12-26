@@ -74,8 +74,8 @@ describe("CredentialProxyService & gitAskPassShim", () => {
     () =>
       Effect.gen(function* () {
         const proxy = yield* CredentialProxyService.CredentialProxyService;
-        assert.match(proxy.url, /^http:\/\/127\.0\.0\.1:\d+$/u);
-        assert.isAbove(proxy.port, 0);
+        assert.isNull(proxy.url);
+        assert.isNull(proxy.port);
 
         const fakeSecret = "ghp_fake_orbis_secret_token_987654321";
         const lease = yield* proxy.issueLease({
@@ -85,7 +85,10 @@ describe("CredentialProxyService & gitAskPassShim", () => {
           secret: fakeSecret,
         });
 
+        assert.match(lease.proxyUrl, /^http:\/\/127\.0\.0\.1:\d+$/u);
         assert.strictEqual(lease.proxyUrl, proxy.url);
+        assert.isNotNull(proxy.port);
+        assert.isAbove(proxy.port!, 0);
         assert.deepStrictEqual(lease.allowedHosts, ["github.com", "gitlab.example.com"]);
         assert.isTrue(Buffer.from(lease.token, "base64url").length === 32);
         assert.notInclude(JSON.stringify(lease), fakeSecret);
@@ -214,13 +217,21 @@ describe("CredentialProxyService & gitAskPassShim", () => {
         secret: "fake-expiring-token",
         ttlMs: 60_000,
       });
-      assert.strictEqual(yield* proxy.activeLeaseCount(), 1);
+      // Keep a longer-lived lease active so the proxy stays bound when probing the expired lease.
+      const keepAliveLease = yield* proxy.issueLease({
+        turnId: "turn-keepalive",
+        allowedHosts: ["github.com"],
+        secret: "fake-keepalive-token",
+        ttlMs: 120_000,
+      });
+      const boundPort = proxy.port!;
+      assert.strictEqual(yield* proxy.activeLeaseCount(), 2);
 
       yield* TestClock.adjust(Duration.millis(60_000));
-      assert.strictEqual(yield* proxy.activeLeaseCount(), 0);
+      assert.strictEqual(yield* proxy.activeLeaseCount(), 1);
 
       const expiredResponse = yield* Effect.promise(() =>
-        fetch(`${proxy.url}/git-credentials`, {
+        fetch(`${lease.proxyUrl}/git-credentials`, {
           method: "POST",
           headers: {
             authorization: `Bearer ${lease.token}`,
@@ -230,6 +241,13 @@ describe("CredentialProxyService & gitAskPassShim", () => {
         }),
       );
       assert.strictEqual(expiredResponse.status, 401);
+
+      // Once the final lease expires and is pruned, the loopback listener closes.
+      yield* TestClock.adjust(Duration.millis(60_000));
+      assert.strictEqual(yield* proxy.activeLeaseCount(), 0);
+      assert.isNull(proxy.url);
+      assert.isNull(proxy.port);
+      assert.isTrue(keepAliveLease.proxyUrl.endsWith(`:${boundPort}`));
     }).pipe(Effect.provide(CredentialProxyService.layer)),
   );
 
@@ -403,8 +421,10 @@ describe("CredentialProxyService & gitAskPassShim", () => {
       );
       assert.strictEqual(stillValid.status, 200);
 
+      const selfRevokeUrl = proxy.url!;
+      const selfRevokePort = proxy.port!;
       const selfRevoke = yield* Effect.promise(() =>
-        fetch(`${proxy.url}/revoke`, {
+        fetch(`${selfRevokeUrl}/revoke`, {
           method: "POST",
           headers: {
             authorization: `Bearer ${leaseB.token}`,
@@ -413,18 +433,9 @@ describe("CredentialProxyService & gitAskPassShim", () => {
       );
       assert.strictEqual(selfRevoke.status, 200);
       assert.strictEqual(yield* proxy.activeLeaseCount(), 0);
-
-      const afterSelfRevoke = yield* Effect.promise(() =>
-        fetch(`${proxy.url}/git-credentials`, {
-          method: "POST",
-          headers: {
-            authorization: `Bearer ${leaseB.token}`,
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({ url: "https://github.com/org/repo.git" }),
-        }),
-      );
-      assert.strictEqual(afterSelfRevoke.status, 401);
+      assert.isNull(proxy.url);
+      assert.isNull(proxy.port);
+      assert.isFalse(yield* Effect.promise(() => canConnectLoopbackPort(selfRevokePort)));
     }).pipe(Effect.provide(liveProxyLayer)),
   );
 
@@ -435,12 +446,14 @@ describe("CredentialProxyService & gitAskPassShim", () => {
       yield* Effect.scoped(
         Effect.gen(function* () {
           const proxy = yield* CredentialProxyService.CredentialProxyService;
-          capturedPort = proxy.port;
+          assert.isNull(proxy.port);
+          assert.isNull(proxy.url);
           yield* proxy.issueLease({
             turnId: "turn-scope",
             allowedHosts: ["github.com"],
             secret: "fake-scope-secret",
           });
+          capturedPort = proxy.port!;
           assert.isTrue(yield* Effect.promise(() => canConnectLoopbackPort(capturedPort)));
         }).pipe(Effect.provide(CredentialProxyService.layer)),
       );
@@ -448,6 +461,61 @@ describe("CredentialProxyService & gitAskPassShim", () => {
       assert.isAbove(capturedPort, 0);
       assert.isFalse(yield* Effect.promise(() => canConnectLoopbackPort(capturedPort)));
     }),
+  );
+
+  it.live(
+    "does not bind a TCP port on layer initialization, shares a single listener across concurrent issueLease calls, and closes when all leases are revoked",
+    () =>
+      Effect.gen(function* () {
+        const proxy = yield* CredentialProxyService.CredentialProxyService;
+        assert.isNull(proxy.url);
+        assert.isNull(proxy.port);
+        assert.isNull(yield* proxy.getProxyUrl());
+
+        // Concurrent issueLease calls share one bound loopback listener via single-flight lock.
+        const [lease1, lease2] = yield* Effect.all(
+          [
+            proxy.issueLease({
+              turnId: "turn-concurrent",
+              allowedHosts: ["github.com"],
+              secret: "fake-concurrent-1",
+            }),
+            proxy.issueLease({
+              turnId: "turn-concurrent",
+              allowedHosts: ["gitlab.com"],
+              secret: "fake-concurrent-2",
+            }),
+          ],
+          { concurrency: "unbounded" },
+        );
+
+        assert.strictEqual(lease1.proxyUrl, lease2.proxyUrl);
+        const boundPort = proxy.port!;
+        assert.isAbove(boundPort, 0);
+        assert.isTrue(yield* Effect.promise(() => canConnectLoopbackPort(boundPort)));
+
+        // Revoking one lease keeps the listener bound for the remaining lease.
+        assert.isTrue(yield* proxy.revokeLease(lease1.leaseId));
+        assert.strictEqual(proxy.port, boundPort);
+        assert.isTrue(yield* Effect.promise(() => canConnectLoopbackPort(boundPort)));
+
+        // Revoking the final lease closes the TCP listener cleanly.
+        assert.isTrue(yield* proxy.revokeLease(lease2.leaseId));
+        assert.isNull(proxy.url);
+        assert.isNull(proxy.port);
+        assert.isNull(yield* proxy.getProxyUrl());
+        assert.isFalse(yield* Effect.promise(() => canConnectLoopbackPort(boundPort)));
+
+        // Subsequent issueLease rebinds cleanly on demand.
+        const lease3 = yield* proxy.issueLease({
+          turnId: "turn-rebind",
+          allowedHosts: ["github.com"],
+          secret: "fake-rebind",
+        });
+        assert.isNotNull(proxy.port);
+        assert.strictEqual(lease3.proxyUrl, proxy.url);
+        assert.isTrue(yield* Effect.promise(() => canConnectLoopbackPort(proxy.port!)));
+      }).pipe(Effect.provide(liveProxyLayer)),
   );
 
   it.live(
@@ -505,13 +573,13 @@ describe("CredentialProxyService & gitAskPassShim", () => {
         yield* Effect.scoped(
           Effect.gen(function* () {
             const shim = yield* acquireGitAskPassShim({
-              proxyUrl: proxy.url,
+              proxyUrl: lease.proxyUrl,
               leaseToken: lease.token,
             });
             shimDir = shim.directory;
 
             assert.strictEqual(shim.env.GIT_TERMINAL_PROMPT, "0");
-            assert.strictEqual(shim.env.ORBIS_CRED_PROXY_URL, proxy.url);
+            assert.strictEqual(shim.env.ORBIS_CRED_PROXY_URL, lease.proxyUrl);
             assert.strictEqual(shim.env.ORBIS_CRED_PROXY_LEASE_TOKEN, lease.token);
             assert.notInclude(JSON.stringify(shim.env), fakeToken);
 

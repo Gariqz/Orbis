@@ -2,7 +2,7 @@ import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { useAtomValue } from "@effect/atom-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { Atom } from "effect/reactivity";
-import { useGT } from "gt-react";
+import { T, useGT } from "gt-react";
 import { useEffect, useState } from "react";
 
 import {
@@ -176,9 +176,39 @@ export function FirstRunGate({
     return children;
   }
   if (decision !== "app") {
-    return stalled ? <FirstRunRecovery reason="connection" /> : null;
+    return stalled ? <FirstRunRecovery reason="connection" /> : <FirstRunBootSkeleton />;
   }
   return children;
+}
+
+function FirstRunBootSkeleton() {
+  const gt = useGT();
+  return (
+    <main
+      className="flex h-dvh min-h-0 items-center justify-center bg-background px-6 text-foreground"
+      aria-busy="true"
+      aria-label={gt`Loading Orbis`}
+    >
+      <div className="flex w-full max-w-xs flex-col items-center rounded-xl border border-border/50 bg-card/30 px-6 py-7 text-center">
+        <div
+          aria-hidden="true"
+          className="flex size-9 items-center justify-center rounded-lg border border-border/60 bg-muted/40 text-muted-foreground/80"
+        >
+          <svg viewBox="0 0 24 24" fill="none" className="size-4">
+            <circle cx="12" cy="12" r="7.5" stroke="currentColor" strokeWidth="1.75" />
+            <circle cx="12" cy="12" r="2.25" fill="currentColor" />
+          </svg>
+        </div>
+        <div aria-hidden="true" className="mt-4 flex w-full flex-col items-center gap-2">
+          <div className="h-2.5 w-28 rounded-full bg-muted/70" />
+          <div className="h-2 w-40 rounded-full bg-muted/45" />
+        </div>
+        <p className="mt-3 text-xs text-muted-foreground">
+          <T>Loading Orbis…</T>
+        </p>
+      </div>
+    </main>
+  );
 }
 
 function FirstRunRecovery({

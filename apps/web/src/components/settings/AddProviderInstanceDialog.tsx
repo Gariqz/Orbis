@@ -16,18 +16,22 @@ import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
 import {
   type AcpRegistrySearchAgent,
   AuthProvidersManageScope,
+  AuthSettingsWriteScope,
   ProviderInstanceId,
   ProviderDriverKind,
   type EnvironmentId,
   type ProviderInstanceConfig,
   type ProviderInstanceEnvironmentVariable,
+  type TextGeneratorConfig,
   isManagedDriverAllowed,
 } from "@t3tools/contracts";
 
 import {
   useEnvironmentSettings,
   usePersistEnvironmentProviderInstanceMutation,
+  useUpdateEnvironmentSettings,
 } from "../../hooks/useSettings";
+import { nextTextGeneratorId, rereadTextGeneratorModels } from "../../textGenerators";
 
 import { cn } from "../../lib/utils";
 import { normalizeProviderAccentColor } from "../../providerInstances";
@@ -76,6 +80,7 @@ const DRIVER_OPTIONS = providerClients.definitions.filter(
 const FEATURED_DRIVER_OPTIONS = DRIVER_OPTIONS.filter((option) => option.featured !== false);
 const MORE_DRIVER_OPTIONS = DRIVER_OPTIONS.filter((option) => option.featured === false);
 const EMPTY_CONFIG_DRAFT: Record<string, unknown> = {};
+const OLLAMA_PRESET_BASE_URL = "http://127.0.0.1:11434/v1";
 function validateInstanceId(
   id: string,
   existing: ReadonlySet<string>,
@@ -168,7 +173,9 @@ export function AddProviderInstanceDialog({
   const settings = useEnvironmentSettings(environmentId);
   const secretSources = useSecretSources(environmentId);
   const persistProviderInstance = usePersistEnvironmentProviderInstanceMutation(environmentId);
+  const updateSettings = useUpdateEnvironmentSettings(environmentId);
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
 
   const [wizardStep, setWizardStep] = useState(0);
   const [addingChatGptAccount, setAddingChatGptAccount] = useState(false);
@@ -198,7 +205,14 @@ export function AddProviderInstanceDialog({
   const [configByDriver, setConfigByDriver] = useState<Record<string, Record<string, unknown>>>({});
   const [hasAttemptedSubmit, setHasAttemptedSubmit] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [isSavingOllama, setIsSavingOllama] = useState(false);
   const [createdInstanceId, setCreatedInstanceId] = useState<ProviderInstanceId | null>(null);
+
+  const isOllamaConfigured = Object.values(settings.textGenerators ?? {}).some(
+    (entry) =>
+      entry.enabled &&
+      (entry.baseUrl === OLLAMA_PRESET_BASE_URL || entry.baseUrl.includes("11434")),
+  );
 
   // Reserve Codex/Claude default ids because they run before configuration; other unconfigured slots are
   // available.
@@ -381,6 +395,44 @@ export function AddProviderInstanceDialog({
   // A policy that owns this driver's launch settings also rules out ChatGPT's own runtime.
   const driverLocks = managedInstanceLocks(managedPolicy, driver, m);
 
+  const handleAddOllamaPreset = () => {
+    if (isSaving || isSavingOllama || isPreparingRegistryAgent || !canWriteSettings) return;
+    const id = nextTextGeneratorId(
+      "ollama",
+      {
+        providerInstances: settings.providerInstances ?? {},
+        textGenerators: settings.textGenerators ?? {},
+      },
+      [],
+    );
+    const nextConfig: TextGeneratorConfig = {
+      kind: "openaiCompatible",
+      label: gt`Ollama (Local, Free)`,
+      baseUrl: OLLAMA_PRESET_BASE_URL,
+      apiKey: "",
+      enabled: true,
+    };
+    setIsSavingOllama(true);
+    updateSettings(
+      { textGenerators: { [id]: nextConfig } },
+      {
+        onSaved: () => {
+          rereadTextGeneratorModels(environmentId, id);
+          setIsSavingOllama(false);
+          toastManager.add({
+            type: "success",
+            title: gt`Ollama added`,
+            description: gt`Connected Ollama (Local, Free) at ${{ url: OLLAMA_PRESET_BASE_URL }}.`,
+          });
+          onOpenChange(false);
+        },
+        onFailed: () => {
+          setIsSavingOllama(false);
+        },
+      },
+    );
+  };
+
   const handleSave = async () => {
     if (!readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
     if (isSaving || createdInstanceId) return;
@@ -509,6 +561,55 @@ export function AddProviderInstanceDialog({
                   aria-labelledby="add-instance-driver-label"
                 />
                 <MultipleAccountsNote environmentId={environmentId} driver={driver} />
+                <div className="mt-2 rounded-lg border border-border/70 bg-card/50 px-3 py-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <ProviderInstanceIcon
+                        driverKind={ProviderDriverKind.make("ollama")}
+                        displayName="Ollama"
+                        badgeContent="none"
+                        iconClassName="size-4"
+                      />
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-sm font-medium text-foreground">
+                            <T>Ollama (Local, Free)</T>
+                          </span>
+                          {isOllamaConfigured ? (
+                            <Badge variant="success" size="sm">
+                              <CheckIcon aria-hidden />
+                              <T>Configured</T>
+                            </Badge>
+                          ) : (
+                            <Badge variant="secondary" size="sm">
+                              <T>No API key</T>
+                            </Badge>
+                          )}
+                        </div>
+                        <p className="mt-0.5 truncate font-mono text-2xs text-muted-foreground">
+                          {OLLAMA_PRESET_BASE_URL}
+                        </p>
+                      </div>
+                    </div>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      disabled={
+                        isSaving || isSavingOllama || isPreparingRegistryAgent || !canWriteSettings
+                      }
+                      onClick={handleAddOllamaPreset}
+                    >
+                      {isSavingOllama ? (
+                        <T>Adding…</T>
+                      ) : isOllamaConfigured ? (
+                        <T>Add another</T>
+                      ) : (
+                        <T>Add preset</T>
+                      )}
+                    </Button>
+                  </div>
+                </div>
               </div>
 
               {wizardStep === 0 && (moreDriverOptions.length > 0 || acpRegistryAllowed) ? (

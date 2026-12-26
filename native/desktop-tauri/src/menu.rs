@@ -1,18 +1,17 @@
+use serde::{Deserialize, Serialize};
 use tauri::menu::{MenuBuilder, MenuItem, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder};
 use tauri::{AppHandle, Wry};
 
 pub const MENU_ACTION_EVENT: &str = "t3:menu-action";
 pub const TRAY_QUICK_VOICE_CAPTURE_ID: &str = "tray-quick-voice-capture";
-#[cfg_attr(not(test), allow(dead_code))]
 pub const TRAY_FLEET_SUMMARY_ID: &str = "tray-fleet-summary";
-#[cfg_attr(not(test), allow(dead_code))]
 pub const TRAY_FLEET_ACTIVE_ID: &str = "tray-fleet-active";
-#[cfg_attr(not(test), allow(dead_code))]
 pub const TRAY_FLEET_WAITING_ID: &str = "tray-fleet-waiting";
-#[cfg_attr(not(test), allow(dead_code))]
 pub const TRAY_FLEET_REVIEW_ID: &str = "tray-fleet-review";
+pub const TRAY_FLEET_ITEM_ID_PREFIX: &str = "tray-fleet-item-";
+pub const MAX_FLEET_TRAY_THREAD_ITEMS: usize = 6;
+const MAX_FLEET_TRAY_TITLE_CHARS: usize = 48;
 
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct FleetTrayCounts {
     pub active: usize,
@@ -20,7 +19,41 @@ pub struct FleetTrayCounts {
     pub needs_review: usize,
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FleetTrayThreadItem {
+    pub id: String,
+    #[serde(alias = "threadId")]
+    pub thread_id: Option<String>,
+    #[serde(alias = "environmentId")]
+    pub environment_id: Option<String>,
+    pub title: String,
+    #[serde(alias = "status")]
+    pub state: String,
+    pub route: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FleetTrayState {
+    pub active: usize,
+    pub waiting: usize,
+    #[serde(alias = "approvals", alias = "pendingApprovals")]
+    pub needs_review: usize,
+    #[serde(alias = "threads")]
+    pub items: Vec<FleetTrayThreadItem>,
+}
+
+impl FleetTrayState {
+    pub fn counts(&self) -> FleetTrayCounts {
+        FleetTrayCounts {
+            active: self.active,
+            waiting: self.waiting,
+            needs_review: self.needs_review,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FleetTrayItemSpec {
     pub id: &'static str,
@@ -28,7 +61,13 @@ pub struct FleetTrayItemSpec {
     pub enabled: bool,
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FleetTrayThreadSpec {
+    pub id: String,
+    pub label: String,
+    pub route: String,
+}
+
 pub fn format_fleet_tray_label(counts: FleetTrayCounts) -> String {
     let mut segments = Vec::new();
     if counts.active > 0 {
@@ -47,7 +86,6 @@ pub fn format_fleet_tray_label(counts: FleetTrayCounts) -> String {
     }
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn build_fleet_tray_item_specs(counts: FleetTrayCounts) -> Vec<FleetTrayItemSpec> {
     let mut items = vec![FleetTrayItemSpec {
         id: TRAY_FLEET_SUMMARY_ID,
@@ -74,7 +112,86 @@ pub fn build_fleet_tray_item_specs(counts: FleetTrayCounts) -> Vec<FleetTrayItem
     items
 }
 
-#[allow(dead_code)]
+pub fn resolve_fleet_thread_route(
+    item: &FleetTrayThreadItem,
+    fallback_env_id: Option<&str>,
+) -> String {
+    if let Some(route) = item
+        .route
+        .as_deref()
+        .map(str::trim)
+        .filter(|r| r.starts_with('/'))
+    {
+        return route.to_string();
+    }
+    let thread_id = item
+        .thread_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            let raw = item.id.trim();
+            (!raw.is_empty()).then_some(raw)
+        });
+    let env_id = item
+        .environment_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| fallback_env_id.map(str::trim).filter(|s| !s.is_empty()));
+    match (env_id, thread_id) {
+        (Some(env), Some(tid)) => format!("/{env}/{tid}"),
+        _ => "/board".to_string(),
+    }
+}
+
+fn sanitize_tray_title(raw: &str, max_chars: usize) -> String {
+    let cleaned = raw
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let count = cleaned.chars().count();
+    if count == 0 {
+        "Untitled thread".to_string()
+    } else if count <= max_chars {
+        cleaned
+    } else {
+        let prefix: String = cleaned.chars().take(max_chars.saturating_sub(1)).collect();
+        format!("{prefix}…")
+    }
+}
+
+pub fn build_fleet_thread_item_specs(
+    items: &[FleetTrayThreadItem],
+    fallback_env_id: Option<&str>,
+) -> Vec<FleetTrayThreadSpec> {
+    items
+        .iter()
+        .take(MAX_FLEET_TRAY_THREAD_ITEMS)
+        .enumerate()
+        .map(|(idx, item)| {
+            let title = sanitize_tray_title(&item.title, MAX_FLEET_TRAY_TITLE_CHARS);
+            let normalized_state = item.state.trim().to_ascii_lowercase();
+            let suffix = match normalized_state.as_str() {
+                "waiting" | "input" | "waiting-for-input" | "waiting_for_input" => " · waiting",
+                "needs-review" | "needs_review" | "review" | "approval" | "pending-approval" => {
+                    " · review"
+                }
+                "active" | "running" | "working" => " · active",
+                _ => "",
+            };
+            FleetTrayThreadSpec {
+                id: format!("{TRAY_FLEET_ITEM_ID_PREFIX}{idx}"),
+                label: format!("  {title}{suffix}"),
+                route: resolve_fleet_thread_route(item, fallback_env_id),
+            }
+        })
+        .collect()
+}
+
 pub fn build_fleet_tray_items(
     app: &AppHandle,
     counts: FleetTrayCounts,
@@ -87,6 +204,22 @@ pub fn build_fleet_tray_items(
                 .build(app)
         })
         .collect()
+}
+
+pub fn build_fleet_thread_tray_items(
+    app: &AppHandle,
+    items: &[FleetTrayThreadItem],
+    fallback_env_id: Option<&str>,
+) -> tauri::Result<(Vec<MenuItem<Wry>>, Vec<(String, String)>)> {
+    let specs = build_fleet_thread_item_specs(items, fallback_env_id);
+    let mut menu_items = Vec::with_capacity(specs.len());
+    let mut routes = Vec::with_capacity(specs.len());
+    for spec in specs {
+        let item = MenuItemBuilder::with_id(&spec.id, &spec.label).build(app)?;
+        menu_items.push(item);
+        routes.push((spec.id, spec.route));
+    }
+    Ok((menu_items, routes))
 }
 
 pub fn build_quick_voice_capture_tray_item(app: &AppHandle) -> tauri::Result<MenuItem<Wry>> {
@@ -315,5 +448,46 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn fleet_thread_items_resolve_routes_and_sanitize_titles() {
+        let items = vec![
+            FleetTrayThreadItem {
+                id: "t1".to_string(),
+                thread_id: Some("t1".to_string()),
+                environment_id: None,
+                title: "  Fix\nlogin\tbug  ".to_string(),
+                state: "active".to_string(),
+                route: None,
+            },
+            FleetTrayThreadItem {
+                id: "t2".to_string(),
+                thread_id: None,
+                environment_id: Some("env-2".to_string()),
+                title: "Approve deploy".to_string(),
+                state: "needs-review".to_string(),
+                route: Some("/env-2/t2".to_string()),
+            },
+            FleetTrayThreadItem {
+                id: "".to_string(),
+                thread_id: None,
+                environment_id: None,
+                title: "".to_string(),
+                state: "waiting".to_string(),
+                route: None,
+            },
+        ];
+        let specs = build_fleet_thread_item_specs(&items, Some("env-local"));
+        assert_eq!(specs.len(), 3);
+        assert_eq!(specs[0].id, "tray-fleet-item-0");
+        assert_eq!(specs[0].label, "  Fix login bug · active");
+        assert_eq!(specs[0].route, "/env-local/t1");
+        assert_eq!(specs[1].id, "tray-fleet-item-1");
+        assert_eq!(specs[1].label, "  Approve deploy · review");
+        assert_eq!(specs[1].route, "/env-2/t2");
+        assert_eq!(specs[2].id, "tray-fleet-item-2");
+        assert_eq!(specs[2].label, "  Untitled thread · waiting");
+        assert_eq!(specs[2].route, "/board");
     }
 }

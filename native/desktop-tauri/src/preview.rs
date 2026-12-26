@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 pub const MAX_PREVIEW_URL_CHARS: usize = 4096;
-pub const MAX_PREVIEW_WINDOWS: usize = 16;
+pub const MAX_PREVIEW_WINDOWS: usize = 6;
 pub const MAX_PREVIEW_DIAGNOSTIC_ENTRIES: usize = 25;
 pub const MAX_PREVIEW_DIAGNOSTIC_CHARS: usize = 500;
 pub const MAX_PREVIEW_TAB_ID_CHARS: usize = 256;
@@ -91,26 +91,100 @@ pub fn preview_window_label(tab_id: &str) -> String {
     }
 }
 
+pub fn select_lru_eviction_label<'a>(
+    entries: impl IntoIterator<Item = (&'a str, u64)>,
+    exclude_label: &str,
+) -> Option<String> {
+    entries
+        .into_iter()
+        .filter(|(label, _)| *label != exclude_label)
+        .min_by(|(label_a, seq_a), (label_b, seq_b)| {
+            seq_a.cmp(seq_b).then_with(|| label_a.cmp(label_b))
+        })
+        .map(|(label, _)| label.to_string())
+}
+
+#[derive(Debug, Clone)]
+struct RegisteredPreviewWindow {
+    entry: PreviewWindowEntry,
+    last_used_seq: u64,
+}
+
+#[derive(Debug, Default)]
+struct PreviewRegistryState {
+    entries: HashMap<String, RegisteredPreviewWindow>,
+    next_seq: u64,
+}
+
 #[derive(Debug, Default)]
 pub struct PreviewWindowRegistry {
-    inner: Mutex<HashMap<String, PreviewWindowEntry>>,
+    inner: Mutex<PreviewRegistryState>,
 }
 
 impl PreviewWindowRegistry {
     pub fn upsert(&self, entry: PreviewWindowEntry) -> Result<PreviewWindowEntry, String> {
+        self.upsert_with_eviction(entry).map(|(stored, _)| stored)
+    }
+
+    pub fn upsert_with_eviction(
+        &self,
+        entry: PreviewWindowEntry,
+    ) -> Result<(PreviewWindowEntry, Vec<PreviewWindowEntry>), String> {
         let mut guard = self
             .inner
             .lock()
             .map_err(|_| "Preview window registry mutex poisoned".to_string())?;
 
-        if !guard.contains_key(&entry.label) && guard.len() >= MAX_PREVIEW_WINDOWS {
-            return Err(format!(
-                "Maximum number of preview windows ({MAX_PREVIEW_WINDOWS}) reached"
-            ));
+        guard.next_seq = guard.next_seq.saturating_add(1);
+        let seq = guard.next_seq;
+
+        let mut evicted = Vec::new();
+        if !guard.entries.contains_key(&entry.label) {
+            while guard.entries.len() >= MAX_PREVIEW_WINDOWS {
+                let Some(oldest_label) = select_lru_eviction_label(
+                    guard
+                        .entries
+                        .iter()
+                        .map(|(label, reg)| (label.as_str(), reg.last_used_seq)),
+                    &entry.label,
+                ) else {
+                    break;
+                };
+                if let Some(removed) = guard.entries.remove(&oldest_label) {
+                    evicted.push(removed.entry);
+                } else {
+                    break;
+                }
+            }
         }
 
-        guard.insert(entry.label.clone(), entry.clone());
-        Ok(entry)
+        guard.entries.insert(
+            entry.label.clone(),
+            RegisteredPreviewWindow {
+                entry: entry.clone(),
+                last_used_seq: seq,
+            },
+        );
+        Ok((entry, evicted))
+    }
+
+    pub fn touch(&self, tab_id: &str) {
+        let label = preview_window_label(tab_id);
+        self.touch_by_label(&label);
+    }
+
+    pub fn touch_by_label(&self, label: &str) {
+        let Ok(mut guard) = self.inner.lock() else {
+            return;
+        };
+        if !guard.entries.contains_key(label) {
+            return;
+        }
+        guard.next_seq = guard.next_seq.saturating_add(1);
+        let seq = guard.next_seq;
+        if let Some(registered) = guard.entries.get_mut(label) {
+            registered.last_used_seq = seq;
+        }
     }
 
     pub fn remove(&self, tab_id: &str) -> Option<PreviewWindowEntry> {
@@ -122,7 +196,7 @@ impl PreviewWindowRegistry {
         let Ok(mut guard) = self.inner.lock() else {
             return None;
         };
-        guard.remove(label)
+        guard.entries.remove(label).map(|reg| reg.entry)
     }
 
     pub fn get(&self, tab_id: &str) -> Option<PreviewWindowEntry> {
@@ -130,14 +204,31 @@ impl PreviewWindowRegistry {
         let Ok(guard) = self.inner.lock() else {
             return None;
         };
-        guard.get(&label).cloned()
+        guard.entries.get(&label).map(|reg| reg.entry.clone())
     }
 
     pub fn list(&self) -> Vec<PreviewWindowEntry> {
         let Ok(guard) = self.inner.lock() else {
             return Vec::new();
         };
-        let mut entries: Vec<PreviewWindowEntry> = guard.values().cloned().collect();
+        let mut entries: Vec<PreviewWindowEntry> = guard
+            .entries
+            .values()
+            .map(|reg| reg.entry.clone())
+            .collect();
+        entries.sort_by(|a, b| a.label.cmp(&b.label));
+        entries
+    }
+
+    pub fn drain_all(&self) -> Vec<PreviewWindowEntry> {
+        let Ok(mut guard) = self.inner.lock() else {
+            return Vec::new();
+        };
+        let mut entries: Vec<PreviewWindowEntry> = guard
+            .entries
+            .drain()
+            .map(|(_, reg)| reg.entry)
+            .collect();
         entries.sort_by(|a, b| a.label.cmp(&b.label));
         entries
     }
@@ -955,8 +1046,34 @@ mod tests {
     }
 
     #[test]
-    fn registry_crud_and_capacity_enforcement() {
+    fn select_lru_eviction_label_picks_oldest_and_excludes_target() {
+        let empty: [(&str, u64); 0] = [];
+        assert_eq!(select_lru_eviction_label(empty, "preview-new"), None);
+
+        let only_excluded = [("preview-new", 1)];
+        assert_eq!(select_lru_eviction_label(only_excluded, "preview-new"), None);
+
+        let entries = [
+            ("preview-c", 30),
+            ("preview-a", 10),
+            ("preview-b", 20),
+            ("preview-d", 10),
+        ];
+        // Ties on sequence break deterministically by label order.
+        assert_eq!(
+            select_lru_eviction_label(entries, "preview-c").as_deref(),
+            Some("preview-a")
+        );
+        assert_eq!(
+            select_lru_eviction_label(entries, "preview-a").as_deref(),
+            Some("preview-d")
+        );
+    }
+
+    #[test]
+    fn registry_crud_and_lru_eviction() {
         let registry = PreviewWindowRegistry::default();
+        assert_eq!(MAX_PREVIEW_WINDOWS, 6);
 
         for idx in 0..MAX_PREVIEW_WINDOWS {
             let tab_id = format!("tab-{idx}");
@@ -965,36 +1082,59 @@ mod tests {
                 label: preview_window_label(&tab_id),
                 url: format!("http://localhost:{}", 3000 + idx),
             };
-            assert!(registry.upsert(entry).is_ok());
+            let (_, evicted) = registry
+                .upsert_with_eviction(entry)
+                .expect("initial insert should succeed");
+            assert!(evicted.is_empty());
         }
 
         assert_eq!(registry.list().len(), MAX_PREVIEW_WINDOWS);
 
-        // Updating an existing entry succeeds even when full.
+        // Updating/touching tab-0 makes tab-1 the least recently used.
         let updated = PreviewWindowEntry {
             tab_id: "tab-0".to_string(),
             label: preview_window_label("tab-0"),
             url: "http://localhost:4000".to_string(),
         };
-        assert!(registry.upsert(updated).is_ok());
+        let (_, evicted) = registry
+            .upsert_with_eviction(updated)
+            .expect("updating existing entry should succeed");
+        assert!(evicted.is_empty());
         assert_eq!(
             registry.get("tab-0").map(|e| e.url),
             Some("http://localhost:4000".to_string())
         );
 
-        // Adding a new entry past capacity fails.
+        // Touching tab-1 promotes it past tab-2, making tab-2 the oldest inactive entry.
+        registry.touch("tab-1");
+
+        // Adding a 7th entry evicts tab-2 instead of failing.
         let overflow = PreviewWindowEntry {
             tab_id: "tab-overflow".to_string(),
             label: preview_window_label("tab-overflow"),
             url: "http://localhost:9999".to_string(),
         };
-        assert!(registry.upsert(overflow).is_err());
+        let (stored, evicted) = registry
+            .upsert_with_eviction(overflow)
+            .expect("overflow should evict LRU instead of failing");
+        assert_eq!(stored.tab_id, "tab-overflow");
+        assert_eq!(evicted.len(), 1);
+        assert_eq!(evicted[0].tab_id, "tab-2");
+        assert!(registry.get("tab-2").is_none());
+        assert!(registry.get("tab-0").is_some());
+        assert!(registry.get("tab-1").is_some());
+        assert!(registry.get("tab-overflow").is_some());
+        assert_eq!(registry.list().len(), MAX_PREVIEW_WINDOWS);
 
-        // Removing frees a slot.
+        // Removing frees a slot and drain_all clears the rest.
         let removed = registry.remove("tab-0");
         assert!(removed.is_some());
         assert!(registry.get("tab-0").is_none());
         assert_eq!(registry.list().len(), MAX_PREVIEW_WINDOWS - 1);
+
+        let drained = registry.drain_all();
+        assert_eq!(drained.len(), MAX_PREVIEW_WINDOWS - 1);
+        assert!(registry.list().is_empty());
     }
 
     #[test]

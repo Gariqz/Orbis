@@ -101,7 +101,7 @@ const INTERACTION_MODE_LABELS: Record<AgentRoleInteractionMode, Msg | string> = 
 
 const ISOLATION_LABELS: Record<AgentRoleIsolation, Msg | string> = {
   shared: msg({ context: "agent role workspace isolation" })`Shared checkout`,
-  worktree: msg({ context: "agent role workspace isolation" })`Isolated worktree`,
+  worktree: msg({ context: "agent role workspace isolation" })`Separate branch copy`,
 };
 
 type EditingRole =
@@ -294,7 +294,7 @@ function AgentRolesSettings({
 
   const tabs: ReadonlyArray<{ readonly id: AgentRolesTabId; readonly label: string }> = [
     { id: "roles", label: gt`Roles & Packs` },
-    { id: "verification", label: gt`Verification & Guardrails` },
+    { id: "verification", label: gt`Checks & Permissions` },
     { id: "gateways", label: gt`Remote Gateways` },
     { id: "memory", label: gt`Project Memory` },
   ];
@@ -437,7 +437,7 @@ function AgentRolesSettings({
                       ) : null}
                       {role.isolation === "worktree" ? (
                         <Badge variant="outline" size="sm">
-                          <T>Worktree</T>
+                          <T>Separate branch copy</T>
                         </Badge>
                       ) : null}
                     </span>

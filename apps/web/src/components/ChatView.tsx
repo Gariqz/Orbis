@@ -3,10 +3,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { AudioLinesIcon, GaugeIcon } from "lucide-react";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
-import {
-  draftRuntimeModeLimitsInstance,
-  draftSupportedRuntimeModes,
-} from "./chat/runtimeModeConfig";
+import { parseAcceptanceCriteria } from "@t3tools/shared/taskContract";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
@@ -177,7 +174,7 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
-import { isElectron } from "../env";
+import { isElectron, isTauri } from "../env";
 import { useActiveThreadRef } from "../hooks/useActiveThreadRef";
 import { composerRequiresModifier } from "../composer-logic";
 import {
@@ -237,7 +234,6 @@ import {
 } from "./chat/ThreadHandoffBanner";
 import { useDeviceState } from "~/state/device";
 import { BranchToolbar, type BranchToolbarHandle } from "./BranchToolbar";
-import { ComposerContextPermissions } from "./ComposerContextPermissions";
 import { makeWorkspaceFileDropHandlers } from "./chat/workspaceFileDrop";
 import {
   droppedEntriesToBrowserFiles,
@@ -331,6 +327,7 @@ import {
   useThreadHistory,
   useQuietThreadShell,
   useThreadCheckpointSummaries,
+  useThreadShells,
 } from "../state/entities";
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
@@ -506,6 +503,104 @@ type ChatViewProps =
     };
 
 const DismissedFallbackWindowSchema = Schema.NullOr(Schema.String);
+
+const MAX_FLEET_TRAY_THREAD_ITEMS = 6;
+const FLEET_TRAY_ACTIVE_STATUSES = new Set(["preparing", "starting", "running", "queued"]);
+
+type TauriInvokeFn = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
+
+function getTauriInvoke(): TauriInvokeFn | null {
+  if (!isTauri || typeof window === "undefined") return null;
+  const host = window as Window & {
+    readonly __TAURI__?: { readonly core?: { readonly invoke?: TauriInvokeFn } };
+    readonly __TAURI_INTERNALS__?: { readonly invoke?: TauriInvokeFn };
+  };
+  const invoke = host.__TAURI__?.core?.invoke ?? host.__TAURI_INTERNALS__?.invoke;
+  return typeof invoke === "function" ? invoke : null;
+}
+
+interface TauriFleetTrayThreadItem {
+  readonly id: string;
+  readonly threadId: string;
+  readonly environmentId: string;
+  readonly title: string;
+  readonly state: "active" | "waiting" | "needs-review";
+  readonly route: string;
+}
+
+interface TauriFleetTrayState {
+  readonly active: number;
+  readonly waiting: number;
+  readonly needsReview: number;
+  readonly items: ReadonlyArray<TauriFleetTrayThreadItem>;
+}
+
+function buildFleetTrayState(
+  threads: ReturnType<typeof useThreadShells>,
+  activeOverride: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly hasPendingApproval: boolean;
+    readonly hasPendingUserInput: boolean;
+  } | null,
+): TauriFleetTrayState {
+  let active = 0;
+  let waiting = 0;
+  let needsReview = 0;
+  const reviewItems: Array<TauriFleetTrayThreadItem> = [];
+  const waitingItems: Array<TauriFleetTrayThreadItem> = [];
+  const activeItems: Array<TauriFleetTrayThreadItem> = [];
+
+  for (const thread of threads) {
+    if (thread.archivedAt !== null) continue;
+    const isActiveThread =
+      activeOverride !== null &&
+      thread.environmentId === activeOverride.environmentId &&
+      thread.id === activeOverride.threadId;
+    const hasReview =
+      thread.hasPendingApprovals ||
+      thread.hasActionableProposedPlan ||
+      (isActiveThread && activeOverride.hasPendingApproval);
+    const hasWaiting =
+      thread.hasPendingUserInput || (isActiveThread && activeOverride.hasPendingUserInput);
+    const runtimeStatus = thread.runtime?.status ?? null;
+    const isRunning =
+      (runtimeStatus !== null && FLEET_TRAY_ACTIVE_STATUSES.has(runtimeStatus)) ||
+      (thread.latestRun?.status != null && FLEET_TRAY_ACTIVE_STATUSES.has(thread.latestRun.status));
+
+    let state: TauriFleetTrayThreadItem["state"] | null = null;
+    if (hasReview) {
+      needsReview += 1;
+      state = "needs-review";
+    } else if (hasWaiting) {
+      waiting += 1;
+      state = "waiting";
+    } else if (isRunning) {
+      active += 1;
+      state = "active";
+    }
+
+    if (state === null) continue;
+    const item: TauriFleetTrayThreadItem = {
+      id: `${thread.environmentId}:${thread.id}`,
+      threadId: thread.id,
+      environmentId: thread.environmentId,
+      title: thread.title,
+      state,
+      route: `/${thread.environmentId}/${thread.id}`,
+    };
+    if (state === "needs-review") reviewItems.push(item);
+    else if (state === "waiting") waitingItems.push(item);
+    else activeItems.push(item);
+  }
+
+  return {
+    active,
+    waiting,
+    needsReview,
+    items: [...reviewItems, ...waitingItems, ...activeItems].slice(0, MAX_FLEET_TRAY_THREAD_ITEMS),
+  };
+}
 
 const ignoreComposerFocus = () => {};
 
@@ -3379,6 +3474,19 @@ export default function ChatView(props: ChatViewProps) {
   const sendPreviewAnnotationStable = useStableCallback(sendPreviewAnnotation);
   const onComposerResumeStable = useStableCallback(onResume);
   const onComposerCompactContextStable = useStableCallback(onCompactContext);
+  const selectStarterPrompt = (starterPrompt: string) => {
+    setComposerDraftPrompt(composerDraftTarget, starterPrompt);
+    promptRef.current = starterPrompt;
+    composerRef.current?.resetCursorState({
+      prompt: starterPrompt,
+      cursor: starterPrompt.length,
+    });
+    requestAnimationFrame(() => {
+      composerRef.current?.focusAtEnd();
+    });
+  };
+  const selectStarterPromptStable = useStableCallback(selectStarterPrompt);
+
   const dispatchHarnessPrompt = (
     text: string,
     overrides?: {
@@ -3842,6 +3950,44 @@ export default function ChatView(props: ChatViewProps) {
     runShellCommand: runSideChatShellCommandStable,
   };
 
+  const fleetThreadShells = useThreadShells(isTauri && !embedded);
+  const lastSentFleetPayloadRef = useRef<string | null>(null);
+  const serializedFleetPayload =
+    isTauri && !embedded
+      ? JSON.stringify(
+          buildFleetTrayState(
+            fleetThreadShells,
+            activeThreadRef
+              ? {
+                  environmentId: activeThreadRef.environmentId,
+                  threadId: activeThreadRef.threadId,
+                  hasPendingApproval: pendingApprovals.length > 0,
+                  hasPendingUserInput: pendingUserInputs.length > 0,
+                }
+              : null,
+          ),
+        )
+      : null;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs fleet active thread and pending approval counts to the native Tauri tray menu over IPC
+  useEffect(() => {
+    if (!isTauri || embedded || serializedFleetPayload === null) return;
+    if (lastSentFleetPayloadRef.current === serializedFleetPayload) return;
+    const timer = window.setTimeout(() => {
+      if (lastSentFleetPayloadRef.current === serializedFleetPayload) return;
+      const invoke = getTauriInvoke();
+      if (!invoke) return;
+      lastSentFleetPayloadRef.current = serializedFleetPayload;
+      try {
+        const fleetState = JSON.parse(serializedFleetPayload) as TauriFleetTrayState;
+        void invoke("update_tray_fleet_status", { fleetState }).catch(() => {});
+      } catch {
+        // Ignore malformed payload serialization softly.
+      }
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [serializedFleetPayload, embedded]);
+
   if (!activeThread) {
     return embedded ? null : <NoActiveThreadState />;
   }
@@ -3944,6 +4090,32 @@ export default function ChatView(props: ChatViewProps) {
     addFiles: addDroppedFilesToComposer,
     addFolders: addDroppedFoldersToComposer,
   });
+
+  const latestProposedPlanMarkdown =
+    timelineEntries.findLast(
+      (entry): entry is Extract<TimelineEntry, { readonly kind: "proposed-plan" }> =>
+        entry.kind === "proposed-plan" && entry.proposedPlan.planMarkdown.trim().length > 0,
+    )?.proposedPlan.planMarkdown ??
+    serverProjection?.plans.findLast(
+      (
+        plan,
+      ): plan is Extract<
+        NonNullable<typeof serverProjection>["plans"][number],
+        { readonly kind: "proposed_plan" }
+      > => plan.kind === "proposed_plan" && plan.markdown.trim().length > 0,
+    )?.markdown ??
+    null;
+  const latestAssistantPlanCandidate =
+    serverProjection?.messages.findLast(
+      (message) => message.role === "assistant" && message.text.trim().length > 0,
+    )?.text ?? null;
+  const activePlanMarkdown =
+    latestProposedPlanMarkdown !== null &&
+    (parseAcceptanceCriteria(latestProposedPlanMarkdown).length > 0 ||
+      latestAssistantPlanCandidate === null ||
+      parseAcceptanceCriteria(latestAssistantPlanCandidate).length === 0)
+      ? latestProposedPlanMarkdown
+      : (latestAssistantPlanCandidate ?? latestProposedPlanMarkdown);
 
   const content = (
     <div
@@ -4244,6 +4416,7 @@ export default function ChatView(props: ChatViewProps) {
                           draftId={draftId}
                           activeProjectRef={activeProjectRef}
                           activeProjectTitle={activeProject?.title ?? null}
+                          onSelectStarterPrompt={selectStarterPromptStable}
                         />
                       </div>
                     </div>
@@ -4410,9 +4583,7 @@ export default function ChatView(props: ChatViewProps) {
                                   (activeThreadShell ?? activeThread)?.pullRequests
                                 }
                                 onComposerOverlayHeightChange={publishComposerOverlayHeightStable}
-                                permissionsShownInStrip={
-                                  showComposerContextStrip && !isServerThread
-                                }
+                                permissionsShownInStrip={false}
                                 promptRef={promptRef}
                                 composerImagesRef={composerImagesRef}
                                 composerFilesRef={composerFilesRef}
@@ -4449,6 +4620,7 @@ export default function ChatView(props: ChatViewProps) {
                                 onExpandImage={onExpandTimelineImageStable}
                                 onFileOpen={openFileAttachmentStable}
                                 contextWindow={activeContextWindow}
+                                planMarkdown={activePlanMarkdown}
                                 hasCompletedAssistantTurn={
                                   !isWorking &&
                                   Boolean(
@@ -4527,27 +4699,6 @@ export default function ChatView(props: ChatViewProps) {
                                       : undefined
                                   }
                                   availableEnvironments={logicalProjectEnvironments}
-                                  {...(isServerThread
-                                    ? {}
-                                    : {
-                                        trailing: (
-                                          <ComposerContextPermissions
-                                            environmentId={environmentId}
-                                            runtimeMode={runtimeMode}
-                                            supportedRuntimeModes={draftSupportedRuntimeModes(
-                                              activeProviderStatus?.supportedRuntimeModes,
-                                              multipleModelSelections,
-                                              providerStatuses,
-                                            )}
-                                            instanceId={draftRuntimeModeLimitsInstance(
-                                              activeProviderStatus?.instanceId,
-                                              multipleModelSelections,
-                                            )}
-                                            cwd={gitCwd}
-                                            onRuntimeModeChange={handleRuntimeModeChangeStable}
-                                          />
-                                        ),
-                                      })}
                                 />
                               </div>
                             )}

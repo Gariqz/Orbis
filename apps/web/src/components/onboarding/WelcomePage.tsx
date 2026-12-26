@@ -20,22 +20,31 @@ import {
   AuthProvidersManageScope,
   AuthRelayReadScope,
   AuthRelayWriteScope,
+  AuthSettingsWriteScope,
   AuthTerminalOperateScope,
   CommandId,
   AuthOrchestrationOperateScope,
   isManagedDriverAllowed,
   ProviderDriverKind,
+  type TextGeneratorConfig,
   ThreadId,
   withProviderUsageAccess,
 } from "@t3tools/contracts";
+import {
+  MAX_VERIFICATION_GATE_COMMANDS,
+  type VerificationGateCommand,
+} from "@t3tools/contracts/settings";
 import { Link, useBlocker, useLocation } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import {
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  FolderOpenIcon,
   FolderSearchIcon,
   PlusIcon,
+  ShieldCheckIcon,
+  SlidersHorizontalIcon,
   SmartphoneIcon,
   TerminalIcon,
 } from "lucide-react";
@@ -47,9 +56,13 @@ import { MOBILE_APP_URL } from "../../branding";
 import { isElectron } from "../../env";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import {
+  useEnvironmentSettings,
   usePersistEnvironmentProviderInstanceMutation,
   useUpdateEnvironmentSettings,
 } from "../../hooks/useSettings";
+import { readLocalApi } from "../../localApi";
+import { workspaceSuggestChecks } from "../../rpc/commands";
+import { nextTextGeneratorId, rereadTextGeneratorModels } from "../../textGenerators";
 import { useCloudLinkState } from "../../cloud/cloudLinkState";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig";
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
@@ -107,18 +120,26 @@ import { AddProviderInstanceDialog } from "../settings/AddProviderInstanceDialog
 import { useDesktopCliCommand } from "../settings/CliCommandSettingsRow";
 import { CodexSetupSection } from "../settings/CodexSetupSection";
 import { readCodexSetupMode } from "../settings/CodexSetupSection.logic";
+import { providerClients } from "../settings/providerDriverMeta";
+import { ProviderAuthenticationSection } from "../settings/ProviderAuthenticationSection";
+import {
+  ProviderSettingsForm,
+  deriveProviderSettingsFields,
+} from "../settings/ProviderSettingsForm";
+import { ProviderSetupSection, readAntigravityAuthMethod } from "../settings/ProviderSetupSection";
 import { TerminalViewport } from "../ThreadTerminalDrawer";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { ACPRegistryIcon } from "../Icons";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
+import { Input } from "../ui/input";
 import { QRCodeSvg } from "../ui/qr-code";
 import { ScrollArea } from "../ui/scroll-area";
 import { SidebarInset } from "../ui/sidebar";
 import { toastManager } from "../ui/toast";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
-import { WizardSteps } from "../ui/wizard";
 import { cn } from "../../lib/utils";
 import { formatRelativeTime } from "../../timestampFormat";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -371,8 +392,14 @@ function WelcomeWizardView({
   readonly initialStep: WelcomeWizardStep;
 }) {
   const gt = useGT();
-  const [step, setStep] = useState<WelcomeWizardStep>(initialStep);
   const [savingStep, setSavingStep] = useState(false);
+  const [addonsOpen, setAddonsOpen] = useState(() => initialStep === 3 || initialStep === 4);
+  const [voiceOpen, setVoiceOpen] = useState(() => initialStep === 3);
+  const [phoneOpen, setPhoneOpen] = useState(() => initialStep === 4);
+  const [openedFolder, setOpenedFolder] = useState<{
+    readonly path: string;
+    readonly projectRef: ScopedProjectRef;
+  } | null>(null);
   const onboardingServerSettings = useOnboardingServerSettings(environmentId);
   const updateEnvironmentSettings = useUpdateEnvironmentSettings(environmentId);
   const [capabilitiesDraft, setCapabilitiesDraft] = useState<CapabilitiesSelection | null>(null);
@@ -389,13 +416,12 @@ function WelcomeWizardView({
     finish,
     projectImport,
     selected,
-    newCount,
     start,
   } = useWelcomeSetup({ environmentId, onDone, reviewProjects });
 
-  const goToStep = async (nextStep: WelcomeWizardStep) => {
+  const handleStartCoding = async () => {
     if (isImporting || savingStep) return;
-    if (step === 1 && nextStep !== 1) {
+    if (capabilitiesDraft !== null) {
       setSavingStep(true);
       await applyCapabilitiesSelection({
         selection: capabilities,
@@ -404,10 +430,13 @@ function WelcomeWizardView({
       });
       setSavingStep(false);
     }
-    setStep(nextStep);
+    if (selected.length > 0) {
+      start();
+      return;
+    }
+    await finish(openedFolder?.projectRef);
   };
 
-  const stepLabels = [gt`Preferences`, gt`AI & Projects`, gt`Voice`, gt`Phone`] as const;
   return (
     <SidebarInset
       {...workspaceAreaProps("home", 1, gt`Welcome`)}
@@ -418,150 +447,138 @@ function WelcomeWizardView({
         {/* The desktop window only moves where CSS opts in, so keep a titlebar strip. */}
         {isElectron ? <WorkspacePageHeader electron /> : null}
         <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
-          <div className="mx-auto flex min-h-full w-full max-w-2xl flex-col px-6 pt-10 pb-8 sm:pt-14">
-            <WizardSteps
-              steps={stepLabels}
-              currentStep={step - 1}
-              isStepDisabled={() => isImporting || savingStep}
-              onStepChange={(index) => void goToStep((index + 1) as WelcomeWizardStep)}
-            />
-
-            <header className="mt-8">
+          <div className="mx-auto flex min-h-full w-full max-w-2xl flex-col px-6 pt-8 pb-8 sm:pt-12">
+            <header>
               <h1 className="font-display text-2xl font-semibold tracking-tight text-foreground">
-                {step === 1 ? (
-                  <T>What should Orbis help you with?</T>
-                ) : step === 2 ? (
-                  <T>Your AI &amp; Projects</T>
-                ) : step === 3 ? (
-                  <T>Set up your voice in 1 click</T>
-                ) : (
-                  <T>Use Orbis on your phone (Optional)</T>
-                )}
+                <T>Start coding with Orbis</T>
               </h1>
               <p className="mt-1.5 text-sm text-muted-foreground">
-                {step === 1 ? (
-                  <T>Pick what feels useful now. You can change any of these later in Settings.</T>
-                ) : step === 2 ? (
-                  <T>
-                    Connect an AI assistant and optionally bring in folders on <Var>{label}</Var>.
-                  </T>
-                ) : step === 3 ? (
-                  <T>
-                    Allow your microphone once and pick a voice engine, or try speaking right now.
-                  </T>
-                ) : (
-                  <T>
-                    Scan a QR code to open Orbis from your phone in 10 seconds, or skip for later.
-                  </T>
-                )}
+                <T>
+                  Connect an AI provider, open a folder on <Var>{label}</Var>, and start your first
+                  thread.
+                </T>
               </p>
             </header>
 
-            <div className="mt-6 flex-1">
-              {step === 1 ? (
-                <WelcomeStepCapabilities
+            <div className="mt-6 flex-1 border-t border-border/60">
+              <AgentsSection
+                environmentId={environmentId}
+                label={label}
+                isPrimary={isPrimary}
+                configureInline
+                showLocalOllama
+                onImportSourceEnabled={() => scans[0]?.refresh()}
+              />
+              <div id={`projects:${environmentId}`}>
+                <WorkspaceProjectsBand
                   environmentId={environmentId}
-                  selection={capabilities}
-                  disabled={savingStep}
-                  onChange={setCapabilitiesDraft}
+                  scanRequested={scanRequested}
+                  scan={scans[0]}
+                  projectImport={projectImport}
+                  isImporting={isImporting || savingStep}
+                  initiallyReviewing={reviewProjects}
+                  openedFolderPath={openedFolder?.path ?? null}
+                  onProjectOpened={setOpenedFolder}
+                  onFind={() => setScanRequested(true)}
                 />
-              ) : step === 2 ? (
-                <div className="border-t border-border/60">
-                  <AgentsSection
-                    environmentId={environmentId}
-                    label={label}
-                    isPrimary={isPrimary}
-                    onImportSourceEnabled={() => scans[0]?.refresh()}
-                  />
-                  <div id={`projects:${environmentId}`}>
-                    {scanRequested ? (
-                      <ProjectsSection
+              </div>
+              <WelcomeSection title={gt`Add-ons`}>
+                <Collapsible open={addonsOpen} onOpenChange={setAddonsOpen}>
+                  <CollapsibleTrigger className="group flex min-h-10 w-full items-center gap-3 rounded-md py-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
+                    <RowIcon>
+                      <SlidersHorizontalIcon className="size-4" />
+                    </RowIcon>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-medium text-foreground">
+                        <T>Optional Add-ons</T>
+                      </span>
+                      <span className="block text-xs text-muted-foreground">
+                        <T>Voice assistant, Obsidian vault, desktop control, and phone pairing.</T>
+                      </span>
+                    </span>
+                    <ChevronDownIcon className="ml-auto size-4 shrink-0 text-muted-foreground group-data-panel-open:rotate-180" />
+                  </CollapsibleTrigger>
+                  <CollapsiblePanel>
+                    <div className="space-y-4 pt-3 pb-2">
+                      <WelcomeStepCapabilities
                         environmentId={environmentId}
-                        scan={scans[0]}
-                        projectImport={projectImport}
-                        isImporting={isImporting}
-                        initiallyReviewing={reviewProjects}
+                        selection={capabilities}
+                        disabled={isImporting || savingStep}
+                        onChange={setCapabilitiesDraft}
                       />
-                    ) : (
-                      <FindProjectsSection
-                        environmentId={environmentId}
-                        disabled={isImporting}
-                        onFind={() => setScanRequested(true)}
-                      />
-                    )}
-                  </div>
-                </div>
-              ) : step === 3 ? (
-                <WelcomeStepVoice environmentId={environmentId} />
-              ) : (
-                <WelcomeStepPhone
-                  environmentId={environmentId}
-                  serverConfig={welcomeAgents.serverConfig}
-                  showCloudPhoneConnect={showPhone}
-                  cloudPhoneNode={
-                    showPhone ? <PhoneConnectLink environmentId={environmentId} /> : null
-                  }
-                />
-              )}
+                      <div className="rounded-xl border border-border/60 bg-card/40">
+                        <Collapsible open={voiceOpen} onOpenChange={setVoiceOpen}>
+                          <CollapsibleTrigger className="group flex w-full items-center justify-between gap-2 px-4 py-3 text-left text-xs font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
+                            <span>
+                              <T>Voice microphone &amp; live try-out</T>
+                            </span>
+                            <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground group-data-panel-open:rotate-180" />
+                          </CollapsibleTrigger>
+                          <CollapsiblePanel>
+                            {addonsOpen && voiceOpen ? (
+                              <div className="border-t border-border/50 p-4">
+                                <WelcomeStepVoice environmentId={environmentId} />
+                              </div>
+                            ) : null}
+                          </CollapsiblePanel>
+                        </Collapsible>
+                      </div>
+                      {showPhone ? (
+                        <div className="rounded-xl border border-border/60 bg-card/40">
+                          <Collapsible open={phoneOpen} onOpenChange={setPhoneOpen}>
+                            <CollapsibleTrigger className="group flex w-full items-center justify-between gap-2 px-4 py-3 text-left text-xs font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
+                              <span>
+                                <T>Use Orbis on your phone (QR)</T>
+                              </span>
+                              <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground group-data-panel-open:rotate-180" />
+                            </CollapsibleTrigger>
+                            <CollapsiblePanel>
+                              {addonsOpen && phoneOpen ? (
+                                <div className="border-t border-border/50 p-4">
+                                  <WelcomeStepPhone
+                                    environmentId={environmentId}
+                                    serverConfig={welcomeAgents.serverConfig}
+                                    showCloudPhoneConnect={showPhone}
+                                    cloudPhoneNode={
+                                      <PhoneConnectLink environmentId={environmentId} />
+                                    }
+                                  />
+                                </div>
+                              ) : null}
+                            </CollapsiblePanel>
+                          </Collapsible>
+                        </div>
+                      ) : null}
+                    </div>
+                  </CollapsiblePanel>
+                </Collapsible>
+              </WelcomeSection>
             </div>
 
             <div className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-border/50 pt-5">
-              <div className="flex items-center gap-2">
-                {step > 1 ? (
-                  <Button
-                    variant="outline"
-                    disabled={isImporting || savingStep}
-                    onClick={() => void goToStep((step - 1) as WelcomeWizardStep)}
-                  >
-                    <T>Back</T>
-                  </Button>
-                ) : null}
-                <Button
-                  variant="ghost-muted"
-                  disabled={isImporting || savingStep}
-                  onClick={() => void finish()}
-                >
-                  <T>Skip setup</T>
-                </Button>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                {step === 2 && reviewProjects && selected.length > 0 ? (
-                  <Button variant="outline" disabled={isImporting || savingStep} onClick={start}>
-                    {isImporting
-                      ? gt`Importing…`
-                      : newCount > 0
-                        ? gt`${plural(
-                            { count: newCount },
-                            {
-                              one: part`Import ${{ count: newCount }} project and finish`,
-                              other: part`Import ${{ count: newCount }} projects and finish`,
-                            },
-                          )}`
-                        : gt`Import threads and finish`}
-                  </Button>
-                ) : null}
-                {step < 4 ? (
-                  <Button
-                    disabled={isImporting || savingStep}
-                    onClick={() => void goToStep((step + 1) as WelcomeWizardStep)}
-                  >
-                    {savingStep ? <T>Saving…</T> : <T>Next</T>}
-                  </Button>
+              <p className="min-w-0 text-xs text-muted-foreground">
+                {openedFolder ? (
+                  <T>
+                    Opening{" "}
+                    <span className="font-mono text-foreground">
+                      <Var>{openedFolder.path}</Var>
+                    </span>
+                  </T>
                 ) : (
-                  <Button disabled={isImporting || savingStep} onClick={start}>
-                    {isImporting ? (
-                      selected.length > 0 ? (
-                        gt`Importing…`
-                      ) : (
-                        gt`Starting…`
-                      )
-                    ) : (
-                      <T>Start using Orbis</T>
-                    )}
-                  </Button>
+                  <T>You can configure providers or folders anytime in Settings.</T>
                 )}
-              </div>
+              </p>
+              <Button disabled={isImporting || savingStep} onClick={() => void handleStartCoding()}>
+                {isImporting || savingStep ? (
+                  selected.length > 0 ? (
+                    gt`Importing…`
+                  ) : (
+                    gt`Starting…`
+                  )
+                ) : (
+                  <T>Start Coding</T>
+                )}
+              </Button>
             </div>
             <TelemetryNotice environmentId={environmentId} />
           </div>
@@ -785,15 +802,39 @@ const revealOnMount = (node: HTMLElement | null) => node?.scrollIntoView({ block
 
 const ACP_REGISTRY_DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
 
+const OLLAMA_TAGS_URL = "http://127.0.0.1:11434/api/tags";
+const OLLAMA_OPENAI_BASE_URL = "http://127.0.0.1:11434/v1";
+const OLLAMA_PROBE_TIMEOUT_MS = 2_000;
+
+type OllamaProbeState =
+  | { readonly status: "idle" }
+  | { readonly status: "checking" }
+  | { readonly status: "detected"; readonly modelNames: ReadonlyArray<string> }
+  | { readonly status: "offline" };
+
+function normalizeWorkspacePath(path: string): string {
+  return path.replace(/[\\/]+$/, "") || path;
+}
+
+function folderTitleFromPath(path: string): string {
+  const normalized = normalizeWorkspacePath(path);
+  const parts = normalized.split(/[\\/]/).filter((part) => part.length > 0);
+  return parts.at(-1) ?? normalized;
+}
+
 function AgentsSection({
   environmentId,
   label,
   isPrimary,
+  configureInline = false,
+  showLocalOllama = false,
   onImportSourceEnabled,
 }: {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly isPrimary: boolean;
+  readonly configureInline?: boolean;
+  readonly showLocalOllama?: boolean;
   // The project scan only reads agents that are on, so turning one on can find more history.
   readonly onImportSourceEnabled: () => void;
 }) {
@@ -809,6 +850,7 @@ function AgentsSection({
   const [moreOpen, setMoreOpen] = useState<boolean | null>(null);
   const [addingProvider, setAddingProvider] = useState(false);
   const [codexSetupId, setCodexSetupId] = useState<ProviderInstanceId | null>(null);
+  const [configuringId, setConfiguringId] = useState<ProviderInstanceId | null>(null);
   const [cliTerminalFor, setCliTerminalFor] = useState<ProviderInstanceId | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the environment to refresh its provider list when the environment changes
@@ -847,6 +889,11 @@ function AgentsSection({
   });
   // Once the card closes, a later status change does not reopen it and move the page.
   if (listedCodex !== undefined && codexSetupProvider === null) setCodexSetupId(null);
+
+  const configuringProvider =
+    configureInline && configuringId !== null
+      ? (providers?.find((provider) => provider.instanceId === configuringId) ?? null)
+      : null;
 
   const openTerminal = (provider: ServerProvider) => {
     if (
@@ -915,21 +962,36 @@ function AgentsSection({
   const actionFor = (provider: ServerProvider) => {
     const state = stateOf(provider);
     const name = agentName(provider);
-    const settingsAction = (actionLabel: string) => (
-      <Button
-        size="xs"
-        variant="outline"
-        aria-label={gt`${{ action: actionLabel }}: ${{ agent: name }}`}
-        render={
-          <Link
-            to="/settings/providers"
-            search={{ environmentId, instanceId: provider.instanceId }}
-          />
-        }
-      >
-        {actionLabel}
-      </Button>
-    );
+    const settingsAction = (actionLabel: string) =>
+      configureInline ? (
+        <Button
+          size="xs"
+          variant="outline"
+          aria-label={gt`${{ action: actionLabel }}: ${{ agent: name }}`}
+          aria-expanded={configuringId === provider.instanceId}
+          onClick={() =>
+            setConfiguringId((current) =>
+              current === provider.instanceId ? null : provider.instanceId,
+            )
+          }
+        >
+          {configuringId === provider.instanceId ? gt`Hide` : actionLabel}
+        </Button>
+      ) : (
+        <Button
+          size="xs"
+          variant="outline"
+          aria-label={gt`${{ action: actionLabel }}: ${{ agent: name }}`}
+          render={
+            <Link
+              to="/settings/providers"
+              search={{ environmentId, instanceId: provider.instanceId }}
+            />
+          }
+        >
+          {actionLabel}
+        </Button>
+      );
     if (state === "disabled") {
       return (
         <Button
@@ -1019,6 +1081,9 @@ function AgentsSection({
           {note}
         </p>
       ))}
+      {showLocalOllama ? (
+        <LocalOllamaRow environmentId={environmentId} providers={providers} />
+      ) : null}
       <Collapsible open={showMore} onOpenChange={setMoreOpen}>
         <CollapsibleTrigger className="group flex min-h-10 w-full items-center gap-3 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
           <RowIcon>
@@ -1079,6 +1144,24 @@ function AgentsSection({
           />
         </div>
       ) : null}
+      {configuringProvider !== null && serverConfig !== null ? (
+        <div key={configuringProvider.instanceId} ref={revealOnMount} className="mt-2">
+          <InlineProviderConfigPanel
+            environmentId={environmentId}
+            environmentLabel={label}
+            provider={configuringProvider}
+            serverConfig={serverConfig}
+            readOnly={!canManageProviders}
+            onRefresh={() =>
+              void refreshProviders({
+                environmentId,
+                input: { instanceId: configuringProvider.instanceId },
+              })
+            }
+            onClose={() => setConfiguringId(null)}
+          />
+        </div>
+      ) : null}
       {isPrimary ? <CliPathSetup /> : null}
       {terminalSession !== null ? (
         <AgentInstallTerminal
@@ -1101,7 +1184,7 @@ function AgentsSection({
           open
           environmentId={environmentId}
           environmentLabel={label}
-          showMoreProviders
+          showMoreProviders={!configureInline}
           onOpenChange={setAddingProvider}
           onCreated={(_instanceId, driver) => {
             void refreshProviders({ environmentId, input: {} });
@@ -1111,6 +1194,287 @@ function AgentsSection({
         />
       ) : null}
     </WelcomeSection>
+  );
+}
+
+function LocalOllamaRow({
+  environmentId,
+  providers,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly providers: ReadonlyArray<ServerProvider> | null | undefined;
+}) {
+  const gt = useGT();
+  const settings = useEnvironmentSettings(environmentId);
+  const updateSettings = useUpdateEnvironmentSettings(environmentId);
+  const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const [probe, setProbe] = useState<OllamaProbeState>({ status: "idle" });
+
+  const isOllamaConfigured = Object.values(settings.textGenerators ?? {}).some(
+    (entry) =>
+      entry.enabled &&
+      (entry.baseUrl === OLLAMA_OPENAI_BASE_URL || entry.baseUrl.includes("11434")),
+  );
+
+  const detectAndConnect = async () => {
+    if (probe.status === "checking") return;
+    setProbe({ status: "checking" });
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), OLLAMA_PROBE_TIMEOUT_MS);
+    let ok = false;
+    let modelNames: string[] = [];
+    try {
+      const response = await fetch(OLLAMA_TAGS_URL, {
+        method: "GET",
+        signal: controller.signal,
+      });
+      if (response.ok) {
+        const payload = (await response.json()) as {
+          readonly models?: ReadonlyArray<{ readonly name?: unknown }>;
+        };
+        ok = true;
+        modelNames = Array.isArray(payload?.models)
+          ? payload.models
+              .map((entry) => (typeof entry?.name === "string" ? entry.name.trim() : ""))
+              .filter((name) => name.length > 0)
+          : [];
+      }
+    } catch {
+      ok = false;
+    }
+    window.clearTimeout(timer);
+
+    if (!ok) {
+      setProbe({ status: "offline" });
+      return;
+    }
+
+    if (!isOllamaConfigured && readEnvironmentScope(environmentId, AuthSettingsWriteScope)) {
+      const id = nextTextGeneratorId("ollama", settings, providers ?? []);
+      const nextConfig: TextGeneratorConfig = {
+        kind: "openaiCompatible",
+        label: gt`Ollama (Local, Free)`,
+        baseUrl: OLLAMA_OPENAI_BASE_URL,
+        apiKey: "",
+        enabled: true,
+      };
+      updateSettings(
+        { textGenerators: { [id]: nextConfig } },
+        {
+          onSaved: () => rereadTextGeneratorModels(environmentId, id),
+        },
+      );
+    }
+
+    setProbe({ status: "detected", modelNames });
+  };
+
+  const detectedCount = probe.status === "detected" ? probe.modelNames.length : 0;
+  const previewModels = probe.status === "detected" ? probe.modelNames.slice(0, 2).join(", ") : "";
+
+  return (
+    <div className="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-1.5 py-1.5">
+      <RowIcon>
+        <ProviderInstanceIcon
+          driverKind={ProviderDriverKind.make("ollama")}
+          displayName="Ollama"
+          badgeContent="none"
+          iconClassName="size-[18px]"
+        />
+      </RowIcon>
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm font-medium text-foreground">
+            <T>Ollama (Local, Free)</T>
+          </span>
+          <Badge variant="secondary" size="sm">
+            <T>Zero API keys</T>
+          </Badge>
+        </div>
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          {probe.status === "offline" ? (
+            <T>
+              Not running locally. Start Ollama (<code className="font-mono">ollama serve</code>)
+              and retry.
+            </T>
+          ) : probe.status === "detected" ? (
+            detectedCount > 0 ? (
+              <T>
+                Detected <Var>{detectedCount}</Var> local models (<Var>{previewModels}</Var>) at{" "}
+                <code className="font-mono">127.0.0.1:11434</code>.
+              </T>
+            ) : (
+              <T>
+                Running at <code className="font-mono">127.0.0.1:11434</code>. Pull a model with{" "}
+                <code className="font-mono">ollama pull</code>.
+              </T>
+            )
+          ) : isOllamaConfigured ? (
+            <T>
+              Configured at <code className="font-mono">127.0.0.1:11434</code>.
+            </T>
+          ) : (
+            <T>
+              Run local models at <code className="font-mono">127.0.0.1:11434</code> with no cloud
+              account.
+            </T>
+          )}
+        </p>
+      </div>
+      <div className="shrink-0">
+        {probe.status === "detected" || (isOllamaConfigured && probe.status === "idle") ? (
+          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-success-foreground">
+            <CheckIcon className="size-3.5" aria-hidden />
+            <T context="agent status">Ready</T>
+          </span>
+        ) : (
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            disabled={probe.status === "checking" || !canWriteSettings}
+            onClick={() => void detectAndConnect()}
+          >
+            {probe.status === "checking" ? (
+              <T>Checking…</T>
+            ) : probe.status === "offline" ? (
+              <T>Retry</T>
+            ) : (
+              <T>Detect Ollama</T>
+            )}
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function InlineProviderConfigPanel({
+  environmentId,
+  environmentLabel,
+  provider,
+  serverConfig,
+  readOnly,
+  onRefresh,
+  onClose,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly environmentLabel: string;
+  readonly provider: ServerProvider;
+  readonly serverConfig: ServerConfig;
+  readonly readOnly: boolean;
+  readonly onRefresh: () => void;
+  readonly onClose: () => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const persistProviderInstance = usePersistEnvironmentProviderInstanceMutation(environmentId);
+  const definition = providerClients.get(provider.driver);
+  const existingInstance = serverConfig.settings.providerInstances[provider.instanceId] ?? {
+    driver: provider.driver,
+  };
+  const fields = definition
+    ? deriveProviderSettingsFields(definition, existingInstance.config, m)
+    : [];
+  const name = agentName(provider);
+  const supportsAuthPanel =
+    provider.driver === "acpRegistry" || provider.setup?.canAuthenticate === true;
+
+  const saveConfig = async (nextConfig: Record<string, unknown> | undefined) => {
+    if (readOnly || !readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
+    const result = await persistProviderInstance({
+      operation: "upsert",
+      instanceId: provider.instanceId,
+      instance: {
+        ...existingInstance,
+        enabled: true,
+        ...(nextConfig ? { config: nextConfig } : {}),
+      },
+    });
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) {
+        const cause = squashAtomCommandFailure(result);
+        toastManager.add({
+          type: "error",
+          title: gt`Could not save ${{ agent: name }}`,
+          ...(cause instanceof Error ? { description: cause.message } : {}),
+        });
+      }
+      return;
+    }
+    onRefresh();
+  };
+
+  return (
+    <div className="rounded-xl border border-border/70 bg-card/40">
+      <div className="flex items-center justify-between gap-2 border-b border-border/50 px-4 py-2.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <ProviderInstanceIcon
+            driverKind={provider.driver}
+            displayName={name}
+            iconClassName="size-4"
+          />
+          <span className="truncate text-xs font-medium text-foreground">{name}</span>
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          <Button type="button" size="xs" variant="ghost" onClick={onRefresh}>
+            <T>Recheck</T>
+          </Button>
+          <Button type="button" size="xs" variant="ghost-muted" onClick={onClose}>
+            <T>Close</T>
+          </Button>
+        </div>
+      </div>
+
+      <div className="divide-y divide-border/50">
+        {provider.driver === "antigravity" ? (
+          <ProviderSetupSection
+            environmentId={environmentId}
+            environmentLabel={environmentLabel}
+            instanceId={provider.instanceId}
+            provider={provider}
+            authMethod={readAntigravityAuthMethod(existingInstance.config)}
+            enabled={provider.enabled}
+            readOnly={readOnly}
+            onEnable={() =>
+              void saveConfig(
+                typeof existingInstance.config === "object" && existingInstance.config !== null
+                  ? (existingInstance.config as Record<string, unknown>)
+                  : undefined,
+              )
+            }
+          />
+        ) : supportsAuthPanel ? (
+          <ProviderAuthenticationSection
+            environmentId={environmentId}
+            environmentLabel={environmentLabel}
+            instanceId={provider.instanceId}
+            provider={provider}
+            readOnly={readOnly}
+          />
+        ) : null}
+
+        {definition && fields.length > 0 ? (
+          <div className="p-4">
+            <ProviderSettingsForm
+              definition={definition}
+              value={existingInstance.config}
+              idPrefix={`welcome-inline-${provider.instanceId}`}
+              variant="dialog"
+              environmentId={environmentId}
+              onChange={(nextConfig) => void saveConfig(nextConfig)}
+            />
+          </div>
+        ) : !supportsAuthPanel && provider.driver !== "antigravity" ? (
+          <p className="p-4 text-xs text-muted-foreground">
+            {provider.message ??
+              provider.unavailableReason ??
+              gt`Configure ${{ agent: name }} in your environment, then click Recheck.`}
+          </p>
+        ) : null}
+      </div>
+    </div>
   );
 }
 
@@ -1138,8 +1502,337 @@ function AgentLogoStack({
   );
 }
 
+function OpenFolderCard({
+  environmentId,
+  disabled,
+  openedFolderPath,
+  onProjectOpened,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly disabled: boolean;
+  readonly openedFolderPath?: string | null;
+  readonly onProjectOpened?: (opened: {
+    readonly path: string;
+    readonly projectRef: ScopedProjectRef;
+  }) => void;
+}) {
+  const gt = useGT();
+  const projects = useProjects();
+  const settings = useEnvironmentSettings(environmentId);
+  const updateSettings = useUpdateEnvironmentSettings(environmentId);
+  const createProject = useAtomCommand(projectEnvironment.create, { reportFailure: false });
+  const suggestChecks = useAtomCommand(workspaceSuggestChecks, { reportFailure: false });
+  const canWriteProjects = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const canSuggestChecks = useAtomValue(workspaceSuggestChecks.permissionAtom(environmentId));
+  const [pickingFolder, setPickingFolder] = useState(false);
+  const [suggestingChecks, setSuggestingChecks] = useState(false);
+  const [manualPathOpen, setManualPathOpen] = useState(false);
+  const [manualPath, setManualPath] = useState("");
+  const [folderError, setFolderError] = useState<string | null>(null);
+  const [suggestedChecks, setSuggestedChecks] = useState<{
+    readonly cwd: string;
+    readonly gates: ReadonlyArray<VerificationGateCommand>;
+    readonly applied: boolean;
+  } | null>(null);
+
+  const hasDesktopFolderPicker =
+    typeof window !== "undefined" && typeof window.desktopBridge?.pickFolder === "function";
+
+  const openFolderPath = async (rawPath: string) => {
+    const trimmed = rawPath.trim();
+    if (!trimmed) return;
+    setFolderError(null);
+
+    const normalized = normalizeWorkspacePath(trimmed);
+    const existing = projects.find(
+      (project) =>
+        project.environmentId === environmentId &&
+        normalizeWorkspacePath(project.workspaceRoot) === normalized,
+    );
+
+    let resolvedProjectId = existing?.id ?? null;
+    if (resolvedProjectId === null) {
+      if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
+        setFolderError(gt`This connection cannot open folders as projects.`);
+        return;
+      }
+      const nextProjectId = newProjectId();
+      const created = await createProject({
+        environmentId,
+        input: {
+          projectId: nextProjectId,
+          commandId: CommandId.make(`onboarding:project:create:${nextProjectId}`),
+          title: folderTitleFromPath(trimmed),
+          workspaceRoot: trimmed,
+          createWorkspaceRootIfMissing: false,
+          defaultModelSelection: null,
+        },
+      });
+      if (created._tag !== "Success") {
+        if (!isAtomCommandInterrupted(created)) {
+          const cause = squashAtomCommandFailure(created);
+          setFolderError(cause instanceof Error ? cause.message : gt`Could not open that folder.`);
+        }
+        return;
+      }
+      resolvedProjectId = nextProjectId;
+    }
+
+    setManualPathOpen(false);
+    setManualPath("");
+    onProjectOpened?.({
+      path: trimmed,
+      projectRef: scopeProjectRef(environmentId, resolvedProjectId),
+    });
+
+    if (canSuggestChecks) {
+      setSuggestingChecks(true);
+      const suggestResult = await suggestChecks({
+        environmentId,
+        input: { cwd: trimmed },
+      });
+      setSuggestingChecks(false);
+      if (suggestResult._tag === "Success" && suggestResult.value.gates.length > 0) {
+        setSuggestedChecks({
+          cwd: trimmed,
+          gates: suggestResult.value.gates,
+          applied: false,
+        });
+      } else {
+        setSuggestedChecks(null);
+      }
+    }
+  };
+
+  const handleOpenFolderClick = async () => {
+    if (disabled || pickingFolder) return;
+    if (!hasDesktopFolderPicker) {
+      setManualPathOpen((open) => !open);
+      return;
+    }
+    setPickingFolder(true);
+    let picked: string | null | undefined = null;
+    try {
+      picked = await readLocalApi()?.dialogs.pickFolder({
+        initialPath: openedFolderPath ?? null,
+        targetEnvironmentId: environmentId,
+      });
+    } catch {
+      picked = null;
+    }
+    setPickingFolder(false);
+    if (picked) {
+      await openFolderPath(picked);
+    }
+  };
+
+  const applyDetectedChecks = () => {
+    if (!suggestedChecks || suggestedChecks.applied || !canWriteSettings) return;
+    const existing = settings.verificationGates;
+    const existingIds = new Set(existing.commands.map((gate) => gate.id));
+    const existingCommands = new Set(existing.commands.map((gate) => gate.command));
+    const remainingSlots = Math.max(0, MAX_VERIFICATION_GATE_COMMANDS - existing.commands.length);
+    const additions = suggestedChecks.gates
+      .filter((gate) => !existingIds.has(gate.id) && !existingCommands.has(gate.command))
+      .slice(0, remainingSlots);
+    updateSettings({
+      verificationGates: {
+        ...existing,
+        enabled: true,
+        commands: [...existing.commands, ...additions],
+      },
+    });
+    setSuggestedChecks({ ...suggestedChecks, applied: true });
+    const appliedCount = additions.length > 0 ? additions.length : suggestedChecks.gates.length;
+    toastManager.add({
+      type: "success",
+      title: gt`Project checks enabled`,
+      description: gt`${plural(
+        { count: appliedCount },
+        {
+          one: part`Enabled ${{ count: appliedCount }} verification check.`,
+          other: part`Enabled ${{ count: appliedCount }} verification checks.`,
+        },
+      )}`,
+    });
+  };
+
+  return (
+    <div className="py-1">
+      <div className="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-2">
+        <RowIcon>
+          <FolderOpenIcon className="size-4" />
+        </RowIcon>
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-medium text-foreground">
+            {openedFolderPath ? <T>Workspace folder ready</T> : <T>Open a workspace folder</T>}
+          </span>
+          <span className="block truncate text-xs text-muted-foreground">
+            {openedFolderPath ? (
+              <span className="font-mono text-foreground">{openedFolderPath}</span>
+            ) : (
+              <T>Pick a folder to start coding right away and detect project checks.</T>
+            )}
+          </span>
+        </span>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={disabled || pickingFolder || !canWriteProjects}
+          onClick={() => void handleOpenFolderClick()}
+        >
+          <FolderOpenIcon className="size-3.5" aria-hidden />
+          {pickingFolder ? <T>Opening…</T> : <T>Open Folder</T>}
+        </Button>
+      </div>
+
+      {manualPathOpen ? (
+        <form
+          className="mt-2 flex flex-wrap items-center gap-2 ps-8"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void openFolderPath(manualPath);
+          }}
+        >
+          <Input
+            size="sm"
+            font="mono"
+            className="min-w-0 flex-1"
+            aria-label={gt`Workspace folder path`}
+            placeholder={gt`/path/to/your/project`}
+            value={manualPath}
+            disabled={disabled}
+            autoCapitalize="none"
+            spellCheck={false}
+            onChange={(event) => setManualPath(event.target.value)}
+          />
+          <Button
+            type="submit"
+            size="sm"
+            variant="outline"
+            disabled={disabled || manualPath.trim().length === 0}
+          >
+            <T>Open</T>
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost-muted"
+            onClick={() => setManualPathOpen(false)}
+          >
+            <T>Cancel</T>
+          </Button>
+        </form>
+      ) : null}
+
+      {folderError ? <p className="mt-1.5 ps-8 text-xs text-destructive">{folderError}</p> : null}
+
+      {suggestingChecks ? (
+        <p className="mt-2 ps-8 text-xs text-muted-foreground">
+          <T>Checking project for test and lint scripts…</T>
+        </p>
+      ) : suggestedChecks !== null && suggestedChecks.gates.length > 0 ? (
+        <div className="mt-2.5 ml-8 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/70 bg-card/50 px-3 py-2.5">
+          <div className="flex min-w-0 items-start gap-2.5">
+            <ShieldCheckIcon className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-foreground">
+                {gt`${plural(
+                  { count: suggestedChecks.gates.length },
+                  {
+                    one: part`Detected ${{ count: suggestedChecks.gates.length }} project check`,
+                    other: part`Detected ${{ count: suggestedChecks.gates.length }} project checks`,
+                  },
+                )}`}
+              </p>
+              <p className="mt-0.5 truncate font-mono text-2xs text-muted-foreground">
+                {suggestedChecks.gates.map((gate) => gate.command).join(" · ")}
+              </p>
+            </div>
+          </div>
+          {suggestedChecks.applied ? (
+            <Badge variant="success" size="sm">
+              <CheckIcon aria-hidden />
+              <T>Applied</T>
+            </Badge>
+          ) : (
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              disabled={disabled || !canWriteSettings}
+              onClick={applyDetectedChecks}
+            >
+              <T>Apply detected project checks</T>
+            </Button>
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function WorkspaceProjectsBand({
+  environmentId,
+  scanRequested,
+  scan,
+  projectImport,
+  isImporting,
+  initiallyReviewing,
+  openedFolderPath,
+  onProjectOpened,
+  onFind,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly scanRequested: boolean;
+  readonly scan: ReturnType<typeof useProjectScans>[number] | undefined;
+  readonly projectImport: ReturnType<typeof useProjectImport>;
+  readonly isImporting: boolean;
+  readonly initiallyReviewing: boolean;
+  readonly openedFolderPath: string | null;
+  readonly onProjectOpened: (opened: {
+    readonly path: string;
+    readonly projectRef: ScopedProjectRef;
+  }) => void;
+  readonly onFind: () => void;
+}) {
+  const gt = useGT();
+  const { count: importSourceCount } = useImportSourcesLabel(environmentId);
+
+  return (
+    <WelcomeSection title={gt`Projects`}>
+      <OpenFolderCard
+        environmentId={environmentId}
+        disabled={isImporting}
+        openedFolderPath={openedFolderPath}
+        onProjectOpened={onProjectOpened}
+      />
+      {scanRequested ? (
+        <ProjectsSection
+          environmentId={environmentId}
+          scan={scan}
+          projectImport={projectImport}
+          isImporting={isImporting}
+          initiallyReviewing={initiallyReviewing}
+          embedded
+        />
+      ) : importSourceCount > 0 ? (
+        <div className="mt-2 border-t border-border/50 pt-2">
+          <FindProjectsPrompt
+            environmentId={environmentId}
+            disabled={isImporting}
+            onFind={onFind}
+          />
+        </div>
+      ) : null}
+    </WelcomeSection>
+  );
+}
+
 /** Asks before reading agent history: one click finds projects and can also allow usage stats. */
-function FindProjectsSection({
+function FindProjectsPrompt({
   environmentId,
   disabled,
   onFind,
@@ -1149,8 +1842,7 @@ function FindProjectsSection({
   readonly onFind: () => void;
 }) {
   const gt = useGT();
-  const { label: importSourcesLabel, count: importSourceCount } =
-    useImportSourcesLabel(environmentId);
+  const { label: importSourcesLabel } = useImportSourcesLabel(environmentId);
   const { providers, serverConfig } = useWelcomeAgents(environmentId);
   const persistProviderInstance = usePersistEnvironmentProviderInstanceMutation(environmentId);
   const [includeUsage, setIncludeUsage] = useState(true);
@@ -1177,9 +1869,8 @@ function FindProjectsSection({
       toastManager.add({ type: "error", title: gt`Could not save usage access` });
     }
   };
-  if (importSourceCount === 0) return null;
   return (
-    <WelcomeSection title={gt`Projects`}>
+    <>
       <div className="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-2 py-1">
         <RowIcon>
           <FolderSearchIcon className="size-4" />
@@ -1214,6 +1905,30 @@ function FindProjectsSection({
           </T>
         </span>
       </label>
+    </>
+  );
+}
+
+/** Asks before reading agent history: one click finds projects and can also allow usage stats. */
+function FindProjectsSection({
+  environmentId,
+  disabled,
+  onFind,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly disabled: boolean;
+  readonly onFind: () => void;
+}) {
+  const gt = useGT();
+  const { count: importSourceCount } = useImportSourcesLabel(environmentId);
+  return (
+    <WelcomeSection title={gt`Projects`}>
+      <OpenFolderCard environmentId={environmentId} disabled={disabled} />
+      {importSourceCount > 0 ? (
+        <div className="mt-2 border-t border-border/50 pt-2">
+          <FindProjectsPrompt environmentId={environmentId} disabled={disabled} onFind={onFind} />
+        </div>
+      ) : null}
     </WelcomeSection>
   );
 }
@@ -1224,12 +1939,14 @@ function ProjectsSection({
   projectImport,
   isImporting,
   initiallyReviewing,
+  embedded = false,
 }: {
   readonly environmentId: EnvironmentId;
   readonly scan: ReturnType<typeof useProjectScans>[number] | undefined;
   readonly projectImport: ReturnType<typeof useProjectImport>;
   readonly isImporting: boolean;
   readonly initiallyReviewing: boolean;
+  readonly embedded?: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -1245,16 +1962,23 @@ function ProjectsSection({
     setSelectedKeys,
     visibleImportError,
   } = projectImport;
-  if (scan === undefined) return null;
-  if (scan.isPending && candidates.length === 0) {
-    return (
+  const wrap = (content: ReactNode) =>
+    embedded ? (
+      <div className="mt-2 border-t border-border/50 pt-2">{content}</div>
+    ) : (
       <WelcomeSection title={gt`Projects`}>
-        <p className="text-sm leading-10 text-muted-foreground">
-          <T>
-            Looking for projects in your <Var>{importSourcesLabel}</Var> history…
-          </T>
-        </p>
+        <OpenFolderCard environmentId={environmentId} disabled={isImporting} />
+        <div className="mt-2 border-t border-border/50 pt-2">{content}</div>
       </WelcomeSection>
+    );
+  if (scan === undefined) return embedded ? null : wrap(null);
+  if (scan.isPending && candidates.length === 0) {
+    return wrap(
+      <p className="text-sm leading-10 text-muted-foreground">
+        <T>
+          Looking for projects in your <Var>{importSourcesLabel}</Var> history…
+        </T>
+      </p>,
     );
   }
   const retry = (
@@ -1263,26 +1987,29 @@ function ProjectsSection({
     </Button>
   );
   if (scan.error !== null && candidates.length === 0) {
-    return (
-      <WelcomeSection title={gt`Projects`}>
-        <div
-          role="alert"
-          className="flex min-h-10 items-center justify-between gap-3 text-sm text-muted-foreground"
-        >
-          <span>{gt`Could not check projects. ${{ error: scan.error }}`}</span>
-          {retry}
-        </div>
-      </WelcomeSection>
+    return wrap(
+      <div
+        role="alert"
+        className="flex min-h-10 items-center justify-between gap-3 text-sm text-muted-foreground"
+      >
+        <span>{gt`Could not check projects. ${{ error: scan.error }}`}</span>
+        {retry}
+      </div>,
     );
   }
   if (candidates.length === 0) {
-    return scan.data?.truncated ? (
-      <WelcomeSection title={gt`Projects`}>
+    if (scan.data?.truncated) {
+      return wrap(
         <p className="text-xs leading-10 text-muted-foreground" role="status">
           {m(SCAN_LIMIT_MESSAGE)}
-        </p>
+        </p>,
+      );
+    }
+    return embedded ? null : (
+      <WelcomeSection title={gt`Projects`}>
+        <OpenFolderCard environmentId={environmentId} disabled={isImporting} />
       </WelcomeSection>
-    ) : null;
+    );
   }
 
   const allKeys = candidates.map((candidate) => candidate.key);
@@ -1295,8 +2022,8 @@ function ProjectsSection({
     selected.length > 0 &&
     selected.length < candidates.length &&
     !(selected.length === defaultKeys.length && defaultKeys.every((key) => selectedKeys.has(key)));
-  return (
-    <WelcomeSection title={gt`Projects`}>
+  return wrap(
+    <>
       <div className="flex min-h-10 items-center gap-3 py-1">
         <label className="flex min-w-0 flex-1 items-center gap-3">
           <RowIcon>
@@ -1408,7 +2135,7 @@ function ProjectsSection({
       {visibleImportError ? (
         <p className="pt-1 pl-8 text-sm text-destructive">{m(visibleImportError)}</p>
       ) : null}
-    </WelcomeSection>
+    </>,
   );
 }
 

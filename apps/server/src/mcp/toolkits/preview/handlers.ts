@@ -225,18 +225,18 @@ function sanitizePreviewEvaluateValue(value: unknown): unknown {
 const validatePreviewTargetUrl = Effect.fn("PreviewToolkit.validateUrl")(function* (
   rawUrl: string,
 ) {
-  let normalizedUrl: string;
-  try {
-    normalizedUrl = normalizePreviewUrl(rawUrl);
-  } catch (error) {
-    const message = isPreviewUrlNormalizationError(error)
-      ? error.message
-      : `Invalid preview URL: ${rawUrl}`;
-    return yield* new OrchestratorMcpFailure({
-      code: "invalid_request",
-      message,
-    });
-  }
+  const normalizedUrl = yield* Effect.try({
+    try: () => normalizePreviewUrl(rawUrl),
+    catch: (error) => {
+      const message = isPreviewUrlNormalizationError(error)
+        ? error.message
+        : `Invalid preview URL: ${rawUrl}`;
+      return new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message,
+      });
+    },
+  });
   if (isBlockedPrivateOrMetadataUrl(normalizedUrl, true)) {
     return yield* new OrchestratorMcpFailure({
       code: "invalid_request",

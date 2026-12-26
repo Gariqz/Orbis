@@ -2934,6 +2934,8 @@ export class WorkspaceCowSnapshotError extends Schema.TaggedError<WorkspaceCowSn
   }
 }
 
+const isWorkspaceCowSnapshotError = Schema.is(WorkspaceCowSnapshotError);
+
 export interface WorkspaceSnapshotCowHandle {
   readonly snapshotId: string;
   readonly snapshotRoot: string;
@@ -3054,7 +3056,7 @@ async function resolveContainedSnapshotPath(
       });
     }
   } catch (error) {
-    if (error instanceof WorkspaceCowSnapshotError) throw error;
+    if (isWorkspaceCowSnapshotError(error)) throw error;
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
       throw new WorkspaceCowSnapshotError({
         operation,
@@ -3200,7 +3202,7 @@ export const captureWorkspaceSnapshotCow = Effect.fn("GitVcsDriver.captureWorksp
           };
         },
         catch: (cause) =>
-          cause instanceof WorkspaceCowSnapshotError
+          isWorkspaceCowSnapshotError(cause)
             ? cause
             : new WorkspaceCowSnapshotError({
                 operation,
@@ -3313,7 +3315,7 @@ export const restoreWorkspaceSnapshotCow = Effect.fn("GitVcsDriver.restoreWorksp
           };
         },
         catch: (cause) =>
-          cause instanceof WorkspaceCowSnapshotError
+          isWorkspaceCowSnapshotError(cause)
             ? cause
             : new WorkspaceCowSnapshotError({
                 operation,
@@ -3433,7 +3435,7 @@ export const deleteWorkspaceSnapshotCow = Effect.fn("GitVcsDriver.deleteWorkspac
         return true;
       },
       catch: (cause) =>
-        cause instanceof WorkspaceCowSnapshotError
+        isWorkspaceCowSnapshotError(cause)
           ? cause
           : new WorkspaceCowSnapshotError({
               operation,

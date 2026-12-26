@@ -41,6 +41,8 @@ const KNOWN_NON_RUNTIME_DIRS = [
   ["playwright-core", "lib", "tools"],
   ["playwright-core", "lib", "vite"],
   ["playwright-core", "types"],
+  ["@cursor", "sdk", "dist", "bundled"],
+  ["@cursor", "sdk", "dist", "cjs"],
 ];
 
 const MANIFEST_PARITY_TARGETS = [

@@ -22,16 +22,28 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as LaunchedChild from "../process/launchedChild.ts";
 import * as SpawnWorker from "../process/SpawnWorker.ts";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
-import {
-  query as claudeQuery,
-  type ModelInfo as ClaudeModelInfo,
-  type Options as ClaudeQueryOptions,
-  type SlashCommand as ClaudeSlashCommand,
-  type SDKControlGetUsageResponse,
-  type SDKUserMessage,
-  type SettingSource,
-  type SpawnOptions as ClaudeSpawnOptions,
+import type {
+  ModelInfo as ClaudeModelInfo,
+  Options as ClaudeQueryOptions,
+  SlashCommand as ClaudeSlashCommand,
+  SDKControlGetUsageResponse,
+  SDKUserMessage,
+  SettingSource,
+  SpawnOptions as ClaudeSpawnOptions,
 } from "@anthropic-ai/claude-agent-sdk";
+
+type ClaudeAgentSdkModule = typeof import("@anthropic-ai/claude-agent-sdk");
+let claudeAgentSdkPromise: Promise<ClaudeAgentSdkModule> | undefined;
+
+function loadClaudeAgentSdk(): Promise<ClaudeAgentSdkModule> {
+  if (claudeAgentSdkPromise === undefined) {
+    claudeAgentSdkPromise = import("@anthropic-ai/claude-agent-sdk").catch((error) => {
+      claudeAgentSdkPromise = undefined;
+      throw error;
+    });
+  }
+  return claudeAgentSdkPromise;
+}
 
 import {
   buildServerProvider,
@@ -511,6 +523,7 @@ const probeClaudeCapabilities = (
           : undefined;
     return yield* Effect.tryPromise({
       try: async () => {
+        const { query: claudeQuery } = await loadClaudeAgentSdk();
         const q = claudeQuery({
           // oxlint-disable-next-line require-yield -- never yields, so no prompt reaches the API
           prompt: (async function* (): AsyncGenerator<SDKUserMessage> {

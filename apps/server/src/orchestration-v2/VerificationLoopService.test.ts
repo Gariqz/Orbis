@@ -1,3 +1,4 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
   CheckpointId,
@@ -20,11 +21,15 @@ import {
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
+import * as RepoMapService from "../workspace/RepoMapService.ts";
+import * as VerificationRunner from "../workspace/VerificationRunner.ts";
 import {
   buildVerificationFollowUpPrompt,
   isTestFilePath,
@@ -678,6 +683,255 @@ describe("VerificationLoopService", () => {
             expect(warnings).toHaveLength(1);
           }).pipe(Effect.provide(layer));
         }),
+      ),
+  );
+
+  it.effect(
+    "runs fast_lint gates before targeted_test and full_build and short-circuits on tier failure",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const cwd = yield* fs.makeTempDirectoryScoped({
+            prefix: "t3code-verification-loop-tiered-",
+          });
+
+          const tieredGates: ReadonlyArray<VerificationGateCommand> = [
+            {
+              id: "build",
+              label: "Full Build",
+              command: "node -e \"require('node:fs').writeFileSync('build-ran.txt', '1')\"",
+              enabled: true,
+            },
+            {
+              id: "test",
+              label: "Targeted Test",
+              command:
+                "node -e \"require('node:fs').writeFileSync('test-ran.txt', '1'); process.exit(1)\"",
+              enabled: true,
+            },
+            {
+              id: "lint",
+              label: "Fast Lint",
+              command:
+                "node -e \"if (!require('node:fs').existsSync('lint-ok.txt')) process.exit(1)\"",
+              enabled: true,
+            },
+          ];
+
+          const dispatched: Array<string> = [];
+          const rollbackCalls: Array<CheckpointId> = [];
+          let currentCtx: VerificationLoopThreadContext = {
+            ...makeThreadContext({
+              runId: RunId.make("run-tier-1"),
+              userMessageId: MessageId.make("msg-tier-1"),
+            }),
+            cwd,
+          };
+
+          const runner = yield* VerificationRunner.VerificationRunner;
+
+          const loopLayer = makeLayerForTest({
+            getSettings: () =>
+              Effect.succeed(makeSettings({ maxAutoFixRetries: 2, commands: tieredGates })),
+            getThreadContext: () => Effect.succeed(currentCtx),
+            runTieredVerification: (input) => runner.runTieredVerification(input),
+            dispatch: (command) =>
+              Effect.sync(() => {
+                dispatched.push(command.text);
+              }),
+            rollbackToCheckpoint: ({ checkpoint }) =>
+              Effect.sync(() => {
+                rollbackCalls.push(checkpoint.checkpointId);
+                return true;
+              }),
+          }).pipe(Layer.provideMerge(MilestoneHub.layer));
+
+          yield* Effect.gen(function* () {
+            const service = yield* VerificationLoopService;
+
+            // 1. fast_lint fails -> targeted_test and full_build must be skipped.
+            const first = yield* service.evaluateSettledRun({
+              threadId: THREAD_ID,
+              runId: RunId.make("run-tier-1"),
+              outcome: "completed",
+            });
+            expect(first).toEqual({
+              status: "dispatched_fix",
+              retryAttempt: 1,
+              maxAutoFixRetries: 2,
+            });
+            expect(yield* fs.exists(path.join(cwd, "test-ran.txt"))).toBe(false);
+            expect(yield* fs.exists(path.join(cwd, "build-ran.txt"))).toBe(false);
+            expect(dispatched[0]).toContain("Fast Lint [lint]");
+            expect(dispatched[0]).not.toContain("Targeted Test [test]");
+
+            // 2. Fix fast_lint -> targeted_test runs and fails, full_build remains skipped,
+            //    and previously-skipped targeted_test must not trigger a false regression rollback.
+            yield* fs.writeFileString(path.join(cwd, "lint-ok.txt"), "ok");
+            currentCtx = {
+              ...makeThreadContext({
+                runId: RunId.make("run-tier-2"),
+                userMessageId: MessageId.make("verification-loop:run-tier-1:retry-1"),
+              }),
+              cwd,
+            };
+            const second = yield* service.evaluateSettledRun({
+              threadId: THREAD_ID,
+              runId: RunId.make("run-tier-2"),
+              outcome: "completed",
+            });
+            expect(second).toEqual({
+              status: "dispatched_fix",
+              retryAttempt: 2,
+              maxAutoFixRetries: 2,
+            });
+            expect(rollbackCalls).toEqual([]);
+            expect(yield* fs.exists(path.join(cwd, "test-ran.txt"))).toBe(true);
+            expect(yield* fs.exists(path.join(cwd, "build-ran.txt"))).toBe(false);
+            expect(dispatched[1]).toContain("Targeted Test [test]");
+            expect(dispatched[1]).not.toContain("Fast Lint [lint]");
+          }).pipe(Effect.provide(loopLayer));
+        }).pipe(
+          Effect.provide(VerificationRunner.layer.pipe(Layer.provideMerge(NodeServices.layer))),
+        ),
+      ),
+  );
+
+  it.effect(
+    "enriches fix feedback and exhausted summaries with optional RepoMapService impact radius and never fails if RepoMapService errors",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const cwd = yield* fs.makeTempDirectoryScoped({
+            prefix: "t3code-verification-loop-impact-",
+          });
+
+          yield* fs.makeDirectory(path.join(cwd, "src"), { recursive: true });
+          yield* fs.writeFileString(
+            path.join(cwd, "src/core.ts"),
+            "export function computePrice(n: number): number { return n; }\n",
+          );
+          yield* fs.writeFileString(
+            path.join(cwd, "src/checkout.ts"),
+            'import { computePrice } from "./core.ts";\nexport function runCheckout() { return computePrice(10); }\n',
+          );
+          yield* fs.writeFileString(
+            path.join(cwd, "src/checkout.test.ts"),
+            'import { runCheckout } from "./checkout.ts";\nexport const ok = runCheckout();\n',
+          );
+
+          const dispatched: Array<string> = [];
+          const exhaustedEvents: Array<VerificationLoopExhaustedEvent> = [];
+          let currentCtx: VerificationLoopThreadContext = {
+            ...makeThreadContext({
+              runId: RunId.make("run-impact-1"),
+              userMessageId: MessageId.make("msg-impact-1"),
+            }),
+            cwd,
+          };
+
+          const repoMapLayer = RepoMapService.layer.pipe(Layer.provideMerge(NodeServices.layer));
+          const loopLayer = makeLayerForTest({
+            getSettings: () => Effect.succeed(makeSettings({ maxAutoFixRetries: 1 })),
+            getThreadContext: () => Effect.succeed(currentCtx),
+            runTieredVerification: () => Effect.succeed(makeFailResult()),
+            dispatch: (command) =>
+              Effect.sync(() => {
+                dispatched.push(command.text);
+              }),
+            readChangedFiles: () => Effect.succeed(["src/core.ts"]),
+            onExhausted: (event) =>
+              Effect.sync(() => {
+                exhaustedEvents.push(event);
+              }),
+          }).pipe(Layer.provideMerge(MilestoneHub.layer), Layer.provideMerge(repoMapLayer));
+
+          yield* Effect.gen(function* () {
+            const service = yield* VerificationLoopService;
+
+            const first = yield* service.evaluateSettledRun({
+              threadId: THREAD_ID,
+              runId: RunId.make("run-impact-1"),
+              outcome: "completed",
+            });
+            expect(first.status).toBe("dispatched_fix");
+            if (first.status === "dispatched_fix") {
+              expect(first.impactSummary).toContain("src/checkout.ts");
+              expect(first.impactSummary).toContain("computePrice");
+            }
+            expect(dispatched[0]).toContain("Impact radius for changed files");
+            expect(dispatched[0]).toContain("src/checkout.ts");
+            expect(dispatched[0]).toContain("computePrice");
+            expect(dispatched[0]).toContain("Suggested related tests: src/checkout.test.ts");
+
+            currentCtx = {
+              ...makeThreadContext({
+                runId: RunId.make("run-impact-2"),
+                userMessageId: MessageId.make("verification-loop:run-impact-1:retry-1"),
+              }),
+              cwd,
+            };
+            const exhausted = yield* service.evaluateSettledRun({
+              threadId: THREAD_ID,
+              runId: RunId.make("run-impact-2"),
+              outcome: "completed",
+            });
+            expect(exhausted.status).toBe("exhausted");
+            expect(exhaustedEvents).toHaveLength(1);
+            expect(exhaustedEvents[0]?.summary).toContain("Impact radius:");
+            expect(exhaustedEvents[0]?.summary).toContain("src/checkout.ts");
+            expect(exhaustedEvents[0]?.summary).toContain("computePrice");
+            expect(exhaustedEvents[0]?.summary).toContain("suggested tests: src/checkout.test.ts");
+          }).pipe(Effect.provide(loopLayer));
+
+          // Best-effort guarantee: failing or synchronously throwing RepoMapService must never block verification.
+          const brokenRepoMapLayer = Layer.succeed(RepoMapService.RepoMapService, {
+            getRepoMap: () => Effect.die("unused"),
+            querySubgraph: () => Effect.die("unused"),
+            computeImpactRadius: () => {
+              throw new Error("boom");
+            },
+            invalidate: () => Effect.void,
+          });
+          const resilientDispatched: Array<string> = [];
+          const resilientLayer = makeLayerForTest({
+            getSettings: () => Effect.succeed(makeSettings({ maxAutoFixRetries: 1 })),
+            getThreadContext: () => Effect.succeed(currentCtx),
+            runTieredVerification: () => Effect.succeed(makeFailResult()),
+            dispatch: (command) =>
+              Effect.sync(() => {
+                resilientDispatched.push(command.text);
+              }),
+            readChangedFiles: () => Effect.succeed(["src/core.ts"]),
+          }).pipe(Layer.provideMerge(MilestoneHub.layer), Layer.provideMerge(brokenRepoMapLayer));
+
+          currentCtx = {
+            ...makeThreadContext({
+              runId: RunId.make("run-impact-broken"),
+              userMessageId: MessageId.make("msg-impact-broken"),
+            }),
+            cwd,
+          };
+          yield* Effect.gen(function* () {
+            const service = yield* VerificationLoopService;
+            const outcome = yield* service.evaluateSettledRun({
+              threadId: ThreadId.make(TrimmedNonEmptyString.make("thread-verify-resilient")),
+              runId: RunId.make("run-impact-broken"),
+              outcome: "completed",
+            });
+            expect(outcome).toEqual({
+              status: "dispatched_fix",
+              retryAttempt: 1,
+              maxAutoFixRetries: 1,
+            });
+            expect(resilientDispatched).toHaveLength(1);
+            expect(resilientDispatched[0]).not.toContain("Impact radius");
+          }).pipe(Effect.provide(resilientLayer));
+        }).pipe(Effect.provide(NodeServices.layer)),
       ),
   );
 });

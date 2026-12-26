@@ -6669,18 +6669,15 @@
   "8188ab76f4bf694c": "Refreshing diff",
   "3858a2a5c20c7612": "Refresh diff",
   "465febf92b6bed6c": "Refreshing diff…",
-  "a815cf9061406c28": "Expand all files",
-  "b0d9a093a0157f79": "Collapse all files",
   "19951ac86bb7bbd7": "Diff layout",
   "f134aa83fccea1fb": "Stacked diff view",
   "ea5235830fac560a": "Split diff view",
-  "61fb244a5bcd94ed": "Disable diff line wrapping",
-  "e3bb0984fbe0d8db": "Enable diff line wrapping",
+  "aaf7a36b7cd232e5": ["View options (", ["count"], " active)"],
+  "01bf8abbf9409627": "View options",
   "14971f92754134f4": "Disable line wrapping",
   "a03251d945b936ec": "Enable line wrapping",
   "8efc1a41d8bcc24f": "Show whitespace changes",
   "952373cdc545df22": "Hide whitespace changes",
-  "f6cda4f7a8ff1ba6": "Hide test files",
   "ecbb9b90f0a72d45": [
     [
       "count",
@@ -6691,6 +6688,9 @@
       }
     ]
   ],
+  "f6cda4f7a8ff1ba6": "Hide test files",
+  "a815cf9061406c28": "Expand all files",
+  "b0d9a093a0157f79": "Collapse all files",
   "af9108e599eef9ba": "Hide file tree",
   "58087f17fa326f0f": "Show file tree",
   "d64c0657fcce691c": [["count"], " pending"],
@@ -6765,6 +6765,14 @@
   "9cc4c84be333328c": "No matching refs.",
   "98ff214e63fcf542": "Automatic",
   "e5463739226a8465": "Remote only",
+  "00513a3b28638818": "View",
+  "1f9c6e33c5fc4ef4": "View options",
+  "c6f9bb1c747cc0f0": "Wrap lines",
+  "d557695fd71042a8": "Hide whitespace",
+  "17c95978a968c151": "Hide test files",
+  "b0124aad73ba648f": "Expand all files",
+  "a6c3949f3155240a": "Collapse all files",
+  "6dcf585837a9d861": "Collapsed",
   "91d60479372e2ffe": "Select a thread to inspect turn diffs.",
   "5ddb7a524b64a923": "Turn diffs are unavailable because this project is not a git repository.",
   "bc426d9d8f686f71": "No completed turns yet.",
@@ -7301,6 +7309,12 @@
   "f90f0350d232b28f": "Filter threads",
   "f262f270d424ba7b": "Filter threads, projects, machines...",
   "d8e68577548383d7": "Group board by",
+  "69b8eb588dd461a8": "Could not commit and open PR",
+  "b8c0338553254594": "Could not open PR",
+  "352b2d6ebab50809": "Failed to complete source control action.",
+  "4102356726b19802": "Pull request opened",
+  "29d39df3877fa2fd": "Could not open pull request",
+  "13255967dbf498b0": "Failed to open pull request link.",
   "f697c9a2e4862265": "Could not approve request",
   "a78c8455ab1af621": "Failed to submit approval decision.",
   "87bf5fac913854c3": "Approving…",
@@ -7347,6 +7361,11 @@
   "3d5d5e3516c5fa94": "Start a thread from the sidebar or command palette to monitor runs across your fleet.",
   "5d89ff028bef23b3": "No threads in this lane",
   "747f6a07ad711181": "No threads",
+  "f70c953f20285068": "Committing & opening PR…",
+  "9736661869c1985b": "Commit & Open PR",
+  "c8637f54fb75e7a2": "Opening PR…",
+  "9cb196053b09c2b0": "Open PR",
+  "3114fd603719750b": "Review Diff",
   "c19132173a305a8e": "Open Review",
   "6b7d91e89aafa124": "Open Thread",
   "b9e49ec03efc8383": "No active thread",
@@ -9023,6 +9042,44 @@
     " to change its settings."
   ],
   "5c220a2521f7b9bf": "Automations Studio",
+  "33357eb0e2deb07b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " machine"],
+        "other": [["formatted"], " machines"]
+      }
+    ]
+  ],
+  "b1210d13ce533032": "Fleet Usage",
+  "fb8d1b27c581abb5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " session"],
+        "other": [["formatted"], " sessions"]
+      }
+    ]
+  ],
+  "8e3c504aef0cb29a": "Fleet Usage",
+  "fe656b2f3ab3426a": [
+    "Total cost:",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "a3979201401790ca": [
+    "Tokens:",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "886648d451e3a22e": "Preview is desktop-only",
   "1f2f5e46195988be": "Open Orbis in the desktop app to use the in-app preview.",
   "ea57f4b5a0a6b25f": [
@@ -9558,7 +9615,10 @@
   "9d6375447af13236": "Launch at login",
   "0325345a208bc875": "Active",
   "bdec1421e8e57926": "Close to tray",
-  "4a2d439e2ccf49d8": "Unload WebView on tray close",
+  "447469e016646ce9": "Tray sleep mode",
+  "72a0178dd4212bb1": "Unload WebView",
+  "09bb09ba8318038a": "Auto-unload (3 min)",
+  "434e56cd74e98446": "Pause",
   "f20bf106a8d66566": "Background service",
   "711521f7b702d2b4": "Keep schedules and event hooks running 24/7 in the background without an open window.",
   "a957e4a5ef0adfed": "Desktop startup and tray",
@@ -9566,7 +9626,10 @@
   "d6d99856e390d805": "Start minimized to the system tray when you sign in.",
   "72e4e1615997a4c0": "Close to tray",
   "6744cc98326ed3ae": "Closing the window unloads the WebView while the service stays active.",
+  "725bde48c34c29f1": "Auto-unload after 3 min in tray",
   "df1996d3953c3400": "Closing the window hides it to the tray for instant reopen.",
+  "0e4510b0e45fc68f": "Pause (Recommended, instant reopen)",
+  "4327f5c259cf1ce6": "Unload WebView (Ultra-low RAM ~95–135 MB)",
   "927ba8fffc785304": "24/7 headless daemon",
   "88381ffa0843cad3": "Install the user background service (launchd, systemd, or Task Scheduler) and check its health:",
   "ec88119e5d2dfbe2": "Global",
@@ -9754,6 +9817,7 @@
   "27462e1470f4846e": "Preparing voice input",
   "3711f35d0ee40449": "Still bringing attached context into this message.",
   "1d6c2422201ab3f4": "Send again once its chip resolves.",
+  "7f80e1f41a815c4e": "Harness and telemetry",
   "62a79f2a27bb1017": ["Replying to ", ["titles"]],
   "4735b9b3b4d00deb": "Replying to",
   "10f20fe7ed18a8e2": "Cancel reply",
@@ -9796,6 +9860,24 @@
   "895504c7c0816217": "Plan a change (read-only)… Press Shift+Tab for Build",
   "aa043d5d3cbc027c": "Use suggested prompt",
   "1729510a38d64340": "Live transcription",
+  "191733cdbbea0571": "More",
+  "79c5885bf1f804aa": "Roles, pipelines, and context telemetry",
+  "5e1d0f342bf3f712": "Context & cache",
+  "8d37779c7b5717ac": [
+    "Cache ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "%"
+  ],
+  "b39022a9afbc0426": "High context rot risk",
+  "0a4b55082c0e67d7": "Context getting full",
+  "815efa2eddf408c8": "Clean Handoff",
+  "bb131215712faa48": "Compact context",
+  "354200e4ad063523": "Roles",
+  "cdff9d02012caf12": "No enabled roles configured.",
+  "db17dee4c9bb0665": "Team Pipelines",
   "f8f53a7be3e36bb7": [
     "Switch to",
     " ",
@@ -9930,14 +10012,6 @@
   "d214ea6f26024cf5": "Handoff",
   "fb66cc58552f8b35": "Tool outputs",
   "e3bac3a65105c1e0": ["Context budget: ", ["percent"], "% used"],
-  "8d37779c7b5717ac": [
-    "Cache ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "%"
-  ],
   "40adfc70cce91c81": "Context budget",
   "e888395725d21116": [
     {
@@ -9946,7 +10020,6 @@
     },
     "% used"
   ],
-  "b39022a9afbc0426": "High context rot risk",
   "599a9cf860472f8d": "Elevated context rot risk",
   "268e7eea130b04c3": "Context sources",
   "4441f3b4947dc9f1": "Used / limit",
@@ -9958,8 +10031,6 @@
     },
     " tokens"
   ],
-  "815efa2eddf408c8": "Clean Handoff",
-  "bb131215712faa48": "Compact context",
   "4d6e99a8f2d89906": "Open provider settings",
   "4a2910e1cc245da8": "No provider available",
   "bfe31dadc9126bc6": "Clipboard API is unavailable while copying Codex feedback thread ID.",
@@ -10043,10 +10114,7 @@
   "8151bc0cb67545ef": ["Role: ", ["roleName"], " (click to change)"],
   "09a6309c5ed9fbee": ["Pipeline: ", ["pipelineName"], " (click to change)"],
   "f0ff1a13f68b33c5": "Assign a specialist role or team pipeline (/role, @role, /pipeline)",
-  "354200e4ad063523": "Roles",
   "c934100ebaa2b51e": "Auto (Orchestrator)",
-  "cdff9d02012caf12": "No enabled roles configured.",
-  "db17dee4c9bb0665": "Team Pipelines",
   "10365074973908d6": "Voice input failed",
   "0c9a4cf1a81a384e": ["Downloading model ", ["percent"], "%"],
   "b40f317a248dc666": "Recording",
@@ -10150,7 +10218,16 @@
   "afdcf9a76edcdcff": [["additions"], " additions, ", ["deletions"], " deletions"],
   "4c363d865e9f082e": "Choose a project",
   "348af08b0abfeedd": "Add a project",
+  "2823eaa6991d346b": "Investigate and fix a bug: ",
+  "7bffb0d5c3555616": "Review my current git diff for bugs, edge cases, and code quality issues.",
+  "ac87e05d045336cc": "Explain the architecture, key directories, and entry points of this repository.",
+  "09cd800bf4c7461c": "Plan and implement a new feature: ",
+  "4ae25ddf8a14615d": "Starter prompts",
   "1bbfd30a652f7e0f": "or start without a project",
+  "04bd052755dbf71c": "Fix a bug",
+  "33c385717a695ed5": "Review diff",
+  "bb3683813b8d17be": "Explain this repo",
+  "37a45131b2b1cbf4": "Build a feature",
   "f003a9f95602d5f5": [
     {
       "i": 1,
@@ -12540,6 +12617,7 @@
   "e478cfb05d78e01f": "Leave this off to keep manual device controls without giving agents access.",
   "f37363c9cbd5debf": "You can use either platform. Fixing a missing platform does not block the other one.",
   "d04e26fd9c37bad3": "Agent tools are ready.",
+  "af6d388cfa5c6bcb": "3D device frames removed in lightweight build",
   "45035e4e0f63b07a": ["iPhone Duo 3D requires Device Hub ", ["version"], " or newer"],
   "9cd201985d0a5c45": "3D is unavailable on this browser",
   "aaa37f908cb78ba7": "3D requires the H.264 stream",
@@ -13006,8 +13084,8 @@
   "44dfefcb4f24688d": ["Page ", ["page"], " of ", ["count"]],
   "21038ca17de5679a": ["Sheet ", ["page"], " of ", ["count"]],
   "145d4a6bf1680bd2": "Cell values only. Charts, images, and formatting are not shown. Limited to 500 rows and 50 columns.",
-  "15c077af28a80771": "Cell values only. Charts, images, and formatting are not shown. Preview limited to 250,000 rows, 1,024 columns, and bounded cell text.",
   "05222a2449fdb67e": "Cell values only. Charts, images, and formatting are not shown.",
+  "abb43f8e6487de6e": "Lightweight text and table preview. Open in your native app for full layout and editing.",
   "9fd5e1a67eef8abb": "Text and images. Layout and embedded objects may differ from the original.",
   "4e847c438e6e8535": "This sheet is empty.",
   "1b663256ff527feb": "Could not render this Office document.",
@@ -13663,11 +13741,13 @@
   "c437138069a08cb9": "This image is too large or has no usable dimensions. Try saving it instead.",
   "4f4ef19ac038646d": "Image copying is unavailable in this browser.",
   "d884ad0270324bcf": "The image could not be converted to PNG.",
+  "73c30a6d51d2264e": "Loading Orbis",
   "4c55f95d7bf70897": "Could not read settings",
   "a88b5d1676f9a308": "Still connecting",
   "a57764994115b134": "Your saved settings could not be loaded.",
   "3f665a7be9ec203d": "Orbis could not confirm this workspace.",
   "cc423ba542c74378": "Reload",
+  "8f0d11ef74100787": "Loading Orbis…",
   "d3552539c76d387a": "Scan limit reached. Some projects or conversations may be missing.",
   "27e2c59b9e59f246": "This connection cannot import projects or thread history.",
   "5361d09fdf72c0cd": "this computer",
@@ -13686,23 +13766,9 @@
   ],
   "b56e9401514cd4dd": "Could not finish setup",
   "33d42c9d59f5feb3": "Your settings could not be saved. Try again.",
-  "aba29d437ae25c42": "Preferences",
-  "349dac415fa44720": "AI & Projects",
-  "c9fdb65e43b1029c": "Voice",
-  "37594e7aadec2c39": "Phone",
   "271368293f28803c": "Welcome",
+  "3b59c75b4debc8c1": "Add-ons",
   "20ef7845b99603bb": "Importing…",
-  "2e7e5f462ea1deea": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Import ", ["count"], " project and finish"],
-        "other": ["Import ", ["count"], " projects and finish"]
-      }
-    ]
-  ],
-  "5a61b6df14071c9e": "Import threads and finish",
   "e15b25bd53fb80a4": [
     [
       "count",
@@ -13717,6 +13783,7 @@
   "ac9167d5a510730a": "Start",
   "1c91c20dd24869e1": ["Could not turn on ", ["agent"]],
   "3389f948f6b748a9": [["action"], ": ", ["agent"]],
+  "acb2dde56f6e0bf1": "Hide",
   "1f0fe4c400e5f57d": ["Turn on: ", ["agent"]],
   "2fd5c6bab62300f4": "Update",
   "850c0ee1a4e84cdc": ["Set up: ", ["agent"]],
@@ -13728,6 +13795,34 @@
   "ee4d104c54e60bd3": "Agents",
   "179565d65b7426ab": "Add more agents",
   "df94c015517e1027": "Set up an agent",
+  "74c6be60da5f8dab": "Ollama (Local, Free)",
+  "ae1bf426351f18de": ["Could not save ", ["agent"]],
+  "f152bf8183abf0ed": ["Configure ", ["agent"], " in your environment, then click Recheck."],
+  "3c75b1971a4b2982": "This connection cannot open folders as projects.",
+  "620d226cb8912472": "Could not open that folder.",
+  "297c313425bfe220": "Project checks enabled",
+  "c276bbe3aa0060ea": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Enabled ", ["count"], " verification check."],
+        "other": ["Enabled ", ["count"], " verification checks."]
+      }
+    ]
+  ],
+  "97322042db9d5983": "Workspace folder path",
+  "eb05cb5317933d9f": "/path/to/your/project",
+  "ee1a1ca9cbd7b897": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Detected ", ["count"], " project check"],
+        "other": ["Detected ", ["count"], " project checks"]
+      }
+    ]
+  ],
   "1f8486f9b5a75976": "Could not save usage access",
   "76b95046237ec3d3": ["Could not check projects. ", ["error"]],
   "86035892a3da1db2": [
@@ -13741,7 +13836,6 @@
     ]
   ],
   "c58ba8b3cb30b7ea": "Import projects and their threads",
-  "acb2dde56f6e0bf1": "Hide",
   "cd12ee95288b3b73": [
     [
       "count",
@@ -13763,6 +13857,7 @@
     ]
   ],
   "7f07dbeb56cf7789": ["Could not check projects again. ", ["error"]],
+  "37594e7aadec2c39": "Phone",
   "4d89fcf9564be3e2": "Orbis app for iPhone and Android",
   "d555ef79e7e50037": "Check T3 Connect",
   "13cf23e550bff7c3": "T3 Connect is on, but the app cannot reach this computer.",
@@ -13814,23 +13909,33 @@
     ]
   ],
   "e91952ce5869d80c": "now",
-  "5a6418c7d21499ab": "What should Orbis help you with?",
-  "93df3e690be366c1": "Your AI & Projects",
-  "11b3e19d7634ed79": "Set up your voice in 1 click",
-  "b743fb119d649ec8": "Use Orbis on your phone (Optional)",
-  "83247cf11537ee92": "Pick what feels useful now. You can change any of these later in Settings.",
-  "83e745136d2dd605": [
-    "Connect an AI assistant and optionally bring in folders on ",
+  "845a166be46b4be1": "Start coding with Orbis",
+  "771197c0a1d2482e": [
+    "Connect an AI provider, open a folder on ",
     {
       "i": 1,
       "v": "v"
     },
-    "."
+    ", and start your first thread."
   ],
-  "1ae3af06e44016d9": "Allow your microphone once and pick a voice engine, or try speaking right now.",
-  "95a1071461703189": "Scan a QR code to open Orbis from your phone in 10 seconds, or skip for later.",
-  "0dabc21f7ed48f80": "Skip setup",
-  "376b8e3b6cd0c472": "Start using Orbis",
+  "4b6b63a38fddccf0": "Optional Add-ons",
+  "ba63e05ce312e811": "Voice assistant, Obsidian vault, desktop control, and phone pairing.",
+  "8d1f8a64be5c7e15": "Voice microphone & live try-out",
+  "59ccec059a2a5c87": "Use Orbis on your phone (QR)",
+  "346176c9006b998d": [
+    "Opening",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
+  "61721f306b25f842": "You can configure providers or folders anytime in Settings.",
+  "f0f7279991795b67": "Start Coding",
   "c234640587c1b45c": "Welcome to Orbis",
   "85e54785ad23f0a9": [
     "Setting up",
@@ -13879,6 +13984,83 @@
   ],
   "41c978af6006ea19": "More agents in the ACP Registry",
   "2e2db5059c528f47": "Browse",
+  "d373080b419361d7": "Ollama (Local, Free)",
+  "6ec6f0cce9dea5c6": "Zero API keys",
+  "4908c287648a0924": [
+    "Not running locally. Start Ollama (",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "ollama serve"
+    },
+    ") and retry."
+  ],
+  "c4cfae726a325042": [
+    "Detected ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " local models (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ") at",
+    " ",
+    {
+      "t": "code",
+      "i": 3,
+      "c": "127.0.0.1:11434"
+    },
+    "."
+  ],
+  "d36195310ca78285": [
+    "Running at ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "127.0.0.1:11434"
+    },
+    ". Pull a model with",
+    " ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "ollama pull"
+    },
+    "."
+  ],
+  "e8a26487faa8e371": [
+    "Configured at ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "127.0.0.1:11434"
+    },
+    "."
+  ],
+  "4d18b01e5275d356": [
+    "Run local models at ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "127.0.0.1:11434"
+    },
+    " with no cloud account."
+  ],
+  "2eb756ce7da7d95d": "Ready",
+  "95ac30684a50234b": "Detect Ollama",
+  "4f0b69908bd4d2a5": "Recheck",
+  "38b45c0aa0ce3763": "Workspace folder ready",
+  "f975412a5599b240": "Open a workspace folder",
+  "7c2a01b2ed12a767": "Pick a folder to start coding right away and detect project checks.",
+  "165b1e80e7911320": "Opening…",
+  "00573e23b1998c65": "Open Folder",
+  "115c69de3202f664": "Open",
+  "1bb775cb00f2c04b": "Checking project for test and lint scripts…",
+  "e1496740169ce019": "Applied",
+  "fda02cb2c2960263": "Apply detected project checks",
   "53d6f3510e1d2505": "Bring in your projects",
   "e63dd5f974e41e49": [
     "Orbis can read your ",
@@ -13912,7 +14094,6 @@
   "7b10d40dd15938e5": "Your phone can reach this computer. Sign in to the app with the same account.",
   "8330812e7b81f020": "T3 Connect is on for this computer. Sign in to the app with the same account.",
   "b625d6ba3be34a56": "Sign in to T3 Connect here, then in the app with the same account.",
-  "2eb756ce7da7d95d": "Ready",
   "8ea6b18a95b11d41": [
     "Run",
     " ",
@@ -13963,7 +14144,7 @@
   "2058e89937fbe4cb": "/Users/you/Documents/Obsidian Vault",
   "6ddb27b3b51c19d6": "Talk to “Orbis” anytime",
   "c49db69903435496": "Say 'Orbis' anytime to take notes, check your schedule, or run agent tasks.",
-  "25f457f910ba96b7": "Recommended",
+  "da68ae5e6fe316bf": "Optional",
   "d0562d058968db1c": "Stay light in the background",
   "6333ef3bac996890": "Keep Orbis running quietly in the menu bar with minimal RAM.",
   "60f93e3145b4e362": "Desktop app",
@@ -14026,6 +14207,7 @@
     "…"
   ],
   "bba89820ed161f94": "Smart & Accurate",
+  "25f457f910ba96b7": "Recommended",
   "7ec181441d073011": "Uses your existing AI provider key if available, or prepares Qwen3-ASR 0.6B offline.",
   "392745350f917403": "Lightweight Offline",
   "98b095d71be66f05": "Uses a smaller local speech model for older or low-RAM computers.",
@@ -14587,6 +14769,8 @@
   "c9ad21889a59a7f5": "Some of this diff was not shown",
   "8a52f98a7c002b34": "Line comments are written from the whole change",
   "e92e5e418cebaf3e": "Diff options",
+  "61fb244a5bcd94ed": "Disable diff line wrapping",
+  "e3bb0984fbe0d8db": "Enable diff line wrapping",
   "e6aa7d6cb8c10fb1": [
     "Loading ",
     [
@@ -14665,7 +14849,6 @@
   "0af8911d9ea884e3": "A comment is anchored to the whole change, so switch to All commits to write one.",
   "41997756eb5309f0": "Diff options",
   "d9bb5198dee0cfb9": "Hide whitespace changes",
-  "c6f9bb1c747cc0f0": "Wrap lines",
   "cc988b75573bfe24": "Stacked",
   "1ca9279177fc7377": "Split",
   "17767b6a57f72117": [
@@ -16461,6 +16644,8 @@
   "6d514bae93eaa6c6": "Select an ACP or configure one manually.",
   "41f5ded3b43327ed": "Local ACP command",
   "f2c54a3cbb70d886": "Local ACP",
+  "7271f7257afc387f": "Ollama added",
+  "ffd1577560498ccb": ["Connected Ollama (Local, Free) at ", ["url"], "."],
   "4d4bae0235d33bf5": "Could not add provider instance",
   "bdd4f321d5e8a584": "The settings update failed.",
   "6b2748dff14da0f2": "Provider instance added",
@@ -16489,6 +16674,11 @@
     },
     "."
   ],
+  "2bc3819674e31891": "Configured",
+  "2740210d1c347bfc": "No API key",
+  "844d0b58acce190d": "Adding…",
+  "593cbb89ac3fd522": "Add another",
+  "de5fd1dfabdda31d": "Add preset",
   "87885e38700e366f": "Or choose from ACP Registry",
   "2b69552f9e747c4e": "Search registry",
   "9588289bb956e0d6": "Docs",
@@ -16536,9 +16726,9 @@
   "55c0507aa1336789": "Plan (read-only)",
   "bb1ad8c38f1e3884": "Build (execution)",
   "249e45d9cd980cf7": "Shared checkout",
-  "f79094dda98da63a": "Isolated worktree",
+  "659738efe524370d": "Separate branch copy",
   "d0751e7095c5cb2c": "Roles & Packs",
-  "d545aecb2e75227b": "Verification & Guardrails",
+  "35ce92cf6010d24a": "Checks & Permissions",
   "c9c586d06a03dc36": "Remote Gateways",
   "2139d41f0addde5a": "Project Memory",
   "f4a7ff4cd24c31cc": "Agent and automation settings sections",
@@ -16569,6 +16759,7 @@
   "9c6bac7f994120eb": "Connect an environment to configure custom agent roles.",
   "8578d52ec20a222a": "Load starter team",
   "dcbc3335a0af62ca": "Add role",
+  "59394c75365849d5": "Separate branch copy",
   "111a44209dc6e701": "Remove",
   "73a9dba775a367c9": "Messaging Gateways moved to Connections",
   "494ee1ef27479f4e": "Configure Telegram, Discord, Slack, and WhatsApp channels directly from Settings → Connections.",
@@ -20947,9 +21138,9 @@
   "34e6a30e96e3a25c": "Project Grouping",
   "c1ad7ceaf68ebad5": "Project order",
   "557a6e22489fb58d": "Working section",
-  "2cbe9321e5d8acd4": "Auto-settle inactive threads",
+  "ec9402d32b59c58c": "Auto-mark inactive threads as done",
   "388f38e8ab00ab3f": "Keep threads with a PR",
-  "b30df6c651944a20": "Auto-settle merged threads",
+  "b1abae9ad1b73ef6": "Auto-mark merged threads as done",
   "0b9bf3c26e587da8": "Resume after usage limits",
   "f969738f6417c716": "Snooze until limits reset",
   "d5110e041bd41b25": "Snooze options",
@@ -20972,7 +21163,7 @@
   "786cf46a0c226dc5": "Background activity",
   "ed2b58aa84b4ca1c": "Keep awake while agents work",
   "cdc4bd4153a3c440": "New thread mode",
-  "7977c8bfe083b169": "New worktrees start from remote",
+  "71aa57bc5d1720da": "New separate branch copies start from remote",
   "31024bdb03ce8c2e": "Add project base directory",
   "0515115a707117e7": "Clone into host folders",
   "40bd3f35b245e2d4": "Unpin confirmation",
@@ -20984,7 +21175,7 @@
   "3536e53c8aeccfaa": "Restore default settings?",
   "921adb918d97c345": ["This will reset: ", ["settings"], "."],
   "ca14743711c0ef6a": "Couldn’t restore theme settings",
-  "6fe6f36c8f891637": "Days of inactivity before auto-settle",
+  "83ee21523bd45603": "Days of inactivity before marking done",
   "6274c9c302ffafc6": "Sidebar",
   "d3fcfd3978110b84": "Reset project grouping to default",
   "dc07aa37cbf0c321": "Project grouping",
@@ -21083,13 +21274,13 @@
   "487cb8e319034ca3": "Snooze",
   "537b13fd9a0e132a": "Automatically resume threads when their usage limits reset. You can cancel auto-resume in each thread.",
   "a2311e0445c5d648": "Snooze threads until their usage limits reset. Enable auto-resume to continue the agent after the reset.",
-  "c3f360650bc87130": "Auto-settle",
-  "228fbe1ed8abbc08": "Settle a thread when its pull request merges. Closed pull requests still settle automatically.",
-  "044afcb0ca6a65e0": "Reset auto-settle on merge to default",
-  "b15891e39aabdcdc": "Sidebar threads with no activity for this long settle automatically.",
-  "f04a742044ab187f": "Reset auto-settle to default",
-  "35529621835469c0": "Any new activity un-settles a thread automatically.",
-  "a615ef88ebb1a9d0": "Inactivity does not settle threads with a pull request. Merge and close still do.",
+  "1507aa1e842de8bd": "Auto-mark as done",
+  "f17fd3805c94518e": "Mark a thread as done when its pull request merges. Closed pull requests still mark as done automatically.",
+  "e8f220c0d632b5b4": "Reset auto-mark merged threads as done to default",
+  "7ef66d864e781677": "Sidebar threads with no activity for this long are marked as done automatically.",
+  "91a6d8917a8df220": "Reset auto-mark inactive threads as done to default",
+  "9616410d19a8c331": "Any new activity marks a thread as active again automatically.",
+  "1bf49d9a83772bbb": "Inactivity does not mark threads with a pull request as done. Merge and close still do.",
   "2817cd8f9d90912d": "Text generation",
   "2853fd05d87932f7": "For thread titles and other generated text. Source control has its own setting. Text generators from Providers also appear here.",
   "539e8eba01e1978b": "Reset text generation model to default",
@@ -21112,7 +21303,6 @@
   "13d2d7e9926534f2": "Could not update launch at login",
   "4bfdb06c082b4465": "Failed to update startup registration.",
   "6f55457795c3def8": "Power & Startup",
-  "447469e016646ce9": "Tray sleep mode",
   "7577dc85ea8d5228": "Choose whether closing to the system tray keeps the window paused for instant reopen or unloads the WebView to minimize memory.",
   "7f7c5cb01cca8802": "Unload WebView (Ultra-low RAM ~95–135 MB)",
   "107d65dd8fb465a8": "Auto-unload after 3 min in tray",
@@ -21154,13 +21344,9 @@
   "54139af0114a2729": "Red & green (default)",
   "8d4a851d370639e4": "Blue & orange",
   "b1d7c1ea891b7db5": "Expanded",
-  "6dcf585837a9d861": "Collapsed",
   "126a28a1ad4b2d57": "Connect an environment to choose its text generation model.",
   "5fe5a45199fa9c07": "No text generation providers available.",
   "99ceba64591c9257": "View diagnostics",
-  "0e4510b0e45fc68f": "Pause (Recommended, instant reopen)",
-  "725bde48c34c29f1": "Auto-unload after 3 min in tray",
-  "4327f5c259cf1ce6": "Unload WebView (Ultra-low RAM ~95–135 MB)",
   "66647e8c8123a51f": "View policy",
   "6d59e1e516e53d17": "View licenses",
   "717fd012104018c8": "Archived",
@@ -23136,6 +23322,7 @@
   "bc8eac5a8919c85d": "Maintenance",
   "65be55ab7a5695a0": "Labs",
   "b9048fe222bb7936": "About",
+  "c9fdb65e43b1029c": "Voice",
   "b9bb3d505fb6423f": "Source control & issues",
   "b5833e5aa46f8faa": "Sharing & access",
   "7d8874beb4af0268": "Agents & Models",
@@ -23144,11 +23331,11 @@
   "216f07544e8fcfd2": "Voice & Capture",
   "b9ffed6cd6a28aed": [["label"], " accounts and token"],
   "867dca6444e71536": [["label"], " credentials"],
-  "02c2801b9dccd002": "any local files uncommitted changes edited tracked files ignored env build output cleanup",
+  "59dd74f99b5646d1": "any local files uncommitted changes edited tracked files ignored env build output cleanup separate branch copy separate branch copies",
   "12c1de79bb31a6e0": "storage cleanup run now results report removed kept failed",
   "97338960aeefa5d8": "Worktree cleanup",
-  "28bd74dbcf420b82": "disk storage automatic delete deleted archived threads old inactive merged settled unchanged worktrees retention days project inherit off custom",
-  "f144f369ccedfeb3": "worktree location folder directory path drive external disk",
+  "0dcd17e2cd175933": "disk storage automatic delete deleted archived threads old inactive merged settled done unchanged worktrees separate branch copy separate branch copies retention days project inherit off custom",
+  "64146e11c8a80030": "worktree location separate branch copy separate branch copies folder directory path drive external disk",
   "4bd0a9f2670abf4d": "disk storage delete old browser artifacts screenshots captures rotated logs cleanup retention",
   "86ec9e3898be8799": "Project defaults and overrides",
   "f16215f14985b810": "model workspace environments projects inheritance checkout",
@@ -23174,7 +23361,7 @@
   "43641551d79f7e37": "wide full width inline page render chart dashboard artifact centered",
   "817c75fd131771b6": "customize show hide panel card environment editor scripts branch pull request git changes servers automations lineage usage limits 5 hour weekly quota tokens context window",
   "5b0e2687bc15a535": "Sidebar thread rows",
-  "b5c67211f1634ede": "customize layout sidebar thread row card line branch worktree environment machine project pull request issues terminals agents hide move",
+  "42fe667193c5680a": "customize layout sidebar thread row card line branch worktree separate branch copy environment machine project pull request issues terminals agents hide move",
   "a9c3ac6e1ee4a822": "reasoning effort thinking bars graph word label level composer",
   "d588ba32a73e7116": "latex tex katex equations formulas markdown",
   "083607c9731cf2e5": "dev nightly latest channel artwork pill label hide none",
@@ -23203,7 +23390,7 @@
   "7e4e0b984dd8e00d": "beta tab autocomplete predict next message claude codex ghost text",
   "6c09c8eca7fa5da8": "Simlock device hosts (alpha)",
   "f64cfb78d6194173": "beta alpha simlock callstack simulator emulator ios android pool lease gateway",
-  "53893f6abff70b43": "beta fast worktree checkout clone apfs copy-on-write cache macos speed",
+  "0d6d4b8ab721021a": "beta fast worktree checkout separate branch copy clone apfs copy-on-write cache macos speed",
   "7980d0b2268783f3": "send microphone audio dictation destination speech voice stt transcription environment machine consent privacy cloud OpenAI Grok OpenRouter",
   "3645943f4c91d7ff": "mic input audio device order priority preferred",
   "a2fbf8687257120c": "speech voice keyboard hotkey hold toggle auto",
@@ -23222,11 +23409,11 @@
   "52acf53fb73c5091": "test mic audio playback loopback record input level",
   "5d7351a5d05c8872": "Test model",
   "4ee4305040332225": "test voice speech model transcription recognition",
-  "6038bf222888a552": "sidebar inactivity days no activity automatically",
-  "94f4f71d712505e4": "claude context compaction idle cache tokens usage summary resume",
-  "3792d438dd71b999": "pull request merge closed automatically sidebar",
-  "6481013eafb34fdb": "pull request inactivity auto-settle merge close sidebar",
-  "f1c5283ef348ebb4": "thread timeout activity sidebar",
+  "0a080bbe90fe17e9": "auto-settle settled sidebar inactivity days no activity automatically",
+  "acf89ffa8023934c": "claude context compaction idle cache tokens usage summary resume context rot context getting full clean handoff continue in fresh thread",
+  "18ca9678fb300096": "auto-settle settled pull request merge closed automatically sidebar",
+  "0ddf35ba9d12ca04": "auto-settle settled thread timeout activity sidebar",
+  "fb8204fea5cde55c": "pull request inactivity auto-settle settled done merge close sidebar",
   "06fc34ffaa476b64": "notification sound alert completion input approval desktop",
   "e53926e46882fb86": "notification toast popup completion input approval failure",
   "5ac8ffe5a0115823": "locale translation english deutsch german español spanish français french português portuguese brasil brazilian chinese 中文 japanese 日本語 korean 한국어 russian русский swedish svenska sprache idioma langue 语言 言語 언어 язык",
@@ -23245,11 +23432,11 @@
   "e53f6cbec5550e10": "resume running active interrupted work restart reboot machine crash desktop update automatically",
   "613eaeb9848690c9": "caffeinate sleep prevent stay awake power laptop lid inhibit",
   "97da9f198299a802": "balanced performance battery saver advanced git fetch provider health refresh host power monitor idle policy",
-  "2daed4667c7dad3b": "default workspace mode draft local worktree",
+  "af296bee8a78e553": "default workspace mode draft local worktree separate branch copy",
   "bc2c491bd598d957": "Submodules",
-  "8eebb69fcd317398": "git submodule init recursive top-level none worktree t3.json",
+  "f5560d4463124332": "git submodule init recursive top-level none worktree separate branch copy t3.json",
   "1e665270ce85b8a5": "Start from remote",
-  "67470327cb21eb7f": "new worktrees start remote origin latest fetched branch local",
+  "7876f1116e061c02": "new worktrees separate branch copy separate branch copies start remote origin latest fetched branch local",
   "00c6864b8b2efc98": "Add project starts in",
   "c7b97f0636ba5228": "base directory folder browser path home",
   "3328b44c964ef58d": "ghq clone destination host owner repository root layout",
@@ -23285,17 +23472,19 @@
   "5adabd515ad931c3": "usage sources CLIProxyAPI CLI proxy hub quota subscription limits management key add remove",
   "9064800223f7e641": "Text generators",
   "4789486105d5b4aa": "model api api key openai openrouter anthropic ollama lm studio custom endpoint base url thread titles commit messages",
-  "baefac779dffd842": "subagents team custom roles architect coder reviewer researcher tester model selection orchestrator",
-  "d5920fb100dda6d4": "Agent setup wizard",
-  "df90e0ae95ce9907": "harness setup wizard starter team onboarding preset packs",
-  "f59d6f2b06cb8d2e": "harness packs import export team bundle roles",
+  "de6368c245815830": "subagents team custom roles architect coder reviewer researcher tester model selection orchestrator worktree separate branch copy",
+  "516d3bd1d23cf67e": "Safety & check presets",
+  "4725e3c505fc90bf": "harness quick setup agent setup wizard starter team onboarding preset packs",
+  "a29ccc36db2e9b09": "harness packs starter packs import export team bundle roles",
+  "da4a1061714990fc": "Project checks",
   "129f50e15a5b4d0b": "verification gates guardrails check commands tests lint http assertion visual diff",
-  "77d9b51fdd18af24": "autonomy policy guardrails deny command patterns ask patterns restrict workspace writes block private network http",
+  "24482d862578a57c": "Permissions & guardrails",
+  "f7390dc29c335139": "autonomy policy guardrails permissions deny command patterns ask patterns restrict workspace writes block private network http",
   "e6c7ed71cfea9ec4": "Remote approval gateway",
   "701c559ff6508331": "remote gateways approval webhook ntfy discord slack high risk permissions",
   "41dd9e9e31195c86": "remote gateways pair channel whatsapp telegram discord slack qr code bot messaging notifications delivery",
   "61b2040a2d273422": "obsidian vault project memory instruction files recall self improve proposals",
-  "280de2779120abfb": "task backlog overnight queue priority worktree background tasks",
+  "b2c63f85f03a7907": "task backlog overnight queue priority worktree separate branch copy background tasks",
   "bab2eac5dd09441e": "task backlog event hooks ci failed review requested merged issue assigned trigger",
   "ba742ef27be1950e": "Health check interval",
   "17705d2a5c2f4986": "refresh availability versions auth state models background probes seconds off",
@@ -23323,7 +23512,7 @@
   "c3b53d05717c10dd": "Source control",
   "21eb8942d936fa12": "Git fetch interval",
   "ae890328c0aa7f00": "automatic remote branch refresh background credentials security keys seconds off",
-  "da27e07cec27dd20": "static semantic prefix custom prompt instructions feat fix refactor chore",
+  "83b6c304af23d9cd": "worktree separate branch copy static semantic prefix custom prompt instructions feat fix refactor chore",
   "52956114bc9bcded": "repository conventions conventional commits custom instructions commit messages change pr pull request merge request titles descriptions body style prompt write my own",
   "d94420806147a40b": "repository pr pull request merge request change request description structure",
   "415cc4ee0699084f": "override generated commit change request pr titles descriptions branch bookmark",
@@ -23331,7 +23520,7 @@
   "6dcb9d27a381bc78": "pull request pr guided review guide tour beta experimental",
   "e8e2f9a0ecbe0493": "pull request pr guided review guide brief maintainer",
   "2188f8c4a49df39f": "pull request pr guided review guide preferences taste prompt custom",
-  "461a015c5a76d153": "commands scripts setup run dev server checkout worktree t3.json import",
+  "2cc81d2db6b613ea": "commands scripts setup run dev server checkout worktree separate branch copy t3.json import",
   "fa837fdbe5649031": "tracked folders multi repo workspace code-workspace rescan add folder",
   "56530cce23d87a06": "Environment icon",
   "1101a5eddb2993e3": "machine glyph sidebar mac mini studio laptop desktop server cloud vm",
@@ -23428,6 +23617,8 @@
   "2fbd421139ce3c29": "Go back",
   "c4828c33d09ed09c": "Go forward",
   "2f6d9cc933b1c1a2": "Orbis home",
+  "5391def2909b10de": "Open on phone",
+  "06abf372e9160e87": "Phone install option",
   "55f6d36d28fc2b3a": [["count"], " needing input"],
   "96530250d4cec085": [
     "Automations · ",
@@ -23442,6 +23633,9 @@
   ],
   "b1b6544a2908aef6": "Issues",
   "883cb1fd1467ce6f": "Usage",
+  "2a3bf3f3e6778e49": "Web App",
+  "d9a640b082ad4104": "Android APK",
+  "e1406ba400bc363e": "Pairing & network settings",
   "aba2fe3ecdb4e1ed": [
     [
       "count",
@@ -24298,16 +24492,6 @@
   "748868c96e771b99": "Select an environment to see limits.",
   "9f69134e21a5865e": "Select an environment to see usage.",
   "451292eabe8e5d5a": [["environment"], ": ", ["error"]],
-  "fb8d1b27c581abb5": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["formatted"], " session"],
-        "other": [["formatted"], " sessions"]
-      }
-    ]
-  ],
   "d818fe0e2e529c56": "API estimate",
   "5966626a3cd05f14": "Unpriced usage details",
   "a9f93d88f46da966": [
@@ -24472,7 +24656,6 @@
   "631fe60a3ad238ed": "Listening…",
   "6be465e31582e1f2": "Voice unavailable",
   "9d09a11ff4697af5": "Expand",
-  "115c69de3202f664": "Open",
   "89d0dee718013e69": "Pause microphone",
   "508edd5e741cd801": "Start listening",
   "c1665da428dd50e3": "Unmute Orbis voice reply",

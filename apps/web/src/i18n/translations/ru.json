@@ -7463,18 +7463,15 @@
   "8188ab76f4bf694c": "Обновление диффа",
   "3858a2a5c20c7612": "Обновить дифф",
   "465febf92b6bed6c": "Обновление диффа…",
-  "a815cf9061406c28": "Развернуть все файлы",
-  "b0d9a093a0157f79": "Свернуть все файлы",
   "19951ac86bb7bbd7": "Вид диффа",
   "f134aa83fccea1fb": "Последовательный вид диффа",
   "ea5235830fac560a": "Двухколоночный вид диффа",
-  "61fb244a5bcd94ed": "Отключить перенос строк в диффе",
-  "e3bb0984fbe0d8db": "Включить перенос строк в диффе",
+  "aaf7a36b7cd232e5": ["View options (", ["count"], " active)"],
+  "01bf8abbf9409627": "View options",
   "14971f92754134f4": "Отключить перенос строк",
   "a03251d945b936ec": "Включить перенос строк",
   "8efc1a41d8bcc24f": "Показать изменения пробелов",
   "952373cdc545df22": "Скрыть изменения пробелов",
-  "f6cda4f7a8ff1ba6": "Скрыть тестовые файлы",
   "ecbb9b90f0a72d45": [
     [
       "count",
@@ -7487,6 +7484,9 @@
       }
     ]
   ],
+  "f6cda4f7a8ff1ba6": "Скрыть тестовые файлы",
+  "a815cf9061406c28": "Развернуть все файлы",
+  "b0d9a093a0157f79": "Свернуть все файлы",
   "af9108e599eef9ba": "Скрыть дерево файлов",
   "58087f17fa326f0f": "Показать дерево файлов",
   "d64c0657fcce691c": [["count"], " ожидает"],
@@ -7563,6 +7563,14 @@
   "9cc4c84be333328c": "Нет подходящих ссылок.",
   "98ff214e63fcf542": "Автоматически",
   "e5463739226a8465": "Только удалённая",
+  "00513a3b28638818": "View",
+  "1f9c6e33c5fc4ef4": "View options",
+  "c6f9bb1c747cc0f0": "Переносить строки",
+  "d557695fd71042a8": "Hide whitespace",
+  "17c95978a968c151": "Hide test files",
+  "b0124aad73ba648f": "Expand all files",
+  "a6c3949f3155240a": "Collapse all files",
+  "6dcf585837a9d861": "Свёрнуты",
   "91d60479372e2ffe": "Выберите тред, чтобы посмотреть диффы ходов.",
   "5ddb7a524b64a923": "Диффы ходов недоступны: этот проект не является git-репозиторием.",
   "bc426d9d8f686f71": "Завершённых ходов пока нет.",
@@ -8102,6 +8110,12 @@
   "f90f0350d232b28f": "Фильтр тредов",
   "f262f270d424ba7b": "Поиск тредов, проектов, машин...",
   "d8e68577548383d7": "Группировка панели",
+  "69b8eb588dd461a8": "Could not commit and open PR",
+  "b8c0338553254594": "Could not open PR",
+  "352b2d6ebab50809": "Failed to complete source control action.",
+  "4102356726b19802": "Pull request opened",
+  "29d39df3877fa2fd": "Could not open pull request",
+  "13255967dbf498b0": "Failed to open pull request link.",
   "f697c9a2e4862265": "Не удалось одобрить запрос",
   "a78c8455ab1af621": "Не удалось отправить решение по подтверждению.",
   "87bf5fac913854c3": "Подтверждение…",
@@ -8148,6 +8162,11 @@
   "3d5d5e3516c5fa94": "Запустите тред из боковой панели или палитры команд, чтобы отслеживать флот.",
   "5d89ff028bef23b3": "В этой колонке нет тредов",
   "747f6a07ad711181": "Нет тредов",
+  "f70c953f20285068": "Committing & opening PR…",
+  "9736661869c1985b": "Commit & Open PR",
+  "c8637f54fb75e7a2": "Opening PR…",
+  "9cb196053b09c2b0": "Open PR",
+  "3114fd603719750b": "Review Diff",
   "c19132173a305a8e": "Открыть ревью",
   "6b7d91e89aafa124": "Открыть тред",
   "b9e49ec03efc8383": "Нет активного треда",
@@ -10023,6 +10042,46 @@
     ", чтобы изменить его настройки."
   ],
   "5c220a2521f7b9bf": "Студия автоматизации",
+  "33357eb0e2deb07b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " machine"],
+        "other": [["formatted"], " machines"]
+      }
+    ]
+  ],
+  "b1210d13ce533032": "Fleet Usage",
+  "fb8d1b27c581abb5": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["formatted"], " сеанса"],
+        "many": [["formatted"], " сеансов"],
+        "one": [["formatted"], " сеанс"],
+        "other": [["formatted"], " сеанса"]
+      }
+    ]
+  ],
+  "8e3c504aef0cb29a": "Fleet Usage",
+  "fe656b2f3ab3426a": [
+    "Total cost:",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "a3979201401790ca": [
+    "Tokens:",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "886648d451e3a22e": "Предпросмотр только в десктопе",
   "1f2f5e46195988be": "Open Orbis in the desktop app to use the in-app preview.",
   "ea57f4b5a0a6b25f": [
@@ -10560,7 +10619,10 @@
   "9d6375447af13236": "Launch at login",
   "0325345a208bc875": "Active",
   "bdec1421e8e57926": "Close to tray",
-  "4a2d439e2ccf49d8": "Unload WebView on tray close",
+  "447469e016646ce9": "Tray sleep mode",
+  "72a0178dd4212bb1": "Unload WebView",
+  "09bb09ba8318038a": "Auto-unload (3 min)",
+  "434e56cd74e98446": "Pause",
   "f20bf106a8d66566": "Background service",
   "711521f7b702d2b4": "Keep schedules and event hooks running 24/7 in the background without an open window.",
   "a957e4a5ef0adfed": "Desktop startup and tray",
@@ -10568,7 +10630,10 @@
   "d6d99856e390d805": "Start minimized to the system tray when you sign in.",
   "72e4e1615997a4c0": "Close to tray",
   "6744cc98326ed3ae": "Closing the window unloads the WebView while the service stays active.",
+  "725bde48c34c29f1": "Автовыгрузка через 3 мин в трее",
   "df1996d3953c3400": "Closing the window hides it to the tray for instant reopen.",
+  "0e4510b0e45fc68f": "Pause (Recommended, instant reopen)",
+  "4327f5c259cf1ce6": "Unload WebView (Ultra-low RAM ~95–135 MB)",
   "927ba8fffc785304": "24/7 headless daemon",
   "88381ffa0843cad3": "Install the user background service (launchd, systemd, or Task Scheduler) and check its health:",
   "ec88119e5d2dfbe2": "Глобальный",
@@ -10762,6 +10827,7 @@
   "27462e1470f4846e": "Подготовка голосового ввода",
   "3711f35d0ee40449": "Прикреплённый контекст ещё добавляется в сообщение.",
   "1d6c2422201ab3f4": "Отправьте снова, когда чип загрузится.",
+  "7f80e1f41a815c4e": "Harness and telemetry",
   "62a79f2a27bb1017": ["Ответ на ", ["titles"]],
   "4735b9b3b4d00deb": "Ответ на",
   "10f20fe7ed18a8e2": "Отменить ответ",
@@ -10806,6 +10872,24 @@
   "895504c7c0816217": "Plan a change (read-only)… Press Shift+Tab for Build",
   "aa043d5d3cbc027c": "Использовать предложенный промпт",
   "1729510a38d64340": "Расшифровка в реальном времени",
+  "191733cdbbea0571": "More",
+  "79c5885bf1f804aa": "Roles, pipelines, and context telemetry",
+  "5e1d0f342bf3f712": "Context & cache",
+  "8d37779c7b5717ac": [
+    "Кэш ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "%"
+  ],
+  "b39022a9afbc0426": "Высокий риск деградации контекста",
+  "0a4b55082c0e67d7": "Context getting full",
+  "815efa2eddf408c8": "Чистая передача",
+  "bb131215712faa48": "Compact context",
+  "354200e4ad063523": "Roles",
+  "cdff9d02012caf12": "No enabled roles configured.",
+  "db17dee4c9bb0665": "Team Pipelines",
   "f8f53a7be3e36bb7": [
     "Переключиться на",
     " ",
@@ -10942,14 +11026,6 @@
   "d214ea6f26024cf5": "Передача",
   "fb66cc58552f8b35": "Вывод инструментов",
   "e3bac3a65105c1e0": ["Context budget: ", ["percent"], "% used"],
-  "8d37779c7b5717ac": [
-    "Кэш ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "%"
-  ],
   "40adfc70cce91c81": "Context budget",
   "e888395725d21116": [
     {
@@ -10958,7 +11034,6 @@
     },
     "% used"
   ],
-  "b39022a9afbc0426": "Высокий риск деградации контекста",
   "599a9cf860472f8d": "Повышенный риск деградации контекста",
   "268e7eea130b04c3": "Источники контекста",
   "4441f3b4947dc9f1": "Used / limit",
@@ -10970,8 +11045,6 @@
     },
     " tokens"
   ],
-  "815efa2eddf408c8": "Чистая передача",
-  "bb131215712faa48": "Compact context",
   "4d6e99a8f2d89906": "Открыть настройки провайдера",
   "4a2910e1cc245da8": "Нет доступного провайдера",
   "bfe31dadc9126bc6": "API буфера обмена недоступен при копировании ID треда отзыва Codex.",
@@ -11074,10 +11147,7 @@
   "8151bc0cb67545ef": ["Role: ", ["roleName"], " (click to change)"],
   "09a6309c5ed9fbee": ["Pipeline: ", ["pipelineName"], " (click to change)"],
   "f0ff1a13f68b33c5": "Assign a specialist role or team pipeline (/role, @role, /pipeline)",
-  "354200e4ad063523": "Roles",
   "c934100ebaa2b51e": "Auto (Orchestrator)",
-  "cdff9d02012caf12": "No enabled roles configured.",
-  "db17dee4c9bb0665": "Team Pipelines",
   "10365074973908d6": "Ошибка голосового ввода",
   "0c9a4cf1a81a384e": ["Загрузка модели ", ["percent"], "%"],
   "b40f317a248dc666": "Запись",
@@ -11193,7 +11263,16 @@
   "afdcf9a76edcdcff": ["Добавлено строк: ", ["additions"], ", удалено: ", ["deletions"]],
   "4c363d865e9f082e": "Выберите проект",
   "348af08b0abfeedd": "Добавьте проект",
+  "2823eaa6991d346b": "Investigate and fix a bug: ",
+  "7bffb0d5c3555616": "Review my current git diff for bugs, edge cases, and code quality issues.",
+  "ac87e05d045336cc": "Explain the architecture, key directories, and entry points of this repository.",
+  "09cd800bf4c7461c": "Plan and implement a new feature: ",
+  "4ae25ddf8a14615d": "Starter prompts",
   "1bbfd30a652f7e0f": "или начните без проекта",
+  "04bd052755dbf71c": "Fix a bug",
+  "33c385717a695ed5": "Review diff",
+  "bb3683813b8d17be": "Explain this repo",
+  "37a45131b2b1cbf4": "Build a feature",
   "f003a9f95602d5f5": [
     {
       "i": 1,
@@ -13691,6 +13770,7 @@
   "e478cfb05d78e01f": "Оставьте выключенным, чтобы управлять устройствами вручную, не давая доступ агентам.",
   "f37363c9cbd5debf": "Можно использовать любую платформу. Проблема с одной не блокирует другую.",
   "d04e26fd9c37bad3": "Инструменты агента готовы.",
+  "af6d388cfa5c6bcb": "3D device frames removed in lightweight build",
   "45035e4e0f63b07a": ["Для 3D iPhone Duo нужен Device Hub ", ["version"], " или новее"],
   "9cd201985d0a5c45": "3D недоступно в этом браузере",
   "aaa37f908cb78ba7": "Для 3D нужен поток H.264",
@@ -14177,8 +14257,8 @@
   "44dfefcb4f24688d": ["Страница ", ["page"], " из ", ["count"]],
   "21038ca17de5679a": ["Лист ", ["page"], " из ", ["count"]],
   "145d4a6bf1680bd2": "Только значения ячеек. Диаграммы, изображения и форматирование не показываются. Не более 500 строк и 50 столбцов.",
-  "15c077af28a80771": "Только значения ячеек. Диаграммы, изображения и форматирование не показываются. Предпросмотр ограничен 250 000 строк, 1 024 столбцами и длиной текста в ячейках.",
   "05222a2449fdb67e": "Только значения ячеек. Диаграммы, изображения и форматирование не показываются.",
+  "abb43f8e6487de6e": "Lightweight text and table preview. Open in your native app for full layout and editing.",
   "9fd5e1a67eef8abb": "Текст и изображения. Макет и встроенные объекты могут отличаться от оригинала.",
   "4e847c438e6e8535": "Этот лист пуст.",
   "1b663256ff527feb": "Не удалось отрисовать этот документ Office.",
@@ -14856,11 +14936,13 @@
   "c437138069a08cb9": "Изображение слишком большое или не имеет пригодных размеров. Попробуйте сохранить его.",
   "4f4ef19ac038646d": "Копирование изображений недоступно в этом браузере.",
   "d884ad0270324bcf": "Не удалось преобразовать изображение в PNG.",
+  "73c30a6d51d2264e": "Loading Orbis",
   "4c55f95d7bf70897": "Не удалось прочитать настройки",
   "a88b5d1676f9a308": "Подключение ещё идёт",
   "a57764994115b134": "Не удалось загрузить сохранённые настройки.",
   "3f665a7be9ec203d": "Orbis could not confirm this workspace.",
   "cc423ba542c74378": "Перезагрузить",
+  "8f0d11ef74100787": "Loading Orbis…",
   "d3552539c76d387a": "Достигнут лимит сканирования. Некоторые проекты или беседы могут отсутствовать.",
   "27e2c59b9e59f246": "Это подключение не может импортировать проекты или историю тредов.",
   "5361d09fdf72c0cd": "этот компьютер",
@@ -14881,23 +14963,9 @@
   ],
   "b56e9401514cd4dd": "Не удалось завершить настройку",
   "33d42c9d59f5feb3": "Не удалось сохранить настройки. Повторите попытку.",
-  "aba29d437ae25c42": "Параметры",
-  "349dac415fa44720": "ИИ и проекты",
-  "c9fdb65e43b1029c": "Голос",
-  "37594e7aadec2c39": "Телефон",
   "271368293f28803c": "Добро пожаловать",
+  "3b59c75b4debc8c1": "Add-ons",
   "20ef7845b99603bb": "Импорт…",
-  "2e7e5f462ea1deea": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Импортировать ", ["count"], " проект и завершить"],
-        "other": ["Импортировать проекты (", ["count"], ") и завершить"]
-      }
-    ]
-  ],
-  "5a61b6df14071c9e": "Импортировать треды и завершить",
   "e15b25bd53fb80a4": [
     [
       "count",
@@ -14914,6 +14982,7 @@
   "ac9167d5a510730a": "Начать",
   "1c91c20dd24869e1": ["Не удалось включить ", ["agent"]],
   "3389f948f6b748a9": [["action"], ": ", ["agent"]],
+  "acb2dde56f6e0bf1": "Скрыть",
   "1f0fe4c400e5f57d": ["Включить: ", ["agent"]],
   "2fd5c6bab62300f4": "Обновить",
   "850c0ee1a4e84cdc": ["Настроить: ", ["agent"]],
@@ -14925,6 +14994,34 @@
   "ee4d104c54e60bd3": "Агенты",
   "179565d65b7426ab": "Добавить агентов",
   "df94c015517e1027": "Настройте агента",
+  "74c6be60da5f8dab": "Ollama (Local, Free)",
+  "ae1bf426351f18de": ["Could not save ", ["agent"]],
+  "f152bf8183abf0ed": ["Configure ", ["agent"], " in your environment, then click Recheck."],
+  "3c75b1971a4b2982": "This connection cannot open folders as projects.",
+  "620d226cb8912472": "Could not open that folder.",
+  "297c313425bfe220": "Project checks enabled",
+  "c276bbe3aa0060ea": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Enabled ", ["count"], " verification check."],
+        "other": ["Enabled ", ["count"], " verification checks."]
+      }
+    ]
+  ],
+  "97322042db9d5983": "Workspace folder path",
+  "eb05cb5317933d9f": "/path/to/your/project",
+  "ee1a1ca9cbd7b897": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Detected ", ["count"], " project check"],
+        "other": ["Detected ", ["count"], " project checks"]
+      }
+    ]
+  ],
   "1f8486f9b5a75976": "Не удалось сохранить доступ к использованию",
   "76b95046237ec3d3": ["Не удалось проверить проекты. ", ["error"]],
   "86035892a3da1db2": [
@@ -14940,7 +15037,6 @@
     ]
   ],
   "c58ba8b3cb30b7ea": "Импортировать проекты и их треды",
-  "acb2dde56f6e0bf1": "Скрыть",
   "cd12ee95288b3b73": [
     [
       "count",
@@ -14966,6 +15062,7 @@
     ]
   ],
   "7f07dbeb56cf7789": ["Не удалось повторно проверить проекты. ", ["error"]],
+  "37594e7aadec2c39": "Телефон",
   "4d89fcf9564be3e2": "Orbis app for iPhone and Android",
   "d555ef79e7e50037": "Проверить Orbis Tunnel",
   "13cf23e550bff7c3": "Orbis Tunnel включён, но приложение не может связаться с этим компьютером.",
@@ -15041,23 +15138,33 @@
     ]
   ],
   "e91952ce5869d80c": "сейчас",
-  "5a6418c7d21499ab": "С чем вам помочь в Orbis?",
-  "93df3e690be366c1": "Ваш ИИ и проекты",
-  "11b3e19d7634ed79": "Настройте голос в 1 клик",
-  "b743fb119d649ec8": "Используйте Orbis на телефоне (необязательно)",
-  "83247cf11537ee92": "Выберите то, что полезно сейчас. Вы всегда сможете изменить это позже в Настройках.",
-  "83e745136d2dd605": [
-    "Подключите ИИ-помощника и при желании перенесите папки с ",
+  "845a166be46b4be1": "Start coding with Orbis",
+  "771197c0a1d2482e": [
+    "Connect an AI provider, open a folder on ",
     {
       "i": 1,
       "v": "v"
     },
-    "."
+    ", and start your first thread."
   ],
-  "1ae3af06e44016d9": "Разрешите доступ к микрофону один раз и выберите голосовой движок — или попробуйте прямо сейчас.",
-  "95a1071461703189": "Отсканируйте QR-код, чтобы открыть Orbis на телефоне за 10 секунд, или пропустите этот шаг.",
-  "0dabc21f7ed48f80": "Пропустить настройку",
-  "376b8e3b6cd0c472": "Начать работу с Orbis",
+  "4b6b63a38fddccf0": "Optional Add-ons",
+  "ba63e05ce312e811": "Voice assistant, Obsidian vault, desktop control, and phone pairing.",
+  "8d1f8a64be5c7e15": "Voice microphone & live try-out",
+  "59ccec059a2a5c87": "Use Orbis on your phone (QR)",
+  "346176c9006b998d": [
+    "Opening",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
+  "61721f306b25f842": "You can configure providers or folders anytime in Settings.",
+  "f0f7279991795b67": "Start Coding",
   "c234640587c1b45c": "Welcome to Orbis",
   "85e54785ad23f0a9": [
     "Настройка",
@@ -15106,6 +15213,83 @@
   ],
   "41c978af6006ea19": "Больше агентов в ACP Registry",
   "2e2db5059c528f47": "Обзор",
+  "d373080b419361d7": "Ollama (Local, Free)",
+  "6ec6f0cce9dea5c6": "Zero API keys",
+  "4908c287648a0924": [
+    "Not running locally. Start Ollama (",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "ollama serve"
+    },
+    ") and retry."
+  ],
+  "c4cfae726a325042": [
+    "Detected ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " local models (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ") at",
+    " ",
+    {
+      "t": "code",
+      "i": 3,
+      "c": "127.0.0.1:11434"
+    },
+    "."
+  ],
+  "d36195310ca78285": [
+    "Running at ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "127.0.0.1:11434"
+    },
+    ". Pull a model with",
+    " ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "ollama pull"
+    },
+    "."
+  ],
+  "e8a26487faa8e371": [
+    "Configured at ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "127.0.0.1:11434"
+    },
+    "."
+  ],
+  "4d18b01e5275d356": [
+    "Run local models at ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "127.0.0.1:11434"
+    },
+    " with no cloud account."
+  ],
+  "2eb756ce7da7d95d": "Готов",
+  "95ac30684a50234b": "Detect Ollama",
+  "4f0b69908bd4d2a5": "Recheck",
+  "38b45c0aa0ce3763": "Workspace folder ready",
+  "f975412a5599b240": "Open a workspace folder",
+  "7c2a01b2ed12a767": "Pick a folder to start coding right away and detect project checks.",
+  "165b1e80e7911320": "Opening…",
+  "00573e23b1998c65": "Open Folder",
+  "115c69de3202f664": "Открыть",
+  "1bb775cb00f2c04b": "Checking project for test and lint scripts…",
+  "e1496740169ce019": "Applied",
+  "fda02cb2c2960263": "Apply detected project checks",
   "53d6f3510e1d2505": "Перенесите свои проекты",
   "e63dd5f974e41e49": [
     "Orbis can read your ",
@@ -15138,7 +15322,6 @@
   "7b10d40dd15938e5": "Телефон может подключиться к этому компьютеру. Войдите в приложение с тем же аккаунтом.",
   "8330812e7b81f020": "Orbis Tunnel включён для этого компьютера. Войдите в приложение с тем же аккаунтом.",
   "b625d6ba3be34a56": "Войдите в Orbis Tunnel здесь, затем в приложении с тем же аккаунтом.",
-  "2eb756ce7da7d95d": "Готов",
   "8ea6b18a95b11d41": [
     "Выполните",
     " ",
@@ -15189,7 +15372,7 @@
   "2058e89937fbe4cb": "/Users/you/Documents/Obsidian Vault",
   "6ddb27b3b51c19d6": "Обращайтесь к «Orbis» в любое время",
   "c49db69903435496": "Произнесите «Orbis» в любой момент, чтобы сделать заметку, проверить расписание или запустить задачу.",
-  "25f457f910ba96b7": "Recommended",
+  "da68ae5e6fe316bf": "Optional",
   "d0562d058968db1c": "Работать легко в фоновом режиме",
   "6333ef3bac996890": "Оставьте Orbis работать тихо в строке меню с минимальным потреблением памяти.",
   "60f93e3145b4e362": "Настольное приложение",
@@ -15252,6 +15435,7 @@
     "…"
   ],
   "bba89820ed161f94": "Умный и точный",
+  "25f457f910ba96b7": "Recommended",
   "7ec181441d073011": "Использует имеющийся ключ ИИ-провайдера или подготавливает офлайн-модель Qwen3-ASR 0.6B.",
   "392745350f917403": "Лёгкий офлайн",
   "98b095d71be66f05": "Использует более компактную локальную модель речи для старых компьютеров и систем с малым объёмом ОЗУ.",
@@ -15788,6 +15972,8 @@
   "c9ad21889a59a7f5": "Часть этого диффа не показана",
   "8a52f98a7c002b34": "Комментарии к строкам пишутся по всему изменению",
   "e92e5e418cebaf3e": "Параметры диффа",
+  "61fb244a5bcd94ed": "Отключить перенос строк в диффе",
+  "e3bb0984fbe0d8db": "Включить перенос строк в диффе",
   "e6aa7d6cb8c10fb1": [
     [
       "term",
@@ -15863,7 +16049,6 @@
   "0af8911d9ea884e3": "Комментарий привязывается ко всему изменению, поэтому переключитесь на «Все коммиты», чтобы его написать.",
   "41997756eb5309f0": "Параметры диффа",
   "d9bb5198dee0cfb9": "Скрыть изменения пробелов",
-  "c6f9bb1c747cc0f0": "Переносить строки",
   "cc988b75573bfe24": "Друг под другом",
   "1ca9279177fc7377": "Бок о бок",
   "17767b6a57f72117": [
@@ -17811,6 +17996,8 @@
   "6d514bae93eaa6c6": "Выберите ACP или настройте вручную.",
   "41f5ded3b43327ed": "Локальная команда ACP",
   "f2c54a3cbb70d886": "Локальный ACP",
+  "7271f7257afc387f": "Ollama added",
+  "ffd1577560498ccb": ["Connected Ollama (Local, Free) at ", ["url"], "."],
   "4d4bae0235d33bf5": "Не удалось добавить экземпляр провайдера",
   "bdd4f321d5e8a584": "Не удалось обновить настройки.",
   "6b2748dff14da0f2": "Экземпляр провайдера добавлен",
@@ -17839,6 +18026,11 @@
     },
     "."
   ],
+  "2bc3819674e31891": "Configured",
+  "2740210d1c347bfc": "No API key",
+  "844d0b58acce190d": "Adding…",
+  "593cbb89ac3fd522": "Add another",
+  "de5fd1dfabdda31d": "Add preset",
   "87885e38700e366f": "Или выберите из ACP Registry",
   "2b69552f9e747c4e": "Поиск в реестре",
   "9588289bb956e0d6": "Документация",
@@ -17887,9 +18079,9 @@
   "55c0507aa1336789": "Plan (read-only)",
   "bb1ad8c38f1e3884": "Build (execution)",
   "249e45d9cd980cf7": "Shared checkout",
-  "f79094dda98da63a": "Isolated worktree",
+  "659738efe524370d": "Separate branch copy",
   "d0751e7095c5cb2c": "Roles & Packs",
-  "d545aecb2e75227b": "Verification & Guardrails",
+  "35ce92cf6010d24a": "Checks & Permissions",
   "c9c586d06a03dc36": "Remote Gateways",
   "2139d41f0addde5a": "Project Memory",
   "f4a7ff4cd24c31cc": "Agent and automation settings sections",
@@ -17920,6 +18112,7 @@
   "9c6bac7f994120eb": "Connect an environment to configure custom agent roles.",
   "8578d52ec20a222a": "Load starter team",
   "dcbc3335a0af62ca": "Add role",
+  "59394c75365849d5": "Separate branch copy",
   "111a44209dc6e701": "Удалить",
   "73a9dba775a367c9": "Messaging Gateways moved to Connections",
   "494ee1ef27479f4e": "Configure Telegram, Discord, Slack, and WhatsApp channels directly from Settings → Connections.",
@@ -22448,9 +22641,9 @@
   "34e6a30e96e3a25c": "Группировка проектов",
   "c1ad7ceaf68ebad5": "Порядок проектов",
   "557a6e22489fb58d": "Раздел «В работе»",
-  "2cbe9321e5d8acd4": "Авторазбор неактивных тредов",
+  "ec9402d32b59c58c": "Auto-mark inactive threads as done",
   "388f38e8ab00ab3f": "Сохранять треды с PR",
-  "b30df6c651944a20": "Авторазбор слитых тредов",
+  "b1abae9ad1b73ef6": "Auto-mark merged threads as done",
   "0b9bf3c26e587da8": "Возобновление после лимитов",
   "f969738f6417c716": "Отложить до сброса лимитов",
   "d5110e041bd41b25": "Варианты откладывания",
@@ -22473,7 +22666,7 @@
   "786cf46a0c226dc5": "Фоновая активность",
   "ed2b58aa84b4ca1c": "Не давать уснуть, пока работают агенты",
   "cdc4bd4153a3c440": "Режим нового треда",
-  "7977c8bfe083b169": "Новые рабочие деревья начинаются с удалённой ветки",
+  "71aa57bc5d1720da": "New separate branch copies start from remote",
   "31024bdb03ce8c2e": "Базовая папка для добавления проектов",
   "0515115a707117e7": "Клонировать в папки по хостам",
   "40bd3f35b245e2d4": "Подтверждение открепления",
@@ -22485,7 +22678,7 @@
   "3536e53c8aeccfaa": "Восстановить настройки по умолчанию?",
   "921adb918d97c345": ["Будет сброшено: ", ["settings"], "."],
   "ca14743711c0ef6a": "Не удалось восстановить настройки темы",
-  "6fe6f36c8f891637": "Дней бездействия до авторазбора",
+  "83ee21523bd45603": "Days of inactivity before marking done",
   "6274c9c302ffafc6": "Боковая панель",
   "d3fcfd3978110b84": "Сбросить группировку проектов к значению по умолчанию",
   "dc07aa37cbf0c321": "Группировка проектов",
@@ -22584,13 +22777,13 @@
   "487cb8e319034ca3": "Отложить",
   "537b13fd9a0e132a": "Автоматически возобновлять треды при сбросе лимитов использования. Автовозобновление можно отменить в каждом треде.",
   "a2311e0445c5d648": "Откладывать треды до сброса лимитов использования. Включите автовозобновление, чтобы агент продолжил после сброса.",
-  "c3f360650bc87130": "Авторазбор",
-  "228fbe1ed8abbc08": "Отмечать тред разобранным при слиянии его пул-реквеста. Треды с закрытыми пул-реквестами по-прежнему разбираются автоматически.",
-  "044afcb0ca6a65e0": "Сбросить авторазбор при слиянии к значению по умолчанию",
-  "b15891e39aabdcdc": "Треды боковой панели без активности в течение этого времени разбираются автоматически.",
-  "f04a742044ab187f": "Сбросить авторазбор к значению по умолчанию",
-  "35529621835469c0": "Любая новая активность автоматически возвращает тред из разобранных.",
-  "a615ef88ebb1a9d0": "Бездействие не отмечает разобранными треды с пул-реквестом. Слияние и закрытие по-прежнему отмечают.",
+  "1507aa1e842de8bd": "Auto-mark as done",
+  "f17fd3805c94518e": "Mark a thread as done when its pull request merges. Closed pull requests still mark as done automatically.",
+  "e8f220c0d632b5b4": "Reset auto-mark merged threads as done to default",
+  "7ef66d864e781677": "Sidebar threads with no activity for this long are marked as done automatically.",
+  "91a6d8917a8df220": "Reset auto-mark inactive threads as done to default",
+  "9616410d19a8c331": "Any new activity marks a thread as active again automatically.",
+  "1bf49d9a83772bbb": "Inactivity does not mark threads with a pull request as done. Merge and close still do.",
   "2817cd8f9d90912d": "Генерация текста",
   "2853fd05d87932f7": "Для заголовков тредов и другого генерируемого текста. У контроля версий своя настройка. Генераторы текста из раздела «Провайдеры» тоже появляются здесь.",
   "539e8eba01e1978b": "Сбросить модель генерации текста к значению по умолчанию",
@@ -22613,7 +22806,6 @@
   "13d2d7e9926534f2": "Could not update launch at login",
   "4bfdb06c082b4465": "Failed to update startup registration.",
   "6f55457795c3def8": "Power & Startup",
-  "447469e016646ce9": "Tray sleep mode",
   "7577dc85ea8d5228": "Choose whether closing to the system tray keeps the window paused for instant reopen or unloads the WebView to minimize memory.",
   "7f7c5cb01cca8802": "Unload WebView (Ultra-low RAM ~95–135 MB)",
   "107d65dd8fb465a8": "Автовыгрузка через 3 мин в трее",
@@ -22655,13 +22847,9 @@
   "54139af0114a2729": "Красный и зелёный (по умолчанию)",
   "8d4a851d370639e4": "Синий и оранжевый",
   "b1d7c1ea891b7db5": "Развёрнуты",
-  "6dcf585837a9d861": "Свёрнуты",
   "126a28a1ad4b2d57": "Подключите окружение, чтобы выбрать его модель генерации текста.",
   "5fe5a45199fa9c07": "Нет доступных провайдеров генерации текста.",
   "99ceba64591c9257": "Открыть диагностику",
-  "0e4510b0e45fc68f": "Pause (Recommended, instant reopen)",
-  "725bde48c34c29f1": "Автовыгрузка через 3 мин в трее",
-  "4327f5c259cf1ce6": "Unload WebView (Ultra-low RAM ~95–135 MB)",
   "66647e8c8123a51f": "Открыть политику",
   "6d59e1e516e53d17": "Открыть лицензии",
   "717fd012104018c8": "В архиве",
@@ -24740,6 +24928,7 @@
   "bc8eac5a8919c85d": "Обслуживание",
   "65be55ab7a5695a0": "Эксперименты",
   "b9048fe222bb7936": "О приложении",
+  "c9fdb65e43b1029c": "Голос",
   "b9bb3d505fb6423f": "Контроль версий и issue",
   "b5833e5aa46f8faa": "Общий доступ",
   "7d8874beb4af0268": "Агенты и модели",
@@ -24748,11 +24937,11 @@
   "216f07544e8fcfd2": "Голос и захват",
   "b9ffed6cd6a28aed": ["Аккаунты и токен ", ["label"]],
   "867dca6444e71536": ["Учётные данные ", ["label"]],
-  "02c2801b9dccd002": "любые локальные файлы незакоммиченные изменения изменённые отслеживаемые файлы игнорируемые env сборка вывод очистка",
+  "59dd74f99b5646d1": "any local files uncommitted changes edited tracked files ignored env build output cleanup separate branch copy separate branch copies",
   "12c1de79bb31a6e0": "хранилище очистка запустить сейчас результаты отчёт удалено сохранено ошибка",
   "97338960aeefa5d8": "Очистка рабочих деревьев",
-  "28bd74dbcf420b82": "диск хранилище автоматически удалить удалённые архивные треды старые неактивные слитые разобранные неизменённые рабочие деревья хранение дни проект наследовать выкл свой",
-  "f144f369ccedfeb3": "расположение рабочих деревьев папка каталог путь диск внешний",
+  "0dcd17e2cd175933": "disk storage automatic delete deleted archived threads old inactive merged settled done unchanged worktrees separate branch copy separate branch copies retention days project inherit off custom",
+  "64146e11c8a80030": "worktree location separate branch copy separate branch copies folder directory path drive external disk",
   "4bd0a9f2670abf4d": "диск хранилище удалить старые артефакты браузера снимки экрана записи ротация логов очистка хранение",
   "86ec9e3898be8799": "Значения по умолчанию и переопределения проектов",
   "f16215f14985b810": "модель рабочая область окружения проекты наследование копия",
@@ -24778,7 +24967,7 @@
   "43641551d79f7e37": "широкий полная ширина встроенная страница рендер график дашборд артефакт по центру",
   "817c75fd131771b6": "настроить показать скрыть панель карточка окружение редактор скрипты ветка пул-реквест git изменения серверы автоматизации происхождение использование лимиты 5 часов неделя квота токены контекстное окно",
   "5b0e2687bc15a535": "Строки тредов боковой панели",
-  "b5c67211f1634ede": "настроить макет боковая панель тред строка карточка ветка worktree окружение машина проект pull request задачи терминалы агенты скрыть переместить",
+  "42fe667193c5680a": "customize layout sidebar thread row card line branch worktree separate branch copy environment machine project pull request issues terminals agents hide move",
   "a9c3ac6e1ee4a822": "усилие рассуждений размышление полосы график слово метка уровень поле ввода",
   "d588ba32a73e7116": "latex tex katex уравнения формулы markdown",
   "083607c9731cf2e5": "dev nightly latest канал оформление метка скрыть нет",
@@ -24807,7 +24996,7 @@
   "7e4e0b984dd8e00d": "бета tab автодополнение предсказать следующее сообщение claude codex подсказка",
   "6c09c8eca7fa5da8": "Хосты устройств Simlock (альфа)",
   "f64cfb78d6194173": "бета альфа simlock callstack симулятор эмулятор ios android пул аренда шлюз",
-  "53893f6abff70b43": "бета быстрый checkout рабочего дерева клон apfs copy-on-write кеш macos скорость",
+  "0d6d4b8ab721021a": "beta fast worktree checkout separate branch copy clone apfs copy-on-write cache macos speed",
   "7980d0b2268783f3": "отправить звук микрофона диктовка назначение речь голос stt расшифровка окружение компьютер согласие конфиденциальность облако OpenAI Grok OpenRouter",
   "3645943f4c91d7ff": "микрофон ввод звук устройство порядок приоритет предпочтительный",
   "a2fbf8687257120c": "речь голос клавиатура горячая клавиша удержание переключение авто",
@@ -24826,11 +25015,11 @@
   "52acf53fb73c5091": "проверка микрофон звук воспроизведение петля запись уровень входа",
   "5d7351a5d05c8872": "Проверить модель",
   "4ee4305040332225": "проверка голос речь модель расшифровка распознавание",
-  "6038bf222888a552": "боковая панель бездействие дни нет активности автоматически",
-  "94f4f71d712505e4": "claude контекст сжатие простой кеш токены использование сводка возобновить",
-  "3792d438dd71b999": "пул-реквест слияние закрыт автоматически боковая панель",
-  "6481013eafb34fdb": "пул-реквест бездействие авторазбор слияние закрытие боковая панель",
-  "f1c5283ef348ebb4": "тред тайм-аут активность боковая панель",
+  "0a080bbe90fe17e9": "auto-settle settled sidebar inactivity days no activity automatically",
+  "acf89ffa8023934c": "claude context compaction idle cache tokens usage summary resume context rot context getting full clean handoff continue in fresh thread",
+  "18ca9678fb300096": "auto-settle settled pull request merge closed automatically sidebar",
+  "0ddf35ba9d12ca04": "auto-settle settled thread timeout activity sidebar",
+  "fb8204fea5cde55c": "pull request inactivity auto-settle settled done merge close sidebar",
   "06fc34ffaa476b64": "уведомление звук сигнал завершение ввод подтверждение рабочий стол",
   "e53926e46882fb86": "уведомление всплывающее окно завершение ввод подтверждение ошибка",
   "5ac8ffe5a0115823": "локаль перевод english английский deutsch немецкий español испанский français французский português португальский brasil бразильский chinese китайский 中文 japanese японский 日本語 korean корейский 한국어 russian русский шведский swedish svenska sprache idioma langue 语言 言語 언어 язык",
@@ -24849,11 +25038,11 @@
   "e53f6cbec5550e10": "возобновить выполняющаяся активная прерванная работа перезапуск перезагрузка компьютер сбой обновление десктоп автоматически",
   "613eaeb9848690c9": "caffeinate сон не давать уснуть бодрствование питание ноутбук крышка блокировать",
   "97da9f198299a802": "сбалансированный производительность экономия батареи дополнительно git fetch проверка провайдеров обновление питание хоста монитор простой политика",
-  "2daed4667c7dad3b": "рабочая область по умолчанию режим черновик локально рабочее дерево",
+  "af296bee8a78e553": "default workspace mode draft local worktree separate branch copy",
   "bc2c491bd598d957": "Подмодули",
-  "8eebb69fcd317398": "git подмодуль init рекурсивно верхний уровень нет рабочее дерево orbis.json",
+  "f5560d4463124332": "git submodule init recursive top-level none worktree separate branch copy t3.json",
   "1e665270ce85b8a5": "Начинать с удалённой ветки",
-  "67470327cb21eb7f": "новые рабочие деревья начинать remote origin последняя полученная ветка локальная",
+  "7876f1116e061c02": "new worktrees separate branch copy separate branch copies start remote origin latest fetched branch local",
   "00c6864b8b2efc98": "Начальная папка для «Добавить проект»",
   "c7b97f0636ba5228": "базовый каталог папка браузер путь домашний",
   "3328b44c964ef58d": "ghq клон назначение хост владелец репозиторий корень структура",
@@ -24889,17 +25078,19 @@
   "5adabd515ad931c3": "источники использования CLIProxyAPI CLI прокси хаб квота подписка лимиты ключ управления добавить удалить",
   "9064800223f7e641": "Генераторы текста",
   "4789486105d5b4aa": "модель api api-ключ openai openrouter anthropic ollama lm studio своя конечная точка base url заголовки тредов сообщения коммитов",
-  "baefac779dffd842": "subagents team custom roles architect coder reviewer researcher tester model selection orchestrator",
-  "d5920fb100dda6d4": "Agent setup wizard",
-  "df90e0ae95ce9907": "harness setup wizard starter team onboarding preset packs",
-  "f59d6f2b06cb8d2e": "harness packs import export team bundle roles",
+  "de6368c245815830": "subagents team custom roles architect coder reviewer researcher tester model selection orchestrator worktree separate branch copy",
+  "516d3bd1d23cf67e": "Safety & check presets",
+  "4725e3c505fc90bf": "harness quick setup agent setup wizard starter team onboarding preset packs",
+  "a29ccc36db2e9b09": "harness packs starter packs import export team bundle roles",
+  "da4a1061714990fc": "Project checks",
   "129f50e15a5b4d0b": "verification gates guardrails check commands tests lint http assertion visual diff",
-  "77d9b51fdd18af24": "autonomy policy guardrails deny command patterns ask patterns restrict workspace writes block private network http",
+  "24482d862578a57c": "Permissions & guardrails",
+  "f7390dc29c335139": "autonomy policy guardrails permissions deny command patterns ask patterns restrict workspace writes block private network http",
   "e6c7ed71cfea9ec4": "Remote approval gateway",
   "701c559ff6508331": "remote gateways approval webhook ntfy discord slack high risk permissions",
   "41dd9e9e31195c86": "remote gateways pair channel whatsapp telegram discord slack qr code bot messaging notifications delivery",
   "61b2040a2d273422": "obsidian vault project memory instruction files recall self improve proposals",
-  "280de2779120abfb": "task backlog overnight queue priority worktree background tasks",
+  "b2c63f85f03a7907": "task backlog overnight queue priority worktree separate branch copy background tasks",
   "bab2eac5dd09441e": "task backlog event hooks ci failed review requested merged issue assigned trigger",
   "ba742ef27be1950e": "Интервал проверки состояния",
   "17705d2a5c2f4986": "обновить доступность версии состояние входа модели фоновые проверки секунды выкл",
@@ -24927,7 +25118,7 @@
   "c3b53d05717c10dd": "Контроль версий",
   "21eb8942d936fa12": "Интервал git fetch",
   "ae890328c0aa7f00": "автоматическое обновление удалённых веток фон учётные данные ключи безопасности секунды выкл",
-  "da27e07cec27dd20": "статический семантический префикс свой промпт инструкции feat fix refactor chore",
+  "83b6c304af23d9cd": "worktree separate branch copy static semantic prefix custom prompt instructions feat fix refactor chore",
   "52956114bc9bcded": "соглашения репозитория conventional commits свои инструкции сообщения коммитов изменение pr пул-реквест мерж-реквест заголовки описания текст стиль промпт написать свой",
   "d94420806147a40b": "репозиторий pr пул-реквест мерж-реквест запрос на изменение описание структура",
   "415cc4ee0699084f": "переопределить генерируемые коммит запрос на изменение pr заголовки описания ветка закладка",
@@ -24935,7 +25126,7 @@
   "6dcb9d27a381bc78": "пул-реквест pr управляемое ревью руководство тур бета экспериментальный",
   "e8e2f9a0ecbe0493": "пул-реквест pr управляемое ревью руководство сводка мейнтейнер",
   "2188f8c4a49df39f": "пул-реквест pr управляемое ревью руководство предпочтения вкус промпт свой",
-  "461a015c5a76d153": "команды скрипты настройка запуск dev-сервер checkout рабочее дерево orbis.json импорт",
+  "2cc81d2db6b613ea": "commands scripts setup run dev server checkout worktree separate branch copy t3.json import",
   "fa837fdbe5649031": "отслеживаемые папки несколько репозиториев рабочая область code-workspace пересканировать добавить папку",
   "56530cce23d87a06": "Значок окружения",
   "1101a5eddb2993e3": "значок компьютера боковая панель mac mini studio ноутбук десктоп сервер облако vm",
@@ -25052,6 +25243,8 @@
   "2fbd421139ce3c29": "Назад",
   "c4828c33d09ed09c": "Вперёд",
   "2f6d9cc933b1c1a2": "Главная Orbis",
+  "5391def2909b10de": "Open on phone",
+  "06abf372e9160e87": "Phone install option",
   "55f6d36d28fc2b3a": [["count"], " ждут ввода"],
   "96530250d4cec085": [
     "Automations · ",
@@ -25066,6 +25259,9 @@
   ],
   "b1b6544a2908aef6": "Issues",
   "883cb1fd1467ce6f": "Использование",
+  "2a3bf3f3e6778e49": "Web App",
+  "d9a640b082ad4104": "Android APK",
+  "e1406ba400bc363e": "Pairing & network settings",
   "aba2fe3ecdb4e1ed": [
     [
       "count",
@@ -26047,18 +26243,6 @@
   "748868c96e771b99": "Выберите окружение, чтобы увидеть лимиты.",
   "9f69134e21a5865e": "Выберите окружение, чтобы увидеть использование.",
   "451292eabe8e5d5a": [["environment"], ": ", ["error"]],
-  "fb8d1b27c581abb5": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["formatted"], " сеанса"],
-        "many": [["formatted"], " сеансов"],
-        "one": [["formatted"], " сеанс"],
-        "other": [["formatted"], " сеанса"]
-      }
-    ]
-  ],
   "d818fe0e2e529c56": "Оценка по API",
   "5966626a3cd05f14": "Подробности использования без цены",
   "a9f93d88f46da966": [
@@ -26229,7 +26413,6 @@
   "631fe60a3ad238ed": "Слушаю…",
   "6be465e31582e1f2": "Голос недоступен",
   "9d09a11ff4697af5": "Развернуть",
-  "115c69de3202f664": "Открыть",
   "89d0dee718013e69": "Приостановить микрофон",
   "508edd5e741cd801": "Начать прослушивание",
   "c1665da428dd50e3": "Включить голосовой ответ Orbis",

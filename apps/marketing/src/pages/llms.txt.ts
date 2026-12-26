@@ -6,11 +6,11 @@ const REPO_URL = "https://github.com/Gariqz/Orbis";
 
 // https://llmstxt.org: plain index describing official Orbis domains, docs, and downloads.
 export const GET: APIRoute = () => {
-  const body = `# Orbis v0.7.0
+  const body = `# Orbis v0.8.0
 
-> Local-first coding agent workstation and Apex Harness for macOS, Windows, Linux, web, and mobile.
+> Local-first coding agent workstation (Featherweight & Effortless) for macOS, Windows, Linux, web, and mobile.
 
-Orbis v0.7.0 is free, MIT-licensed open-source software. Built on a native Rust Tauri v2 shell and an Effect/WebSocket orchestrator, it runs Claude Code, Codex, Antigravity, OpenCode, Cursor, Kiro, Pi, Muse, and fx side-by-side with a 5-lane Spatial Mission Control board (/board), 60s diff triage, OS sandboxing (Seatbelt/Bubblewrap), an ephemeral 127.0.0.1:0 credential proxy, prefix-stable prompt-cache assembly, blind cross-model verification, CoW worktrees, an incremental SQLite AST symbol graph, a 12-server 1-click MCP registry, Sovereign Fleet 2.0, and Sentry coding autopilot.
+Orbis v0.8.0 is free, MIT-licensed open-source software. Built on a native Rust Tauri v2 shell with a 55.65 MiB web bundle (-70.5% vs v0.7.0), lazy server subsystems, and an Effect/WebSocket orchestrator, it runs Claude Code, Codex, Antigravity, OpenCode, Cursor, Kiro, Pi, Muse, and fx side-by-side with a 1-screen Fast Start and Local Ollama detection, a 5-lane Spatial Mission Control board (/board), 60s diff triage, OS sandboxing (Seatbelt/Bubblewrap), a lazy ephemeral 127.0.0.1:0 credential proxy, prefix-stable prompt-cache assembly, blind cross-model verification, CoW worktrees with automatic dependency seeding, an incremental SQLite AST symbol graph, a 12-server 1-click MCP registry, Sovereign Fleet 2.0, and Sentry coding autopilot.
 
 The official website is ${absoluteUrl("/")} and the canonical source repository is ${REPO_URL}. Official builds are distributed from ${absoluteUrl("/download")} and ${REPO_URL}/releases with fail-closed SHA256SUMS.txt verification.
 

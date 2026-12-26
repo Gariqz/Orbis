@@ -51,11 +51,12 @@ import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import { resolveProjectFileBackedSetting } from "@t3tools/shared/projectSettings";
 import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
 import { branchNameFromHeadRef } from "./gitRefs.ts";
+import * as CheckoutCloner from "./CheckoutCloner.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { removeEmptyDirectory, type RemoveEmptyDirectoryError } from "./removeEmptyDirectory.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 import { gitConfigEnv, serverGitConfigEnv, unsetInheritedRepositoryEnv } from "./VcsProcess.ts";
-import { makeWorktreeCheckoutCache } from "./worktreeCheckoutCache.ts";
+import { makeWorktreeCheckoutCache, seedWorktreeDependencies } from "./worktreeCheckoutCache.ts";
 import { removeLinkedWorktree, WORKTREE_REMOVE_TIMEOUT_MS } from "./worktreeRemoval.ts";
 import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
 import {
@@ -1082,6 +1083,160 @@ export const windowsLongPathConfigEnv = (
   env: NodeJS.ProcessEnv,
 ): NodeJS.ProcessEnv =>
   platform === "win32" ? gitConfigEnv(env, "core.longpaths", "true", platform) : {};
+
+export interface SeedCreatedWorktreeDependenciesInput {
+  readonly sourceRoot: string;
+  readonly targetRoot: string;
+  readonly platform?: NodeJS.Platform;
+  readonly dependencyDirs?: ReadonlyArray<string>;
+  readonly seedFn?: typeof seedWorktreeDependencies;
+}
+
+export interface SeedCreatedWorktreeDependenciesOutcome {
+  readonly status: "seeded" | "skipped" | "failed";
+  readonly seededDirs: ReadonlyArray<string>;
+  readonly durationMs: number;
+  readonly skippedReason?: string;
+}
+
+/**
+ * Best-effort Copy-on-Write dependency seeding after a new worktree is created.
+ * Guards against invalid or identical paths and never fails worktree creation.
+ */
+export const seedCreatedWorktreeDependencies = Effect.fn(
+  "GitVcsDriver.seedCreatedWorktreeDependencies",
+)(function* (
+  input: SeedCreatedWorktreeDependenciesInput,
+): Effect.fn.Return<SeedCreatedWorktreeDependenciesOutcome, never, FileSystem.FileSystem> {
+  const startedAtNanos = yield* Clock.monotonicTimeNanos;
+  const elapsedMs = () =>
+    Clock.monotonicTimeNanos.pipe(
+      Effect.map((now) => Math.max(0, Math.round(Number(now - startedAtNanos) / 1_000_000))),
+    );
+
+  if (
+    input.sourceRoot.trim().length === 0 ||
+    input.targetRoot.trim().length === 0 ||
+    input.sourceRoot.includes("\0") ||
+    input.targetRoot.includes("\0")
+  ) {
+    return {
+      status: "skipped",
+      seededDirs: [],
+      durationMs: yield* elapsedMs(),
+      skippedReason: "invalid-path",
+    };
+  }
+
+  const fileSystem = yield* FileSystem.FileSystem;
+  const [sourceRealOpt, targetRealOpt] = yield* Effect.all([
+    fileSystem.realPath(input.sourceRoot).pipe(Effect.option),
+    fileSystem.realPath(input.targetRoot).pipe(Effect.option),
+  ]);
+  if (Option.isNone(sourceRealOpt) || Option.isNone(targetRealOpt)) {
+    return {
+      status: "skipped",
+      seededDirs: [],
+      durationMs: yield* elapsedMs(),
+      skippedReason: "missing-root",
+    };
+  }
+
+  const sourceRoot = sourceRealOpt.value;
+  const targetRoot = targetRealOpt.value;
+  if (sourceRoot === targetRoot) {
+    return {
+      status: "skipped",
+      seededDirs: [],
+      durationMs: yield* elapsedMs(),
+      skippedReason: "same-path",
+    };
+  }
+
+  const [sourceStatOpt, targetStatOpt] = yield* Effect.all([
+    fileSystem.stat(sourceRoot).pipe(Effect.option),
+    fileSystem.stat(targetRoot).pipe(Effect.option),
+  ]);
+  if (
+    Option.isNone(sourceStatOpt) ||
+    sourceStatOpt.value.type !== "Directory" ||
+    Option.isNone(targetStatOpt) ||
+    targetStatOpt.value.type !== "Directory"
+  ) {
+    return {
+      status: "skipped",
+      seededDirs: [],
+      durationMs: yield* elapsedMs(),
+      skippedReason: "not-a-directory",
+    };
+  }
+
+  const platform = input.platform ?? (yield* HostProcess.Platform);
+  const seed = input.seedFn ?? seedWorktreeDependencies;
+  const dependencyDirs =
+    input.dependencyDirs ?? CheckoutCloner.DEFAULT_WORKTREE_SEED_DEPENDENCY_DIRS;
+
+  const exit = yield* Effect.exit(
+    seed({
+      sourceRoot,
+      targetRoot,
+      dependencyDirs,
+      cloneOptions: { platform },
+    }),
+  );
+  const durationMs = yield* elapsedMs();
+
+  if (Exit.isFailure(exit)) {
+    const interrupts = exit.cause.reasons.filter(Cause.isInterruptReason);
+    if (interrupts.length > 0) {
+      return yield* Effect.interrupt;
+    }
+    yield* Effect.logWarning("worktree dependency seeding failed; continuing without seeded deps", {
+      sourceRoot,
+      targetRoot,
+      durationMs,
+      cause: Cause.pretty(exit.cause),
+    });
+    return {
+      status: "failed",
+      seededDirs: [],
+      durationMs,
+    };
+  }
+
+  const result = exit.value;
+  if (result.seededDirs.length > 0) {
+    yield* Effect.annotateCurrentSpan({
+      "worktree.dependency_seed_dirs": result.seededDirs.join(","),
+      "worktree.dependency_seed_duration_ms": durationMs,
+    });
+    yield* Effect.logInfo("Seeded worktree dependencies via copy-on-write", {
+      sourceRoot,
+      targetRoot,
+      seededDirs: result.seededDirs,
+      lockfileHash: result.lockfileHash,
+      durationMs,
+    });
+    return {
+      status: "seeded",
+      seededDirs: result.seededDirs,
+      durationMs,
+    };
+  }
+
+  yield* Effect.logDebug("Skipped worktree dependency seeding", {
+    sourceRoot,
+    targetRoot,
+    skippedReason: result.skippedReason ?? "empty",
+    durationMs,
+  });
+  return {
+    status: "skipped",
+    seededDirs: [],
+    durationMs,
+    ...(result.skippedReason === undefined ? {} : { skippedReason: result.skippedReason }),
+  };
+});
 
 export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -7101,6 +7256,32 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }),
       );
     }
+
+    const rawPrefix = prefix.stdout.trim().replace(/^\/+|\/+$/gu, "");
+    const dependencySourceRoot =
+      rawPrefix === ""
+        ? input.cwd
+        : ((yield* readWorktreeRoot(input.cwd).pipe(Effect.orElseSucceed(() => null))) ??
+          input.cwd);
+    const dependencyDirs =
+      rawPrefix === "" ||
+      rawPrefix.split("/").some((segment) => segment === "." || segment === "..")
+        ? CheckoutCloner.DEFAULT_WORKTREE_SEED_DEPENDENCY_DIRS
+        : [
+            ...CheckoutCloner.DEFAULT_WORKTREE_SEED_DEPENDENCY_DIRS,
+            ...CheckoutCloner.DEFAULT_WORKTREE_SEED_DEPENDENCY_DIRS.map(
+              (dir) => `${rawPrefix}/${dir}`,
+            ),
+          ];
+    yield* seedCreatedWorktreeDependencies({
+      sourceRoot: dependencySourceRoot,
+      targetRoot: worktreePath,
+      platform: hostPlatform,
+      dependencyDirs,
+    }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(HostProcess.Platform, hostPlatform),
+    );
 
     return {
       worktree: {

@@ -4,9 +4,10 @@ import { useEffect, useState } from "react";
 
 import { CommandBlock } from "../CommandBlock";
 import { Badge } from "../ui/badge";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 
-type TauriTraySleepMode = "pause" | "unload-webview";
+type TauriTraySleepMode = "pause" | "unload-webview" | "auto-unload";
 
 interface TauriPowerSettingsState {
   readonly traySleepMode: TauriTraySleepMode;
@@ -42,8 +43,9 @@ function getTauriPowerBridge(): TauriPowerBridge | undefined {
 function normalizeTauriPowerSettings(
   raw: Partial<TauriPowerSettingsState> | null | undefined,
 ): TauriPowerSettingsState {
+  const mode = raw?.traySleepMode;
   return {
-    traySleepMode: raw?.traySleepMode === "unload-webview" ? "unload-webview" : "pause",
+    traySleepMode: mode === "unload-webview" || mode === "auto-unload" ? mode : "pause",
     launchAtLogin: Boolean(raw?.launchAtLogin),
     closeToTray: raw?.closeToTray ?? true,
     automationsPaused: Boolean(raw?.automationsPaused),
@@ -108,10 +110,9 @@ export function BackgroundServiceCard() {
       .finally(() => setPending(false));
   };
 
-  const handleUnloadWebviewChange = (enabled: boolean) => {
+  const handleTraySleepModeChange = (nextMode: TauriTraySleepMode) => {
     const setTraySleepMode = getTauriPowerBridge()?.setTraySleepMode;
     if (typeof setTraySleepMode !== "function" || pending) return;
-    const nextMode: TauriTraySleepMode = enabled ? "unload-webview" : "pause";
     setPending(true);
     void setTraySleepMode(nextMode)
       .then((updated) => {
@@ -193,6 +194,8 @@ export function BackgroundServiceCard() {
                 <p className="text-2xs text-muted-foreground">
                   {powerSettings.traySleepMode === "unload-webview" ? (
                     <T>Closing the window unloads the WebView while the service stays active.</T>
+                  ) : powerSettings.traySleepMode === "auto-unload" ? (
+                    <T>Auto-unload after 3 min in tray</T>
                   ) : (
                     <T>Closing the window hides it to the tray for instant reopen.</T>
                   )}
@@ -207,13 +210,44 @@ export function BackgroundServiceCard() {
                   aria-label={gt`Close to tray`}
                 />
               ) : canToggleUnloadWebview ? (
-                <Switch
-                  size="sm"
-                  checked={powerSettings.traySleepMode === "unload-webview"}
-                  disabled={pending}
-                  onCheckedChange={(checked) => handleUnloadWebviewChange(Boolean(checked))}
-                  aria-label={gt`Unload WebView on tray close`}
-                />
+                <Select
+                  value={powerSettings.traySleepMode}
+                  onValueChange={(value) => {
+                    if (
+                      value === "pause" ||
+                      value === "unload-webview" ||
+                      value === "auto-unload"
+                    ) {
+                      handleTraySleepModeChange(value);
+                    }
+                  }}
+                >
+                  <SelectTrigger
+                    size="xs"
+                    className="w-44 shrink-0"
+                    aria-label={gt`Tray sleep mode`}
+                    disabled={pending}
+                  >
+                    <SelectValue>
+                      {powerSettings.traySleepMode === "unload-webview"
+                        ? gt`Unload WebView`
+                        : powerSettings.traySleepMode === "auto-unload"
+                          ? gt`Auto-unload (3 min)`
+                          : gt`Pause`}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup align="end" alignItemWithTrigger={false}>
+                    <SelectItem hideIndicator value="pause">
+                      <T>Pause (Recommended, instant reopen)</T>
+                    </SelectItem>
+                    <SelectItem hideIndicator value="auto-unload">
+                      <T>Auto-unload after 3 min in tray</T>
+                    </SelectItem>
+                    <SelectItem hideIndicator value="unload-webview">
+                      <T>Unload WebView (Ultra-low RAM ~95–135 MB)</T>
+                    </SelectItem>
+                  </SelectPopup>
+                </Select>
               ) : null}
             </div>
           </div>

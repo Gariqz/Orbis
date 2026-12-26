@@ -90,14 +90,21 @@ interface StoredLease {
   readonly expiresAtMs: number;
 }
 
+interface BoundServer {
+  readonly server: NodeHttp.Server;
+  readonly port: number;
+  readonly proxyUrl: string;
+}
+
 export class CredentialProxyService extends Context.Service<
   CredentialProxyService,
   {
-    readonly url: string;
-    readonly port: number;
+    readonly url: string | null;
+    readonly port: number | null;
+    readonly getProxyUrl: () => Effect.Effect<string | null>;
     readonly issueLease: (
       input: IssueCredentialLeaseInput,
-    ) => Effect.Effect<IssuedCredentialLease, CredentialProxyInvalidLeaseError>;
+    ) => Effect.Effect<IssuedCredentialLease, CredentialProxyError>;
     readonly revokeLease: (leaseId: string) => Effect.Effect<boolean>;
     readonly revokeTurn: (turnId: string) => Effect.Effect<number>;
     readonly activeLeaseCount: () => Effect.Effect<number>;
@@ -358,6 +365,47 @@ const make = Effect.gen(function* () {
     return matched;
   };
 
+  let boundServer: BoundServer | null = null;
+  let bindPromise: Promise<BoundServer> | null = null;
+  let closePromise: Promise<void> | null = null;
+  let pendingIssues = 0;
+  let disposed = false;
+
+  const closeHttpServer = (httpServer: NodeHttp.Server, forceAll: boolean): Promise<void> =>
+    new Promise((resolve) => {
+      if (forceAll) {
+        httpServer.closeAllConnections();
+      } else {
+        httpServer.closeIdleConnections();
+      }
+      httpServer.close(() => resolve());
+    });
+
+  const closeBoundServer = (forceAll = false): Promise<void> => {
+    if (closePromise !== null) {
+      return closePromise;
+    }
+    const target = boundServer;
+    if (target === null) {
+      return Promise.resolve();
+    }
+    boundServer = null;
+    const closing = closeHttpServer(target.server, forceAll).finally(() => {
+      if (closePromise === closing) {
+        closePromise = null;
+      }
+    });
+    closePromise = closing;
+    return closing;
+  };
+
+  const closeIfIdle = (): Promise<void> => {
+    if (leases.size === 0 && pendingIssues === 0) {
+      return closeBoundServer(false);
+    }
+    return Promise.resolve();
+  };
+
   const handleRequest = async (
     request: NodeHttp.IncomingMessage,
     response: NodeHttp.ServerResponse,
@@ -379,7 +427,11 @@ const make = Effect.gen(function* () {
       clock.currentTimeMillisUnsafe(),
     );
     if (lease === null) {
-      sendJson(response, 401, { error: "unauthorized" }, { "www-authenticate": "Bearer" });
+      sendJson(response, 401, { error: "unauthorized" }, { "www-authenticate": "Bearer" }, () => {
+        if (leases.size === 0 && pendingIssues === 0) {
+          setImmediate(() => void closeIfIdle());
+        }
+      });
       return;
     }
 
@@ -427,7 +479,11 @@ const make = Effect.gen(function* () {
       }
 
       leases.delete(lease.leaseId);
-      sendJson(response, 200, { revoked: true, leaseId: lease.leaseId });
+      sendJson(response, 200, { revoked: true, leaseId: lease.leaseId }, undefined, () => {
+        if (leases.size === 0 && pendingIssues === 0) {
+          setImmediate(() => void closeIfIdle());
+        }
+      });
       return;
     }
 
@@ -476,7 +532,11 @@ const make = Effect.gen(function* () {
       CONTROL_CHAR_PATTERN.test(secret)
     ) {
       leases.delete(lease.leaseId);
-      sendJson(response, 401, { error: "unauthorized" }, { "www-authenticate": "Bearer" });
+      sendJson(response, 401, { error: "unauthorized" }, { "www-authenticate": "Bearer" }, () => {
+        if (leases.size === 0 && pendingIssues === 0) {
+          setImmediate(() => void closeIfIdle());
+        }
+      });
       return;
     }
 
@@ -486,45 +546,80 @@ const make = Effect.gen(function* () {
     });
   };
 
-  const server = yield* Effect.tryPromise({
-    try: () =>
-      new Promise<NodeHttp.Server>((resolve, reject) => {
-        const httpServer = NodeHttp.createServer((request, response) => {
-          void handleRequest(request, response).catch(() => {
-            sendJson(response, 500, { error: "internal_error" });
+  const bindLoopbackServer = (): Promise<BoundServer> =>
+    new Promise<BoundServer>((resolve, reject) => {
+      const httpServer = NodeHttp.createServer((request, response) => {
+        void handleRequest(request, response).catch(() => {
+          sendJson(response, 500, { error: "internal_error" });
+        });
+      });
+      httpServer.requestTimeout = 10_000;
+      httpServer.headersTimeout = 5_000;
+      httpServer.once("error", reject);
+      httpServer.listen(0, "127.0.0.1", () => {
+        httpServer.off("error", reject);
+        const address = httpServer.address();
+        if (!address || typeof address === "string" || address.address !== "127.0.0.1") {
+          void closeHttpServer(httpServer, true).finally(() => {
+            reject(new Error("Loopback credential proxy failed to bind to 127.0.0.1."));
           });
+          return;
+        }
+        resolve({
+          server: httpServer,
+          port: address.port,
+          proxyUrl: `http://127.0.0.1:${address.port}`,
         });
-        httpServer.requestTimeout = 10_000;
-        httpServer.headersTimeout = 5_000;
-        httpServer.once("error", reject);
-        httpServer.listen(0, "127.0.0.1", () => {
-          httpServer.off("error", reject);
-          resolve(httpServer);
-        });
-      }),
-    catch: (cause) => new CredentialProxyBindError({ cause }),
-  });
+      });
+    });
+
+  const ensureBound = async (): Promise<BoundServer> => {
+    while (true) {
+      if (disposed) {
+        throw new Error("CredentialProxyService has been disposed.");
+      }
+      if (closePromise !== null) {
+        await closePromise;
+        continue;
+      }
+      if (boundServer !== null) {
+        return boundServer;
+      }
+      if (bindPromise === null) {
+        const pendingBind = bindLoopbackServer()
+          .then(async (bound) => {
+            if (disposed) {
+              await closeHttpServer(bound.server, true);
+              throw new Error("CredentialProxyService has been disposed.");
+            }
+            boundServer = bound;
+            return bound;
+          })
+          .finally(() => {
+            if (bindPromise === pendingBind) {
+              bindPromise = null;
+            }
+          });
+        bindPromise = pendingBind;
+      }
+      return await bindPromise;
+    }
+  };
 
   yield* Effect.addFinalizer(() =>
-    Effect.promise(
-      () =>
-        new Promise<void>((resolve) => {
-          leases.clear();
-          server.closeAllConnections();
-          server.close(() => resolve());
-        }),
-    ),
+    Effect.promise(async () => {
+      disposed = true;
+      leases.clear();
+      if (bindPromise !== null) {
+        try {
+          await bindPromise;
+        } catch {
+          // Ignore bind failure during shutdown.
+        }
+      }
+      await closeBoundServer(true);
+    }),
   );
-
-  const address = server.address();
-  if (!address || typeof address === "string" || address.address !== "127.0.0.1") {
-    return yield* new CredentialProxyBindError({
-      cause: new Error("Loopback credential proxy failed to bind to 127.0.0.1."),
-    });
-  }
-
-  const port = address.port;
-  const proxyUrl = `http://127.0.0.1:${port}`;
 
   const issueLease = Effect.fn("CredentialProxyService.issueLease")(function* (
     input: IssueCredentialLeaseInput,
@@ -575,61 +670,101 @@ const make = Effect.gen(function* () {
       return yield* new CredentialProxyInvalidLeaseError({ reason: "invalid_ttl" });
     }
 
-    const nowMs = yield* Clock.currentTimeMillis;
-    const leaseId = NodeCrypto.randomBytes(16).toString("base64url");
-    const token = NodeCrypto.randomBytes(32).toString("base64url");
-    const expiresAtMs = nowMs + ttlMs;
+    return yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        pendingIssues += 1;
+        const bound = yield* restore(
+          Effect.tryPromise({
+            try: () => ensureBound(),
+            catch: (cause) => new CredentialProxyBindError({ cause }),
+          }),
+        );
+        const nowMs = yield* Clock.currentTimeMillis;
+        const leaseId = NodeCrypto.randomBytes(16).toString("base64url");
+        const token = NodeCrypto.randomBytes(32).toString("base64url");
+        const expiresAtMs = nowMs + ttlMs;
 
-    leases.set(leaseId, {
-      leaseId,
-      token,
-      turnId,
-      allowedHosts: normalizedHosts,
-      username,
-      resolveSecret,
-      expiresAtMs,
-    });
+        leases.set(leaseId, {
+          leaseId,
+          token,
+          turnId,
+          allowedHosts: normalizedHosts,
+          username,
+          resolveSecret,
+          expiresAtMs,
+        });
 
-    return {
-      leaseId,
-      token,
-      turnId,
-      allowedHosts: [...normalizedHosts],
-      expiresAtMs,
-      proxyUrl,
-    };
+        return {
+          leaseId,
+          token,
+          turnId,
+          allowedHosts: [...normalizedHosts],
+          expiresAtMs,
+          proxyUrl: bound.proxyUrl,
+        };
+      }).pipe(
+        Effect.ensuring(
+          Effect.suspend(() => {
+            pendingIssues = Math.max(0, pendingIssues - 1);
+            if (leases.size === 0 && pendingIssues === 0) {
+              return Effect.promise(() => closeIfIdle());
+            }
+            return Effect.void;
+          }),
+        ),
+      ),
+    );
   });
 
-  const revokeLease = Effect.fn("CredentialProxyService.revokeLease")((leaseId: string) =>
-    Effect.sync(() => leases.delete(leaseId)),
-  );
+  const revokeLease = Effect.fn("CredentialProxyService.revokeLease")(function* (leaseId: string) {
+    const removed = leases.delete(leaseId);
+    if (removed && leases.size === 0 && pendingIssues === 0) {
+      yield* Effect.promise(() => closeIfIdle());
+    }
+    return removed;
+  });
 
-  const revokeTurn = Effect.fn("CredentialProxyService.revokeTurn")((turnId: string) =>
-    Effect.sync(() => {
-      let removed = 0;
-      for (const [leaseId, lease] of leases.entries()) {
-        if (lease.turnId === turnId) {
-          leases.delete(leaseId);
-          removed += 1;
-        }
+  const revokeTurn = Effect.fn("CredentialProxyService.revokeTurn")(function* (turnId: string) {
+    let removed = 0;
+    for (const [leaseId, lease] of leases.entries()) {
+      if (lease.turnId === turnId) {
+        leases.delete(leaseId);
+        removed += 1;
       }
-      return removed;
-    }),
-  );
+    }
+    if (removed > 0 && leases.size === 0 && pendingIssues === 0) {
+      yield* Effect.promise(() => closeIfIdle());
+    }
+    return removed;
+  });
 
   const activeLeaseCount = Effect.fn("CredentialProxyService.activeLeaseCount")(function* () {
     const nowMs = yield* Clock.currentTimeMillis;
+    let pruned = false;
     for (const [leaseId, lease] of leases.entries()) {
       if (nowMs >= lease.expiresAtMs) {
         leases.delete(leaseId);
+        pruned = true;
       }
+    }
+    if (pruned && leases.size === 0 && pendingIssues === 0) {
+      yield* Effect.promise(() => closeIfIdle());
     }
     return leases.size;
   });
 
+  const getProxyUrl = Effect.fn("CredentialProxyService.getProxyUrl")(() =>
+    Effect.sync(() => boundServer?.proxyUrl ?? null),
+  );
+
   return CredentialProxyService.of({
-    url: proxyUrl,
-    port,
+    get url() {
+      return boundServer?.proxyUrl ?? null;
+    },
+    get port() {
+      return boundServer?.port ?? null;
+    },
+    getProxyUrl,
     issueLease,
     revokeLease,
     revokeTurn,

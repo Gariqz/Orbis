@@ -16,14 +16,15 @@ mod vibrancy;
 mod voice;
 mod voice_daemon;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
-use tauri::menu::{MenuBuilder, MenuItem, MenuItemBuilder};
-use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::menu::{Menu, MenuBuilder, MenuItem, MenuItemBuilder};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::webview::{Color, PermissionKind, PermissionResponse};
 use tauri::{
     AppHandle, DragDropEvent, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindow,
@@ -56,7 +57,7 @@ const VOICE_HUD_WIDTH: f64 = 380.0;
 const VOICE_HUD_HEIGHT: f64 = 200.0;
 const VOICE_HUD_TOP_MARGIN: f64 = 8.0;
 const VOICE_HUD_IDLE_DESTROY_SECS: u64 = 60;
-const AUTO_UNLOAD_GRACE_SECS: u64 = 180;
+const AUTO_UNLOAD_GRACE_SECS: u64 = 60;
 
 static VOICE_HUD_HIDE_GEN: AtomicU64 = AtomicU64::new(0);
 const BACKGROUND_UPDATE_INITIAL_DELAY_SECS: u64 = 12;
@@ -619,7 +620,11 @@ fn ensure_voice_hud_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     };
 
     let hud_init_script = build_voice_hud_init_script();
-    let win = WebviewWindowBuilder::new(app, VOICE_HUD_WINDOW_LABEL, WebviewUrl::App("index.html".into()))
+    let win = WebviewWindowBuilder::new(
+        app,
+        VOICE_HUD_WINDOW_LABEL,
+        WebviewUrl::App("voice-hud.html".into()),
+    )
         .title("Orbis Voice HUD")
         .inner_size(VOICE_HUD_WIDTH, VOICE_HUD_HEIGHT)
         .position(x, y)
@@ -654,18 +659,52 @@ fn should_prewarm_voice_hud(mode: &str) -> bool {
 fn should_destroy_idle_voice_hud(
     current_gen: u64,
     scheduled_gen: u64,
-    is_wake_word_mode: bool,
+    is_active_session: bool,
     is_visible: bool,
 ) -> bool {
-    current_gen == scheduled_gen && !is_wake_word_mode && !is_visible
+    current_gen == scheduled_gen && !is_active_session && !is_visible
 }
 
-fn is_voice_wake_word_mode(app: &AppHandle) -> bool {
-    app.try_state::<AppState>()
-        .map(|state| {
-            should_prewarm_voice_hud(&read_desktop_settings(&state.paths).voice_hands_free_mode)
+fn is_voice_hud_active(app: &AppHandle) -> bool {
+    app.try_state::<voice::VoiceController>()
+        .map(|ctrl| {
+            let snapshot = ctrl.hud_snapshot();
+            snapshot.visible
+                || matches!(
+                    snapshot.phase.as_str(),
+                    "armed" | "capturing" | "thinking" | "speaking" | "follow_up"
+                )
         })
         .unwrap_or(false)
+}
+
+fn schedule_voice_hud_idle_destroy(app: &AppHandle, hide_gen: u64) {
+    let app_for_timer = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(VOICE_HUD_IDLE_DESTROY_SECS)).await;
+        let current_gen = VOICE_HUD_HIDE_GEN.load(Ordering::Acquire);
+        let is_active = is_voice_hud_active(&app_for_timer);
+        if !should_destroy_idle_voice_hud(current_gen, hide_gen, is_active, false) {
+            return;
+        }
+        if app_for_timer
+            .get_webview_window(VOICE_HUD_WINDOW_LABEL)
+            .is_none()
+        {
+            return;
+        }
+        let app_for_main = app_for_timer.clone();
+        let _ = app_for_timer.run_on_main_thread(move || {
+            if let Some(win) = app_for_main.get_webview_window(VOICE_HUD_WINDOW_LABEL) {
+                let current_gen = VOICE_HUD_HIDE_GEN.load(Ordering::Acquire);
+                let is_active = is_voice_hud_active(&app_for_main);
+                let is_visible = win.is_visible().unwrap_or(false);
+                if should_destroy_idle_voice_hud(current_gen, hide_gen, is_active, is_visible) {
+                    let _ = win.destroy();
+                }
+            }
+        });
+    });
 }
 
 pub fn update_voice_hud(app: &AppHandle, snapshot: crate::voice_daemon::VoiceHudSnapshot) {
@@ -673,38 +712,8 @@ pub fn update_voice_hud(app: &AppHandle, snapshot: crate::voice_daemon::VoiceHud
     let hide_gen = VOICE_HUD_HIDE_GEN
         .fetch_add(1, Ordering::AcqRel)
         .wrapping_add(1);
-    if !snapshot.visible && !is_voice_wake_word_mode(app) {
-        let app_for_timer = app.clone();
-        tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(Duration::from_secs(VOICE_HUD_IDLE_DESTROY_SECS)).await;
-            let current_gen = VOICE_HUD_HIDE_GEN.load(Ordering::Acquire);
-            let is_wake_word = is_voice_wake_word_mode(&app_for_timer);
-            if !should_destroy_idle_voice_hud(current_gen, hide_gen, is_wake_word, false) {
-                return;
-            }
-            if app_for_timer
-                .get_webview_window(VOICE_HUD_WINDOW_LABEL)
-                .is_none()
-            {
-                return;
-            }
-            let app_for_main = app_for_timer.clone();
-            let _ = app_for_timer.run_on_main_thread(move || {
-                if let Some(win) = app_for_main.get_webview_window(VOICE_HUD_WINDOW_LABEL) {
-                    let current_gen = VOICE_HUD_HIDE_GEN.load(Ordering::Acquire);
-                    let is_wake_word = is_voice_wake_word_mode(&app_for_main);
-                    let is_visible = win.is_visible().unwrap_or(false);
-                    if should_destroy_idle_voice_hud(
-                        current_gen,
-                        hide_gen,
-                        is_wake_word,
-                        is_visible,
-                    ) {
-                        let _ = win.destroy();
-                    }
-                }
-            });
-        });
+    if !snapshot.visible {
+        schedule_voice_hud_idle_destroy(app, hide_gen);
     }
     let app_handle = app.clone();
     let _ = app.run_on_main_thread(move || {
@@ -776,6 +785,35 @@ pub fn cancel_auto_unload_timer(app: &AppHandle) {
     }
 }
 
+fn destroy_all_preview_windows(app: &AppHandle) {
+    let entries = app
+        .try_state::<AppState>()
+        .map(|state| {
+            let drained = state.preview_windows.drain_all();
+            for entry in &drained {
+                state.preview_diagnostics.remove_by_label(&entry.label);
+            }
+            drained
+        })
+        .unwrap_or_default();
+
+    for entry in entries {
+        if let Some(preview_win) = app.get_webview_window(&entry.label) {
+            let _ = preview_win.destroy();
+        }
+    }
+
+    for (label, preview_win) in app.webview_windows() {
+        if label.starts_with("preview-") {
+            if let Some(state) = app.try_state::<AppState>() {
+                state.preview_windows.remove_by_label(&label);
+                state.preview_diagnostics.remove_by_label(&label);
+            }
+            let _ = preview_win.destroy();
+        }
+    }
+}
+
 fn schedule_auto_unload_timer(app: &AppHandle) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
@@ -804,7 +842,9 @@ fn schedule_auto_unload_timer(app: &AppHandle) {
                 .suppress_next_exit_for_tray_unload
                 .store(true, Ordering::Release);
             let win = window.clone();
+            let app_for_main = app_handle.clone();
             let _ = app_handle.run_on_main_thread(move || {
+                destroy_all_preview_windows(&app_for_main);
                 let _ = win.destroy();
             });
         }
@@ -842,7 +882,9 @@ fn hide_main_window_to_tray(
                 .store(true, Ordering::Release);
         }
         let win = window.clone();
+        let app_for_main = app.clone();
         let _ = app.run_on_main_thread(move || {
+            destroy_all_preview_windows(&app_for_main);
             let _ = win.destroy();
         });
     } else {
@@ -1250,6 +1292,25 @@ fn handle_menu_event(app_handle: &AppHandle, id: &str) {
         "tray-show" => {
             reveal_main_window(app_handle);
         }
+        menu::TRAY_FLEET_SUMMARY_ID
+        | menu::TRAY_FLEET_ACTIVE_ID
+        | menu::TRAY_FLEET_WAITING_ID
+        | menu::TRAY_FLEET_REVIEW_ID => {
+            reveal_main_window_to(app_handle, Some("/board"));
+        }
+        id if id.starts_with(menu::TRAY_FLEET_ITEM_ID_PREFIX) => {
+            let route = app_handle
+                .try_state::<AppState>()
+                .and_then(|state| {
+                    state
+                        .tray_fleet_routes
+                        .lock()
+                        .ok()
+                        .and_then(|routes| routes.get(id).cloned())
+                })
+                .unwrap_or_else(|| "/board".to_string());
+            reveal_main_window_to(app_handle, Some(&route));
+        }
         menu::TRAY_QUICK_VOICE_CAPTURE_ID => {
             voice::trigger_capture(app_handle, "tray");
         }
@@ -1421,6 +1482,9 @@ pub fn update_tray_voice_status(
     let is_muted = muted || daemon_state == voice_daemon::DaemonPhase::Muted;
     let is_active = daemon_state != voice_daemon::DaemonPhase::Off;
     if let Some(state) = app.try_state::<AppState>() {
+        if let Ok(mut guard) = state.tray_voice_status.lock() {
+            *guard = (daemon_state, is_muted);
+        }
         if let Ok(guard) = state.tray_voice_toggle.lock()
             && let Some(item) = guard.as_ref()
         {
@@ -1444,54 +1508,72 @@ pub fn update_tray_voice_status(
 }
 
 struct TrayMenuHandles {
+    menu: Menu<Wry>,
     next_automation: MenuItem<Wry>,
     pause_automations: MenuItem<Wry>,
     voice_toggle: MenuItem<Wry>,
     voice_mute: MenuItem<Wry>,
+    fleet_routes: HashMap<String, String>,
 }
 
-fn install_system_tray(
-    app: &AppHandle,
+struct TrayMenuSnapshot {
     automations_paused: bool,
-    initial_voice_mode: &str,
-) -> tauri::Result<TrayMenuHandles> {
+    next_automation_label: String,
+    voice_phase: voice_daemon::DaemonPhase,
+    voice_muted: bool,
+    fleet_state: menu::FleetTrayState,
+    fallback_env_id: Option<String>,
+}
+
+fn build_tray_menu(app: &AppHandle, snapshot: &TrayMenuSnapshot) -> tauri::Result<TrayMenuHandles> {
     let show_item = MenuItemBuilder::with_id("tray-show", "Show Orbis").build(app)?;
     let hide_item = MenuItemBuilder::with_id("tray-hide", "Hide to Tray").build(app)?;
+    let fleet_items = menu::build_fleet_tray_items(app, snapshot.fleet_state.counts())?;
+    let (fleet_thread_items, fleet_route_pairs) = menu::build_fleet_thread_tray_items(
+        app,
+        &snapshot.fleet_state.items,
+        snapshot.fallback_env_id.as_deref(),
+    )?;
+    let fleet_routes: HashMap<String, String> = fleet_route_pairs.into_iter().collect();
+
     let quick_voice_item = menu::build_quick_voice_capture_tray_item(app)?;
-    let initial_phase = if initial_voice_mode == "wake-word" {
-        voice_daemon::DaemonPhase::Standby
-    } else {
-        voice_daemon::DaemonPhase::Off
-    };
     let toggle_voice_item = MenuItemBuilder::with_id(
         "tray-voice-toggle",
-        tray_voice_toggle_label(initial_phase, false),
+        tray_voice_toggle_label(snapshot.voice_phase, snapshot.voice_muted),
     )
     .build(app)?;
     let mute_voice_item = MenuItemBuilder::with_id(
         "tray-voice-mute",
-        tray_voice_mute_label(initial_phase, false),
+        tray_voice_mute_label(snapshot.voice_phase, snapshot.voice_muted),
     )
-    .enabled(initial_phase != voice_daemon::DaemonPhase::Off)
+    .enabled(snapshot.voice_phase != voice_daemon::DaemonPhase::Off)
     .build(app)?;
     let next_automation_item =
-        MenuItemBuilder::with_id("tray-next-automation", "Next: No scheduled runs")
+        MenuItemBuilder::with_id("tray-next-automation", &snapshot.next_automation_label)
             .enabled(false)
             .build(app)?;
     let open_automations_item =
         MenuItemBuilder::with_id("tray-open-automations", "Open Automations…").build(app)?;
     let pause_automations_item = MenuItemBuilder::with_id(
         "tray-pause-automations",
-        pause_automations_menu_label(automations_paused),
+        pause_automations_menu_label(snapshot.automations_paused),
     )
     .build(app)?;
     let check_updates_item =
         MenuItemBuilder::with_id("check-for-updates", "Check for Updates…").build(app)?;
     let quit_item = MenuItemBuilder::with_id("tray-quit", "Quit Orbis").build(app)?;
 
-    let tray_menu = MenuBuilder::new(app)
+    let mut builder = MenuBuilder::new(app)
         .item(&show_item)
         .item(&hide_item)
+        .separator();
+    for item in &fleet_items {
+        builder = builder.item(item);
+    }
+    for item in &fleet_thread_items {
+        builder = builder.item(item);
+    }
+    let tray_menu = builder
         .separator()
         .item(&quick_voice_item)
         .item(&toggle_voice_item)
@@ -1506,8 +1588,115 @@ fn install_system_tray(
         .item(&quit_item)
         .build()?;
 
+    Ok(TrayMenuHandles {
+        menu: tray_menu,
+        next_automation: next_automation_item,
+        pause_automations: pause_automations_item,
+        voice_toggle: toggle_voice_item,
+        voice_mute: mute_voice_item,
+        fleet_routes,
+    })
+}
+
+pub fn rebuild_tray_menu(app: &AppHandle) -> Result<(), String> {
+    let Some(state) = app.try_state::<AppState>() else {
+        return Ok(());
+    };
+    let automations_paused = read_desktop_settings(&state.paths).automations_paused;
+    let next_automation_label = state
+        .tray_next_automation_label
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| "Next: No scheduled runs".to_string());
+    let (voice_phase, voice_muted) = state
+        .tray_voice_status
+        .lock()
+        .map(|g| *g)
+        .unwrap_or((voice_daemon::DaemonPhase::Off, false));
+    let fleet_state = state
+        .tray_fleet_state
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    let fallback_env_id = crate::settings::read_host_environment_id(&state.paths);
+
+    let handles = build_tray_menu(
+        app,
+        &TrayMenuSnapshot {
+            automations_paused,
+            next_automation_label,
+            voice_phase,
+            voice_muted,
+            fleet_state,
+            fallback_env_id,
+        },
+    )
+    .map_err(|err| err.to_string())?;
+
+    let tray_result = if let Ok(guard) = state.tray_icon.lock()
+        && let Some(tray) = guard.as_ref()
+    {
+        tray.set_menu(Some(handles.menu.clone()))
+    } else if let Some(tray) = app.tray_by_id("orbis-tray") {
+        tray.set_menu(Some(handles.menu.clone()))
+    } else {
+        Ok(())
+    };
+    tray_result.map_err(|err| err.to_string())?;
+
+    if let Ok(mut guard) = state.tray_menu.lock() {
+        *guard = Some(handles.menu);
+    }
+    if let Ok(mut guard) = state.tray_next_automation.lock() {
+        *guard = Some(handles.next_automation);
+    }
+    if let Ok(mut guard) = state.tray_pause_automations.lock() {
+        *guard = Some(handles.pause_automations);
+    }
+    if let Ok(mut guard) = state.tray_voice_toggle.lock() {
+        *guard = Some(handles.voice_toggle);
+    }
+    if let Ok(mut guard) = state.tray_voice_mute.lock() {
+        *guard = Some(handles.voice_mute);
+    }
+    if let Ok(mut guard) = state.tray_fleet_routes.lock() {
+        *guard = handles.fleet_routes;
+    }
+
+    Ok(())
+}
+
+fn install_system_tray(
+    app: &AppHandle,
+    automations_paused: bool,
+    initial_voice_mode: &str,
+    fallback_env_id: Option<&str>,
+) -> tauri::Result<(
+    TrayIcon<Wry>,
+    TrayMenuHandles,
+    voice_daemon::DaemonPhase,
+    String,
+)> {
+    let initial_phase = if initial_voice_mode == "wake-word" {
+        voice_daemon::DaemonPhase::Standby
+    } else {
+        voice_daemon::DaemonPhase::Off
+    };
+    let next_automation_label = "Next: No scheduled runs".to_string();
+    let handles = build_tray_menu(
+        app,
+        &TrayMenuSnapshot {
+            automations_paused,
+            next_automation_label: next_automation_label.clone(),
+            voice_phase: initial_phase,
+            voice_muted: false,
+            fleet_state: menu::FleetTrayState::default(),
+            fallback_env_id: fallback_env_id.map(str::to_string),
+        },
+    )?;
+
     let mut tray_builder = TrayIconBuilder::with_id("orbis-tray")
-        .menu(&tray_menu)
+        .menu(&handles.menu)
         .tooltip(if initial_phase != voice_daemon::DaemonPhase::Off {
             "Orbis — Listening for 'Orbis'"
         } else {
@@ -1533,13 +1722,8 @@ fn install_system_tray(
         tray_builder = tray_builder.icon(icon);
     }
 
-    tray_builder.build(app)?;
-    Ok(TrayMenuHandles {
-        next_automation: next_automation_item,
-        pause_automations: pause_automations_item,
-        voice_toggle: toggle_voice_item,
-        voice_mute: mute_voice_item,
-    })
+    let tray_icon = tray_builder.build(app)?;
+    Ok((tray_icon, handles, initial_phase, next_automation_label))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -1632,11 +1816,14 @@ pub fn run() {
                 .and_then(|b| clamp_window_bounds(b, &displays));
 
             menu::install_app_menu(app.handle())?;
-            let tray_handles = install_system_tray(
-                app.handle(),
-                desktop_settings.automations_paused,
-                &desktop_settings.voice_hands_free_mode,
-            )?;
+            let host_env_id = crate::settings::read_host_environment_id(&paths);
+            let (tray_icon, tray_handles, initial_voice_phase, initial_next_automation_label) =
+                install_system_tray(
+                    app.handle(),
+                    desktop_settings.automations_paused,
+                    &desktop_settings.voice_hands_free_mode,
+                    host_env_id.as_deref(),
+                )?;
 
             let state_dir = paths
                 .desktop_settings_path
@@ -1680,10 +1867,16 @@ pub fn run() {
                 auto_unload_task: Mutex::new(None),
                 saved_bounds: Mutex::new(restored_bounds.clone()),
                 quit_shortcut: Mutex::new(QuitShortcutTracker::default()),
+                tray_icon: Mutex::new(Some(tray_icon)),
+                tray_menu: Mutex::new(Some(tray_handles.menu)),
+                tray_fleet_state: Mutex::new(menu::FleetTrayState::default()),
+                tray_fleet_routes: Mutex::new(tray_handles.fleet_routes),
                 tray_next_automation: Mutex::new(Some(tray_handles.next_automation)),
+                tray_next_automation_label: Mutex::new(initial_next_automation_label),
                 tray_pause_automations: Mutex::new(Some(tray_handles.pause_automations)),
                 tray_voice_toggle: Mutex::new(Some(tray_handles.voice_toggle)),
                 tray_voice_mute: Mutex::new(Some(tray_handles.voice_mute)),
+                tray_voice_status: Mutex::new((initial_voice_phase, false)),
                 last_focus_update_check_epoch_secs: AtomicU64::new(
                     os_control::current_epoch_secs(),
                 ),
@@ -1775,7 +1968,14 @@ pub fn run() {
                     if should_prewarm_voice_hud(&voice_mode) {
                         let handle_for_hud = handle_for_ready.clone();
                         let _ = handle_for_ready.run_on_main_thread(move || {
-                            let _ = ensure_voice_hud_window(&handle_for_hud);
+                            if ensure_voice_hud_window(&handle_for_hud).is_ok()
+                                && !is_voice_hud_active(&handle_for_hud)
+                            {
+                                let hide_gen = VOICE_HUD_HIDE_GEN
+                                    .fetch_add(1, Ordering::AcqRel)
+                                    .wrapping_add(1);
+                                schedule_voice_hud_idle_destroy(&handle_for_hud, hide_gen);
+                            }
                         });
                     }
                 }
@@ -1855,6 +2055,7 @@ pub fn run() {
             commands::set_tray_sleep_mode,
             commands::set_launch_at_login,
             commands::set_tray_automation_summary,
+            commands::update_tray_fleet_status,
             commands::get_voice_settings,
             commands::set_voice_settings,
             commands::trigger_voice_capture,
@@ -2111,7 +2312,7 @@ mod tests {
     }
 
     #[test]
-    fn should_destroy_idle_voice_hud_requires_matching_gen_non_wake_word_and_hidden() {
+    fn should_destroy_idle_voice_hud_requires_matching_gen_inactive_and_hidden() {
         assert!(should_destroy_idle_voice_hud(7, 7, false, false));
         assert!(!should_destroy_idle_voice_hud(8, 7, false, false));
         assert!(!should_destroy_idle_voice_hud(7, 7, true, false));

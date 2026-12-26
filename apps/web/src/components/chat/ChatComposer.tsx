@@ -112,11 +112,21 @@ import {
   makeComposerMentionDragHandlers,
 } from "./composerMentionDrag";
 import { serializeComposerImages } from "./composerImagePersistence";
+import { DEFAULT_ROLE_PIPELINES } from "@t3tools/shared/agentRolePipelines";
+import { formatContextBudgetSummary } from "@t3tools/shared/quotaFailover";
+import { formatContextWindowTokens } from "~/lib/contextWindow";
+import { agentRoleDotClassName } from "./AgentRoleBadge";
+import { ComposerControl, ComposerControlIcon } from "./ComposerControl";
+import { useComposerMenuState } from "./useComposerMenuState";
+import { Badge } from "../ui/badge";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   isInsideCollapsedComposerControls,
   isInsideRestingComposerControlScope,
   markOpenToEffort,
   markOpenToPermissions,
+  useComposerMenuProps,
 } from "./composerEventScope";
 import {
   type ComposerFileAttachment,
@@ -270,7 +280,7 @@ import { observeResize } from "~/lib/observeResize";
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
 import { toastManager } from "../ui/toast";
 import { m as resolveMessage } from "../../i18n/messages";
-import { BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
+import { BuildingIcon, LayersIcon, PlayIcon, ReplyIcon, SlidersHorizontalIcon } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { assistantCitationNavigation } from "../../lib/assistantCitationNavigation";
@@ -586,6 +596,7 @@ export interface ChatComposerProps {
   onExpandImage: (preview: ExpandedImagePreview) => void;
   onFileOpen: (attachment: ChatFileAttachment) => void;
   contextWindow?: ContextWindowSnapshot | null | undefined;
+  planMarkdown?: string | null | undefined;
   hasCompletedAssistantTurn?: boolean | undefined;
   isFirstThreadTurn?: boolean | undefined;
   threadTitle?: string | null | undefined;
@@ -2930,6 +2941,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     ) : null;
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
     usePanelAnimationSettings();
+  const [harnessMenuOpen, setHarnessMenuOpen] = useComposerMenuState(composerMenusClosed);
+  const composerFloatingLayerProps = useComposerMenuProps();
   const composerMainSurfaceRef = useComposerRestingTransition(
     composerControlsCollapsed,
     restingComposerControlsRef,
@@ -2947,6 +2960,215 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     : composerControlsCollapsed
       ? 0
       : expandedControlsIconOnlyBlockCount;
+  const hasConfiguredRoleOrPipeline = selectedRoleId !== null || selectedPipelineId !== null;
+  const contextSummary = props.contextWindow
+    ? formatContextBudgetSummary({
+        usedTokens: props.contextWindow.usedTokens ?? null,
+        maxTokens: props.contextWindow.maxTokens ?? null,
+      })
+    : null;
+  const hasHighContextUtilization =
+    (contextSummary !== null && contextSummary.percentUsed > 70) ||
+    (props.contextWindow?.usedPercentage !== null &&
+      props.contextWindow?.usedPercentage !== undefined &&
+      props.contextWindow.usedPercentage > 70);
+  const showTuckedContextInHarness =
+    props.contextWindow !== undefined &&
+    props.contextWindow !== null &&
+    contextSummary !== null &&
+    !hasHighContextUtilization;
+  const enabledAgentRoles = settings.agentRoles.filter((role) => role.enabled);
+  const showTuckedRolesInHarness = !hasConfiguredRoleOrPipeline;
+  const harnessControlSize = composerControlsCollapsed ? "xs" : "sm";
+  const harnessMoreControl =
+    !showProviderUnavailable && (showTuckedContextInHarness || showTuckedRolesInHarness) ? (
+      <Popover open={harnessMenuOpen} onOpenChange={setHarnessMenuOpen}>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <PopoverTrigger
+                render={
+                  <ComposerControl
+                    size={harnessControlSize}
+                    className="shrink-0"
+                    aria-label={gt`Harness and telemetry`}
+                    data-testid="composer-harness-more-trigger"
+                  />
+                }
+              />
+            }
+          >
+            <ComposerControlIcon icon={SlidersHorizontalIcon} size={harnessControlSize} />
+            <span data-composer-control-label>
+              <T>More</T>
+            </span>
+          </TooltipTrigger>
+          <TooltipPopup side="top">
+            <T>Roles, pipelines, and context telemetry</T>
+          </TooltipPopup>
+        </Tooltip>
+        <PopoverPopup
+          side="top"
+          align="end"
+          width="sm"
+          padding="compact"
+          {...composerFloatingLayerProps}
+        >
+          <div className="space-y-3 py-1">
+            {showTuckedContextInHarness && props.contextWindow && contextSummary ? (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-medium text-foreground">
+                    <T>Context & cache</T>
+                  </span>
+                  <span className="font-medium text-muted-foreground tabular-nums">
+                    {contextSummary.percentUsed}% ·{" "}
+                    {formatContextWindowTokens(contextSummary.usedTokens)} /{" "}
+                    {formatContextWindowTokens(contextSummary.maxTokens)}
+                  </span>
+                </div>
+                <div
+                  aria-hidden="true"
+                  className="h-1.5 w-full overflow-hidden rounded-full bg-muted"
+                >
+                  <div
+                    className="h-full rounded-full bg-muted-foreground"
+                    style={{ width: `${contextSummary.percentUsed}%` }}
+                  />
+                </div>
+                {props.contextWindow.cacheHitPercent !== null ||
+                props.contextWindow.rotRisk !== "low" ? (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {props.contextWindow.cacheHitPercent !== null ? (
+                      <Badge variant="secondary" size="sm">
+                        <T>
+                          Cache <Var>{props.contextWindow.cacheHitPercent}</Var>%
+                        </T>
+                      </Badge>
+                    ) : null}
+                    {props.contextWindow.rotRisk !== "low" ? (
+                      <Badge
+                        variant={props.contextWindow.rotRisk === "high" ? "error" : "warning"}
+                        size="sm"
+                      >
+                        {props.contextWindow.rotRisk === "high" ? (
+                          <T>High context rot risk</T>
+                        ) : (
+                          <T>Context getting full</T>
+                        )}
+                      </Badge>
+                    ) : null}
+                  </div>
+                ) : null}
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  className="w-full"
+                  disabled={compactDisabled || compactThreadUnavailable}
+                  onClick={() => {
+                    setHarnessMenuOpen(false);
+                    onCompactContext();
+                  }}
+                >
+                  {props.contextWindow.rotRisk !== "low" ? (
+                    <T>Clean Handoff</T>
+                  ) : (
+                    <T>Compact context</T>
+                  )}
+                </Button>
+              </div>
+            ) : null}
+
+            {showTuckedRolesInHarness ? (
+              <div
+                className={cn(
+                  "space-y-2",
+                  showTuckedContextInHarness && "border-t border-border/60 pt-2.5",
+                )}
+              >
+                <div className="space-y-1">
+                  <div className="px-1 font-medium text-2xs text-muted-foreground uppercase tracking-wide">
+                    <T>Roles</T>
+                  </div>
+                  {enabledAgentRoles.length === 0 ? (
+                    <p className="px-1 text-xs text-muted-foreground">
+                      <T>No enabled roles configured.</T>
+                    </p>
+                  ) : (
+                    <div className="flex flex-col gap-0.5">
+                      {enabledAgentRoles.map((role) => (
+                        <Button
+                          key={role.id}
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          disabled={isSendBusy}
+                          className="w-full justify-between"
+                          onClick={() => {
+                            setSelectedPipelineId(null);
+                            setSelectedRoleId(role.id);
+                            setHarnessMenuOpen(false);
+                          }}
+                        >
+                          <span className="inline-flex min-w-0 items-center gap-1.5">
+                            <span
+                              aria-hidden="true"
+                              className={cn(
+                                "size-2 shrink-0 rounded-full",
+                                agentRoleDotClassName(role.color),
+                              )}
+                            />
+                            <span className="truncate">{role.name}</span>
+                          </span>
+                          <span className="shrink-0 text-2xs text-muted-foreground">
+                            @{role.id}
+                          </span>
+                        </Button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {DEFAULT_ROLE_PIPELINES.length > 0 ? (
+                  <div className="space-y-1 border-t border-border/60 pt-2">
+                    <div className="px-1 font-medium text-2xs text-muted-foreground uppercase tracking-wide">
+                      <T>Team Pipelines</T>
+                    </div>
+                    <div className="flex flex-col gap-0.5">
+                      {DEFAULT_ROLE_PIPELINES.map((pipeline) => (
+                        <Button
+                          key={pipeline.id}
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          disabled={isSendBusy}
+                          className="w-full justify-between"
+                          onClick={() => {
+                            setSelectedRoleId(null);
+                            setSelectedPipelineId(pipeline.id);
+                            setHarnessMenuOpen(false);
+                          }}
+                        >
+                          <span className="inline-flex min-w-0 items-center gap-1.5">
+                            <LayersIcon aria-hidden="true" />
+                            <span className="truncate">{pipeline.name}</span>
+                          </span>
+                          <span className="shrink-0 text-2xs text-muted-foreground">
+                            /pipeline {pipeline.id}
+                          </span>
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        </PopoverPopup>
+      </Popover>
+    ) : null;
+
   const composerControls = (
     <RuntimeModeLimitsTargetContext value={runtimeModeLimitsFor}>
       <ComposerControlsBar
@@ -2964,14 +3186,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         promptUltrathink={promptUltrathink}
         onPromptEdit={editPromptFromTraitsStable}
         compatibleRuntimeMode={compatibleRuntimeMode}
-        defaultRuntimeMode={props.defaultRuntimeMode}
+        defaultRuntimeMode={undefined}
         compatibleRuntimeModeOptions={compatibleRuntimeModeOptions}
         handleRuntimeModeChange={handleRuntimeModeChange}
         interactionMode={interactionMode}
         onToggleInteractionMode={onToggleInteractionMode}
         composerControlsCollapsed={composerControlsCollapsed}
         effortDisplay={settings.effortDisplay}
-        permissionsShownInStrip={props.permissionsShownInStrip}
+        permissionsShownInStrip={false}
         composerControlsHidden={composerMenusClosed}
         restingHiddenBlockCount={restingHiddenBlockCount}
         iconOnlyBlockCount={iconOnlyBlockCount}
@@ -2997,12 +3219,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onModelPickerOpenChange={setIsComposerModelPickerOpen}
         modelPickerIconClassName={composerProviderState.modelPickerIconClassName}
         getModelDisabledReason={getModelDisabledReason}
-        agentRoles={settings.agentRoles}
+        agentRoles={hasConfiguredRoleOrPipeline ? settings.agentRoles : undefined}
         selectedRoleId={selectedRoleId}
         selectedPipelineId={selectedPipelineId}
-        onSelectRole={setSelectedRoleId}
-        onSelectPipeline={setSelectedPipelineId}
-        contextWindow={props.contextWindow}
+        onSelectRole={hasConfiguredRoleOrPipeline ? setSelectedRoleId : undefined}
+        onSelectPipeline={hasConfiguredRoleOrPipeline ? setSelectedPipelineId : undefined}
+        contextWindow={hasHighContextUtilization ? props.contextWindow : undefined}
         onCompactContext={onCompactContext}
         compactDisabled={compactDisabled || compactThreadUnavailable}
       />
@@ -4113,6 +4335,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             <PlanHandoffBar
               pairConfig={settings.planBuildModelPair}
               providers={providerStatuses}
+              planMarkdown={props.planMarkdown}
               shortcutLabel={togglePlanModeShortcutLabel}
               disabled={isSendBusy || environmentUnavailable !== null}
               onApproveAndBuild={() => {
@@ -4574,6 +4797,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     )}
                   >
                     {composerControls}
+                    {harnessMoreControl}
                   </div>
                   <ComposerFooterPrimaryActions
                     // Stop state belongs to one thread; the composer stays mounted across threads.
@@ -4680,6 +4904,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     )}
                   >
                     {composerControls}
+                    {harnessMoreControl}
                   </div>
                 </div>
               </div>

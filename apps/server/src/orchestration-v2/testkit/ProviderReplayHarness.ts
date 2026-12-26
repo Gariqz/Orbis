@@ -479,7 +479,10 @@ export function layerWithRegistry<Error>(
       ),
     ),
   );
-  const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pipe(
+  // Historical recorded wire fixtures assert exact pre-policy turn/start frames.
+  const layerProviderTurnStartServiceProvided = ProviderTurnStartService.makeLayer({
+    autoModelPolicy: false,
+  }).pipe(
     Layer.provide(
       Layer.mergeAll(
         layerContextHandoffServiceProvided,

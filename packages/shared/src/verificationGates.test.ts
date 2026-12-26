@@ -74,16 +74,27 @@ describe("suggestVerificationGatesFromFiles", () => {
     ]);
   });
 
-  it("detects Rust and Python projects alongside JS/TS", () => {
+  it("detects Rust, Go, and Python projects alongside JS/TS", () => {
     const gates = suggestVerificationGatesFromFiles(
-      ["Cargo.toml", "pyproject.toml", "package.json"],
+      ["Cargo.toml", "go.mod", "pyproject.toml", "package.json"],
       { test: "vitest" },
     );
 
     expect(gates).toEqual([
       { id: "test", label: "Test", command: "npm test", enabled: true },
       { id: "cargo-test", label: "Cargo test", command: "cargo test", enabled: true },
+      { id: "go-vet", label: "Go vet", command: "go vet ./...", enabled: true },
+      { id: "go-test", label: "Go test", command: "go test ./...", enabled: true },
       { id: "pytest", label: "Pytest", command: "pytest", enabled: true },
+    ]);
+  });
+
+  it("detects Go modules from go.mod with go vet before go test", () => {
+    const gates = suggestVerificationGatesFromFiles(["cmd/api/main.go", "go.mod"]);
+
+    expect(gates).toEqual([
+      { id: "go-vet", label: "Go vet", command: "go vet ./...", enabled: true },
+      { id: "go-test", label: "Go test", command: "go test ./...", enabled: true },
     ]);
   });
 
@@ -92,6 +103,7 @@ describe("suggestVerificationGatesFromFiles", () => {
     const gates = suggestVerificationGatesFromFiles([
       "package.json",
       "Cargo.toml",
+      "go.mod",
       "pyproject.toml",
       "tsconfig.json",
     ]);

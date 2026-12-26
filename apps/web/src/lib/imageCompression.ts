@@ -577,6 +577,41 @@ async function readPixelsAsDisplayP3(
   return createImageBitmap(new ImageData(pixels.data, width, height, { colorSpace: "display-p3" }));
 }
 
+async function decodeHeicInWorker(file: File): Promise<ImageBitmap> {
+  if (!import.meta.env.PROD && import.meta.env.MODE === "test" && typeof Worker !== "function") {
+    const { heicTo } = await import("heic-to/csp");
+    return heicTo({ blob: file, type: "bitmap" });
+  }
+  const worker = new Worker(new URL("../components/files/imageDecode.worker.ts", import.meta.url), {
+    type: "module",
+  });
+  try {
+    const bytes = await file.arrayBuffer();
+    return await new Promise<ImageBitmap>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("HEIC decode timed out.")), 30_000);
+      worker.addEventListener("error", () => {
+        clearTimeout(timer);
+        reject(new Error("Could not load the HEIC decoder."));
+      });
+      worker.addEventListener(
+        "message",
+        (event: MessageEvent<{ bitmap?: ImageBitmap; failure?: { message: string } }>) => {
+          clearTimeout(timer);
+          if (event.data.bitmap) resolve(event.data.bitmap);
+          else reject(new Error(event.data.failure?.message ?? "Could not decode HEIC image."));
+        },
+        { once: true },
+      );
+      worker.postMessage(
+        { bytes, heif: true, maxPixels: MAX_HEIC_DECODE_PIXELS, returnBitmap: true },
+        [bytes],
+      );
+    });
+  } finally {
+    worker.terminate();
+  }
+}
+
 async function convertHeicImage(
   file: File,
   onThumbnail: (src: string | null) => void,
@@ -595,8 +630,7 @@ async function convertHeicImage(
         : undefined;
     const decodedNatively = bitmap !== undefined;
     if (!bitmap) {
-      const { heicTo } = await import("heic-to/csp");
-      bitmap = await heicTo({ blob: file, type: "bitmap" });
+      bitmap = await decodeHeicInWorker(file);
     }
     const imageSize = fitImageAttachmentSize(bitmap) ?? {
       width: bitmap.width,

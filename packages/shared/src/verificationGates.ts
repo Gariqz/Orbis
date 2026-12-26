@@ -183,6 +183,21 @@ export function suggestVerificationGatesFromFiles(
     });
   }
 
+  if (baseNames.has("go.mod")) {
+    pushGate({
+      id: "go-vet",
+      label: "Go vet",
+      command: "go vet ./...",
+      enabled: true,
+    });
+    pushGate({
+      id: "go-test",
+      label: "Go test",
+      command: "go test ./...",
+      enabled: true,
+    });
+  }
+
   if (baseNames.has("pyproject.toml") || baseNames.has("pytest.ini")) {
     pushGate({
       id: "pytest",

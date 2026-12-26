@@ -5,7 +5,7 @@
 <h1 align="center">Orbis</h1>
 
 <p align="center">
-  <strong>Local-first coding agent workstation &amp; Apex Harness for macOS, Windows, Linux, web, and mobile.</strong>
+  <strong>Local-first coding agent workstation &amp; Featherweight Harness for macOS, Windows, Linux, web, and mobile.</strong>
 </p>
 
 <p align="center">
@@ -22,13 +22,13 @@
   <img src="./.github/readme/hero.webp" width="100%" alt="Orbis workstation showing active coding agents, live timeline, and frosted glass interface" />
 </p>
 
-**Orbis `v0.7.0` (Apex Harness)** pairs a native Rust **Tauri v2** shell with a bounded Node/Effect orchestrator. Bring your existing subscriptions—Claude Code, Codex, Antigravity, OpenCode, Cursor, Kiro, Pi, Muse, and fx—and run them from one local-first control plane across desktop, web, and mobile.
+**Orbis `v0.8.0` (Featherweight &amp; Effortless)** pairs a native Rust **Tauri v2** shell with a slimmed **`55.65 MiB`** web bundle (`-70.5%` vs `188.96 MiB` in `v0.7.0`), lazy server subsystems, and a 1-screen Fast Start with auto-detected CLIs and Local Ollama. Bring your existing subscriptions—Claude Code, Codex, Antigravity, OpenCode, Cursor, Kiro, Pi, Muse, and fx—and run them from one local-first control plane across desktop, web, and mobile.
 
 ---
 
 ## Install
 
-Live `v0.7.0` builds and `SHA256SUMS.txt` manifests publish via [GitHub Releases](https://github.com/Gariqz/Orbis/releases/latest) and [gariqz.github.io/Orbis/download](https://gariqz.github.io/Orbis/download).
+Live `v0.8.0` builds and `SHA256SUMS.txt` manifests publish via [GitHub Releases](https://github.com/Gariqz/Orbis/releases/latest) and [gariqz.github.io/Orbis/download](https://gariqz.github.io/Orbis/download).
 
 - **macOS (`arm64`, `macOS 13.5+`):** `Orbis-Rust-<version>-arm64.dmg` (`172.3 MiB` in `v0.6.0` CI)
   ```bash
@@ -40,6 +40,21 @@ Live `v0.7.0` builds and `SHA256SUMS.txt` manifests publish via [GitHub Releases
 - **Mobile (`iOS 16.4+` & `Android`):** Pair in 10 seconds via QR PWA from **Settings → Mobile**, or install `Orbis-<version>-android.apk` (`145.4 MiB` in `v0.6.0` CI).
 
 ---
+
+## What's New in Orbis v0.8.0 (Featherweight &amp; Effortless)
+
+### Featherweight Diet &amp; Smarter Runtime
+
+- **`-70.5%` Web Bundle (`188.96 MiB` → `55.65 MiB`):** Replaced heavy `@betteroffice` WASM/font bundles with a zero-WASM pure-JS OpenXML reader (`jszip` + `saxes`), removed `11.52 MiB` of 3D `.glb` meshes in favor of native CSS frames, deduplicated `heic-to/csp` to a single chunk, and isolated the voice HUD into a dedicated `voice-hud.html` entry.
+- **Lazy Server &amp; `-14.5 MiB` Staged SDK:** `CredentialProxyService` now binds `127.0.0.1:0` lazily on first lease and closes at zero leases; `ClaudeProvider` and `ChannelGatewayService` defer startup until used; `@cursor/sdk/dist/{bundled,cjs}` are pruned from desktop staging.
+- **Live Fleet Tray &amp; Tighter Memory Lifecycle:** `AUTO_UNLOAD_GRACE_SECS` lowered from `180s` to `60s`, preview WebViews cap at `6` with LRU eviction and full teardown on tray sleep, and the native tray displays live active/waiting/review counts (`update_tray_fleet_status`).
+- **Multi-OS CI &amp; Slim Android APK:** macOS Electron moved off `macos-15` to `macos-14` to avoid runner queue contention, Linux Tauri ships `.deb` reliably alongside verbose AppImage builds, and Android releases target `arm64-v8a` with R8/ProGuard shrinking.
+
+### Zero-Friction UX &amp; Auto-Wired Harness
+
+- **Instant Skeleton &amp; 1-Screen Fast Start (`/welcome`):** Replaced the up-to-4s blank boot gate with a static skeleton, unified onboarding onto one screen with inline CLI setup, 1-click Local Ollama detection (`127.0.0.1:11434`), always-visible **Open Folder**, and collapsed **Optional Add-ons** (wake word defaults `false`).
+- **Auto-Detected Checks &amp; Invisible Auto-Wiring:** `workspace.suggestChecks` detects Node, Rust, Python, and Go (`go.mod`) checks on folder add; new worktrees auto-seed dependencies via CoW; `VerificationLoopService` runs tiered checks enriched by `RepoMapService.computeImpactRadius`; `ProviderTurnStartService` routes effort via `selectTurnModelPolicy` and injects scoped `GIT_ASKPASS` leases under `workspace-write` sandboxing.
+- **Cleaner Daily Flow:** 4 starter chips on new threads, simplified composer footer with a compact `More` menu, live `PlanHandoffBar` acceptance checklists, 1-tap **Open on phone** QR popover in the sidebar, 1-click **Commit &amp; Open PR** / **Review Diff** on `/board`, consolidated **View** menu in `DiffPanel`, plain-English Settings labels across 11 locales, fleet usage aggregation (`/usage`), and HMAC-verified Sentry webhook intake (`/api/webhooks/sentry/:flowId`).
 
 ## Orbis v0.7.0 Apex Harness
 
@@ -91,15 +106,23 @@ Live `v0.7.0` builds and `SHA256SUMS.txt` manifests publish via [GitHub Releases
   </picture>
 </p>
 
-### Turbo Cold Start & Server RSS (`2026-12-25`, Apple M4, `N=5`)
+### Turbo Cold Start &amp; Server RSS (`2026-12-26`, Apple M4, `N=5`)
 
 Measured via `bash scripts/bench-orbis.sh --json --runs 5` on Apple M4 (10-core, `16 GiB` RAM, `macOS 27.2.1`, Node `v26.13.1`, `--max-old-space-size=768`, `UV_THREADPOOL_SIZE=4`):
 
-| Configuration                                                 | Cold Start Median |           Cold Start Mean |          IQR (Jitter) |            2s Server RSS Median | Source       |
-| ------------------------------------------------------------- | ----------------: | ------------------------: | --------------------: | ------------------------------: | ------------ |
-| `v0.5.2` Baseline (uncached, `readerWorker: true`)            |          `870 ms` |              `1,249.6 ms` |              `596 ms` |                    `432.23 MiB` | `[Measured]` |
-| Wave 1 Turbo (pre-4-subsystems)                               |          `821 ms` |                `858.2 ms` |               `18 ms` |                    `407.31 MiB` | `[Measured]` |
-| **`v0.6.0` Turbo** (`NODE_COMPILE_CACHE` + `readerWorker: 0`) |      **`812 ms`** | **`860.2 ms` (`-31.2%`)** | **`15 ms` (`39.7x`)** | **`409.80 MiB` (`-22.43 MiB`)** | `[Measured]` |
+| Configuration                                                  | Cold Start Median |           Cold Start Mean |      IQR (Jitter) |            2s Server RSS Median | Source       |
+| -------------------------------------------------------------- | ----------------: | ------------------------: | ----------------: | ------------------------------: | ------------ |
+| `v0.5.2` Baseline (uncached, `readerWorker: true`)             |          `870 ms` |              `1,249.6 ms` |          `596 ms` |                    `432.23 MiB` | `[Measured]` |
+| Wave 1 Turbo (pre-4-subsystems)                                |          `821 ms` |                `858.2 ms` |           `18 ms` |                    `407.31 MiB` | `[Measured]` |
+| `v0.6.0` Turbo (`NODE_COMPILE_CACHE` + `readerWorker: 0`)      |          `812 ms` |     `860.2 ms` (`-31.2%`) | `15 ms` (`39.7x`) |     `409.80 MiB` (`-22.43 MiB`) | `[Measured]` |
+| **`v0.8.0` Featherweight Turbo** (`apps/web/dist` `55.65 MiB`) |      **`854 ms`** | **`847.6 ms` (`-32.2%`)** |       **`59 ms`** | **`410.44 MiB` (`-21.79 MiB`)** | `[Measured]` |
+
+### Web Bundle Diet (`v0.7.0` → `v0.8.0`, no `.map`)
+
+| Surface                                      |     `v0.7.0` |        `v0.8.0` |                        Delta |
+| -------------------------------------------- | -----------: | --------------: | ---------------------------: |
+| `apps/web/dist` (embedded into Tauri binary) | `188.96 MiB` | **`55.65 MiB`** | **`-133.31 MiB` (`-70.5%`)** |
+| `@cursor/sdk/dist` staged desktop runtime    |   `22.3 MiB` |   **`7.8 MiB`** |   **`-14.5 MiB` (`-65.0%`)** |
 
 ### Desktop Memory (`v0.5.1`) & CI Installers (`v0.6.0`)
 

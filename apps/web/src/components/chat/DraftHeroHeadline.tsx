@@ -4,7 +4,13 @@ import { resolveEnvironmentMachineKind, type ScopedProjectRef } from "@t3tools/c
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { T, useGT, Var } from "gt-react";
-import { FolderPlusIcon } from "lucide-react";
+import {
+  BookOpenIcon,
+  BugIcon,
+  FolderPlusIcon,
+  GitCompareArrowsIcon,
+  HammerIcon,
+} from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
 
@@ -43,7 +49,7 @@ import {
 } from "../ui/combobox";
 import { Tooltip, TooltipPopup, TooltipScrollDismissArea, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { InlineButton } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
 import { DraftProjectName } from "./DraftProjectName";
 import { DraftHeroProjectHeading } from "./DraftHeroProjectHeading";
 import { TriageDraftHero } from "./TriageDraftHero";
@@ -59,12 +65,14 @@ interface DraftHeroHeadlineProps {
   readonly draftId: DraftId | null;
   readonly activeProjectRef: ScopedProjectRef | null;
   readonly activeProjectTitle: string | null;
+  readonly onSelectStarterPrompt?: ((prompt: string) => void) | undefined;
 }
 
 export function DraftHeroHeadline({
   draftId,
   activeProjectRef,
   activeProjectTitle,
+  onSelectStarterPrompt,
 }: DraftHeroHeadlineProps) {
   const gt = useGT();
   const projects = useProjects();
@@ -352,6 +360,54 @@ export function DraftHeroHeadline({
     );
   }
 
+  const handleStarterChipClick = (starterPrompt: string) => {
+    if (hasResolvedProject || isScratchDraft) {
+      if (onSelectStarterPrompt) {
+        onSelectStarterPrompt(starterPrompt);
+      } else if (draftId) {
+        useComposerDraftStore.getState().setPrompt(draftId, starterPrompt);
+      }
+      return;
+    }
+    if (scratchWorkspaceRoot !== null && draftId !== null) {
+      useComposerDraftStore.getState().setPrompt(draftId, starterPrompt);
+      void startScratch().then((started) => {
+        if (started) {
+          onSelectStarterPrompt?.(starterPrompt);
+        }
+      });
+      return;
+    }
+    openAddProject();
+  };
+
+  const starterActions = [
+    {
+      id: "fix-bug",
+      icon: BugIcon,
+      label: <T>Fix a bug</T>,
+      prompt: gt`Investigate and fix a bug: `,
+    },
+    {
+      id: "review-diff",
+      icon: GitCompareArrowsIcon,
+      label: <T>Review diff</T>,
+      prompt: gt`Review my current git diff for bugs, edge cases, and code quality issues.`,
+    },
+    {
+      id: "explain-repo",
+      icon: BookOpenIcon,
+      label: <T>Explain this repo</T>,
+      prompt: gt`Explain the architecture, key directories, and entry points of this repository.`,
+    },
+    {
+      id: "build-feature",
+      icon: HammerIcon,
+      label: <T>Build a feature</T>,
+      prompt: gt`Plan and implement a new feature: `,
+    },
+  ] as const;
+
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col items-center">
       {hasResolvedProject && !isScratchDraft ? (
@@ -376,6 +432,29 @@ export function DraftHeroHeadline({
           {isScratchDraft ? projectSelector : orStartWithoutProject}
         </p>
       )}
+      <div
+        role="group"
+        aria-label={gt`Starter prompts`}
+        data-testid="draft-starter-chips"
+        className="mt-4 flex flex-wrap items-center justify-center gap-1.5 [@media(max-height:28rem)]:hidden"
+      >
+        {starterActions.map((action) => {
+          const ActionIcon = action.icon;
+          return (
+            <Button
+              key={action.id}
+              type="button"
+              variant="outline"
+              size="sm-pill"
+              className="pointer-events-auto"
+              onClick={() => handleStarterChipClick(action.prompt)}
+            >
+              <ActionIcon aria-hidden="true" />
+              <span>{action.label}</span>
+            </Button>
+          );
+        })}
+      </div>
     </div>
   );
 }

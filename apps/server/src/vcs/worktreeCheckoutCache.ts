@@ -91,6 +91,8 @@ class WorktreeCheckoutCacheError extends Schema.TaggedError<WorktreeCheckoutCach
   }
 }
 
+const isWorktreeCheckoutCacheError = Schema.is(WorktreeCheckoutCacheError);
+
 interface CacheEntry {
   readonly directory: string;
   readonly tree: string;
@@ -1031,7 +1033,7 @@ export const computeLockfileHash = Effect.fn("WorktreeCheckoutCache.computeLockf
         return found === 0 ? null : hash.digest("hex");
       },
       catch: (cause) =>
-        cause instanceof WorktreeCheckoutCacheError
+        isWorktreeCheckoutCacheError(cause)
           ? cause
           : new WorktreeCheckoutCacheError({
               detail: "Failed to compute lockfile hash.",
@@ -1069,7 +1071,7 @@ export const seedWorktreeDependencies = Effect.fn("WorktreeCheckoutCache.seedWor
         return { realSourceRoot: realSource, realTargetRoot: realTarget };
       },
       catch: (cause) =>
-        cause instanceof WorktreeCheckoutCacheError
+        isWorktreeCheckoutCacheError(cause)
           ? cause
           : new WorktreeCheckoutCacheError({
               detail: "Failed to validate dependency seeding roots.",
@@ -1132,7 +1134,7 @@ export const seedWorktreeDependencies = Effect.fn("WorktreeCheckoutCache.seedWor
           };
         },
         catch: (cause) =>
-          cause instanceof WorktreeCheckoutCacheError
+          isWorktreeCheckoutCacheError(cause)
             ? cause
             : new WorktreeCheckoutCacheError({
                 detail: `Failed to verify dependency directory containment for ${relativeDir}.`,

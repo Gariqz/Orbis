@@ -1,11 +1,13 @@
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 use base64::Engine;
 use hmac::{Hmac, Mac};
 use rand::RngCore;
@@ -22,6 +24,7 @@ type HmacSha256 = Hmac<Sha256>;
 
 pub const MAX_REQUEST_HEAD_BYTES: usize = 16 * 1024;
 pub const MAX_REQUEST_BODY_BYTES: usize = 256 * 1024;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub const MAX_SCREENSHOT_BYTES: usize = 5 * 1024 * 1024;
 pub const HMAC_REPLAY_WINDOW_SECS: u64 = 60;
 pub const OS_CONTROL_KILL_SWITCH_SHORTCUT: &str = "CmdOrCtrl+Shift+Escape";
@@ -312,6 +315,7 @@ pub fn is_sensitive_target_with_extras(
     false
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 pub fn is_sensitive_target(
     app_name: Option<&str>,
     window_title: Option<&str>,
@@ -1087,8 +1091,10 @@ struct FrontmostAppInfo {
     window_title: String,
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 struct TempFileGuard(PathBuf);
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 impl Drop for TempFileGuard {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
@@ -2163,6 +2169,7 @@ fn platform_capture_screenshot() -> Result<Value, PlatformActionError> {
     }
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn read_screenshot_file_base64(path: &std::path::Path) -> Result<Value, String> {
     let meta = std::fs::metadata(path)
         .map_err(|err| format!("Failed to stat screenshot file: {err}"))?;

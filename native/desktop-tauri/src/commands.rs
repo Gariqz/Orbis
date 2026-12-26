@@ -73,10 +73,16 @@ pub struct AppState {
     pub auto_unload_task: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
     pub saved_bounds: Mutex<Option<WindowBounds>>,
     pub quit_shortcut: Mutex<QuitShortcutTracker>,
+    pub tray_icon: Mutex<Option<tauri::tray::TrayIcon<tauri::Wry>>>,
+    pub tray_menu: Mutex<Option<tauri::menu::Menu<tauri::Wry>>>,
+    pub tray_fleet_state: Mutex<crate::menu::FleetTrayState>,
+    pub tray_fleet_routes: Mutex<std::collections::HashMap<String, String>>,
     pub tray_next_automation: Mutex<Option<tauri::menu::MenuItem<tauri::Wry>>>,
+    pub tray_next_automation_label: Mutex<String>,
     pub tray_pause_automations: Mutex<Option<tauri::menu::MenuItem<tauri::Wry>>>,
     pub tray_voice_toggle: Mutex<Option<tauri::menu::MenuItem<tauri::Wry>>>,
     pub tray_voice_mute: Mutex<Option<tauri::menu::MenuItem<tauri::Wry>>>,
+    pub tray_voice_status: Mutex<(crate::voice_daemon::DaemonPhase, bool)>,
     pub last_focus_update_check_epoch_secs: AtomicU64,
 }
 
@@ -766,7 +772,15 @@ pub fn open_preview_window(
         return state.preview_windows.upsert(entry);
     }
 
-    let stored = state.preview_windows.upsert(entry)?;
+    let (stored, evicted) = state.preview_windows.upsert_with_eviction(entry)?;
+    for old in evicted {
+        state.preview_diagnostics.remove_by_label(&old.label);
+        if let Some(old_win) = app.get_webview_window(&old.label)
+            && old_win.destroy().is_err()
+        {
+            let _ = old_win.close();
+        }
+    }
     let window_title = clean_title.as_deref().unwrap_or("Orbis Preview");
     let builder = tauri::WebviewWindowBuilder::new(
         &app,
@@ -782,15 +796,21 @@ pub fn open_preview_window(
         Ok(window) => {
             let app_for_event = app.clone();
             let label_for_event = label.clone();
-            window.on_window_event(move |event| {
-                if let tauri::WindowEvent::Destroyed = event
-                    && let Some(app_state) = app_for_event.try_state::<AppState>()
-                {
-                    app_state.preview_windows.remove_by_label(&label_for_event);
-                    app_state
-                        .preview_diagnostics
-                        .remove_by_label(&label_for_event);
+            window.on_window_event(move |event| match event {
+                tauri::WindowEvent::Focused(true) => {
+                    if let Some(app_state) = app_for_event.try_state::<AppState>() {
+                        app_state.preview_windows.touch_by_label(&label_for_event);
+                    }
                 }
+                tauri::WindowEvent::Destroyed => {
+                    if let Some(app_state) = app_for_event.try_state::<AppState>() {
+                        app_state.preview_windows.remove_by_label(&label_for_event);
+                        app_state
+                            .preview_diagnostics
+                            .remove_by_label(&label_for_event);
+                    }
+                }
+                _ => {}
             });
             Ok(stored)
         }
@@ -852,6 +872,7 @@ pub fn reload_preview_window(
         .ok_or_else(|| format!("Preview window not found for tab '{tab_id}'"))?;
     window.reload().map_err(|err| err.to_string())?;
     state.preview_diagnostics.clear(&tab_id);
+    state.preview_windows.touch(&tab_id);
     Ok(())
 }
 
@@ -923,6 +944,7 @@ pub fn start_preview_element_pick(
     tab_id: String,
 ) -> Result<bool, String> {
     let (clean_tab_id, window) = resolve_registered_preview_window(&app, &state, &tab_id)?;
+    state.preview_windows.touch(&clean_tab_id);
     let script = build_preview_element_picker_script(&clean_tab_id, true)?;
     window.eval(&script).map_err(|err| err.to_string())?;
     let _ = window.unminimize();
@@ -2185,12 +2207,91 @@ pub fn set_tray_automation_summary(
     } else {
         cleaned.as_str()
     };
+    if let Ok(mut guard) = state.tray_next_automation_label.lock() {
+        *guard = next_text.to_string();
+    }
     if let Ok(guard) = state.tray_next_automation.lock()
         && let Some(item) = guard.as_ref()
     {
         item.set_text(next_text).map_err(|err| err.to_string())?;
     }
     Ok(())
+}
+
+pub fn resolve_fleet_tray_state(
+    fleet_state: Option<crate::menu::FleetTrayState>,
+    status: Option<crate::menu::FleetTrayState>,
+    active: Option<usize>,
+    waiting: Option<usize>,
+    needs_review: Option<usize>,
+    items: Option<Vec<crate::menu::FleetTrayThreadItem>>,
+) -> crate::menu::FleetTrayState {
+    if let Some(explicit) = fleet_state.or(status) {
+        return explicit;
+    }
+    let items_list = items.unwrap_or_default();
+    let (derived_active, derived_waiting, derived_review) =
+        if active.is_none() && waiting.is_none() && needs_review.is_none() && !items_list.is_empty()
+        {
+            let mut a = 0usize;
+            let mut w = 0usize;
+            let mut r = 0usize;
+            for item in &items_list {
+                match item.state.trim().to_ascii_lowercase().as_str() {
+                    "active" | "running" | "working" => a += 1,
+                    "waiting" | "input" | "waiting-for-input" | "waiting_for_input" => w += 1,
+                    "needs-review" | "needs_review" | "review" | "approval"
+                    | "pending-approval" => r += 1,
+                    _ => {}
+                }
+            }
+            (a, w, r)
+        } else {
+            (
+                active.unwrap_or(0),
+                waiting.unwrap_or(0),
+                needs_review.unwrap_or(0),
+            )
+        };
+    crate::menu::FleetTrayState {
+        active: derived_active,
+        waiting: derived_waiting,
+        needs_review: derived_review,
+        items: items_list,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub fn update_tray_fleet_status(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    fleet_state: Option<crate::menu::FleetTrayState>,
+    status: Option<crate::menu::FleetTrayState>,
+    active: Option<usize>,
+    waiting: Option<usize>,
+    needs_review: Option<usize>,
+    items: Option<Vec<crate::menu::FleetTrayThreadItem>>,
+) -> Result<(), String> {
+    let next_state = resolve_fleet_tray_state(
+        fleet_state,
+        status,
+        active,
+        waiting,
+        needs_review,
+        items,
+    );
+    {
+        let mut guard = state
+            .tray_fleet_state
+            .lock()
+            .map_err(|_| "Fleet tray state mutex poisoned".to_string())?;
+        if *guard == next_state {
+            return Ok(());
+        }
+        *guard = next_state;
+    }
+    crate::rebuild_tray_menu(&app)
 }
 
 #[tauri::command]
@@ -2541,5 +2642,56 @@ Wireless LAN adapter Wi-Fi:\r\n\
             "http://user:pass@127.0.0.1:3773/api/attachments/foo.png",
             Some(3773)
         ));
+    }
+
+    #[test]
+    fn resolve_fleet_tray_state_accepts_wrapped_or_flat_inputs() {
+        let wrapped = resolve_fleet_tray_state(
+            Some(crate::menu::FleetTrayState {
+                active: 2,
+                waiting: 1,
+                needs_review: 3,
+                items: Vec::new(),
+            }),
+            None,
+            Some(99),
+            None,
+            None,
+            None,
+        );
+        assert_eq!(wrapped.active, 2);
+        assert_eq!(wrapped.waiting, 1);
+        assert_eq!(wrapped.needs_review, 3);
+
+        let derived = resolve_fleet_tray_state(
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(vec![
+                crate::menu::FleetTrayThreadItem {
+                    id: "t1".to_string(),
+                    title: "A".to_string(),
+                    state: "active".to_string(),
+                    ..Default::default()
+                },
+                crate::menu::FleetTrayThreadItem {
+                    id: "t2".to_string(),
+                    title: "B".to_string(),
+                    state: "needs-review".to_string(),
+                    ..Default::default()
+                },
+                crate::menu::FleetTrayThreadItem {
+                    id: "t3".to_string(),
+                    title: "C".to_string(),
+                    state: "waiting".to_string(),
+                    ..Default::default()
+                },
+            ]),
+        );
+        assert_eq!(derived.active, 1);
+        assert_eq!(derived.waiting, 1);
+        assert_eq!(derived.needs_review, 1);
     }
 }

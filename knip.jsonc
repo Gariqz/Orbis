@@ -108,6 +108,7 @@
       "entry": [
         "public/sw.js",
         "src/epubPreviewMain.tsx!",
+        "src/voiceHudMain.tsx!",
         "scripts/warm-dep-cache.ts",
         "test/fixtures/**/*.mjs",
       ],

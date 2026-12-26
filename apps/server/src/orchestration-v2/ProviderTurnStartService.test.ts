@@ -13,6 +13,7 @@ import {
   ContextTransferId,
   GitCommandError,
   MessageId,
+  type ModelSelection,
   NodeId,
   ProviderSessionId,
   ProviderThreadId,
@@ -90,6 +91,12 @@ import * as ProviderTurnStart from "./ProviderTurnStartService.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import {
+  CredentialProxyBindError,
+  CredentialProxyService,
+  layer as credentialProxyLayer,
+} from "../auth/CredentialProxyService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 
 const isDomainEvent = Schema.is(OrchestrationV2DomainEvent);
@@ -3685,4 +3692,698 @@ effectIt.effect("rejects citation expansion before opening a provider session", 
     ]);
     expect(harness.projection().messages[0]?.text).toBe(text);
   }),
+);
+
+function makePolicyAndProxyHarness(input: {
+  readonly text: string;
+  readonly driver?: "codex" | "claudeAgent";
+  readonly modelOptions?: ReadonlyArray<{ readonly id: string; readonly value: string }>;
+  readonly interactionMode?: "default" | "plan";
+  readonly runtimeMode?: "auto" | "full-access" | "auto-accept-edits" | "approval-required";
+  readonly sandboxPolicy?: Record<string, unknown>;
+  readonly messageId?: MessageId;
+  readonly isWarmThread?: boolean;
+  readonly settings?: ServerSettings.ServerSettingsService["Service"] extends never
+    ? never
+    : Parameters<typeof ServerSettings.layerTest>[0];
+  readonly credentialProxyLayer?: Layer.Layer<CredentialProxyService>;
+  readonly subscribeEvents?: boolean;
+  readonly failStartRootRun?: boolean;
+  readonly hangStartRootRun?: Deferred.Deferred<void>;
+}) {
+  const now = DateTime.makeUnsafe("2026-09-04T12:00:00Z");
+  const driver = ProviderDriverKind.make(input.driver ?? "codex");
+  const threadId = ThreadId.make("thread-policy-proxy");
+  const runId = RunId.make("run-policy-proxy");
+  const rootNodeId = NodeId.make("root-policy-proxy");
+  const attemptId = RunAttemptId.make("attempt-policy-proxy");
+  const providerThreadId = ProviderThreadId.make("provider-thread-policy-proxy");
+  const providerSessionId = ProviderSessionId.make("provider-session-policy-proxy");
+  const instanceId = ProviderInstanceId.make(
+    driver === "claudeAgent" ? "claude-test" : "codex-test",
+  );
+  const checkpointScopeId = CheckpointScopeId.make("scope-policy-proxy");
+  const messageId = input.messageId ?? MessageId.make("message-policy-proxy");
+  const previousRunId = RunId.make("run-policy-proxy-prev");
+
+  const modelSelection = {
+    instanceId,
+    model: driver === "claudeAgent" ? "claude-sonnet-4-6" : "gpt-5.4",
+    ...(input.modelOptions === undefined ? {} : { options: input.modelOptions }),
+  };
+  const providerThread: OrchestrationV2ThreadProjection["providerThreads"][number] = {
+    id: providerThreadId,
+    driver,
+    providerInstanceId: instanceId,
+    providerSessionId,
+    appThreadId: threadId,
+    ownerNodeId: null,
+    nativeThreadRef:
+      input.isWarmThread === true
+        ? { driver, nativeId: "native-warm-thread", strength: "strong" }
+        : null,
+    nativeConversationHeadRef: null,
+    status: input.isWarmThread === true ? "active" : "not_loaded",
+    firstRunOrdinal: 1,
+    lastRunOrdinal: input.isWarmThread === true ? 2 : 1,
+    handoffIds: [],
+    forkedFrom: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  const currentRun: OrchestrationV2ThreadProjection["runs"][number] = {
+    id: runId,
+    threadId,
+    ordinal: input.isWarmThread === true ? 2 : 1,
+    providerInstanceId: instanceId,
+    modelSelection,
+    providerThreadId,
+    userMessageId: messageId,
+    rootNodeId,
+    activeAttemptId: attemptId,
+    status: "starting",
+    requestedAt: now,
+    startedAt: null,
+    completedAt: null,
+    checkpointId: null,
+    contextHandoffId: null,
+  };
+  const previousRuns: OrchestrationV2ThreadProjection["runs"] =
+    input.isWarmThread === true
+      ? [
+          {
+            ...currentRun,
+            id: previousRunId,
+            ordinal: 1,
+            userMessageId: MessageId.make("prev-user-msg"),
+            activeAttemptId: RunAttemptId.make("prev-attempt"),
+            status: "completed",
+            startedAt: now,
+            completedAt: now,
+          },
+        ]
+      : [];
+
+  let projection: OrchestrationV2ThreadProjection = {
+    thread: {
+      id: threadId,
+      activeProviderThreadId: providerThreadId,
+      projectId: ProjectId.make("project-policy-proxy"),
+      title: "Policy and proxy test thread",
+      modelSelection,
+      runtimeMode: input.runtimeMode ?? "auto",
+      interactionMode: input.interactionMode ?? "default",
+      worktreePath: null,
+      branch: null,
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+    } as OrchestrationV2ThreadProjection["thread"],
+    runs: [...previousRuns, currentRun],
+    nodes: [
+      {
+        id: rootNodeId,
+        threadId,
+        runId,
+        parentNodeId: null,
+        rootNodeId,
+        kind: "root_turn",
+        status: "pending",
+        countsForRun: true,
+        providerThreadId,
+        providerTurnId: null,
+        nativeItemRef: null,
+        runtimeRequestId: null,
+        checkpointScopeId,
+        startedAt: null,
+        completedAt: null,
+      },
+    ],
+    attempts: [
+      {
+        id: attemptId,
+        runId,
+        attemptOrdinal: 1,
+        rootNodeId,
+        providerInstanceId: instanceId,
+        providerThreadId,
+        providerTurnId: null,
+        reason: "initial",
+        status: "pending",
+        startedAt: null,
+        completedAt: null,
+      },
+    ],
+    messages: [
+      {
+        id: messageId,
+        threadId,
+        runId,
+        nodeId: rootNodeId,
+        role: "user",
+        text: input.text,
+        attachments: [],
+        streaming: false,
+        createdBy: "user",
+        creationSource: "web",
+        createdAt: now,
+        updatedAt: now,
+      },
+    ],
+    providerThreads: [providerThread],
+    providerSessions: [],
+    providerTurns: [],
+    turnItems: [],
+    visibleTurnItems: [],
+    checkpoints: [],
+    checkpointScopes: [
+      {
+        id: checkpointScopeId,
+        threadId,
+        runId,
+        nodeId: rootNodeId,
+        parentScopeId: null,
+        providerThreadId,
+        kind: "root_run",
+        ordinalWithinParent: 0,
+        advancesAppRunCount: true,
+        cwd: "/tmp/policy-proxy-workspace",
+        createdAt: now,
+      },
+    ],
+    contextTransfers: [],
+    contextHandoffs: [],
+    runtimeRequests: [],
+    subagents: [],
+    plans: [],
+    updatedAt: now,
+  };
+
+  let capturedRunModelSelection: ModelSelection | undefined;
+  let capturedTurnModelSelection: ModelSelection | undefined;
+  let capturedTurnEnv: NodeJS.ProcessEnv | undefined;
+  let capturedAskPassScript: string | undefined;
+  let capturedActiveLeasesDuringTurn: number | undefined;
+  let capturedProxyUrlDuringTurn: string | null | undefined;
+  let capturedSubscriptionClose: Effect.Effect<void> | undefined;
+
+  const providerSession = {
+    id: providerSessionId,
+    driver,
+    providerInstanceId: instanceId,
+    status: "ready" as const,
+    cwd: "/tmp/policy-proxy-workspace",
+    model: null,
+    capabilities: {
+      ...CodexProviderCapabilitiesV2,
+      turns: { ...CodexProviderCapabilitiesV2.turns },
+    },
+    createdAt: now,
+    updatedAt: now,
+    lastError: null,
+  };
+
+  const sessionRuntime = {
+    driver,
+    providerSessionId,
+    providerSession,
+    ensureThread: () =>
+      Effect.succeed({
+        ...providerThread,
+        nativeThreadRef: { driver, nativeId: "native-ensured-thread", strength: "strong" as const },
+      }),
+    resumeThread: () => Effect.succeed(providerThread),
+    startTurn: vi.fn((turnInput: ProviderAdapter.ProviderAdapterV2TurnInput) =>
+      Effect.gen(function* () {
+        capturedTurnModelSelection = turnInput.modelSelection;
+        capturedTurnEnv = yield* HostProcess.Environment;
+        const fs = yield* FileSystem.FileSystem;
+        if (typeof capturedTurnEnv.GIT_ASKPASS === "string") {
+          capturedAskPassScript = yield* fs
+            .readFileString(capturedTurnEnv.GIT_ASKPASS)
+            .pipe(Effect.orElseSucceed(() => undefined));
+        }
+        const proxy = yield* CredentialProxyService;
+        capturedActiveLeasesDuringTurn = yield* proxy.activeLeaseCount();
+        capturedProxyUrlDuringTurn = proxy.url;
+      }),
+    ),
+    ...(input.subscribeEvents === true
+      ? {
+          subscribeEvents: Effect.succeed({
+            events: Stream.empty,
+            close: Effect.void,
+          }),
+        }
+      : {}),
+  };
+
+  const startRootRun = vi.fn<
+    (
+      runInput: RunExecutionService.RunExecutionServiceV2StartRootRunInput,
+    ) => Effect.Effect<void, RunExecutionService.RunExecutionServiceV2Error>
+  >((runInput) =>
+    Effect.gen(function* () {
+      capturedRunModelSelection = runInput.modelSelection;
+      if (input.hangStartRootRun !== undefined) {
+        yield* Deferred.await(input.hangStartRootRun);
+      }
+      if (input.failStartRootRun === true) {
+        return yield* new RunExecutionService.RunExecutionStartError({
+          commandId: runInput.commandId,
+          runId: runInput.run.id,
+          cause: "simulated startRootRun failure",
+        });
+      }
+      if (runInput.session.subscribeEvents !== undefined) {
+        const subscription = yield* runInput.session.subscribeEvents;
+        capturedSubscriptionClose = subscription.close;
+      }
+      yield* runInput.session
+        .startTurn({
+          threadId: runInput.appThread.id,
+          providerThread: runInput.providerThread,
+          modelSelection: runInput.modelSelection,
+          runtimePolicy: runInput.runtimePolicy,
+          message: {
+            messageId: runInput.message.messageId,
+            text: runInput.message.text,
+            attachments: runInput.message.attachments,
+          },
+          checkpointScope: runInput.checkpointScope,
+        } as never)
+        .pipe(Effect.orDie);
+    }),
+  );
+
+  const proxyLayer = input.credentialProxyLayer ?? credentialProxyLayer;
+  const serviceDependencies = Layer.mergeAll(
+    Layer.mock(ContextHandoffService.ContextHandoffServiceV2)({}),
+    Layer.mock(EventSink.EventSinkV2)({
+      writeIfRunCurrent: ({ events: incoming, activeAttemptId, expectedStatus }) =>
+        Effect.sync(() => {
+          const current = projection.runs.find((candidate) => candidate.id === runId);
+          const committed =
+            current !== undefined &&
+            current.activeAttemptId === activeAttemptId &&
+            current.status === expectedStatus;
+          if (committed) {
+            for (const event of incoming) {
+              expect(isDomainEvent(event)).toBe(true);
+              projection = ProjectionStore.applyToProjection(projection, event);
+            }
+          }
+          return { committed, storedEvents: [] };
+        }),
+      write: () => Effect.succeed([]),
+    }),
+    IdAllocator.layer,
+    Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({}),
+    Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({
+      runForThread: () => Effect.succeed({ status: "no-script" }),
+    }),
+    Layer.mock(ThreadWorktreeRestore)({
+      takeRecreated: () => Effect.undefined,
+    }),
+    layerNoTaskFolders,
+    Layer.mock(ServerConfig.ServerConfig)({
+      worktreesDir: managedWorktreesDir,
+    } as ServerConfig.ServerConfig["Service"]),
+    ServerSettings.layerTest(input.settings),
+    proxyLayer,
+    Layer.mock(GitWorkflow.GitWorkflowService)({}),
+    Layer.mock(ProjectService.ProjectService)({
+      getById: () =>
+        Effect.succeedSome({
+          workspaceRoot: "/tmp/policy-proxy-workspace",
+        } as never),
+    }),
+    Layer.mock(ProjectionStore.ProjectionStoreV2)({
+      getForkSourceRunIds: () => Effect.succeed([]),
+      getThreadRecords: () => Effect.succeed(projection),
+      getTurnStartContext: () =>
+        Effect.succeed({
+          ...projection,
+          hasConversation: true,
+        }),
+      getTurnItem: () => Effect.succeed(null),
+      getRuntimeRecoveryProjection: () =>
+        Effect.succeed({
+          ...projection,
+          hasConversation: true,
+        }),
+      getRun: (_t, id) => Effect.succeed(projection.runs.find((candidate) => candidate.id === id)),
+      getTurnStartHistory: () => Effect.succeed([]),
+    }),
+    Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+      open: () => Effect.succeed(sessionRuntime as never),
+      get: () => Effect.succeedNone,
+    }),
+    Layer.mock(ProviderAuthService.ProviderAuthService)({
+      tryHandlePromptCommand: () => Effect.succeed(true),
+    }),
+    Layer.mock(RunExecutionService.RunExecutionServiceV2)({
+      startRootRun,
+      forkBaseline: () => Effect.succeed(Effect.void),
+    }),
+    Layer.succeed(ProviderUsageAnalytics.ProviderTurnAnalytics, {
+      runStarted: () => Effect.void,
+      turnCompleted: () => Effect.void,
+      runSettled: () => Effect.void,
+    }),
+    Layer.mock(RuntimePolicy.RuntimePolicyV2)({
+      resolve: ({ thread }) =>
+        Effect.succeed({
+          cwd: thread.worktreePath ?? "/tmp/policy-proxy-workspace",
+          runtimeMode: thread.runtimeMode,
+          ...(input.sandboxPolicy === undefined ? {} : { sandboxPolicy: input.sandboxPolicy }),
+        } as never),
+    }),
+  );
+
+  const layer = ProviderTurnStart.layer.pipe(
+    Layer.provideMerge(serviceDependencies),
+    Layer.provideMerge(NodeServices.layer),
+  );
+
+  return {
+    layer,
+    threadId,
+    runId,
+    startRootRun,
+    startTurn: sessionRuntime.startTurn,
+    captured: () => ({
+      runModelSelection: capturedRunModelSelection,
+      turnModelSelection: capturedTurnModelSelection,
+      turnEnv: capturedTurnEnv,
+      askPassScript: capturedAskPassScript,
+      activeLeasesDuringTurn: capturedActiveLeasesDuringTurn,
+      proxyUrlDuringTurn: capturedProxyUrlDuringTurn,
+      subscriptionClose: capturedSubscriptionClose,
+    }),
+  };
+}
+
+effectIt.effect(
+  "auto-selects low effort for short simple prompts while preserving model and instanceId",
+  () => {
+    const harness = makePolicyAndProxyHarness({
+      text: "Fix typo in README",
+      isWarmThread: true,
+    });
+    return Effect.gen(function* () {
+      const turnStart = yield* ProviderTurnStart.ProviderTurnStartServiceV2;
+      yield* turnStart.start({ threadId: harness.threadId, runId: harness.runId });
+      const { runModelSelection, turnModelSelection } = harness.captured();
+      expect(runModelSelection).toEqual({
+        instanceId: ProviderInstanceId.make("codex-test"),
+        model: "gpt-5.4",
+        options: [{ id: "reasoningEffort", value: "low" }],
+      });
+      expect(turnModelSelection).toEqual(runModelSelection);
+    }).pipe(Effect.provide(harness.layer), Effect.provideService(HostProcess.Environment, {}));
+  },
+);
+
+effectIt.effect(
+  "auto-selects high effort for plan mode and stack trace prompts and maps driver effort option id",
+  () => {
+    const planHarness = makePolicyAndProxyHarness({
+      text: "Plan the migration",
+      interactionMode: "plan",
+      driver: "claudeAgent",
+      modelOptions: [{ id: "effort", value: "t3:default" }],
+    });
+    const traceHarness = makePolicyAndProxyHarness({
+      text: "Investigate crash:\nTypeError: boom\n    at start (ProviderTurnStartService.ts:12:3)",
+    });
+    return Effect.gen(function* () {
+      yield* Effect.gen(function* () {
+        const turnStart = yield* ProviderTurnStart.ProviderTurnStartServiceV2;
+        yield* turnStart.start({ threadId: planHarness.threadId, runId: planHarness.runId });
+      }).pipe(Effect.provide(planHarness.layer));
+
+      expect(planHarness.captured().runModelSelection?.options).toEqual([
+        { id: "effort", value: "high" },
+      ]);
+
+      yield* Effect.gen(function* () {
+        const turnStart = yield* ProviderTurnStart.ProviderTurnStartServiceV2;
+        yield* turnStart.start({ threadId: traceHarness.threadId, runId: traceHarness.runId });
+      }).pipe(Effect.provide(traceHarness.layer));
+
+      expect(traceHarness.captured().runModelSelection?.options).toEqual([
+        { id: "reasoningEffort", value: "high" },
+      ]);
+    }).pipe(Effect.provideService(HostProcess.Environment, {}));
+  },
+);
+
+effectIt.effect("auto-selects low effort for first verification-loop follow-up retries", () => {
+  const harness = makePolicyAndProxyHarness({
+    text: "Verification failed on lint check in one file, please fix the formatting issue and re-verify everything cleanly across all affected callers.",
+    messageId: MessageId.make("verification-loop:run-1:retry-1"),
+  });
+  return Effect.gen(function* () {
+    const turnStart = yield* ProviderTurnStart.ProviderTurnStartServiceV2;
+    yield* turnStart.start({ threadId: harness.threadId, runId: harness.runId });
+    expect(harness.captured().runModelSelection?.options).toEqual([
+      { id: "reasoningEffort", value: "low" },
+    ]);
+  }).pipe(Effect.provide(harness.layer), Effect.provideService(HostProcess.Environment, {}));
+});
+
+effectIt.effect("respects explicit user-pinned effort overrides over auto-selection", () => {
+  const harness = makePolicyAndProxyHarness({
+    text: "hi",
+    modelOptions: [{ id: "reasoningEffort", value: "xhigh" }],
+  });
+  return Effect.gen(function* () {
+    const turnStart = yield* ProviderTurnStart.ProviderTurnStartServiceV2;
+    yield* turnStart.start({ threadId: harness.threadId, runId: harness.runId });
+    expect(harness.captured().runModelSelection?.options).toEqual([
+      { id: "reasoningEffort", value: "xhigh" },
+    ]);
+    expect(harness.captured().turnModelSelection?.options).toEqual([
+      { id: "reasoningEffort", value: "xhigh" },
+    ]);
+  }).pipe(Effect.provide(harness.layer), Effect.provideService(HostProcess.Environment, {}));
+});
+
+effectIt.effect(
+  "issues lazy credential proxy lease and sanitized git askpass env under workspace-write, then revokes and closes on completion",
+  () => {
+    const harness = makePolicyAndProxyHarness({
+      text: "Push fix",
+      runtimeMode: "auto",
+      sandboxPolicy: { type: "workspaceWrite" },
+      settings: {
+        sourceControlHosts: {
+          github: { tokens: { "github.com": "ghp_secret_from_settings" } },
+        },
+      },
+    });
+    return Effect.gen(function* () {
+      const proxy = yield* CredentialProxyService;
+      const fs = yield* FileSystem.FileSystem;
+      expect(proxy.url).toBeNull();
+      expect(proxy.port).toBeNull();
+      expect(yield* proxy.activeLeaseCount()).toBe(0);
+
+      const turnStart = yield* ProviderTurnStart.ProviderTurnStartServiceV2;
+      yield* turnStart.start({ threadId: harness.threadId, runId: harness.runId });
+
+      const captured = harness.captured();
+      expect(captured.activeLeasesDuringTurn).toBe(1);
+      expect(typeof captured.proxyUrlDuringTurn).toBe("string");
+      expect(captured.turnEnv?.GIT_TERMINAL_PROMPT).toBe("0");
+      expect(captured.turnEnv?.ORBIS_CRED_PROXY_URL).toBe(captured.proxyUrlDuringTurn);
+      expect(captured.turnEnv?.ORBIS_CRED_PROXY_LEASE_TOKEN).toMatch(/^[A-Za-z0-9_-]{32,}$/);
+      expect(typeof captured.turnEnv?.GIT_ASKPASS).toBe("string");
+      expect(captured.turnEnv?.PATH).toBe("/usr/bin");
+      expect(captured.turnEnv?.GH_TOKEN).toBeUndefined();
+      expect(captured.turnEnv?.GITHUB_TOKEN).toBeUndefined();
+      expect(captured.askPassScript).toBeDefined();
+      expect(captured.askPassScript).not.toContain("ghp_secret_from_settings");
+      expect(captured.askPassScript).not.toContain("ghp_raw_env_token");
+
+      expect(yield* proxy.activeLeaseCount()).toBe(0);
+      expect(proxy.url).toBeNull();
+      expect(proxy.port).toBeNull();
+      expect(yield* fs.exists(captured.turnEnv!.GIT_ASKPASS!)).toBe(false);
+    }).pipe(
+      Effect.provide(harness.layer),
+      Effect.provideService(HostProcess.Environment, {
+        PATH: "/usr/bin",
+        GH_TOKEN: "ghp_raw_env_token",
+        GITHUB_TOKEN: "ghp_raw_env_token_2",
+      }),
+    );
+  },
+);
+
+effectIt.effect(
+  "keeps credential proxy lease active across subscribeEvents stream and revokes when subscription closes",
+  () => {
+    const harness = makePolicyAndProxyHarness({
+      text: "Push branch",
+      runtimeMode: "auto",
+      sandboxPolicy: { type: "workspaceWrite" },
+      subscribeEvents: true,
+    });
+    return Effect.gen(function* () {
+      const proxy = yield* CredentialProxyService;
+      const turnStart = yield* ProviderTurnStart.ProviderTurnStartServiceV2;
+      yield* turnStart.start({ threadId: harness.threadId, runId: harness.runId });
+
+      const captured = harness.captured();
+      expect(captured.activeLeasesDuringTurn).toBe(1);
+      expect(typeof captured.proxyUrlDuringTurn).toBe("string");
+      expect(yield* proxy.activeLeaseCount()).toBe(1);
+      expect(proxy.url).not.toBeNull();
+
+      const subscriptionClose = captured.subscriptionClose;
+      expect(subscriptionClose).toBeDefined();
+      yield* subscriptionClose!;
+
+      expect(yield* proxy.activeLeaseCount()).toBe(0);
+      expect(proxy.url).toBeNull();
+    }).pipe(
+      Effect.provide(harness.layer),
+      Effect.provideService(HostProcess.Environment, { GH_TOKEN: "ghp_from_env" }),
+    );
+  },
+);
+
+effectIt.effect("revokes credential proxy lease cleanly on turn failure and interruption", () => {
+  const failingHarness = makePolicyAndProxyHarness({
+    text: "Fail mid-turn",
+    runtimeMode: "auto",
+    sandboxPolicy: { type: "workspaceWrite" },
+    subscribeEvents: true,
+    failStartRootRun: true,
+  });
+  const hangingGate = Deferred.makeUnsafe<void>();
+  const interruptHarness = makePolicyAndProxyHarness({
+    text: "Interrupt mid-turn",
+    runtimeMode: "auto",
+    sandboxPolicy: { type: "workspaceWrite" },
+    hangStartRootRun: hangingGate,
+  });
+  return Effect.gen(function* () {
+    yield* Effect.gen(function* () {
+      const proxy = yield* CredentialProxyService;
+      const turnStart = yield* ProviderTurnStart.ProviderTurnStartServiceV2;
+      yield* turnStart.start({
+        threadId: failingHarness.threadId,
+        runId: failingHarness.runId,
+      });
+      expect(failingHarness.startRootRun).toHaveBeenCalledTimes(1);
+      expect(yield* proxy.activeLeaseCount()).toBe(0);
+      expect(proxy.url).toBeNull();
+    }).pipe(Effect.provide(failingHarness.layer));
+
+    yield* Effect.gen(function* () {
+      const proxy = yield* CredentialProxyService;
+      const turnStart = yield* ProviderTurnStart.ProviderTurnStartServiceV2;
+      const fiber = yield* turnStart
+        .start({ threadId: interruptHarness.threadId, runId: interruptHarness.runId })
+        .pipe(Effect.forkChild);
+      yield* Effect.yieldNow;
+      yield* Effect.yieldNow;
+      yield* Fiber.interrupt(fiber);
+      expect(yield* proxy.activeLeaseCount()).toBe(0);
+      expect(proxy.url).toBeNull();
+    }).pipe(Effect.provide(interruptHarness.layer));
+  }).pipe(Effect.provideService(HostProcess.Environment, { GH_TOKEN: "ghp_from_env" }));
+});
+
+effectIt.effect(
+  "does not bind credential proxy or issue a lease when no credentials are configured or sandbox is unrestricted",
+  () => {
+    const noCredsHarness = makePolicyAndProxyHarness({
+      text: "No git tokens",
+      runtimeMode: "auto",
+      sandboxPolicy: { type: "workspaceWrite" },
+    });
+    const unrestrictedHarness = makePolicyAndProxyHarness({
+      text: "Full access turn",
+      runtimeMode: "full-access",
+      sandboxPolicy: { type: "dangerFullAccess" },
+      settings: {
+        sourceControlHosts: {
+          github: { tokens: { "github.com": "ghp_should_not_bind" } },
+        },
+      },
+    });
+    return Effect.gen(function* () {
+      yield* Effect.gen(function* () {
+        const proxy = yield* CredentialProxyService;
+        const turnStart = yield* ProviderTurnStart.ProviderTurnStartServiceV2;
+        yield* turnStart.start({ threadId: noCredsHarness.threadId, runId: noCredsHarness.runId });
+        expect(proxy.url).toBeNull();
+        expect(noCredsHarness.captured().activeLeasesDuringTurn).toBe(0);
+        expect(noCredsHarness.captured().turnEnv?.GIT_ASKPASS).toBeUndefined();
+        expect(noCredsHarness.captured().turnEnv?.ORBIS_CRED_PROXY_URL).toBeUndefined();
+      }).pipe(
+        Effect.provide(noCredsHarness.layer),
+        Effect.provideService(HostProcess.Environment, {}),
+      );
+
+      yield* Effect.gen(function* () {
+        const proxy = yield* CredentialProxyService;
+        const turnStart = yield* ProviderTurnStart.ProviderTurnStartServiceV2;
+        yield* turnStart.start({
+          threadId: unrestrictedHarness.threadId,
+          runId: unrestrictedHarness.runId,
+        });
+        expect(proxy.url).toBeNull();
+        expect(unrestrictedHarness.captured().activeLeasesDuringTurn).toBe(0);
+        expect(unrestrictedHarness.captured().turnEnv?.GIT_ASKPASS).toBeUndefined();
+      }).pipe(
+        Effect.provide(unrestrictedHarness.layer),
+        Effect.provideService(HostProcess.Environment, { PATH: "/usr/bin" }),
+      );
+    });
+  },
+);
+
+effectIt.effect(
+  "continues turn startup best-effort when credential proxy lease issuance fails",
+  () => {
+    let issueLeaseCalls = 0;
+    let revokeTurnCalls = 0;
+    const issueLease = () => {
+      issueLeaseCalls += 1;
+      return Effect.fail(new CredentialProxyBindError({ cause: "listener bind failed" }));
+    };
+    const revokeTurn = () => {
+      revokeTurnCalls += 1;
+      return Effect.succeed(0);
+    };
+    const failingProxyLayer = Layer.succeed(CredentialProxyService, {
+      url: null,
+      port: null,
+      getProxyUrl: () => Effect.succeed(null),
+      issueLease,
+      revokeLease: () => Effect.succeed(false),
+      revokeTurn,
+      activeLeaseCount: () => Effect.succeed(0),
+    });
+    const harness = makePolicyAndProxyHarness({
+      text: "Continue despite proxy failure",
+      runtimeMode: "auto",
+      sandboxPolicy: { type: "workspaceWrite" },
+      credentialProxyLayer: failingProxyLayer,
+    });
+    return Effect.gen(function* () {
+      const turnStart = yield* ProviderTurnStart.ProviderTurnStartServiceV2;
+      yield* turnStart.start({ threadId: harness.threadId, runId: harness.runId });
+      expect(issueLeaseCalls).toBe(1);
+      expect(revokeTurnCalls).toBe(1);
+      expect(harness.startTurn).toHaveBeenCalledTimes(1);
+      expect(harness.captured().turnEnv?.ORBIS_CRED_PROXY_URL).toBeUndefined();
+    }).pipe(
+      Effect.provide(harness.layer),
+      Effect.provideService(HostProcess.Environment, { GH_TOKEN: "ghp_from_env" }),
+    );
+  },
 );

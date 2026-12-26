@@ -5,6 +5,7 @@ use std::sync::Mutex;
 
 use tokio::sync::mpsc;
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[derive(Debug, Clone, PartialEq)]
 pub enum NativeSpeechEvent {
     Partial(String),
@@ -109,6 +110,7 @@ pub fn supports_on_device_en() -> bool {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 pub fn is_screen_locked() -> bool {
     #[cfg(target_os = "macos")]
     {

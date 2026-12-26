@@ -6807,18 +6807,15 @@
   "8188ab76f4bf694c": "Actualizando el diff",
   "3858a2a5c20c7612": "Actualizar diff",
   "465febf92b6bed6c": "Actualizando el diff…",
-  "a815cf9061406c28": "Expandir todos los archivos",
-  "b0d9a093a0157f79": "Contraer todos los archivos",
   "19951ac86bb7bbd7": "Diseño del diff",
   "f134aa83fccea1fb": "Vista de diff apilada",
   "ea5235830fac560a": "Vista de diff dividida",
-  "61fb244a5bcd94ed": "Desactivar el ajuste de línea del diff",
-  "e3bb0984fbe0d8db": "Activar el ajuste de línea del diff",
+  "aaf7a36b7cd232e5": ["View options (", ["count"], " active)"],
+  "01bf8abbf9409627": "View options",
   "14971f92754134f4": "Desactivar el ajuste de línea",
   "a03251d945b936ec": "Activar el ajuste de línea",
   "8efc1a41d8bcc24f": "Mostrar cambios de espacios en blanco",
   "952373cdc545df22": "Ocultar cambios de espacios en blanco",
-  "f6cda4f7a8ff1ba6": "Ocultar archivos de prueba",
   "ecbb9b90f0a72d45": [
     [
       "count",
@@ -6829,6 +6826,9 @@
       }
     ]
   ],
+  "f6cda4f7a8ff1ba6": "Ocultar archivos de prueba",
+  "a815cf9061406c28": "Expandir todos los archivos",
+  "b0d9a093a0157f79": "Contraer todos los archivos",
   "af9108e599eef9ba": "Ocultar árbol de archivos",
   "58087f17fa326f0f": "Mostrar árbol de archivos",
   "d64c0657fcce691c": [["count"], " pendientes"],
@@ -6903,6 +6903,14 @@
   "9cc4c84be333328c": "No hay refs que coincidan.",
   "98ff214e63fcf542": "Automático",
   "e5463739226a8465": "Solo remota",
+  "00513a3b28638818": "View",
+  "1f9c6e33c5fc4ef4": "View options",
+  "c6f9bb1c747cc0f0": "Ajustar líneas",
+  "d557695fd71042a8": "Hide whitespace",
+  "17c95978a968c151": "Hide test files",
+  "b0124aad73ba648f": "Expand all files",
+  "a6c3949f3155240a": "Collapse all files",
+  "6dcf585837a9d861": "Contraídos",
   "91d60479372e2ffe": "Selecciona un hilo para inspeccionar los diffs de los turnos.",
   "5ddb7a524b64a923": "Los diffs de los turnos no están disponibles porque este proyecto no es un repositorio git.",
   "bc426d9d8f686f71": "Aún no hay turnos completados.",
@@ -7439,6 +7447,12 @@
   "f90f0350d232b28f": "Filtrar hilos",
   "f262f270d424ba7b": "Filtrar hilos, proyectos, máquinas...",
   "d8e68577548383d7": "Agrupar tablero por",
+  "69b8eb588dd461a8": "Could not commit and open PR",
+  "b8c0338553254594": "Could not open PR",
+  "352b2d6ebab50809": "Failed to complete source control action.",
+  "4102356726b19802": "Pull request opened",
+  "29d39df3877fa2fd": "Could not open pull request",
+  "13255967dbf498b0": "Failed to open pull request link.",
   "f697c9a2e4862265": "No se pudo aprobar la solicitud",
   "a78c8455ab1af621": "No se pudo enviar la decisión de aprobación.",
   "87bf5fac913854c3": "Aprobando…",
@@ -7485,6 +7499,11 @@
   "3d5d5e3516c5fa94": "Inicia un hilo desde la barra lateral o la paleta de comandos para supervisar tu flota.",
   "5d89ff028bef23b3": "No hay hilos en este carril",
   "747f6a07ad711181": "Sin hilos",
+  "f70c953f20285068": "Committing & opening PR…",
+  "9736661869c1985b": "Commit & Open PR",
+  "c8637f54fb75e7a2": "Opening PR…",
+  "9cb196053b09c2b0": "Open PR",
+  "3114fd603719750b": "Review Diff",
   "c19132173a305a8e": "Abrir revisión",
   "6b7d91e89aafa124": "Abrir hilo",
   "b9e49ec03efc8383": "No hay ningún hilo activo",
@@ -9170,6 +9189,44 @@
     " para cambiar sus ajustes."
   ],
   "5c220a2521f7b9bf": "Estudio de automatizaciones",
+  "33357eb0e2deb07b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " machine"],
+        "other": [["formatted"], " machines"]
+      }
+    ]
+  ],
+  "b1210d13ce533032": "Fleet Usage",
+  "fb8d1b27c581abb5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " sesión"],
+        "other": [["formatted"], " sesiones"]
+      }
+    ]
+  ],
+  "8e3c504aef0cb29a": "Fleet Usage",
+  "fe656b2f3ab3426a": [
+    "Total cost:",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "a3979201401790ca": [
+    "Tokens:",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "886648d451e3a22e": "La vista previa solo está en el escritorio",
   "1f2f5e46195988be": "Open Orbis in the desktop app to use the in-app preview.",
   "ea57f4b5a0a6b25f": [
@@ -9705,7 +9762,10 @@
   "9d6375447af13236": "Launch at login",
   "0325345a208bc875": "Active",
   "bdec1421e8e57926": "Close to tray",
-  "4a2d439e2ccf49d8": "Unload WebView on tray close",
+  "447469e016646ce9": "Tray sleep mode",
+  "72a0178dd4212bb1": "Unload WebView",
+  "09bb09ba8318038a": "Auto-unload (3 min)",
+  "434e56cd74e98446": "Pause",
   "f20bf106a8d66566": "Background service",
   "711521f7b702d2b4": "Keep schedules and event hooks running 24/7 in the background without an open window.",
   "a957e4a5ef0adfed": "Desktop startup and tray",
@@ -9713,7 +9773,10 @@
   "d6d99856e390d805": "Start minimized to the system tray when you sign in.",
   "72e4e1615997a4c0": "Close to tray",
   "6744cc98326ed3ae": "Closing the window unloads the WebView while the service stays active.",
+  "725bde48c34c29f1": "Descargar automáticamente tras 3 min en la bandeja",
   "df1996d3953c3400": "Closing the window hides it to the tray for instant reopen.",
+  "0e4510b0e45fc68f": "Pause (Recommended, instant reopen)",
+  "4327f5c259cf1ce6": "Unload WebView (Ultra-low RAM ~95–135 MB)",
   "927ba8fffc785304": "24/7 headless daemon",
   "88381ffa0843cad3": "Install the user background service (launchd, systemd, or Task Scheduler) and check its health:",
   "ec88119e5d2dfbe2": "Global",
@@ -9901,6 +9964,7 @@
   "27462e1470f4846e": "Preparando la entrada de voz",
   "3711f35d0ee40449": "Aún se está incorporando el contexto adjunto a este mensaje.",
   "1d6c2422201ab3f4": "Vuelve a enviar cuando se resuelva su chip.",
+  "7f80e1f41a815c4e": "Harness and telemetry",
   "62a79f2a27bb1017": ["Respondiendo a ", ["titles"]],
   "4735b9b3b4d00deb": "Respondiendo a",
   "10f20fe7ed18a8e2": "Cancelar respuesta",
@@ -9943,6 +10007,24 @@
   "895504c7c0816217": "Plan a change (read-only)… Press Shift+Tab for Build",
   "aa043d5d3cbc027c": "Usar el prompt sugerido",
   "1729510a38d64340": "Transcripción en directo",
+  "191733cdbbea0571": "More",
+  "79c5885bf1f804aa": "Roles, pipelines, and context telemetry",
+  "5e1d0f342bf3f712": "Context & cache",
+  "8d37779c7b5717ac": [
+    "Caché ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "%"
+  ],
+  "b39022a9afbc0426": "Riesgo alto de deterioro de contexto",
+  "0a4b55082c0e67d7": "Context getting full",
+  "815efa2eddf408c8": "Traspaso limpio",
+  "bb131215712faa48": "Compact context",
+  "354200e4ad063523": "Roles",
+  "cdff9d02012caf12": "No enabled roles configured.",
+  "db17dee4c9bb0665": "Team Pipelines",
   "f8f53a7be3e36bb7": [
     "Cambiar a",
     " ",
@@ -10077,14 +10159,6 @@
   "d214ea6f26024cf5": "Traspaso",
   "fb66cc58552f8b35": "Salidas de herramientas",
   "e3bac3a65105c1e0": ["Context budget: ", ["percent"], "% used"],
-  "8d37779c7b5717ac": [
-    "Caché ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "%"
-  ],
   "40adfc70cce91c81": "Context budget",
   "e888395725d21116": [
     {
@@ -10093,7 +10167,6 @@
     },
     "% used"
   ],
-  "b39022a9afbc0426": "Riesgo alto de deterioro de contexto",
   "599a9cf860472f8d": "Riesgo elevado de deterioro de contexto",
   "268e7eea130b04c3": "Fuentes de contexto",
   "4441f3b4947dc9f1": "Used / limit",
@@ -10105,8 +10178,6 @@
     },
     " tokens"
   ],
-  "815efa2eddf408c8": "Traspaso limpio",
-  "bb131215712faa48": "Compact context",
   "4d6e99a8f2d89906": "Abrir ajustes del proveedor",
   "4a2910e1cc245da8": "No hay ningún proveedor disponible",
   "bfe31dadc9126bc6": "La API del portapapeles no está disponible al copiar el ID del hilo de comentarios de Codex.",
@@ -10202,10 +10273,7 @@
   "8151bc0cb67545ef": ["Role: ", ["roleName"], " (click to change)"],
   "09a6309c5ed9fbee": ["Pipeline: ", ["pipelineName"], " (click to change)"],
   "f0ff1a13f68b33c5": "Assign a specialist role or team pipeline (/role, @role, /pipeline)",
-  "354200e4ad063523": "Roles",
   "c934100ebaa2b51e": "Auto (Orchestrator)",
-  "cdff9d02012caf12": "No enabled roles configured.",
-  "db17dee4c9bb0665": "Team Pipelines",
   "10365074973908d6": "Falló la entrada de voz",
   "0c9a4cf1a81a384e": ["Descargando el modelo ", ["percent"], " %"],
   "b40f317a248dc666": "Grabando",
@@ -10309,7 +10377,16 @@
   "afdcf9a76edcdcff": [["additions"], " adiciones, ", ["deletions"], " eliminaciones"],
   "4c363d865e9f082e": "Elige un proyecto",
   "348af08b0abfeedd": "Añade un proyecto",
+  "2823eaa6991d346b": "Investigate and fix a bug: ",
+  "7bffb0d5c3555616": "Review my current git diff for bugs, edge cases, and code quality issues.",
+  "ac87e05d045336cc": "Explain the architecture, key directories, and entry points of this repository.",
+  "09cd800bf4c7461c": "Plan and implement a new feature: ",
+  "4ae25ddf8a14615d": "Starter prompts",
   "1bbfd30a652f7e0f": "o empieza sin proyecto",
+  "04bd052755dbf71c": "Fix a bug",
+  "33c385717a695ed5": "Review diff",
+  "bb3683813b8d17be": "Explain this repo",
+  "37a45131b2b1cbf4": "Build a feature",
   "f003a9f95602d5f5": [
     {
       "i": 1,
@@ -12737,6 +12814,7 @@
   "e478cfb05d78e01f": "Déjalo desactivado para mantener los controles manuales del dispositivo sin dar acceso a los agentes.",
   "f37363c9cbd5debf": "Puedes usar cualquiera de las dos plataformas. Arreglar una plataforma que falta no bloquea la otra.",
   "d04e26fd9c37bad3": "Las herramientas del agente están listas.",
+  "af6d388cfa5c6bcb": "3D device frames removed in lightweight build",
   "45035e4e0f63b07a": ["El iPhone Duo 3D requiere Device Hub ", ["version"], " o posterior"],
   "9cd201985d0a5c45": "El 3D no está disponible en este navegador",
   "aaa37f908cb78ba7": "El 3D requiere la transmisión H.264",
@@ -13203,8 +13281,8 @@
   "44dfefcb4f24688d": ["Página ", ["page"], " de ", ["count"]],
   "21038ca17de5679a": ["Hoja ", ["page"], " de ", ["count"]],
   "145d4a6bf1680bd2": "Solo los valores de las celdas. No se muestran gráficos, imágenes ni formato. Limitado a 500 filas y 50 columnas.",
-  "15c077af28a80771": "Solo los valores de las celdas. No se muestran gráficos, imágenes ni formato. Vista previa limitada a 250 000 filas, 1024 columnas y texto de celda acotado.",
   "05222a2449fdb67e": "Solo los valores de las celdas. No se muestran gráficos, imágenes ni formato.",
+  "abb43f8e6487de6e": "Lightweight text and table preview. Open in your native app for full layout and editing.",
   "9fd5e1a67eef8abb": "Texto e imágenes. El diseño y los objetos incrustados pueden diferir del original.",
   "4e847c438e6e8535": "Esta hoja está vacía.",
   "1b663256ff527feb": "No se pudo renderizar este documento de Office.",
@@ -13871,11 +13949,13 @@
   "c437138069a08cb9": "Esta imagen es demasiado grande o no tiene dimensiones utilizables. Prueba a guardarla.",
   "4f4ef19ac038646d": "Este navegador no puede copiar imágenes.",
   "d884ad0270324bcf": "No se pudo convertir la imagen a PNG.",
+  "73c30a6d51d2264e": "Loading Orbis",
   "4c55f95d7bf70897": "No se pudieron leer los ajustes",
   "a88b5d1676f9a308": "Aún conectando",
   "a57764994115b134": "No se pudieron cargar tus ajustes guardados.",
   "3f665a7be9ec203d": "Orbis could not confirm this workspace.",
   "cc423ba542c74378": "Recargar",
+  "8f0d11ef74100787": "Loading Orbis…",
   "d3552539c76d387a": "Se alcanzó el límite de escaneo. Puede que falten algunos proyectos o conversaciones.",
   "27e2c59b9e59f246": "Esta conexión no puede importar proyectos ni historial de hilos.",
   "5361d09fdf72c0cd": "este equipo",
@@ -13894,23 +13974,9 @@
   ],
   "b56e9401514cd4dd": "No se pudo terminar la configuración",
   "33d42c9d59f5feb3": "No se pudieron guardar tus ajustes. Vuelve a intentarlo.",
-  "aba29d437ae25c42": "Preferencias",
-  "349dac415fa44720": "IA y proyectos",
-  "c9fdb65e43b1029c": "Voz",
-  "37594e7aadec2c39": "Teléfono",
   "271368293f28803c": "Te damos la bienvenida",
+  "3b59c75b4debc8c1": "Add-ons",
   "20ef7845b99603bb": "Importando…",
-  "2e7e5f462ea1deea": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Importar ", ["count"], " proyecto y finalizar"],
-        "other": ["Importar ", ["count"], " proyectos y finalizar"]
-      }
-    ]
-  ],
-  "5a61b6df14071c9e": "Importar hilos y finalizar",
   "e15b25bd53fb80a4": [
     [
       "count",
@@ -13925,6 +13991,7 @@
   "ac9167d5a510730a": "Empezar",
   "1c91c20dd24869e1": ["No se pudo activar ", ["agent"]],
   "3389f948f6b748a9": [["action"], ": ", ["agent"]],
+  "acb2dde56f6e0bf1": "Ocultar",
   "1f0fe4c400e5f57d": ["Activar: ", ["agent"]],
   "2fd5c6bab62300f4": "Actualizar",
   "850c0ee1a4e84cdc": ["Configurar: ", ["agent"]],
@@ -13936,6 +14003,34 @@
   "ee4d104c54e60bd3": "Agentes",
   "179565d65b7426ab": "Añadir más agentes",
   "df94c015517e1027": "Configurar un agente",
+  "74c6be60da5f8dab": "Ollama (Local, Free)",
+  "ae1bf426351f18de": ["Could not save ", ["agent"]],
+  "f152bf8183abf0ed": ["Configure ", ["agent"], " in your environment, then click Recheck."],
+  "3c75b1971a4b2982": "This connection cannot open folders as projects.",
+  "620d226cb8912472": "Could not open that folder.",
+  "297c313425bfe220": "Project checks enabled",
+  "c276bbe3aa0060ea": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Enabled ", ["count"], " verification check."],
+        "other": ["Enabled ", ["count"], " verification checks."]
+      }
+    ]
+  ],
+  "97322042db9d5983": "Workspace folder path",
+  "eb05cb5317933d9f": "/path/to/your/project",
+  "ee1a1ca9cbd7b897": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Detected ", ["count"], " project check"],
+        "other": ["Detected ", ["count"], " project checks"]
+      }
+    ]
+  ],
   "1f8486f9b5a75976": "No se pudo guardar el acceso al uso",
   "76b95046237ec3d3": ["No se pudieron comprobar los proyectos. ", ["error"]],
   "86035892a3da1db2": [
@@ -13949,7 +14044,6 @@
     ]
   ],
   "c58ba8b3cb30b7ea": "Importar proyectos y sus hilos",
-  "acb2dde56f6e0bf1": "Ocultar",
   "cd12ee95288b3b73": [
     [
       "count",
@@ -13971,6 +14065,7 @@
     ]
   ],
   "7f07dbeb56cf7789": ["No se pudieron volver a comprobar los proyectos. ", ["error"]],
+  "37594e7aadec2c39": "Teléfono",
   "4d89fcf9564be3e2": "Orbis app for iPhone and Android",
   "d555ef79e7e50037": "Comprobar Orbis Tunnel",
   "13cf23e550bff7c3": "Orbis Tunnel está activado, pero la app no puede acceder a este equipo.",
@@ -14030,23 +14125,33 @@
     ]
   ],
   "e91952ce5869d80c": "ahora",
-  "5a6418c7d21499ab": "¿Con qué debería ayudarte Orbis?",
-  "93df3e690be366c1": "Tu IA y proyectos",
-  "11b3e19d7634ed79": "Configura tu voz en 1 clic",
-  "b743fb119d649ec8": "Usa Orbis en tu teléfono (Opcional)",
-  "83247cf11537ee92": "Elige lo que te resulte útil ahora. Puedes cambiar todo más adelante en Ajustes.",
-  "83e745136d2dd605": [
-    "Conecta un asistente de IA y, opcionalmente, trae carpetas de ",
+  "845a166be46b4be1": "Start coding with Orbis",
+  "771197c0a1d2482e": [
+    "Connect an AI provider, open a folder on ",
     {
       "i": 1,
       "v": "v"
     },
-    "."
+    ", and start your first thread."
   ],
-  "1ae3af06e44016d9": "Permite el micrófono una sola vez y elige un motor de voz, o prueba hablar ahora mismo.",
-  "95a1071461703189": "Escanea un código QR para abrir Orbis en tu teléfono en 10 segundos, o déjalo para después.",
-  "0dabc21f7ed48f80": "Omitir configuración",
-  "376b8e3b6cd0c472": "Empezar a usar Orbis",
+  "4b6b63a38fddccf0": "Optional Add-ons",
+  "ba63e05ce312e811": "Voice assistant, Obsidian vault, desktop control, and phone pairing.",
+  "8d1f8a64be5c7e15": "Voice microphone & live try-out",
+  "59ccec059a2a5c87": "Use Orbis on your phone (QR)",
+  "346176c9006b998d": [
+    "Opening",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
+  "61721f306b25f842": "You can configure providers or folders anytime in Settings.",
+  "f0f7279991795b67": "Start Coding",
   "c234640587c1b45c": "Welcome to Orbis",
   "85e54785ad23f0a9": [
     "Configurando",
@@ -14095,6 +14200,83 @@
   ],
   "41c978af6006ea19": "Más agentes en el ACP Registry",
   "2e2db5059c528f47": "Explorar",
+  "d373080b419361d7": "Ollama (Local, Free)",
+  "6ec6f0cce9dea5c6": "Zero API keys",
+  "4908c287648a0924": [
+    "Not running locally. Start Ollama (",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "ollama serve"
+    },
+    ") and retry."
+  ],
+  "c4cfae726a325042": [
+    "Detected ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " local models (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ") at",
+    " ",
+    {
+      "t": "code",
+      "i": 3,
+      "c": "127.0.0.1:11434"
+    },
+    "."
+  ],
+  "d36195310ca78285": [
+    "Running at ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "127.0.0.1:11434"
+    },
+    ". Pull a model with",
+    " ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "ollama pull"
+    },
+    "."
+  ],
+  "e8a26487faa8e371": [
+    "Configured at ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "127.0.0.1:11434"
+    },
+    "."
+  ],
+  "4d18b01e5275d356": [
+    "Run local models at ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "127.0.0.1:11434"
+    },
+    " with no cloud account."
+  ],
+  "2eb756ce7da7d95d": "Listo",
+  "95ac30684a50234b": "Detect Ollama",
+  "4f0b69908bd4d2a5": "Recheck",
+  "38b45c0aa0ce3763": "Workspace folder ready",
+  "f975412a5599b240": "Open a workspace folder",
+  "7c2a01b2ed12a767": "Pick a folder to start coding right away and detect project checks.",
+  "165b1e80e7911320": "Opening…",
+  "00573e23b1998c65": "Open Folder",
+  "115c69de3202f664": "Abrir",
+  "1bb775cb00f2c04b": "Checking project for test and lint scripts…",
+  "e1496740169ce019": "Applied",
+  "fda02cb2c2960263": "Apply detected project checks",
   "53d6f3510e1d2505": "Trae tus proyectos",
   "e63dd5f974e41e49": [
     "Orbis can read your ",
@@ -14127,7 +14309,6 @@
   "7b10d40dd15938e5": "Tu teléfono puede acceder a este equipo. Inicia sesión en la app con la misma cuenta.",
   "8330812e7b81f020": "Orbis Tunnel está activado en este equipo. Inicia sesión en la app con la misma cuenta.",
   "b625d6ba3be34a56": "Inicia sesión en Orbis Tunnel aquí y luego en la app con la misma cuenta.",
-  "2eb756ce7da7d95d": "Listo",
   "8ea6b18a95b11d41": [
     "Ejecuta",
     " ",
@@ -14178,7 +14359,7 @@
   "2058e89937fbe4cb": "/Users/you/Documents/Obsidian Vault",
   "6ddb27b3b51c19d6": "Habla con “Orbis” en cualquier momento",
   "c49db69903435496": "Di 'Orbis' en cualquier momento para tomar notas, revisar tu agenda o ejecutar tareas con agentes.",
-  "25f457f910ba96b7": "Recommended",
+  "da68ae5e6fe316bf": "Optional",
   "d0562d058968db1c": "Mantenerse ligero en segundo plano",
   "6333ef3bac996890": "Mantén Orbis funcionando discretamente en la barra de menú con un uso mínimo de RAM.",
   "60f93e3145b4e362": "App de escritorio",
@@ -14241,6 +14422,7 @@
     "…"
   ],
   "bba89820ed161f94": "Inteligente y preciso",
+  "25f457f910ba96b7": "Recommended",
   "7ec181441d073011": "Usa tu clave de proveedor de IA si está disponible, o prepara Qwen3-ASR 0.6B sin conexión.",
   "392745350f917403": "Ligero sin conexión",
   "98b095d71be66f05": "Usa un modelo de voz local más pequeño para equipos antiguos o con poca RAM.",
@@ -14783,6 +14965,8 @@
   "c9ad21889a59a7f5": "Parte de este diff no se mostró",
   "8a52f98a7c002b34": "Los comentarios de línea se escriben sobre el cambio completo",
   "e92e5e418cebaf3e": "Opciones del diff",
+  "61fb244a5bcd94ed": "Desactivar el ajuste de línea del diff",
+  "e3bb0984fbe0d8db": "Activar el ajuste de línea del diff",
   "e6aa7d6cb8c10fb1": [
     "Cargando el diff de la ",
     [
@@ -14861,7 +15045,6 @@
   "0af8911d9ea884e3": "Un comentario se ancla al cambio completo, así que cambia a Todos los commits para escribir uno.",
   "41997756eb5309f0": "Opciones del diff",
   "d9bb5198dee0cfb9": "Ocultar cambios de espacios en blanco",
-  "c6f9bb1c747cc0f0": "Ajustar líneas",
   "cc988b75573bfe24": "Apilado",
   "1ca9279177fc7377": "Dividido",
   "17767b6a57f72117": [
@@ -16654,6 +16837,8 @@
   "6d514bae93eaa6c6": "Selecciona un ACP o configura uno manualmente.",
   "41f5ded3b43327ed": "Comando ACP local",
   "f2c54a3cbb70d886": "ACP local",
+  "7271f7257afc387f": "Ollama added",
+  "ffd1577560498ccb": ["Connected Ollama (Local, Free) at ", ["url"], "."],
   "4d4bae0235d33bf5": "No se pudo añadir la instancia del proveedor",
   "bdd4f321d5e8a584": "Falló la actualización de los ajustes.",
   "6b2748dff14da0f2": "Instancia del proveedor añadida",
@@ -16682,6 +16867,11 @@
     },
     "."
   ],
+  "2bc3819674e31891": "Configured",
+  "2740210d1c347bfc": "No API key",
+  "844d0b58acce190d": "Adding…",
+  "593cbb89ac3fd522": "Add another",
+  "de5fd1dfabdda31d": "Add preset",
   "87885e38700e366f": "O elige del ACP Registry",
   "2b69552f9e747c4e": "Buscar en el registro",
   "9588289bb956e0d6": "Documentación",
@@ -16730,9 +16920,9 @@
   "55c0507aa1336789": "Plan (read-only)",
   "bb1ad8c38f1e3884": "Build (execution)",
   "249e45d9cd980cf7": "Shared checkout",
-  "f79094dda98da63a": "Isolated worktree",
+  "659738efe524370d": "Separate branch copy",
   "d0751e7095c5cb2c": "Roles & Packs",
-  "d545aecb2e75227b": "Verification & Guardrails",
+  "35ce92cf6010d24a": "Checks & Permissions",
   "c9c586d06a03dc36": "Remote Gateways",
   "2139d41f0addde5a": "Project Memory",
   "f4a7ff4cd24c31cc": "Agent and automation settings sections",
@@ -16763,6 +16953,7 @@
   "9c6bac7f994120eb": "Connect an environment to configure custom agent roles.",
   "8578d52ec20a222a": "Load starter team",
   "dcbc3335a0af62ca": "Add role",
+  "59394c75365849d5": "Separate branch copy",
   "111a44209dc6e701": "Quitar",
   "73a9dba775a367c9": "Messaging Gateways moved to Connections",
   "494ee1ef27479f4e": "Configure Telegram, Discord, Slack, and WhatsApp channels directly from Settings → Connections.",
@@ -21178,9 +21369,9 @@
   "34e6a30e96e3a25c": "Agrupación de proyectos",
   "c1ad7ceaf68ebad5": "Orden de proyectos",
   "557a6e22489fb58d": "Sección En curso",
-  "2cbe9321e5d8acd4": "Resolver automáticamente los hilos inactivos",
+  "ec9402d32b59c58c": "Auto-mark inactive threads as done",
   "388f38e8ab00ab3f": "Mantener los hilos con PR",
-  "b30df6c651944a20": "Resolver automáticamente los hilos fusionados",
+  "b1abae9ad1b73ef6": "Auto-mark merged threads as done",
   "0b9bf3c26e587da8": "Reanudar tras los límites de uso",
   "f969738f6417c716": "Posponer hasta que se restablezcan los límites",
   "d5110e041bd41b25": "Opciones de posponer",
@@ -21203,7 +21394,7 @@
   "786cf46a0c226dc5": "Actividad en segundo plano",
   "ed2b58aa84b4ca1c": "Mantener activo mientras trabajan los agentes",
   "cdc4bd4153a3c440": "Modo de los hilos nuevos",
-  "7977c8bfe083b169": "Los worktrees nuevos parten del remoto",
+  "71aa57bc5d1720da": "New separate branch copies start from remote",
   "31024bdb03ce8c2e": "Directorio base para añadir proyectos",
   "0515115a707117e7": "Clonar en carpetas por host",
   "40bd3f35b245e2d4": "Confirmación al desfijar",
@@ -21215,7 +21406,7 @@
   "3536e53c8aeccfaa": "¿Restaurar los ajustes predeterminados?",
   "921adb918d97c345": ["Se restablecerá: ", ["settings"], "."],
   "ca14743711c0ef6a": "No se pudieron restaurar los ajustes del tema",
-  "6fe6f36c8f891637": "Días de inactividad antes de resolver automáticamente",
+  "83ee21523bd45603": "Days of inactivity before marking done",
   "6274c9c302ffafc6": "Barra lateral",
   "d3fcfd3978110b84": "Restablecer la agrupación de proyectos al valor predeterminado",
   "dc07aa37cbf0c321": "Agrupación de proyectos",
@@ -21314,13 +21505,13 @@
   "487cb8e319034ca3": "Posponer",
   "537b13fd9a0e132a": "Reanuda automáticamente los hilos cuando se restablecen sus límites de uso. Puedes cancelar la reanudación automática en cada hilo.",
   "a2311e0445c5d648": "Pospone los hilos hasta que se restablezcan sus límites de uso. Activa la reanudación automática para que el agente continúe tras el restablecimiento.",
-  "c3f360650bc87130": "Resolver automáticamente",
-  "228fbe1ed8abbc08": "Resuelve un hilo cuando se fusiona su pull request. Las pull requests cerradas se siguen resolviendo automáticamente.",
-  "044afcb0ca6a65e0": "Restablecer la resolución automática al fusionar al valor predeterminado",
-  "b15891e39aabdcdc": "Los hilos de la barra lateral sin actividad durante este tiempo se resuelven automáticamente.",
-  "f04a742044ab187f": "Restablecer la resolución automática al valor predeterminado",
-  "35529621835469c0": "Cualquier actividad nueva quita automáticamente un hilo de resueltos.",
-  "a615ef88ebb1a9d0": "La inactividad no resuelve los hilos con pull request. Fusionar y cerrar sí.",
+  "1507aa1e842de8bd": "Auto-mark as done",
+  "f17fd3805c94518e": "Mark a thread as done when its pull request merges. Closed pull requests still mark as done automatically.",
+  "e8f220c0d632b5b4": "Reset auto-mark merged threads as done to default",
+  "7ef66d864e781677": "Sidebar threads with no activity for this long are marked as done automatically.",
+  "91a6d8917a8df220": "Reset auto-mark inactive threads as done to default",
+  "9616410d19a8c331": "Any new activity marks a thread as active again automatically.",
+  "1bf49d9a83772bbb": "Inactivity does not mark threads with a pull request as done. Merge and close still do.",
   "2817cd8f9d90912d": "Generación de texto",
   "2853fd05d87932f7": "Para los títulos de hilos y otros textos generados. El control de versiones tiene su propio ajuste. Los generadores de texto de Proveedores también aparecen aquí.",
   "539e8eba01e1978b": "Restablecer el modelo de generación de texto al valor predeterminado",
@@ -21343,7 +21534,6 @@
   "13d2d7e9926534f2": "Could not update launch at login",
   "4bfdb06c082b4465": "Failed to update startup registration.",
   "6f55457795c3def8": "Power & Startup",
-  "447469e016646ce9": "Tray sleep mode",
   "7577dc85ea8d5228": "Choose whether closing to the system tray keeps the window paused for instant reopen or unloads the WebView to minimize memory.",
   "7f7c5cb01cca8802": "Unload WebView (Ultra-low RAM ~95–135 MB)",
   "107d65dd8fb465a8": "Descargar automáticamente tras 3 min en la bandeja",
@@ -21385,13 +21575,9 @@
   "54139af0114a2729": "Rojo y verde (predeterminado)",
   "8d4a851d370639e4": "Azul y naranja",
   "b1d7c1ea891b7db5": "Expandidos",
-  "6dcf585837a9d861": "Contraídos",
   "126a28a1ad4b2d57": "Conecta un entorno para elegir su modelo de generación de texto.",
   "5fe5a45199fa9c07": "No hay proveedores de generación de texto disponibles.",
   "99ceba64591c9257": "Ver diagnóstico",
-  "0e4510b0e45fc68f": "Pause (Recommended, instant reopen)",
-  "725bde48c34c29f1": "Descargar automáticamente tras 3 min en la bandeja",
-  "4327f5c259cf1ce6": "Unload WebView (Ultra-low RAM ~95–135 MB)",
   "66647e8c8123a51f": "Ver política",
   "6d59e1e516e53d17": "Ver licencias",
   "717fd012104018c8": "Archivado",
@@ -23393,6 +23579,7 @@
   "bc8eac5a8919c85d": "Mantenimiento",
   "65be55ab7a5695a0": "Experimentos",
   "b9048fe222bb7936": "Acerca de",
+  "c9fdb65e43b1029c": "Voz",
   "b9bb3d505fb6423f": "Versiones e issues",
   "b5833e5aa46f8faa": "Compartir y acceso",
   "7d8874beb4af0268": "Agentes y modelos",
@@ -23401,11 +23588,11 @@
   "216f07544e8fcfd2": "Voz y captura",
   "b9ffed6cd6a28aed": ["Cuentas y token de ", ["label"]],
   "867dca6444e71536": ["Credenciales de ", ["label"]],
-  "02c2801b9dccd002": "cualquier archivos locales cambios sin commit archivos con seguimiento editados ignorados env salida de compilación limpieza",
+  "59dd74f99b5646d1": "any local files uncommitted changes edited tracked files ignored env build output cleanup separate branch copy separate branch copies",
   "12c1de79bb31a6e0": "almacenamiento limpieza ejecutar ahora resultados informe eliminados conservados fallidos",
   "97338960aeefa5d8": "Limpieza de worktrees",
-  "28bd74dbcf420b82": "disco almacenamiento eliminar automáticamente eliminados archivados hilos antiguos inactivos fusionados resueltos sin cambios worktrees retención días proyecto heredar desactivado personalizado",
-  "f144f369ccedfeb3": "worktree ubicación carpeta directorio ruta unidad disco externo",
+  "0dcd17e2cd175933": "disk storage automatic delete deleted archived threads old inactive merged settled done unchanged worktrees separate branch copy separate branch copies retention days project inherit off custom",
+  "64146e11c8a80030": "worktree location separate branch copy separate branch copies folder directory path drive external disk",
   "4bd0a9f2670abf4d": "disco almacenamiento eliminar artefactos antiguos del navegador capturas de pantalla registros rotados limpieza retención",
   "86ec9e3898be8799": "Valores predeterminados y anulaciones del proyecto",
   "f16215f14985b810": "modelo espacio de trabajo entornos proyectos herencia checkout",
@@ -23431,7 +23618,7 @@
   "43641551d79f7e37": "ancho ancho completo en línea página renderizar gráfico panel artefacto centrado",
   "817c75fd131771b6": "personalizar mostrar ocultar panel tarjeta entorno editor scripts rama pull request git cambios servidores automatizaciones linaje uso límites 5 horas semanal cuota tokens ventana de contexto",
   "5b0e2687bc15a535": "Filas de hilos de la barra lateral",
-  "b5c67211f1634ede": "personalizar diseño barra lateral hilo fila tarjeta línea rama worktree entorno máquina proyecto pull request incidencias terminales agentes ocultar mover",
+  "42fe667193c5680a": "customize layout sidebar thread row card line branch worktree separate branch copy environment machine project pull request issues terminals agents hide move",
   "a9c3ac6e1ee4a822": "esfuerzo de razonamiento pensamiento barras gráfico palabra etiqueta nivel cuadro mensaje compositor",
   "d588ba32a73e7116": "latex tex katex ecuaciones fórmulas markdown",
   "083607c9731cf2e5": "dev nightly latest canal ilustración píldora etiqueta ocultar ninguno",
@@ -23460,7 +23647,7 @@
   "7e4e0b984dd8e00d": "beta tab autocompletar predecir siguiente mensaje claude codex texto fantasma",
   "6c09c8eca7fa5da8": "Hosts de dispositivos Simlock (alfa)",
   "f64cfb78d6194173": "beta alfa simlock callstack simulador emulador ios android grupo préstamo gateway",
-  "53893f6abff70b43": "beta worktree rápido checkout clonar apfs copy-on-write caché macos velocidad",
+  "0d6d4b8ab721021a": "beta fast worktree checkout separate branch copy clone apfs copy-on-write cache macos speed",
   "7980d0b2268783f3": "enviar audio del micrófono dictado destino voz habla stt transcripción entorno máquina consentimiento privacidad nube OpenAI Grok OpenRouter",
   "3645943f4c91d7ff": "micrófono entrada audio dispositivo orden prioridad preferido",
   "a2fbf8687257120c": "voz habla teclado atajo mantener alternar automático",
@@ -23479,11 +23666,11 @@
   "52acf53fb73c5091": "probar micrófono audio reproducción loopback grabar nivel de entrada",
   "5d7351a5d05c8872": "Probar modelo",
   "4ee4305040332225": "probar voz habla modelo transcripción reconocimiento",
-  "6038bf222888a552": "barra lateral inactividad días sin actividad automáticamente",
-  "94f4f71d712505e4": "claude contexto compactación inactivo caché tokens uso resumen reanudar",
-  "3792d438dd71b999": "pull request fusionar cerrada automáticamente barra lateral",
-  "6481013eafb34fdb": "pull request inactividad resolución automática fusionar cerrar barra lateral",
-  "f1c5283ef348ebb4": "hilo tiempo de espera actividad barra lateral",
+  "0a080bbe90fe17e9": "auto-settle settled sidebar inactivity days no activity automatically",
+  "acf89ffa8023934c": "claude context compaction idle cache tokens usage summary resume context rot context getting full clean handoff continue in fresh thread",
+  "18ca9678fb300096": "auto-settle settled pull request merge closed automatically sidebar",
+  "0ddf35ba9d12ca04": "auto-settle settled thread timeout activity sidebar",
+  "fb8204fea5cde55c": "pull request inactivity auto-settle settled done merge close sidebar",
   "06fc34ffaa476b64": "notificación sonido alerta finalización respuesta aprobación escritorio",
   "e53926e46882fb86": "notificación aviso emergente finalización respuesta aprobación error",
   "5ac8ffe5a0115823": "locale traducción english inglés deutsch alemán español spanish français francés português portugués brasil brasileño chino 中文 japonés 日本語 coreano 한국어 ruso русский sueco swedish svenska sprache idioma langue 语言 言語 언어 язык",
@@ -23502,11 +23689,11 @@
   "e53f6cbec5550e10": "reanudar en ejecución activo interrumpido trabajo reiniciar máquina fallo actualización de escritorio automáticamente",
   "613eaeb9848690c9": "caffeinate reposo evitar mantener activo energía portátil tapa inhibir",
   "97da9f198299a802": "equilibrado rendimiento ahorro de batería avanzado git fetch proveedor estado actualizar host energía monitor inactivo política",
-  "2daed4667c7dad3b": "espacio de trabajo predeterminado modo borrador local worktree",
+  "af296bee8a78e553": "default workspace mode draft local worktree separate branch copy",
   "bc2c491bd598d957": "Submódulos",
-  "8eebb69fcd317398": "git submódulo init recursivo nivel superior ninguno worktree orbis.json",
+  "f5560d4463124332": "git submodule init recursive top-level none worktree separate branch copy t3.json",
   "1e665270ce85b8a5": "Iniciar desde el remoto",
-  "67470327cb21eb7f": "worktrees nuevos empiezan remoto origin última rama obtenida local",
+  "7876f1116e061c02": "new worktrees separate branch copy separate branch copies start remote origin latest fetched branch local",
   "00c6864b8b2efc98": "Añadir proyecto empieza en",
   "c7b97f0636ba5228": "directorio base carpeta explorador ruta inicio",
   "3328b44c964ef58d": "ghq clonar destino host propietario repositorio raíz estructura",
@@ -23542,17 +23729,19 @@
   "5adabd515ad931c3": "fuentes de uso CLIProxyAPI proxy de CLI hub cuota suscripción límites gestión clave añadir quitar",
   "9064800223f7e641": "Generadores de texto",
   "4789486105d5b4aa": "modelo api clave de api openai openrouter anthropic ollama lm studio endpoint personalizado url base títulos de hilos mensajes de commit",
-  "baefac779dffd842": "subagents team custom roles architect coder reviewer researcher tester model selection orchestrator",
-  "d5920fb100dda6d4": "Agent setup wizard",
-  "df90e0ae95ce9907": "harness setup wizard starter team onboarding preset packs",
-  "f59d6f2b06cb8d2e": "harness packs import export team bundle roles",
+  "de6368c245815830": "subagents team custom roles architect coder reviewer researcher tester model selection orchestrator worktree separate branch copy",
+  "516d3bd1d23cf67e": "Safety & check presets",
+  "4725e3c505fc90bf": "harness quick setup agent setup wizard starter team onboarding preset packs",
+  "a29ccc36db2e9b09": "harness packs starter packs import export team bundle roles",
+  "da4a1061714990fc": "Project checks",
   "129f50e15a5b4d0b": "verification gates guardrails check commands tests lint http assertion visual diff",
-  "77d9b51fdd18af24": "autonomy policy guardrails deny command patterns ask patterns restrict workspace writes block private network http",
+  "24482d862578a57c": "Permissions & guardrails",
+  "f7390dc29c335139": "autonomy policy guardrails permissions deny command patterns ask patterns restrict workspace writes block private network http",
   "e6c7ed71cfea9ec4": "Remote approval gateway",
   "701c559ff6508331": "remote gateways approval webhook ntfy discord slack high risk permissions",
   "41dd9e9e31195c86": "remote gateways pair channel whatsapp telegram discord slack qr code bot messaging notifications delivery",
   "61b2040a2d273422": "obsidian vault project memory instruction files recall self improve proposals",
-  "280de2779120abfb": "task backlog overnight queue priority worktree background tasks",
+  "b2c63f85f03a7907": "task backlog overnight queue priority worktree separate branch copy background tasks",
   "bab2eac5dd09441e": "task backlog event hooks ci failed review requested merged issue assigned trigger",
   "ba742ef27be1950e": "Intervalo de comprobación de estado",
   "17705d2a5c2f4986": "actualizar disponibilidad versiones estado de autenticación modelos sondeos en segundo plano segundos desactivado",
@@ -23580,7 +23769,7 @@
   "c3b53d05717c10dd": "Control de versiones",
   "21eb8942d936fa12": "Intervalo de git fetch",
   "ae890328c0aa7f00": "automático remoto rama actualizar segundo plano credenciales llaves de seguridad segundos desactivado",
-  "da27e07cec27dd20": "estático semántico prefijo prompt personalizado instrucciones feat fix refactor chore",
+  "83b6c304af23d9cd": "worktree separate branch copy static semantic prefix custom prompt instructions feat fix refactor chore",
   "52956114bc9bcded": "repositorio convenciones conventional commits instrucciones personalizadas mensajes de commit cambio pr pull request merge request títulos descripciones cuerpo estilo prompt escribir el mío",
   "d94420806147a40b": "repositorio pr pull request merge request solicitud de cambios descripción estructura",
   "415cc4ee0699084f": "anular commit generado solicitud de cambios pr títulos descripciones rama marcador",
@@ -23588,7 +23777,7 @@
   "6dcb9d27a381bc78": "pull request pr revisión guiada guía recorrido beta experimental",
   "e8e2f9a0ecbe0493": "pull request pr revisión guiada guía resumen mantenedor",
   "2188f8c4a49df39f": "pull request pr revisión guiada guía preferencias gusto prompt personalizado",
-  "461a015c5a76d153": "comandos scripts configuración ejecutar servidor de desarrollo checkout worktree orbis.json importar",
+  "2cc81d2db6b613ea": "commands scripts setup run dev server checkout worktree separate branch copy t3.json import",
   "fa837fdbe5649031": "carpetas seguidas multi repo espacio de trabajo code-workspace volver a escanear añadir carpeta",
   "56530cce23d87a06": "Icono del entorno",
   "1101a5eddb2993e3": "máquina glifo barra lateral mac mini studio portátil escritorio servidor nube vm",
@@ -23699,6 +23888,8 @@
   "2fbd421139ce3c29": "Atrás",
   "c4828c33d09ed09c": "Adelante",
   "2f6d9cc933b1c1a2": "Inicio de Orbis",
+  "5391def2909b10de": "Open on phone",
+  "06abf372e9160e87": "Phone install option",
   "55f6d36d28fc2b3a": [["count"], " requieren entrada"],
   "96530250d4cec085": [
     "Automations · ",
@@ -23713,6 +23904,9 @@
   ],
   "b1b6544a2908aef6": "Issues",
   "883cb1fd1467ce6f": "Uso",
+  "2a3bf3f3e6778e49": "Web App",
+  "d9a640b082ad4104": "Android APK",
+  "e1406ba400bc363e": "Pairing & network settings",
   "aba2fe3ecdb4e1ed": [
     [
       "count",
@@ -24581,16 +24775,6 @@
   "748868c96e771b99": "Selecciona un entorno para ver los límites.",
   "9f69134e21a5865e": "Selecciona un entorno para ver el uso.",
   "451292eabe8e5d5a": [["environment"], ": ", ["error"]],
-  "fb8d1b27c581abb5": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["formatted"], " sesión"],
-        "other": [["formatted"], " sesiones"]
-      }
-    ]
-  ],
   "d818fe0e2e529c56": "Estimación de API",
   "5966626a3cd05f14": "Detalles del uso sin precio",
   "a9f93d88f46da966": [
@@ -24759,7 +24943,6 @@
   "631fe60a3ad238ed": "Escuchando…",
   "6be465e31582e1f2": "Voz no disponible",
   "9d09a11ff4697af5": "Expandir",
-  "115c69de3202f664": "Abrir",
   "89d0dee718013e69": "Pausar micrófono",
   "508edd5e741cd801": "Empezar a escuchar",
   "c1665da428dd50e3": "Activar voz de Orbis",

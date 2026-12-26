@@ -345,6 +345,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.serverEmailGatewayDraftCreate]: "server",
   [WS_METHODS.serverEmailGatewayDraftApproveSend]: "server",
   [WS_METHODS.serverEmailGatewayDraftDismiss]: "server",
+  [WS_METHODS.usageFleetAggregate]: "server",
+  [WS_METHODS.workspaceSuggestChecks]: "workspace",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 const RPC_SPAN_PREFIX = "ws.rpc";

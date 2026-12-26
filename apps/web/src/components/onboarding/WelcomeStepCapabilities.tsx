@@ -9,7 +9,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { T, useGT } from "gt-react";
 import { BookOpenIcon, FeatherIcon, FolderIcon, MicIcon, MonitorIcon } from "lucide-react";
 
-import { isTauri } from "~/env";
 import { useMergedSettings } from "~/hooks/useSettings";
 import { readLocalApi } from "~/localApi";
 import { cn } from "~/lib/utils";
@@ -33,11 +32,6 @@ function getOnboardingTauriPowerBridge(): TauriPowerBridge | undefined {
     .__ORBIS_TAURI_POWER__;
 }
 
-function hasDesktopVoiceOnboardingBridge(): boolean {
-  if (typeof window === "undefined") return false;
-  return isTauri || typeof window.desktopBridge?.getVoiceSettings === "function";
-}
-
 export interface CapabilitiesSelection {
   readonly alwaysOnVoice: boolean;
   readonly stayLightInBackground: boolean;
@@ -50,11 +44,11 @@ export function createDefaultCapabilities(
   serverSettings: ServerSettings | null,
 ): CapabilitiesSelection {
   const hasPowerBridge = typeof getOnboardingTauriPowerBridge()?.getPowerSettings === "function";
-  const isDesktopVoice = hasDesktopVoiceOnboardingBridge();
   const existingVaultPath = serverSettings?.projectMemory.obsidianVaultPath ?? "";
   const hasObsidianVault = existingVaultPath.trim().length > 0;
   return {
-    alwaysOnVoice: serverSettings?.orbisVoice.alwaysOnWakeWord ?? isDesktopVoice,
+    // Wake-word listening starts off by default so first-time coding users opt in deliberately.
+    alwaysOnVoice: serverSettings?.orbisVoice.alwaysOnWakeWord ?? false,
     stayLightInBackground: hasPowerBridge,
     saveNotesToObsidian: hasObsidianVault,
     obsidianVaultPath: existingVaultPath,
@@ -239,11 +233,9 @@ export function WelcomeStepCapabilities({
           </T>
         }
         badge={
-          hasDesktopVoiceOnboardingBridge() ? (
-            <Badge variant="secondary" size="sm">
-              <T>Recommended</T>
-            </Badge>
-          ) : null
+          <Badge variant="outline" size="sm">
+            <T>Optional</T>
+          </Badge>
         }
         checked={selection.alwaysOnVoice}
         disabled={disabled}

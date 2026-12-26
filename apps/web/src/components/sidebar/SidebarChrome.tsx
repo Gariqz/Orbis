@@ -3,16 +3,23 @@ import {
   ArrowRightIcon,
   CalendarClockIcon,
   ChartNoAxesColumnIcon,
+  CheckIcon,
+  CopyIcon,
+  ExternalLinkIcon,
   KanbanIcon,
+  QrCodeIcon,
   SettingsIcon,
+  SmartphoneIcon,
 } from "lucide-react";
 import { deriveMissionControlFleetCounts } from "@t3tools/client-runtime/state/mission-control";
 import type { ReactNode } from "react";
-import { part, plural, T, useGT } from "gt-react";
-import { memo } from "react";
+import { msg, part, plural, T, useGT, useMessages } from "gt-react";
+import { memo, useState } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
+import { MOBILE_APP_URL } from "../../branding";
+import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { shortcutLabelForCommand } from "../../keybindings";
 import {
@@ -35,8 +42,11 @@ import {
   SidebarStageBackdrop,
   useEnvironmentStageLabel,
 } from "../SidebarStageBackdrop";
+import { AndroidIcon } from "../Icons";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Popover, PopoverClose, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
+import { QRCodeSvg } from "../ui/qr-code";
 import {
   SidebarFooter,
   SidebarMenu,
@@ -45,6 +55,7 @@ import {
   SidebarTrigger,
   useSidebarMobile,
 } from "../ui/sidebar";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
 import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
@@ -235,6 +246,122 @@ function SidebarUtilityItem({
         }
         label={tooltip ?? label}
       />
+    </SidebarMenuItem>
+  );
+}
+
+type PhoneQrTargetKind = "pwa" | "apk";
+
+function SidebarPhoneQrItem({ onOpenSettings }: { onOpenSettings: () => void }) {
+  const gt = useGT();
+  const m = useMessages();
+  const [targetKind, setTargetKind] = useState<PhoneQrTargetKind>("pwa");
+  const { copyToClipboard, isCopied } = useCopyToClipboard();
+
+  const pwaUrl =
+    typeof window !== "undefined" &&
+    (window.location.protocol === "http:" || window.location.protocol === "https:")
+      ? window.location.origin
+      : MOBILE_APP_URL;
+
+  const targets = {
+    pwa: {
+      title: msg("Instant QR PWA"),
+      hint: msg("Scan with your phone camera, then Add to Home Screen."),
+      actionLabel: msg("Open Web App"),
+      qrTitle: msg("Orbis PWA link"),
+      url: pwaUrl,
+    },
+    apk: {
+      title: msg("Android APK"),
+      hint: msg("Scan to download the latest Orbis Android APK from GitHub Releases."),
+      actionLabel: msg("Open Releases"),
+      qrTitle: msg("Orbis Android APK link"),
+      url: MOBILE_APP_URL,
+    },
+  } as const;
+
+  const activeTarget = targets[targetKind];
+
+  return (
+    <SidebarMenuItem className="shrink-0">
+      <Popover>
+        <SharedTooltipTrigger
+          render={
+            <PopoverTrigger
+              render={
+                <SidebarMenuButton aria-label={gt`Open on phone`} size="icon">
+                  <SmartphoneIcon />
+                </SidebarMenuButton>
+              }
+            />
+          }
+          label={gt`Open on phone`}
+        />
+        <PopoverPopup side="top" align="start" width="sm">
+          <div className="flex flex-col items-center gap-3">
+            <PopoverTitle>{gt`Open on phone`}</PopoverTitle>
+            <ToggleGroup
+              aria-label={gt`Phone install option`}
+              variant="segmented"
+              value={[targetKind]}
+              onValueChange={(value) => {
+                const next = value[0];
+                if (next === "pwa" || next === "apk") {
+                  setTargetKind(next);
+                }
+              }}
+            >
+              <Toggle size="compact" value="pwa">
+                <QrCodeIcon className="size-3.5" aria-hidden />
+                <T>Web App</T>
+              </Toggle>
+              <Toggle size="compact" value="apk">
+                <AndroidIcon className="size-3.5" aria-hidden />
+                <T>Android APK</T>
+              </Toggle>
+            </ToggleGroup>
+            <div className="rounded-lg bg-white p-1.5 shadow-xs">
+              <QRCodeSvg
+                value={activeTarget.url}
+                size={136}
+                level="M"
+                marginSize={1}
+                title={m(activeTarget.qrTitle)}
+              />
+            </div>
+            <p className="text-center text-xs leading-relaxed text-muted-foreground">
+              {m(activeTarget.hint)}
+            </p>
+            <div className="flex w-full items-center justify-center gap-2">
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => copyToClipboard(activeTarget.url)}
+              >
+                {isCopied ? <CheckIcon aria-hidden /> : <CopyIcon aria-hidden />}
+                <span>{isCopied ? <T>Copied</T> : <T>Copy link</T>}</span>
+              </Button>
+              <Button
+                size="xs"
+                variant="outline"
+                render={<a href={activeTarget.url} target="_blank" rel="noreferrer noopener" />}
+              >
+                <ExternalLinkIcon aria-hidden />
+                <span>{m(activeTarget.actionLabel)}</span>
+              </Button>
+            </div>
+            <PopoverClose
+              render={
+                <Button type="button" size="xs" variant="ghost-muted" onClick={onOpenSettings} />
+              }
+            >
+              <T>Pairing &amp; network settings</T>
+            </PopoverClose>
+          </div>
+        </PopoverPopup>
+      </Popover>
     </SidebarMenuItem>
   );
 }
@@ -432,6 +559,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             label={gt`Usage`}
             onClick={handleUsageClick}
           />
+          <SidebarPhoneQrItem onOpenSettings={handleSettingsClick} />
         </>
       )}
       <SidebarThreadUndoNotice />

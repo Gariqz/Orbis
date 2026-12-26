@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   deriveMissionControlBoard,
@@ -22,6 +23,7 @@ import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/threa
 import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
 import {
   AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   resolveEnvironmentMachineKind,
   type EnvironmentId,
   type RuntimeRequestId,
@@ -32,17 +34,20 @@ import { part, plural, T, useGT, useLocale, useMessages } from "gt-react";
 import {
   CheckIcon,
   Columns3Icon,
+  ExternalLinkIcon,
   FileDiffIcon,
   FolderGit2Icon,
   GitBranchIcon,
+  GitCommitIcon,
   KanbanIcon,
   SearchIcon,
 } from "lucide-react";
 import { useState } from "react";
 
+import { useOpenLink } from "../browser/useOpenLink";
 import { isElectron } from "../env";
 import { useNowMinute } from "../hooks/useNowMinute";
-import { cn } from "../lib/utils";
+import { cn, randomUUID } from "../lib/utils";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { useRightPanelStore } from "../rightPanelStore";
 import {
@@ -55,6 +60,7 @@ import { useEnvironmentMachines, useEnvironments } from "../state/environments";
 import { useLinkedThreadPullRequestSummary } from "../state/pullRequests";
 import { useEnvironmentQuery } from "../state/query";
 import { useEnvironmentScope } from "../state/session";
+import { useGitStackedAction } from "../state/sourceControlActions";
 import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { vcsEnvironment } from "../state/vcs";
@@ -68,7 +74,8 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "./
 import { Input } from "./ui/input";
 import { ScrollArea } from "./ui/scroll-area";
 import { SidebarInset } from "./ui/sidebar";
-import { toastManager } from "./ui/toast";
+import { Spinner } from "./ui/spinner";
+import { stackedThreadToast, toastManager } from "./ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "./ui/toggle-group";
 import {
   WorkspaceBreadcrumb,
@@ -527,11 +534,25 @@ function MissionControlCardItem({
   const messages = useMessages();
   const navigate = useNavigate();
   const [respondingRequestId, setRespondingRequestId] = useState<RuntimeRequestId | null>(null);
+  const [pendingPrAction, setPendingPrAction] = useState<"commit_push_pr" | "create_pr" | null>(
+    null,
+  );
 
   const canOperate = useEnvironmentScope(baseCard.environmentId, AuthOrchestrationOperateScope);
+  const canReadOrchestration = useEnvironmentScope(
+    baseCard.environmentId,
+    AuthOrchestrationReadScope,
+  );
+  const canWriteSourceControl = useAtomValue(
+    vcsEnvironment.pull.permissionAtom(baseCard.environmentId),
+  );
   const respondToApproval = useOrchestrationCommand(threadEnvironment.respondToApproval, {
     reportFailure: false,
   });
+  const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
+    reportFailure: false,
+  });
+  const openLink = useOpenLink(baseCard.threadRef);
 
   const currentPrLink = resolveThreadCurrentPullRequestLink(baseCard.thread.pullRequests);
   const pullRequestSummary = useLinkedThreadPullRequestSummary(
@@ -541,6 +562,10 @@ function MissionControlCardItem({
   );
 
   const gitCwd = baseCard.worktreePath ?? project?.workspaceRoot ?? null;
+  const gitStackedAction = useGitStackedAction({
+    environmentId: baseCard.environmentId,
+    cwd: gitCwd,
+  });
   const gitStatusQuery = useEnvironmentQuery(
     gitCwd !== null && (baseCard.branch !== null || baseCard.worktreePath !== null)
       ? vcsEnvironment.status({
@@ -598,6 +623,83 @@ function MissionControlCardItem({
     });
   };
 
+  const gitStatus = gitStatusQuery.data ?? null;
+  const canRunPrStackedAction =
+    canWriteSourceControl && canReadOrchestration && gitStackedAction.isAllowed;
+  const isPrActionPending = pendingPrAction !== null || gitStackedAction.isPending;
+
+  const handleRunPrAction = async (action: "commit_push_pr" | "create_pr") => {
+    if (!canRunPrStackedAction || isPrActionPending || !gitStatus) return;
+    setPendingPrAction(action);
+    const result = await gitStackedAction.run({
+      actionId: randomUUID(),
+      action,
+      ...(action === "commit_push_pr" && gitStatus.isDefaultRef ? { featureBranch: true } : {}),
+      ...(gitStatus.refName ? { expectedBranch: gitStatus.refName } : {}),
+      threadId: card.threadRef.threadId,
+      projectId: card.projectId,
+    });
+    setPendingPrAction(null);
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title:
+              action === "commit_push_pr"
+                ? gt`Could not commit and open PR`
+                : gt`Could not open PR`,
+            description:
+              error instanceof Error
+                ? (thrownErrorMessage(error, messages) ?? error.message)
+                : gt`Failed to complete source control action.`,
+            data: { threadRef: card.threadRef },
+          }),
+        );
+      }
+      return;
+    }
+    if (result.value.branch.status === "created" && result.value.branch.name && canOperate) {
+      void updateThreadMetadata({
+        environmentId: card.environmentId,
+        input: {
+          threadId: card.threadRef.threadId,
+          branch: result.value.branch.name,
+          ...(gitStatus.refName !== null ? { expectedBranch: gitStatus.refName } : {}),
+        },
+      });
+    }
+    void gitStatusQuery.refresh();
+    toastManager.add(
+      stackedThreadToast({
+        type: "success",
+        title:
+          result.value.pr.status === "created" ? gt`Pull request opened` : result.value.toast.title,
+        description: result.value.pr.url ?? result.value.toast.description ?? undefined,
+        data: { threadRef: card.threadRef },
+      }),
+    );
+  };
+
+  const handleOpenExistingPr = async (url: string) => {
+    try {
+      await openLink(url);
+    } catch (error) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Could not open pull request`,
+          description:
+            error instanceof Error
+              ? (thrownErrorMessage(error, messages) ?? error.message)
+              : gt`Failed to open pull request link.`,
+          data: { threadRef: card.threadRef },
+        }),
+      );
+    }
+  };
+
   const handleApprove = async () => {
     if (approvalRequestId === null || !canOperate || !canApproveLive || isApproving) return;
     setRespondingRequestId(approvalRequestId);
@@ -633,11 +735,47 @@ function MissionControlCardItem({
     card.elapsedMs !== null
       ? formatWorkingDurationLabel(card.elapsedMs, messages)
       : formatRelativeTimeLabel(card.updatedAt, nowMs, messages);
-  const showOpenReview =
+  const isActionableReviewOrMergeLane =
+    card.lane === "ready_to_merge" || card.lane === "needs_review";
+  const existingPrUrl = gitStatus?.pr?.url ?? card.pullRequestUrl;
+  const hasOpenPr =
+    gitStatus?.pr?.state === "open" ||
+    (card.pullRequestUrl !== null &&
+      card.pullRequestState !== "closed" &&
+      card.pullRequestState !== "merged");
+  const canCommitAndOpenPr =
+    isActionableReviewOrMergeLane &&
+    gitStatus !== null &&
+    gitStatus.isRepo &&
+    gitStatus.hasWorkingTreeChanges &&
+    !hasOpenPr &&
+    gitStatus.refName !== null &&
+    gitStatus.hasPrimaryRemote &&
+    gitStatus.behindCount === 0;
+  const canCreatePr =
+    isActionableReviewOrMergeLane &&
+    gitStatus !== null &&
+    gitStatus.isRepo &&
+    !gitStatus.hasWorkingTreeChanges &&
+    !hasOpenPr &&
+    gitStatus.refName !== null &&
+    !gitStatus.isDefaultRef &&
+    gitStatus.hasPrimaryRemote &&
+    gitStatus.behindCount === 0 &&
+    (gitStatus.aheadOfDefaultCount ?? gitStatus.aheadCount) > 0;
+  const showOpenPrButton =
+    isActionableReviewOrMergeLane && !canCommitAndOpenPr && (canCreatePr || existingPrUrl !== null);
+  const showReviewDiff =
     card.lane === "needs_review" ||
-    card.lane === "ready_to_merge" ||
-    card.hasDiff ||
-    card.pullRequestUrl !== null;
+    (card.lane === "ready_to_merge" && (card.hasDiff || existingPrUrl !== null));
+  const showOpenReviewFallback =
+    !isActionableReviewOrMergeLane && (card.hasDiff || card.pullRequestUrl !== null);
+  const hasPrimaryLaneAction =
+    approvalRequestId !== null ||
+    canCommitAndOpenPr ||
+    showOpenPrButton ||
+    showReviewDiff ||
+    showOpenReviewFallback;
 
   return (
     <article
@@ -724,7 +862,67 @@ function MissionControlCardItem({
             <span>{isApproving ? gt`Approving…` : gt`Approve`}</span>
           </Button>
         ) : null}
-        {showOpenReview ? (
+        {canCommitAndOpenPr ? (
+          <Button
+            size="xs"
+            variant="default"
+            disabled={!canRunPrStackedAction || isPrActionPending}
+            onClick={() => void handleRunPrAction("commit_push_pr")}
+          >
+            {pendingPrAction === "commit_push_pr" ? (
+              <Spinner size="sm" aria-hidden />
+            ) : (
+              <GitCommitIcon aria-hidden />
+            )}
+            <span>
+              {pendingPrAction === "commit_push_pr" ? (
+                <T>Committing &amp; opening PR…</T>
+              ) : (
+                <T>Commit &amp; Open PR</T>
+              )}
+            </span>
+          </Button>
+        ) : null}
+        {showOpenPrButton ? (
+          <Button
+            size="xs"
+            variant={card.lane === "ready_to_merge" || canCreatePr ? "default" : "outline"}
+            disabled={canCreatePr && (!canRunPrStackedAction || isPrActionPending)}
+            onClick={() => {
+              if (existingPrUrl !== null) {
+                void handleOpenExistingPr(existingPrUrl);
+              } else {
+                void handleRunPrAction("create_pr");
+              }
+            }}
+          >
+            {pendingPrAction === "create_pr" ? (
+              <Spinner size="sm" aria-hidden />
+            ) : existingPrUrl !== null ? (
+              <ExternalLinkIcon aria-hidden />
+            ) : (
+              <PullRequestGlyph.pullRequest aria-hidden />
+            )}
+            <span>{pendingPrAction === "create_pr" ? <T>Opening PR…</T> : <T>Open PR</T>}</span>
+          </Button>
+        ) : null}
+        {showReviewDiff ? (
+          <Button
+            size="xs"
+            variant={
+              card.lane === "needs_review" && !canCommitAndOpenPr && !canCreatePr
+                ? "default"
+                : "outline"
+            }
+            onClick={openReview}
+          >
+            <FileDiffIcon aria-hidden />
+            <span>
+              <T>Review Diff</T>
+            </span>
+          </Button>
+        ) : null}
+        {showOpenReviewFallback ? (
           <Button size="xs" variant="outline" onClick={openReview}>
             <FileDiffIcon aria-hidden />
             <span>
@@ -732,11 +930,7 @@ function MissionControlCardItem({
             </span>
           </Button>
         ) : null}
-        <Button
-          size="xs"
-          variant={approvalRequestId === null && !showOpenReview ? "outline" : "ghost"}
-          onClick={openThread}
-        >
+        <Button size="xs" variant={hasPrimaryLaneAction ? "ghost" : "outline"} onClick={openThread}>
           <span>
             <T>Open Thread</T>
           </span>

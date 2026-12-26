@@ -69,6 +69,7 @@ import {
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import type { ServerProviderDraft } from "@t3tools/provider-core/server/snapshotProbe";
 import {
+  pruneAntigravityGeneratedArtifacts,
   removeAntigravitySessionFiles,
   retireAntigravityRuntimeTempDirs,
 } from "../acp/AntigravitySessionFiles.ts";
@@ -281,6 +282,12 @@ export const AntigravityDriver: ProviderDriver<
       );
       yield* Effect.forkScoped(removeRetired);
     }
+    yield* Effect.forkScoped(
+      pruneAntigravityGeneratedArtifacts(profileDirectory).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+      ),
+    );
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: DRIVER,
       instanceId,

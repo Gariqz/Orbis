@@ -150,7 +150,14 @@ if [[ -f "$DB_PATH" ]]; then
   TIMESTAMP="$(date +%Y%m%d-%H%M%S)"
   DB_BACKUP="${DB_PATH}.bak.${TIMESTAMP}"
   log "Backing up state database to ${DB_BACKUP}..."
-  cp -p "$DB_PATH" "$DB_BACKUP"
+  ESCAPED_DB_BACKUP="${DB_BACKUP//\\/\\\\}"
+  ESCAPED_DB_BACKUP="${ESCAPED_DB_BACKUP//\"/\\\"}"
+  if ! command -v sqlite3 >/dev/null 2>&1 || ! sqlite3 "$DB_PATH" ".backup \"${ESCAPED_DB_BACKUP}\"" >/dev/null 2>&1; then
+    cp -p "$DB_PATH" "$DB_BACKUP"
+  fi
+  (ls -1t "${DB_PATH}".bak.20* 2>/dev/null || true) | tail -n +3 | while IFS= read -r old_backup; do
+    [[ -n "$old_backup" ]] && rm -f "$old_backup"
+  done
 fi
 
 log "Mounting ${DMG_NAME}..."

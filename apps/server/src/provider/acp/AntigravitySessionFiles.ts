@@ -2,8 +2,10 @@
 import * as NodeSqlite from "node:sqlite";
 import * as NodeURL from "node:url";
 
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
@@ -198,4 +200,80 @@ export const retireAntigravityRuntimeTempDirs = Effect.fn("retireAntigravityRunt
     );
   },
   Effect.catch(() => warnRuntimeTempLeftovers.pipe(Effect.as(Effect.void))),
+);
+
+const DEFAULT_GENERATED_ARTIFACT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+const statMtimeMs = Effect.fnUntraced(function* (fs: FileSystem.FileSystem, targetPath: string) {
+  const info = yield* fs.stat(targetPath).pipe(Effect.orElseSucceed(() => undefined));
+  if (info === undefined) return undefined;
+  return Option.getOrUndefined(info.mtime)?.getTime();
+});
+
+/**
+ * Prunes bulky generated logs/step outputs from stale Antigravity sessions and old ACP log files
+ * while preserving session databases, transcripts, media, annotations, and scratch directories.
+ */
+export const pruneAntigravityGeneratedArtifacts = Effect.fn("pruneAntigravityGeneratedArtifacts")(
+  function* (
+    profileDirectory: string,
+    options?: { readonly maxAgeMs?: number; readonly nowMs?: number },
+  ) {
+    const maxAgeMs = options?.maxAgeMs ?? DEFAULT_GENERATED_ARTIFACT_MAX_AGE_MS;
+    const nowMs = options?.nowMs ?? (yield* Clock.currentTimeMillis);
+    const cutoffMs = nowMs - maxAgeMs;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const acpDirectory = path.join(profileDirectory, "antigravity-acp");
+
+    const brainDir = path.join(acpDirectory, "brain");
+    const brainEntries = yield* fs.readDirectory(brainDir).pipe(Effect.orElseSucceed(() => []));
+    for (const entry of brainEntries) {
+      if (!isNativeSessionId(entry)) continue;
+      const sessionDir = path.join(brainDir, entry);
+      const generatedDir = path.join(sessionDir, ".system_generated");
+
+      let newestMtimeMs: number | undefined;
+      for (const candidate of [
+        sessionDir,
+        generatedDir,
+        path.join(generatedDir, "logs", "transcript.jsonl"),
+        path.join(generatedDir, "logs", "transcript_full.jsonl"),
+      ]) {
+        const mtimeMs = yield* statMtimeMs(fs, candidate);
+        if (mtimeMs !== undefined && (newestMtimeMs === undefined || mtimeMs > newestMtimeMs)) {
+          newestMtimeMs = mtimeMs;
+        }
+      }
+
+      if (newestMtimeMs === undefined || newestMtimeMs >= cutoffMs) {
+        continue;
+      }
+
+      yield* fs.remove(path.join(generatedDir, "tasks"), { recursive: true, force: true });
+
+      const stepsDir = path.join(generatedDir, "steps");
+      const stepEntries = yield* fs.readDirectory(stepsDir).pipe(Effect.orElseSucceed(() => []));
+      for (const stepEntry of stepEntries) {
+        const stepPath = path.join(stepsDir, stepEntry);
+        const stepInfo = yield* fs.stat(stepPath).pipe(Effect.orElseSucceed(() => undefined));
+        if (stepInfo?.type !== "Directory") continue;
+        yield* fs.remove(path.join(stepPath, "output.txt"), { force: true });
+      }
+    }
+
+    const logDir = path.join(acpDirectory, "log");
+    const logEntries = yield* fs.readDirectory(logDir).pipe(Effect.orElseSucceed(() => []));
+    for (const logEntry of logEntries) {
+      if (!logEntry.endsWith(".log")) continue;
+      const logPath = path.join(logDir, logEntry);
+      const info = yield* fs.stat(logPath).pipe(Effect.orElseSucceed(() => undefined));
+      if (info === undefined || info.type !== "File") continue;
+      const mtimeMs = Option.getOrUndefined(info.mtime)?.getTime();
+      if (mtimeMs !== undefined && mtimeMs < cutoffMs) {
+        yield* fs.remove(logPath, { force: true });
+      }
+    }
+  },
+  Effect.catch(() => Effect.logWarning("Could not prune Antigravity generated artifacts.")),
 );

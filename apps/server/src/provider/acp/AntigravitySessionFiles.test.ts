@@ -5,12 +5,14 @@ import * as NodeURL from "node:url";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 
 import {
+  pruneAntigravityGeneratedArtifacts,
   removeAntigravitySessionFiles,
   retireAntigravityRuntimeTempDirs,
 } from "./AntigravitySessionFiles.ts";
@@ -275,5 +277,150 @@ it.layer(NodeServices.layer)("retireAntigravityRuntimeTempDirs", (it) => {
         yield* removeRetired;
         expect(removed).toEqual(["/state/antigravity-tmp/abc123"]);
       }),
+  );
+});
+
+it.layer(NodeServices.layer)("pruneAntigravityGeneratedArtifacts", (it) => {
+  const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+  const NOW_MS = Date.UTC(2026, 11, 23, 12, 0, 0);
+  const STALE_DATE = DateTime.toDateUtc(DateTime.makeUnsafe(NOW_MS - 8 * ONE_DAY_MS));
+  const RECENT_DATE = DateTime.toDateUtc(DateTime.makeUnsafe(NOW_MS - 2 * ONE_DAY_MS));
+
+  it.effect(
+    "prunes tasks and step output.txt from >7d sessions while preserving transcripts, scratch, media, annotations, and conversations DB",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-prune-stale-" });
+        const profileDirectory = path.join(root, "profile");
+        const acpDir = path.join(profileDirectory, "antigravity-acp");
+        const sessionDir = path.join(acpDir, "brain", SESSION_ID);
+        const generatedDir = path.join(sessionDir, ".system_generated");
+        const tasksDir = path.join(generatedDir, "tasks");
+        const taskLog = path.join(tasksDir, "task-1.log");
+        const step1Dir = path.join(generatedDir, "steps", "step-1");
+        const step1Output = path.join(step1Dir, "output.txt");
+        const step1Meta = path.join(step1Dir, "step.json");
+        const logsDir = path.join(generatedDir, "logs");
+        const transcript = path.join(logsDir, "transcript.jsonl");
+        const transcriptFull = path.join(logsDir, "transcript_full.jsonl");
+        const scratchDir = path.join(sessionDir, "scratch");
+        const scratchNote = path.join(scratchDir, "notes.md");
+        const mediaFile = path.join(sessionDir, "media", "shot.png");
+        const dbFile = path.join(acpDir, "conversations", `${SESSION_ID}.db`);
+        const annotationFile = path.join(acpDir, "annotations", `${SESSION_ID}.pbtxt`);
+
+        for (const dir of [
+          tasksDir,
+          step1Dir,
+          logsDir,
+          scratchDir,
+          path.dirname(mediaFile),
+          path.dirname(dbFile),
+          path.dirname(annotationFile),
+        ]) {
+          yield* fs.makeDirectory(dir, { recursive: true });
+        }
+
+        yield* fs.writeFileString(taskLog, "huge task log");
+        yield* fs.writeFileString(step1Output, "huge step output");
+        yield* fs.writeFileString(step1Meta, "{}");
+        yield* fs.writeFileString(transcript, '{"ok":true}\n');
+        yield* fs.writeFileString(transcriptFull, '{"full":true}\n');
+        yield* fs.writeFileString(scratchNote, "keep me");
+        yield* fs.writeFileString(mediaFile, "png");
+        yield* fs.writeFileString(dbFile, "sqlite");
+        yield* fs.writeFileString(annotationFile, "ann");
+
+        // Set mtimes oldest-to-newest (children before parent dirs) so directory mtimes stay stale.
+        for (const target of [
+          taskLog,
+          tasksDir,
+          step1Output,
+          step1Meta,
+          step1Dir,
+          transcript,
+          transcriptFull,
+          logsDir,
+          generatedDir,
+          scratchNote,
+          scratchDir,
+          mediaFile,
+          path.dirname(mediaFile),
+          sessionDir,
+        ]) {
+          yield* fs.utimes(target, STALE_DATE, STALE_DATE);
+        }
+
+        yield* pruneAntigravityGeneratedArtifacts(profileDirectory, { nowMs: NOW_MS });
+
+        expect(yield* fs.exists(tasksDir)).toBe(false);
+        expect(yield* fs.exists(step1Output)).toBe(false);
+        expect(yield* fs.exists(step1Meta)).toBe(true);
+        expect(yield* fs.exists(transcript)).toBe(true);
+        expect(yield* fs.exists(transcriptFull)).toBe(true);
+        expect(yield* fs.exists(scratchNote)).toBe(true);
+        expect(yield* fs.exists(mediaFile)).toBe(true);
+        expect(yield* fs.exists(dbFile)).toBe(true);
+        expect(yield* fs.exists(annotationFile)).toBe(true);
+      }),
+  );
+
+  it.effect("leaves recent (<7d) sessions completely untouched", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-prune-recent-" });
+      const profileDirectory = path.join(root, "profile");
+      const sessionDir = path.join(profileDirectory, "antigravity-acp", "brain", OTHER_SESSION_ID);
+      const generatedDir = path.join(sessionDir, ".system_generated");
+      const taskLog = path.join(generatedDir, "tasks", "task-1.log");
+      const stepOutput = path.join(generatedDir, "steps", "step-1", "output.txt");
+      const transcript = path.join(generatedDir, "logs", "transcript.jsonl");
+
+      for (const file of [taskLog, stepOutput, transcript]) {
+        yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+        yield* fs.writeFileString(file, "recent");
+        yield* fs.utimes(file, RECENT_DATE, RECENT_DATE);
+      }
+      // Even if sessionDir itself looks older, a recent transcript keeps the session alive.
+      yield* fs.utimes(generatedDir, STALE_DATE, STALE_DATE);
+      yield* fs.utimes(sessionDir, STALE_DATE, STALE_DATE);
+
+      yield* pruneAntigravityGeneratedArtifacts(profileDirectory, { nowMs: NOW_MS });
+
+      expect(yield* fs.exists(taskLog)).toBe(true);
+      expect(yield* fs.exists(stepOutput)).toBe(true);
+      expect(yield* fs.exists(transcript)).toBe(true);
+    }),
+  );
+
+  it.effect("prunes stale (>7d) antigravity-acp/log/*.log files while keeping recent logs", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-prune-logs-" });
+      const profileDirectory = path.join(root, "profile");
+      const logDir = path.join(profileDirectory, "antigravity-acp", "log");
+      const staleLog = path.join(logDir, "old.log");
+      const recentLog = path.join(logDir, "new.log");
+      const nonLogFile = path.join(logDir, "old.txt");
+
+      yield* fs.makeDirectory(logDir, { recursive: true });
+      yield* fs.writeFileString(staleLog, "old");
+      yield* fs.writeFileString(recentLog, "new");
+      yield* fs.writeFileString(nonLogFile, "keep");
+
+      yield* fs.utimes(staleLog, STALE_DATE, STALE_DATE);
+      yield* fs.utimes(nonLogFile, STALE_DATE, STALE_DATE);
+      yield* fs.utimes(recentLog, RECENT_DATE, RECENT_DATE);
+
+      yield* pruneAntigravityGeneratedArtifacts(profileDirectory, { nowMs: NOW_MS });
+
+      expect(yield* fs.exists(staleLog)).toBe(false);
+      expect(yield* fs.exists(recentLog)).toBe(true);
+      expect(yield* fs.exists(nonLogFile)).toBe(true);
+    }),
   );
 });

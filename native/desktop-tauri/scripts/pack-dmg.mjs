@@ -435,6 +435,101 @@ function notarizeAndStaple(dmgOut, workDir) {
   }
 }
 
+export function pruneStaleReleaseDmgs(releaseDir, currentDmgPath, keepCount = 2) {
+  try {
+    if (!releaseDir || !NodeFS.existsSync(releaseDir)) {
+      return [];
+    }
+    const dirStat = NodeFS.lstatSync(releaseDir);
+    if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+      return [];
+    }
+
+    const currentPaths = new Set();
+    if (currentDmgPath) {
+      currentPaths.add(NodePath.resolve(currentDmgPath));
+      try {
+        currentPaths.add(NodeFS.realpathSync(currentDmgPath));
+      } catch {
+        // Ignore if currentDmgPath does not resolve on disk
+      }
+    }
+
+    const isCurrentDmg = (candidatePath) => {
+      if (currentPaths.has(NodePath.resolve(candidatePath))) {
+        return true;
+      }
+      try {
+        return currentPaths.has(NodeFS.realpathSync(candidatePath));
+      } catch {
+        return false;
+      }
+    };
+
+    const entries = NodeFS.readdirSync(releaseDir, { withFileTypes: true });
+    const candidates = [];
+    for (const entry of entries) {
+      if (entry.isSymbolicLink() || !entry.isFile()) continue;
+      if (!/^Orbis-.*\.dmg$/.test(entry.name)) continue;
+      const fullPath = NodePath.join(releaseDir, entry.name);
+      const stat = NodeFS.lstatSync(fullPath);
+      candidates.push({ name: entry.name, fullPath, mtimeMs: stat.mtimeMs });
+    }
+
+    candidates.sort(
+      (a, b) => b.mtimeMs - a.mtimeMs || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
+    );
+
+    const keep = Math.max(0, keepCount);
+    const deleted = [];
+    for (let i = keep; i < candidates.length; i += 1) {
+      const candidate = candidates[i];
+      if (isCurrentDmg(candidate.fullPath)) continue;
+      NodeFS.rmSync(candidate.fullPath, { force: true });
+      deleted.push(candidate.name);
+    }
+    return deleted;
+  } catch {
+    return [];
+  }
+}
+
+export function pruneStaleTauriBuildHashes(buildPkgDir, keepCount = 3) {
+  try {
+    if (!buildPkgDir || !NodeFS.existsSync(buildPkgDir)) {
+      return [];
+    }
+    const dirStat = NodeFS.lstatSync(buildPkgDir);
+    if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+      return [];
+    }
+
+    const entries = NodeFS.readdirSync(buildPkgDir, { withFileTypes: true });
+    const candidates = [];
+    for (const entry of entries) {
+      if (entry.isSymbolicLink() || !entry.isDirectory()) continue;
+      const fullPath = NodePath.join(buildPkgDir, entry.name);
+      const stat = NodeFS.lstatSync(fullPath);
+      candidates.push({ name: entry.name, fullPath, mtimeMs: stat.mtimeMs });
+    }
+
+    candidates.sort(
+      (a, b) => b.mtimeMs - a.mtimeMs || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
+    );
+
+    const keep = Math.max(0, keepCount);
+    const deleted = [];
+    for (let i = keep; i < candidates.length; i += 1) {
+      const candidate = candidates[i];
+      NodeFS.rmSync(candidate.fullPath, { recursive: true, force: true });
+      deleted.push(candidate.name);
+    }
+    return deleted;
+  } catch {
+    return [];
+  }
+}
+
 export function main() {
   const __dirname = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
   const tauriRoot = NodePath.resolve(__dirname, "..");
@@ -606,6 +701,24 @@ export function main() {
     }
 
     runCommand("/usr/bin/hdiutil", ["verify", dmgOut]);
+
+    const prunedDmgs = pruneStaleReleaseDmgs(NodePath.dirname(dmgOut), dmgOut, 2);
+    const prunedBuildHashes = pruneStaleTauriBuildHashes(
+      NodePath.join(
+        tauriRoot,
+        "target",
+        "aarch64-apple-darwin",
+        "release",
+        "build",
+        "t3-code-tauri",
+      ),
+      3,
+    );
+    if (prunedDmgs.length > 0 || prunedBuildHashes.length > 0) {
+      console.log(
+        `Pruned ${prunedDmgs.length} stale DMG(s) and ${prunedBuildHashes.length} stale Cargo build hash dir(s)`,
+      );
+    }
 
     const stats = NodeFS.statSync(dmgOut);
     const sizeMb = (stats.size / (1024 * 1024)).toFixed(1);

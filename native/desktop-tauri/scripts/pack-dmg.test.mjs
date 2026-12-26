@@ -10,6 +10,8 @@ import {
   findWindowsBinaries,
   isMachOMagic,
   parseHdiutilAttachPlist,
+  pruneStaleReleaseDmgs,
+  pruneStaleTauriBuildHashes,
 } from "./pack-dmg.mjs";
 
 NodeTest.test(
@@ -156,6 +158,102 @@ NodeTest.test(
 
       const found = findNestedMachOBinaries(appDir);
       NodeAssert.deepEqual(found, [fwBin, deepRes, shallowRes]);
+    } finally {
+      NodeFS.rmSync(tempRoot, { recursive: true, force: true });
+    }
+  },
+);
+
+NodeTest.test(
+  "pruneStaleReleaseDmgs keeps newest keepCount DMGs, preserves currentDmgPath, and skips symlinks/non-matching files",
+  () => {
+    NodeAssert.deepEqual(
+      pruneStaleReleaseDmgs("/nonexistent-pack-dmg-release-dir", "/nonexistent/Orbis-1.dmg", 2),
+      [],
+    );
+
+    const tempRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "pack-dmg-prune-dmg-test-"));
+    try {
+      const releaseDir = NodePath.join(tempRoot, "release");
+      NodeFS.mkdirSync(releaseDir, { recursive: true });
+
+      const oldest = NodePath.join(releaseDir, "Orbis-Rust-0.1.10-arm64.dmg");
+      const older = NodePath.join(releaseDir, "Orbis-Rust-0.1.11-arm64.dmg");
+      const newer = NodePath.join(releaseDir, "Orbis-Rust-0.1.12-arm64.dmg");
+      const current = NodePath.join(releaseDir, "Orbis-Rust-0.1.13-arm64.dmg");
+      const nonMatching = NodePath.join(releaseDir, "OtherApp-0.1.0.dmg");
+      const sumsFile = NodePath.join(releaseDir, "SHA256SUMS.txt");
+      const dmgNamedDir = NodePath.join(releaseDir, "Orbis-Dir.dmg");
+      const dmgSymlink = NodePath.join(releaseDir, "Orbis-Link.dmg");
+
+      for (const filePath of [oldest, older, newer, current, nonMatching, sumsFile]) {
+        NodeFS.writeFileSync(filePath, "data");
+      }
+      NodeFS.mkdirSync(dmgNamedDir);
+      NodeFS.symlinkSync(nonMatching, dmgSymlink);
+
+      NodeFS.utimesSync(oldest, 1000, 1000);
+      NodeFS.utimesSync(older, 2000, 2000);
+      NodeFS.utimesSync(newer, 3000, 3000);
+      // Even if currentDmgPath has an older mtime than 2 other DMGs, it must never be deleted.
+      NodeFS.utimesSync(current, 1500, 1500);
+
+      const deleted = pruneStaleReleaseDmgs(releaseDir, current, 2);
+      NodeAssert.deepEqual(deleted, ["Orbis-Rust-0.1.10-arm64.dmg"]);
+
+      NodeAssert.equal(NodeFS.existsSync(oldest), false);
+      NodeAssert.equal(NodeFS.existsSync(current), true);
+      NodeAssert.equal(NodeFS.existsSync(newer), true);
+      NodeAssert.equal(NodeFS.existsSync(older), true);
+      NodeAssert.equal(NodeFS.existsSync(nonMatching), true);
+      NodeAssert.equal(NodeFS.existsSync(sumsFile), true);
+      NodeAssert.equal(NodeFS.existsSync(dmgNamedDir), true);
+      NodeAssert.equal(NodeFS.lstatSync(dmgSymlink).isSymbolicLink(), true);
+    } finally {
+      NodeFS.rmSync(tempRoot, { recursive: true, force: true });
+    }
+  },
+);
+
+NodeTest.test(
+  "pruneStaleTauriBuildHashes keeps newest keepCount subdirs and skips symlinks and regular files",
+  () => {
+    NodeAssert.deepEqual(pruneStaleTauriBuildHashes("/nonexistent-pack-dmg-build-pkg-dir", 3), []);
+
+    const tempRoot = NodeFS.mkdtempSync(
+      NodePath.join(NodeOS.tmpdir(), "pack-dmg-prune-hash-test-"),
+    );
+    try {
+      const buildPkgDir = NodePath.join(tempRoot, "t3-code-tauri");
+      NodeFS.mkdirSync(buildPkgDir, { recursive: true });
+
+      const hashNames = ["hash-1", "hash-2", "hash-3", "hash-4", "hash-5"];
+      hashNames.forEach((name, idx) => {
+        const dirPath = NodePath.join(buildPkgDir, name);
+        NodeFS.mkdirSync(dirPath, { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(dirPath, "output"), "ok");
+        const ts = 1000 + idx * 100;
+        NodeFS.utimesSync(dirPath, ts, ts);
+      });
+
+      const regularFile = NodePath.join(buildPkgDir, ".cargo-lock");
+      NodeFS.writeFileSync(regularFile, "lock");
+      const symTarget = NodePath.join(tempRoot, "external-dir");
+      NodeFS.mkdirSync(symTarget, { recursive: true });
+      const dirSymlink = NodePath.join(buildPkgDir, "hash-symlink");
+      NodeFS.symlinkSync(symTarget, dirSymlink);
+
+      const deleted = pruneStaleTauriBuildHashes(buildPkgDir, 3);
+      NodeAssert.deepEqual(deleted, ["hash-2", "hash-1"]);
+
+      NodeAssert.equal(NodeFS.existsSync(NodePath.join(buildPkgDir, "hash-1")), false);
+      NodeAssert.equal(NodeFS.existsSync(NodePath.join(buildPkgDir, "hash-2")), false);
+      NodeAssert.equal(NodeFS.existsSync(NodePath.join(buildPkgDir, "hash-3")), true);
+      NodeAssert.equal(NodeFS.existsSync(NodePath.join(buildPkgDir, "hash-4")), true);
+      NodeAssert.equal(NodeFS.existsSync(NodePath.join(buildPkgDir, "hash-5")), true);
+      NodeAssert.equal(NodeFS.existsSync(regularFile), true);
+      NodeAssert.equal(NodeFS.lstatSync(dirSymlink).isSymbolicLink(), true);
+      NodeAssert.equal(NodeFS.existsSync(symTarget), true);
     } finally {
       NodeFS.rmSync(tempRoot, { recursive: true, force: true });
     }

@@ -8,7 +8,6 @@ import glassImg from "../../assets/orbis-glass.webp";
 import type { Messages } from "../../i18n/en";
 import { localizedHref, type Locale } from "../../i18n/locales";
 import {
-  MACOS_INSTALL_CMD,
   ORBIS_RELEASE_FALLBACK_VERSION,
   RELEASES_LATEST_URL,
   withBase,
@@ -56,7 +55,7 @@ const rawSlides = [
   {
     id: "glass",
     label: "Glass",
-    caption: "Custom glass backdrop and native vibrancy.",
+    caption: "Native vibrancy and custom workspace glass.",
     src: glassImg,
     alt: "Orbis native macOS vibrancy and custom glass workspace theme",
   },
@@ -81,14 +80,10 @@ const slides = await Promise.all(
 
 <section class="hero-section">
   <div class="container hero-header">
-    <div class="hero-badge-wrap">
-      <span class="pill-badge">
-        <span class="hero-dot" aria-hidden="true"></span>
-        <span class="mono-num" data-hero-version>{initialVersion}</span>
-        <span aria-hidden="true">&middot;</span>
-        <span>{t.eyebrow}</span>
-      </span>
-    </div>
+    <p class="eyebrow hero-eyebrow">
+      <span>Orbis</span>
+      <span class="mono-num" data-hero-version>{initialVersion}</span>
+    </p>
 
     <h1 class="display-xl hero-title">{t.heroTitle}</h1>
     <p class="lead hero-sub">{t.heroSub}</p>
@@ -129,30 +124,6 @@ const slides = await Promise.all(
         </svg>
       </a>
     </div>
-
-    <div class="hero-cmd-wrap">
-      <div class="hero-cmd-bar">
-        <span class="hero-cmd-prompt" aria-hidden="true">$</span>
-        <code class="hero-cmd-code">{MACOS_INSTALL_CMD}</code>
-        <button
-          type="button"
-          class="hero-cmd-copy"
-          data-copy-cmd={MACOS_INSTALL_CMD}
-          data-label-copy={t.copyCmdLabel}
-          data-label-copied={t.copiedLabel}
-          aria-label={t.copyCmdLabel}
-        >
-          <svg class="copy-icon copy-icon--clip" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <rect x="9" y="9" width="13" height="13" rx="2" />
-            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-          </svg>
-          <svg class="copy-icon copy-icon--check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M20 6L9 17l-5-5" />
-          </svg>
-          <span class="hero-cmd-copy-text" data-copy-text>{t.copyCmdLabel}</span>
-        </button>
-      </div>
-    </div>
   </div>
 
   <div class="container">
@@ -187,10 +158,7 @@ const slides = await Promise.all(
           <p class="stage-caption" aria-live="polite" data-stage-caption>
             {slides[0]?.caption}
           </p>
-          <span class="stage-accent-chip" data-stage-chip>
-            <span class="stage-accent-dot" aria-hidden="true"></span>
-            <span data-stage-active-name>{slides[0]?.label}</span>
-          </span>
+          <span class="stage-topbar-spacer" aria-hidden="true"></span>
         </div>
 
         <div class="stage-viewport">
@@ -274,30 +242,6 @@ const slides = await Promise.all(
     }
   }
 
-  function initHeroCopy() {
-    const copyBtn = document.querySelector<HTMLButtonElement>("[data-copy-cmd]");
-    const copyText = copyBtn?.querySelector<HTMLElement>("[data-copy-text]");
-    if (!copyBtn || !copyText) return;
-
-    let timer: number | undefined;
-    copyBtn.addEventListener("click", async () => {
-      const cmd = copyBtn.dataset.copyCmd ?? "";
-      if (!cmd) return;
-      try {
-        await navigator.clipboard?.writeText(cmd);
-      } catch {
-        // Clipboard permission denied; visual feedback still confirms interaction.
-      }
-      copyBtn.classList.add("is-copied");
-      copyText.textContent = copyBtn.dataset.labelCopied ?? "Copied";
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => {
-        copyBtn.classList.remove("is-copied");
-        copyText.textContent = copyBtn.dataset.labelCopy ?? "Copy install command";
-      }, 1800);
-    });
-  }
-
   function initStageSwitcher() {
     const root = document.querySelector<HTMLElement>("[data-stage-root]");
     if (!root) return;
@@ -306,7 +250,6 @@ const slides = await Promise.all(
     const tabs = Array.from(root.querySelectorAll<HTMLButtonElement>("[data-stage-tab]"));
     const slides = Array.from(root.querySelectorAll<HTMLElement>("[data-stage-slide]"));
     const captionEl = root.querySelector<HTMLElement>("[data-stage-caption]");
-    const activeNameEl = root.querySelector<HTMLElement>("[data-stage-active-name]");
 
     if (!tablist || tabs.length === 0 || slides.length === 0) return;
 
@@ -337,7 +280,6 @@ const slides = await Promise.all(
       });
 
       if (captionEl) captionEl.textContent = activeTab.dataset.caption ?? "";
-      if (activeNameEl) activeNameEl.textContent = activeTab.textContent?.trim() ?? "";
       positionPill(activeTab);
 
       if (moveFocus) activeTab.focus();
@@ -375,13 +317,12 @@ const slides = await Promise.all(
   }
 
   initHeroDownload();
-  initHeroCopy();
   initStageSwitcher();
 </script>
 
 <style>
   .hero-section {
-    padding: clamp(56px, 8vw, 104px) 0 clamp(48px, 6vw, 80px);
+    padding: clamp(56px, 7vw, 96px) 0 clamp(56px, 7vw, 88px);
     background: var(--bg);
   }
 
@@ -392,32 +333,27 @@ const slides = await Promise.all(
     align-items: center;
   }
 
-  .hero-badge-wrap {
-    margin-bottom: 22px;
-  }
-
-  .hero-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--ok);
-    flex-shrink: 0;
+  .hero-eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 16px;
   }
 
   .hero-title {
-    max-width: 16ch;
-    margin: 0 auto 20px;
+    max-width: 20ch;
+    margin: 0 auto 18px;
     text-wrap: balance;
   }
 
   .hero-title:lang(ja),
   .hero-title:lang(zh-Hans) {
-    max-width: 22ch;
+    max-width: 24ch;
   }
 
   .hero-sub {
-    max-width: 58ch;
-    margin: 0 auto 30px;
+    max-width: 54ch;
+    margin: 0 auto 28px;
     text-wrap: balance;
   }
 
@@ -427,7 +363,7 @@ const slides = await Promise.all(
     align-items: center;
     justify-content: center;
     gap: 12px;
-    margin-bottom: 18px;
+    margin-bottom: clamp(40px, 5vw, 60px);
   }
 
   .os-icon {
@@ -442,89 +378,6 @@ const slides = await Promise.all(
     display: block;
   }
 
-  .hero-cmd-wrap {
-    width: 100%;
-    display: flex;
-    justify-content: center;
-    margin-bottom: clamp(36px, 5vw, 56px);
-  }
-
-  .hero-cmd-bar {
-    display: inline-flex;
-    align-items: center;
-    gap: 10px;
-    max-width: 100%;
-    padding: 5px 6px 5px 14px;
-    border-radius: 999px;
-    border: 1px solid var(--border);
-    background: var(--bg-soft);
-    transition: border-color 0.18s ease;
-  }
-
-  .hero-cmd-bar:hover {
-    border-color: var(--border-strong);
-  }
-
-  .hero-cmd-prompt {
-    font-family: var(--font-mono);
-    font-size: 12px;
-    color: var(--fg-subtle);
-    user-select: none;
-  }
-
-  .hero-cmd-code {
-    font-family: var(--font-mono);
-    font-size: 12px;
-    color: var(--fg-muted);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    max-width: min(520px, 60vw);
-  }
-
-  .hero-cmd-copy {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 28px;
-    padding: 0 11px;
-    border-radius: 999px;
-    background: var(--bg-elev);
-    border: 1px solid var(--border);
-    color: var(--fg);
-    font-size: 12px;
-    font-weight: 500;
-    flex-shrink: 0;
-    transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.16s ease;
-  }
-
-  .hero-cmd-copy:hover {
-    border-color: var(--border-strong);
-  }
-
-  .hero-cmd-copy:active {
-    transform: scale(0.97);
-  }
-
-  .hero-cmd-copy .copy-icon--check {
-    display: none;
-    color: var(--ok);
-  }
-
-  .hero-cmd-copy.is-copied .copy-icon--clip {
-    display: none;
-  }
-
-  .hero-cmd-copy.is-copied .copy-icon--check {
-    display: block;
-  }
-
-  .hero-cmd-copy.is-copied {
-    color: var(--ok);
-    border-color: color-mix(in srgb, var(--ok) 35%, transparent);
-  }
-
-  /* Hardware Stage */
   .hero-stage-shell {
     display: flex;
     flex-direction: column;
@@ -610,7 +463,7 @@ const slides = await Promise.all(
 
   .stage-topbar {
     display: grid;
-    grid-template-columns: auto 1fr auto;
+    grid-template-columns: 44px 1fr 44px;
     align-items: center;
     gap: 12px;
     padding: 12px 18px;
@@ -638,26 +491,6 @@ const slides = await Promise.all(
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-  }
-
-  .stage-accent-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 3px 10px;
-    border-radius: 999px;
-    font-family: var(--font-mono);
-    font-size: 11px;
-    color: var(--stage-fg);
-    background: rgba(255, 255, 255, 0.06);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-  }
-
-  .stage-accent-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: #2997ff;
   }
 
   .stage-viewport {
@@ -688,15 +521,12 @@ const slides = await Promise.all(
   }
 
   @media (max-width: 720px) {
-    .hero-cmd-copy-text {
-      display: none;
-    }
-
     .stage-topbar {
-      grid-template-columns: 1fr auto;
+      grid-template-columns: 1fr;
     }
 
-    .stage-traffic {
+    .stage-traffic,
+    .stage-topbar-spacer {
       display: none;
     }
 

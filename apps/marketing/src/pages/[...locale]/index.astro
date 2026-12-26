@@ -3,8 +3,6 @@ import BenchmarkStudio from "../../components/home/BenchmarkStudio.astro";
 import CapabilityShowcase from "../../components/home/CapabilityShowcase.astro";
 import HeroStage from "../../components/home/HeroStage.astro";
 import InstallStrip from "../../components/home/InstallStrip.astro";
-import PrivacyXRay from "../../components/home/PrivacyXRay.astro";
-import VoiceOrbLab from "../../components/home/VoiceOrbLab.astro";
 import Layout from "../../layouts/Layout.astro";
 import { messagesFor } from "../../i18n";
 import { localeStaticPaths } from "../../i18n/locales";
@@ -26,9 +24,7 @@ const layout = messages.layout;
   localizedPath="/"
 >
   <HeroStage locale={locale} t={t} />
-  <CapabilityShowcase t={t} />
-  <VoiceOrbLab t={t} />
+  <CapabilityShowcase />
   <BenchmarkStudio t={t} />
-  <PrivacyXRay t={t} />
   <InstallStrip locale={locale} t={t} />
 </Layout>

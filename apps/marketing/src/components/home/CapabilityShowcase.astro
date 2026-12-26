@@ -1,259 +1,274 @@
 ---
-import type { Messages } from "../../i18n/en";
-import { withBase } from "../../lib/site";
-
-interface Props {
-  t: Messages["home"];
-}
-
-const { t } = Astro.props;
-
-const providers = [
-  {
-    name: "Claude Code",
-    auth: "claude auth",
-    icon: withBase("/harnesses/claude-ai-icon.svg"),
-    adaptiveLight: false,
-  },
-  {
-    name: "Codex CLI",
-    auth: "codex login",
-    icon: withBase("/harnesses/openai_dark.svg"),
-    adaptiveLight: true,
-  },
-  {
-    name: "Antigravity",
-    auth: "Google OAuth",
-    icon: withBase("/harnesses/antigravity.svg"),
-    adaptiveLight: false,
-  },
-  {
-    name: "OpenCode",
-    auth: "opencode auth",
-    icon: withBase("/harnesses/opencode-dark.svg"),
-    adaptiveLight: true,
-  },
-  {
-    name: "Grok Build",
-    auth: "BYO key",
-    icon: withBase("/harnesses/grok-build-light.svg"),
-    adaptiveLight: true,
-  },
+const boardLanes = [
+  { name: "Queued", count: "2", state: "muted" },
+  { name: "Working", count: "3", state: "accent" },
+  { name: "Needs You", count: "1", state: "warn" },
+  { name: "Verifying", count: "2", state: "accent" },
+  { name: "Done", count: "6", state: "ok" },
 ] as const;
 
-const extraProviders = ["Cursor", "Kiro", "Pi", "Muse"] as const;
-const gateways = ["Telegram", "Discord", "Slack", "WhatsApp", "Email (IMAP/SMTP)"] as const;
-const v060Subsystems = [
-  {
-    tag: "Orbis Turbo",
-    metric: "812 ms boot · 15 ms IQR",
-    summary:
-      "Native V8 NODE_COMPILE_CACHE, ORBIS_SQLITE_READER_WORKER=0 (keeping writerWorker: true), and lazy orbis-hud WebView pre-warm with 60s idle destroy.",
-  },
-  {
-    tag: "WhatsApp AI Bot",
-    metric: "Draft Approval default",
-    summary:
-      "Per-contact policy (Off, Draft Approval, Auto-Reply, Away Hours + Calendar busy), hard neverReadContacts drop, 3.5s coalescing, 0-LLM FAQ rules, Obsidian RAG, and 15m takeover pause.",
-  },
-  {
-    tag: "Automation Studio",
-    metric: "Zero-Docker DAG · 8 templates",
-    summary:
-      "Natural-language or voice-to-workflow builder with 6 triggers (schedule, webhook, messaging, folder_watch, calendar, git_event), 8 action steps, dry-run mode, and live inspector.",
-  },
-  {
-    tag: "SkillForge",
-    metric: "agentskills.io · Top-3 loading",
-    summary:
-      "Closed-loop auto-crystallization and refinement of portable SKILL.md files with progressive-disclosure prompt injection, import/export, and Web + Mobile Skill Library.",
-  },
-  {
-    tag: "Lazy TLS Email",
-    metric: "node:tls · 0 MiB when off",
-    summary:
-      "Zero-dependency IMAP/SMTP gateway using read-only EXAMINE + BODY.PEEK digests, CRLF-sanitized outbound SMTP, and mandatory human approval before sending.",
-  },
+const diffHunks = [
+  { file: "apps/server/src/auth/CredentialProxyService.ts", risk: "High · Auth", action: "Accept hunk" },
+  { file: "packages/shared/src/osSandbox.ts", risk: "Medium · Sandbox", action: "Accept hunk" },
+  { file: "apps/web/src/components/DiffPanel.tsx", risk: "Low · UI", action: "Revert hunk" },
 ] as const;
 ---
 
 <section class="cap-section surface-soft">
   <div class="container">
     <div class="cap-stack" data-stagger>
-      <!-- Beat 1: BYO Subscriptions & Zero Lock-In -->
-      <article class="cap-beat hairline-card" data-stagger-item>
+      <!-- Beat 1: Spatial Mission Control & 60s Diff Triage -->
+      <article class="cap-beat hairline-card" data-stagger-item data-cap-group="triage">
         <div class="cap-copy">
-          <span class="eyebrow">{t.capabilities[0]?.eyebrow}</span>
-          <h2 class="display-md cap-title">{t.capabilities[0]?.title}</h2>
-          <p class="cap-body">{t.capabilities[0]?.body}</p>
-        </div>
+          <span class="eyebrow">Mission Control · v0.7.0</span>
+          <h2 class="display-md cap-title">5-lane board. 60-second diff triage.</h2>
+          <p class="cap-body">
+            Orchestrate parallel threads on /board, review risk-grouped hunks with J/K/V, and inspect live DOM nodes with ⌘⇧C.
+          </p>
 
-        <div class="cap-visual">
-          <div class="provider-grid">
-            {providers.map((provider) => (
-              <div class="provider-tile">
-                <span class="provider-mark" aria-hidden="true">
-                  <img
-                    src={provider.icon}
-                    alt=""
-                    width="22"
-                    height="22"
-                    loading="lazy"
-                    decoding="async"
-                    class:list={[provider.adaptiveLight && "provider-icon--adaptive"]}
-                  />
-                </span>
-                <span class="provider-meta">
-                  <span class="provider-name">{provider.name}</span>
-                  <span class="provider-auth mono-num">{provider.auth}</span>
-                </span>
-              </div>
-            ))}
-          </div>
-
-          <div class="provider-chips">
-            {extraProviders.map((name) => (
-              <span class="pill-badge provider-chip">{name}</span>
-            ))}
-            <span class="pill-badge provider-chip provider-chip--accent">Auto-failover</span>
-          </div>
-        </div>
-      </article>
-
-      <!-- Beat 2: Strict Plan -> Build & Isolated Worktrees -->
-      <article class="cap-beat hairline-card" data-stagger-item data-workflow-demo>
-        <div class="cap-copy">
-          <span class="eyebrow">{t.capabilities[1]?.eyebrow}</span>
-          <h2 class="display-md cap-title">{t.capabilities[1]?.title}</h2>
-          <p class="cap-body">{t.capabilities[1]?.body}</p>
-
-          <div class="workflow-controls">
-            <div class="segmented" role="tablist" aria-label="Execution mode preview">
-              <button
-                type="button"
-                role="tab"
-                aria-selected="true"
-                data-wf-tab="plan"
-              >
-                Plan (Read-Only)
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected="false"
-                data-wf-tab="build"
-              >
-                Build (Worktree + Gates)
-              </button>
-            </div>
+          <div class="segmented" role="tablist" aria-label="Mission control views">
+            <button type="button" role="tab" aria-selected="true" tabindex="0" data-cap-tab="board">
+              /board
+            </button>
+            <button type="button" role="tab" aria-selected="false" tabindex="-1" data-cap-tab="diff">
+              60s Diff Triage
+            </button>
+            <button type="button" role="tab" aria-selected="false" tabindex="-1" data-cap-tab="inspector">
+              ⌘⇧C Inspector
+            </button>
           </div>
         </div>
 
         <div class="cap-visual">
-          <div class="wf-card" data-wf-panel="plan">
-            <div class="wf-head">
-              <span class="wf-pill wf-pill--plan">Read-Only Inspection</span>
-              <span class="mono-num wf-meta">0 files mutated</span>
+          <div class="cap-panel" data-cap-panel="board">
+            <div class="cap-panel-head">
+              <span class="cap-panel-title mono-num">/board · Spatial Mission Control</span>
+              <span class="cap-status cap-status--ok">7-domain Settings + Thumb Triage</span>
             </div>
-            <ul class="wf-rows">
-              <li>
-                <span class="wf-key">Scope</span>
-                <span class="mono-num wf-val">apps/server · packages/contracts</span>
-              </li>
-              <li>
-                <span class="wf-key">Write lock</span>
-                <span class="mono-num wf-val wf-val--ok">Enforced before approval</span>
-              </li>
-              <li>
-                <span class="wf-key">Plan steps</span>
-                <span class="mono-num wf-val">3 steps awaiting sign-off</span>
-              </li>
-            </ul>
-          </div>
-
-          <div class="wf-card" data-wf-panel="build" hidden>
-            <div class="wf-head">
-              <span class="wf-pill wf-pill--build">Isolated Worktree</span>
-              <span class="mono-num wf-meta">wt/feat-auth-gates</span>
-            </div>
-            <ul class="wf-rows">
-              <li>
-                <span class="wf-key">vp run typecheck</span>
-                <span class="mono-num wf-val wf-val--ok">PASS · 0 errors</span>
-              </li>
-              <li>
-                <span class="wf-key">vp test run</span>
-                <span class="mono-num wf-val wf-val--ok">140 / 140 passed</span>
-              </li>
-              <li>
-                <span class="wf-key">Pixel-diff gate</span>
-                <span class="mono-num wf-val wf-val--ok">0.00% delta</span>
-              </li>
-            </ul>
-          </div>
-        </div>
-      </article>
-
-      <!-- Beat 3: Instant 10s QR Mobile & Gateways -->
-      <article class="cap-beat hairline-card" data-stagger-item>
-        <div class="cap-copy">
-          <span class="eyebrow">{t.capabilities[2]?.eyebrow}</span>
-          <h2 class="display-md cap-title">{t.capabilities[2]?.title}</h2>
-          <p class="cap-body">{t.capabilities[2]?.body}</p>
-        </div>
-
-        <div class="cap-visual">
-          <div class="remote-card">
-            <div class="remote-qr-row">
-              <div class="qr-box" aria-hidden="true">
-                <svg width="48" height="48" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M3 3h7v7H3V3zm2 2v3h3V5H5zm9-2h7v7h-7V3zm2 2v3h3V5h-3zM3 14h7v7H3v-7zm2 2v3h3v-3H5zm10-2h2v2h-2v-2zm3 0h3v2h-3v-2zm-3 3h2v4h-2v-4zm3 2h3v2h-3v-2zm0-2h1v1h-1v-1zm2 0h1v1h-1v-1z" />
-                </svg>
-              </div>
-              <div class="remote-pair-meta">
-                <div class="remote-pair-title">10s QR Pair</div>
-                <div class="remote-pair-sub">iOS 16.4+ &amp; Android PWA · Encrypted relay</div>
-              </div>
-              <span class="pill-badge remote-live">
-                <span class="remote-dot" aria-hidden="true"></span>
-                Ready
-              </span>
-            </div>
-
-            <div class="gateway-row">
-              {gateways.map((gw) => (
-                <span class="gateway-chip">
-                  <span class="gateway-dot" aria-hidden="true"></span>
-                  <span>{gw}</span>
-                </span>
+            <div class="lane-grid">
+              {boardLanes.map((lane) => (
+                <div class="lane-col">
+                  <span class="lane-name">{lane.name}</span>
+                  <span class:list={["mono-num", "lane-count", `is-${lane.state}`]}>{lane.count}</span>
+                </div>
               ))}
             </div>
+            <p class="cap-foot mono-num">
+              Mobile Needs You deck mirrors pending approvals and diffs over LAN, Tailscale, or relay.
+            </p>
+          </div>
+
+          <div class="cap-panel" data-cap-panel="diff" hidden>
+            <div class="cap-panel-head">
+              <span class="cap-panel-title mono-num">Risk &amp; Intent Grouping</span>
+              <span class="cap-status">J / K / V · Cmd+Enter</span>
+            </div>
+            <ul class="cap-rows">
+              {diffHunks.map((hunk) => (
+                <li>
+                  <span class="cap-key mono-num">{hunk.file}</span>
+                  <span class="mono-num cap-val">{hunk.risk} · {hunk.action}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          <div class="cap-panel" data-cap-panel="inspector" hidden>
+            <div class="cap-panel-head">
+              <span class="cap-panel-title mono-num">Universal Visual Inspector · ⌘⇧C</span>
+              <span class="cap-status cap-status--ok">Tauri DOM + React</span>
+            </div>
+            <ul class="cap-rows">
+              <li>
+                <span class="cap-key">Element picker</span>
+                <span class="mono-num cap-val">Component fiber + selector</span>
+              </li>
+              <li>
+                <span class="cap-key">Live diagnostics</span>
+                <span class="mono-num cap-val">Console + network + layout bounds</span>
+              </li>
+              <li>
+                <span class="cap-key">Inline steer</span>
+                <span class="mono-num cap-val">Cmd+Enter into active turn</span>
+              </li>
+            </ul>
           </div>
         </div>
       </article>
 
-      <!-- Beat 4: Orbis v0.6.0 Autonomous Workflows, SkillForge & Zero-Dep Gateways -->
-      <article class="cap-beat cap-beat--full hairline-card" data-stagger-item>
-        <div class="cap-copy cap-copy--wide">
-          <span class="eyebrow">New in Orbis v0.6.0</span>
-          <h2 class="display-md cap-title">Zero-Docker automation, SkillForge, and safe channel bots.</h2>
+      <!-- Beat 2: OS Sandbox, Loopback Proxy & Prompt-Cache Turbo -->
+      <article class="cap-beat hairline-card" data-stagger-item data-cap-group="runtime">
+        <div class="cap-copy">
+          <span class="eyebrow">Zero-Trust Runtime</span>
+          <h2 class="display-md cap-title">Sandboxed execution. Loopback auth. Hot prompt caches.</h2>
           <p class="cap-body">
-            Natural-language DAG workflows, agentskills.io skill crystallization, opt-in WhatsApp AI
-            reply drafting, and a zero-dependency node:tls email gateway ship inside a faster
-            812 ms Orbis Turbo runtime (-31.2% mean cold start, -22.43 MiB 2s server RSS).
+            Commands default to OS workspace-write sandboxes, Git auth stays on 127.0.0.1:0, and turn-tail assembly preserves prefix KV caches.
           </p>
+
+          <div class="segmented" role="tablist" aria-label="Runtime security and caching">
+            <button type="button" role="tab" aria-selected="true" tabindex="0" data-cap-tab="sandbox">
+              OS Sandbox
+            </button>
+            <button type="button" role="tab" aria-selected="false" tabindex="-1" data-cap-tab="proxy">
+              127.0.0.1:0 Proxy
+            </button>
+            <button type="button" role="tab" aria-selected="false" tabindex="-1" data-cap-tab="cache">
+              Prompt-Cache Turbo
+            </button>
+          </div>
         </div>
 
-        <div class="v060-grid">
-          {v060Subsystems.map((item) => (
-            <div class="v060-card">
-              <div class="v060-card-head">
-                <span class="v060-tag">{item.tag}</span>
-                <span class="mono-num v060-metric">{item.metric}</span>
-              </div>
-              <p class="v060-summary">{item.summary}</p>
+        <div class="cap-visual">
+          <div class="cap-panel" data-cap-panel="sandbox">
+            <div class="cap-panel-head">
+              <span class="cap-panel-title mono-num">Default workspace-write</span>
+              <span class="cap-status cap-status--ok">Untrusted content framed</span>
             </div>
-          ))}
+            <ul class="cap-rows">
+              <li>
+                <span class="cap-key">macOS</span>
+                <span class="mono-num cap-val">sandbox-exec (Seatbelt profile)</span>
+              </li>
+              <li>
+                <span class="cap-key">Linux</span>
+                <span class="mono-num cap-val">bwrap (Bubblewrap namespace)</span>
+              </li>
+              <li>
+                <span class="cap-key">Boundary</span>
+                <span class="mono-num cap-val">Repo writes scoped · secrets stripped</span>
+              </li>
+            </ul>
+          </div>
+
+          <div class="cap-panel" data-cap-panel="proxy" hidden>
+            <div class="cap-panel-head">
+              <span class="cap-panel-title mono-num">CredentialProxyService</span>
+              <span class="cap-status cap-status--ok">Ephemeral loopback</span>
+            </div>
+            <ul class="cap-rows">
+              <li>
+                <span class="cap-key">Bind address</span>
+                <span class="mono-num cap-val">127.0.0.1:0 (session-scoped)</span>
+              </li>
+              <li>
+                <span class="cap-key">Git transport</span>
+                <span class="mono-num cap-val">GIT_ASKPASS shim · zero disk writes</span>
+              </li>
+              <li>
+                <span class="cap-key">Token exposure</span>
+                <span class="mono-num cap-val">Never in env vars or LLM context</span>
+              </li>
+            </ul>
+          </div>
+
+          <div class="cap-panel" data-cap-panel="cache" hidden>
+            <div class="cap-panel-head">
+              <span class="cap-panel-title mono-num">Prefix-Stable Turn-Tail Context</span>
+              <span class="cap-status cap-status--ok">Cache-hit telemetry</span>
+            </div>
+            <ul class="cap-rows">
+              <li>
+                <span class="cap-key">Assembly</span>
+                <span class="mono-num cap-val">Immutable prefix · ephemeral tail</span>
+              </li>
+              <li>
+                <span class="cap-key">Composer meter</span>
+                <span class="mono-num cap-val">Live cache-hit % &amp; context rot risk</span>
+              </li>
+              <li>
+                <span class="cap-key">Model routing</span>
+                <span class="mono-num cap-val">Effort-first modelPolicyRouter</span>
+              </li>
+            </ul>
+          </div>
+        </div>
+      </article>
+
+      <!-- Beat 3: Cross-Model Verification, Fleet & Zero-Docker Automations -->
+      <article class="cap-beat hairline-card" data-stagger-item data-cap-group="harness">
+        <div class="cap-copy">
+          <span class="eyebrow">Apex Harness</span>
+          <h2 class="display-md cap-title">Cross-model review. CoW fleet. Zero-Docker autopilot.</h2>
+          <p class="cap-body">
+            Pair blind peer verification, copy-on-write worktrees, and a SQLite AST graph with 1-click MCP servers and Sentry coding flows.
+          </p>
+
+          <div class="segmented" role="tablist" aria-label="Verification and fleet capabilities">
+            <button type="button" role="tab" aria-selected="true" tabindex="0" data-cap-tab="verify">
+              Verify &amp; AST
+            </button>
+            <button type="button" role="tab" aria-selected="false" tabindex="-1" data-cap-tab="mcp">
+              1-Click MCP
+            </button>
+            <button type="button" role="tab" aria-selected="false" tabindex="-1" data-cap-tab="fleet">
+              Fleet &amp; Sentry
+            </button>
+          </div>
+        </div>
+
+        <div class="cap-visual">
+          <div class="cap-panel" data-cap-panel="verify">
+            <div class="cap-panel-head">
+              <span class="cap-panel-title mono-num">Blind Cross-Model Review</span>
+              <span class="cap-status cap-status--ok">Tiered TaskContract</span>
+            </div>
+            <ul class="cap-rows">
+              <li>
+                <span class="cap-key">Worktrees</span>
+                <span class="mono-num cap-val">Cross-platform CoW + lockfile seed</span>
+              </li>
+              <li>
+                <span class="cap-key">Symbol graph</span>
+                <span class="mono-num cap-val">SQLite AST · repo_map_subgraph</span>
+              </li>
+              <li>
+                <span class="cap-key">Self-healing</span>
+                <span class="mono-num cap-val">Checkpoint-guarded verification</span>
+              </li>
+            </ul>
+          </div>
+
+          <div class="cap-panel" data-cap-panel="mcp" hidden>
+            <div class="cap-panel-head">
+              <span class="cap-panel-title mono-num">12-Server Curated Registry</span>
+              <span class="cap-status cap-status--ok">10 provider families</span>
+            </div>
+            <ul class="cap-rows">
+              <li>
+                <span class="cap-key">Install</span>
+                <span class="mono-num cap-val">1-click across Web &amp; Mobile</span>
+              </li>
+              <li>
+                <span class="cap-key">MCP Apps</span>
+                <span class="mono-num cap-val">Universal direct fallback reconnect</span>
+              </li>
+              <li>
+                <span class="cap-key">Providers</span>
+                <span class="mono-num cap-val">Claude, Codex, Antigravity, OpenCode +6</span>
+              </li>
+            </ul>
+          </div>
+
+          <div class="cap-panel" data-cap-panel="fleet" hidden>
+            <div class="cap-panel-head">
+              <span class="cap-panel-title mono-num">Sovereign Fleet 2.0</span>
+              <span class="cap-status cap-status--ok">Zero-Docker DAGs</span>
+            </div>
+            <ul class="cap-rows">
+              <li>
+                <span class="cap-key">Remote fleet</span>
+                <span class="mono-num cap-val">Capability-gated worktree delegation</span>
+              </li>
+              <li>
+                <span class="cap-key">Sentry autopilot</span>
+                <span class="mono-num cap-val">HMAC webhook → isolated PR fix</span>
+              </li>
+              <li>
+                <span class="cap-key">Automations</span>
+                <span class="mono-num cap-val">6 triggers · 8 actions · dry-run</span>
+              </li>
+            </ul>
+          </div>
         </div>
       </article>
     </div>
@@ -261,44 +276,50 @@ const v060Subsystems = [
 </section>
 
 <script>
-  function initCapabilityWorkflow() {
-    const root = document.querySelector<HTMLElement>("[data-workflow-demo]");
-    if (!root) return;
-    const tabs = Array.from(root.querySelectorAll<HTMLButtonElement>("[data-wf-tab]"));
-    const panels = Array.from(root.querySelectorAll<HTMLElement>("[data-wf-panel]"));
+  function initCapabilityGroups() {
+    document.querySelectorAll<HTMLElement>("[data-cap-group]").forEach((group) => {
+      const tabs = Array.from(group.querySelectorAll<HTMLButtonElement>("[data-cap-tab]"));
+      const panels = Array.from(group.querySelectorAll<HTMLElement>("[data-cap-panel]"));
 
-    const select = (mode: string, moveFocus = false) => {
-      tabs.forEach((tab) => {
-        const active = tab.dataset.wfTab === mode;
-        tab.setAttribute("aria-selected", String(active));
-        tab.tabIndex = active ? 0 : -1;
-        if (active && moveFocus) tab.focus();
-      });
-      panels.forEach((panel) => {
-        panel.hidden = panel.dataset.wfPanel !== mode;
-      });
-    };
+      const select = (key: string, moveFocus = false) => {
+        tabs.forEach((tab) => {
+          const active = tab.dataset.capTab === key;
+          tab.setAttribute("aria-selected", String(active));
+          tab.tabIndex = active ? 0 : -1;
+          if (active && moveFocus) tab.focus();
+        });
+        panels.forEach((panel) => {
+          panel.hidden = panel.dataset.capPanel !== key;
+        });
+      };
 
-    tabs.forEach((tab, idx) => {
-      tab.addEventListener("click", () => {
-        if (tab.dataset.wfTab) select(tab.dataset.wfTab, false);
-      });
-      tab.addEventListener("keydown", (event) => {
-        if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+      tabs.forEach((tab, idx) => {
+        tab.addEventListener("click", () => {
+          if (tab.dataset.capTab) select(tab.dataset.capTab, false);
+        });
+        tab.addEventListener("keydown", (event) => {
+          if (event.key !== "ArrowRight" && event.key !== "ArrowLeft" && event.key !== "Home" && event.key !== "End") {
+            return;
+          }
           event.preventDefault();
-          const next = tabs[(idx + 1) % tabs.length];
-          if (next?.dataset.wfTab) select(next.dataset.wfTab, true);
-        }
+          let nextIdx = idx;
+          if (event.key === "ArrowRight") nextIdx = (idx + 1) % tabs.length;
+          else if (event.key === "ArrowLeft") nextIdx = (idx - 1 + tabs.length) % tabs.length;
+          else if (event.key === "Home") nextIdx = 0;
+          else if (event.key === "End") nextIdx = tabs.length - 1;
+          const next = tabs[nextIdx];
+          if (next?.dataset.capTab) select(next.dataset.capTab, true);
+        });
       });
     });
   }
 
-  initCapabilityWorkflow();
+  initCapabilityGroups();
 </script>
 
 <style>
   .cap-section {
-    padding: clamp(72px, 9vw, 120px) 0;
+    padding: clamp(64px, 8vw, 108px) 0;
     border-top: 1px solid var(--border);
     border-bottom: 1px solid var(--border);
   }
@@ -306,7 +327,7 @@ const v060Subsystems = [
   .cap-stack {
     display: flex;
     flex-direction: column;
-    gap: 24px;
+    gap: 20px;
   }
 
   .cap-beat {
@@ -314,7 +335,7 @@ const v060Subsystems = [
     grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
     gap: clamp(24px, 4vw, 48px);
     align-items: center;
-    padding: clamp(24px, 3.6vw, 40px);
+    padding: clamp(24px, 3.4vw, 38px);
   }
 
   .cap-copy {
@@ -331,140 +352,110 @@ const v060Subsystems = [
   .cap-body {
     color: var(--fg-muted);
     font-size: 15.5px;
-    line-height: 1.55;
-    max-width: 48ch;
+    line-height: 1.52;
+    max-width: 46ch;
+    margin-bottom: 4px;
   }
 
-  .workflow-controls {
-    margin-top: 8px;
-  }
-
-  /* Provider Strip */
-  .provider-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
-  }
-
-  .provider-tile {
-    display: flex;
-    align-items: center;
-    gap: 11px;
-    padding: 10px 12px;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border);
-    background: var(--bg-soft);
-  }
-
-  .provider-mark {
-    display: grid;
-    place-items: center;
-    width: 34px;
-    height: 34px;
-    border-radius: 9px;
-    background: var(--bg-elev);
-    border: 1px solid var(--border);
-    flex-shrink: 0;
-  }
-
-  .provider-mark img {
-    width: 20px;
-    height: 20px;
-    object-fit: contain;
-  }
-
-  .provider-icon--adaptive {
-    filter: brightness(0) opacity(0.86);
-  }
-
-  :global(:root[data-theme="dark"]) .provider-icon--adaptive {
-    filter: none;
-    opacity: 0.92;
-  }
-
-  .provider-meta {
-    display: flex;
-    flex-direction: column;
+  .cap-visual {
     min-width: 0;
   }
 
-  .provider-name {
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--fg);
-    line-height: 1.25;
-  }
-
-  .provider-auth {
-    font-size: 11px;
-    color: var(--fg-subtle);
-  }
-
-  .provider-chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin-top: 12px;
-  }
-
-  .provider-chip--accent {
-    color: var(--accent);
-    border-color: color-mix(in srgb, var(--accent) 28%, transparent);
-    background: var(--accent-soft);
-  }
-
-  /* Plan -> Build Card */
-  .wf-card,
-  .remote-card {
+  .cap-panel {
     border-radius: var(--radius-sm);
     border: 1px solid var(--border);
     background: var(--bg-soft);
-    padding: 18px;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
   }
 
-  .wf-head {
+  .cap-panel[hidden] {
+    display: none;
+  }
+
+  .cap-panel-head {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
-    margin-bottom: 14px;
+    gap: 8px;
   }
 
-  .wf-pill {
-    display: inline-flex;
-    align-items: center;
-    height: 24px;
-    padding: 0 10px;
-    border-radius: 999px;
-    font-size: 11.5px;
+  .cap-panel-title {
+    font-size: 12px;
     font-weight: 600;
-  }
-
-  .wf-pill--plan {
-    background: var(--bg-elev);
     color: var(--fg);
-    border: 1px solid var(--border-strong);
   }
 
-  .wf-pill--build {
-    background: var(--accent-soft);
-    color: var(--accent);
-    border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
-  }
-
-  .wf-meta {
+  .cap-status {
     font-size: 11.5px;
-    color: var(--fg-subtle);
+    font-weight: 500;
+    color: var(--fg-muted);
   }
 
-  .wf-rows {
+  .cap-status--ok {
+    color: var(--ok);
+  }
+
+  .lane-grid {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .lane-col {
+    padding: 10px 8px;
+    border-radius: 8px;
+    background: var(--bg-elev);
+    border: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    text-align: center;
+  }
+
+  .lane-name {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--fg-muted);
+    white-space: nowrap;
+  }
+
+  .lane-count {
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--fg);
+  }
+
+  .lane-count.is-accent {
+    color: var(--accent);
+  }
+
+  .lane-count.is-warn {
+    color: var(--warn);
+  }
+
+  .lane-count.is-ok {
+    color: var(--ok);
+  }
+
+  .cap-foot {
+    font-size: 11.5px;
+    color: var(--fg-muted);
+    line-height: 1.45;
+  }
+
+  .cap-rows {
     list-style: none;
     display: flex;
     flex-direction: column;
     gap: 8px;
   }
 
-  .wf-rows li {
+  .cap-rows li {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -476,144 +467,18 @@ const v060Subsystems = [
     font-size: 12.5px;
   }
 
-  .wf-key {
+  .cap-key {
     color: var(--fg-muted);
     font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
-  .wf-val {
+  .cap-val {
     color: var(--fg);
     text-align: right;
-  }
-
-  .wf-val--ok {
-    color: var(--ok);
-  }
-
-  /* QR & Gateways */
-  .remote-qr-row {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    margin-bottom: 14px;
-  }
-
-  .qr-box {
-    width: 58px;
-    height: 58px;
-    display: grid;
-    place-items: center;
-    border-radius: 12px;
-    background: var(--bg-elev);
-    border: 1px solid var(--border);
-    color: var(--fg);
-    flex-shrink: 0;
-  }
-
-  .remote-pair-meta {
-    min-width: 0;
-    flex: 1;
-  }
-
-  .remote-pair-title {
-    font-size: 14px;
-    font-weight: 600;
-    color: var(--fg);
-  }
-
-  .remote-pair-sub {
-    font-size: 12.5px;
-    color: var(--fg-muted);
-  }
-
-  .remote-live {
-    background: var(--bg-elev);
-    color: var(--ok);
-  }
-
-  .remote-dot,
-  .gateway-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--ok);
-    flex-shrink: 0;
-  }
-
-  .gateway-row {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
-    gap: 8px;
-  }
-
-  .gateway-chip {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    height: 32px;
-    padding: 0 8px;
-    border-radius: 8px;
-    background: var(--bg-elev);
-    border: 1px solid var(--border);
-    font-size: 12px;
-    font-weight: 500;
-    color: var(--fg);
-  }
-
-  .cap-beat--full {
-    grid-template-columns: 1fr;
-    gap: 24px;
-  }
-
-  .cap-copy--wide .cap-body {
-    max-width: 68ch;
-  }
-
-  .v060-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-    gap: 12px;
-  }
-
-  .v060-card {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 14px 16px;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border);
-    background: var(--bg-soft);
-  }
-
-  .v060-card-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-
-  .v060-tag {
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--fg);
-  }
-
-  .v060-metric {
-    font-size: 11px;
-    font-weight: 600;
-    color: var(--accent);
-    background: var(--accent-soft);
-    border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
-    border-radius: 999px;
-    padding: 2px 8px;
-  }
-
-  .v060-summary {
-    font-size: 12.5px;
-    line-height: 1.5;
-    color: var(--fg-muted);
+    white-space: nowrap;
   }
 
   @media (max-width: 860px) {
@@ -622,13 +487,20 @@ const v060Subsystems = [
     }
   }
 
-  @media (max-width: 520px) {
-    .provider-grid {
-      grid-template-columns: 1fr;
+  @media (max-width: 560px) {
+    .lane-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
-    .gateway-row {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
+    .cap-rows li {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 3px;
+    }
+
+    .cap-val {
+      text-align: left;
+      white-space: normal;
     }
   }
 </style>

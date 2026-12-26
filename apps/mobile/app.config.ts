@@ -248,7 +248,7 @@ const config: ExpoConfig = {
   slug: "orbis",
   platforms: ["ios", "android"],
   scheme: variant.scheme,
-  version: repoEnv.T3CODE_MOBILE_VERSION ?? "0.6.1",
+  version: repoEnv.T3CODE_MOBILE_VERSION ?? "0.7.0",
   runtimeVersion: {
     // Skip costly fingerprinting on dev launches; preview and production OTAs require matching native projects.
     policy: runtimeVersionPolicy,

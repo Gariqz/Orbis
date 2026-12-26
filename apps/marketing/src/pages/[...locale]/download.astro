@@ -87,23 +87,26 @@ const checksumsAsset = resolveInitialAsset("checksums", "SHA256SUMS.txt", "");
 >
   <div class="dl-page container" data-locale={locale}>
     <header class="dl-hero">
-      <div class="dl-icon-wrap">
-        <Image
-          src={iconStable}
-          width={72}
-          height={72}
-          densities={[1, 2, 3]}
-          format="webp"
-          quality={90}
-          loading="eager"
-          decoding="async"
-          alt="Orbis app icon"
-          class="dl-app-icon"
-        />
+      <div class="dl-hero-head">
+        <div class="dl-icon-wrap">
+          <Image
+            src={iconStable}
+            width={52}
+            height={52}
+            densities={[1, 2, 3]}
+            format="webp"
+            quality={90}
+            loading="eager"
+            decoding="async"
+            alt="Orbis app icon"
+            class="dl-app-icon"
+          />
+        </div>
+        <div class="dl-hero-titles">
+          <h1 class="display-md dl-title">{t.heading}</h1>
+          <p class="dl-sub">{t.sub}</p>
+        </div>
       </div>
-
-      <h1 class="display-lg dl-title">{t.heading}</h1>
-      <p class="lead dl-sub">{t.sub}</p>
 
       <div class="dl-hero-meta">
         <a
@@ -116,10 +119,10 @@ const checksumsAsset = resolveInitialAsset("checksums", "SHA256SUMS.txt", "");
           <span class="dl-badge-dot" aria-hidden="true"></span>
           <span class="mono-num" data-release-tag>{initialTag}</span>
           <span class="dl-badge-sep" aria-hidden="true">&middot;</span>
-          <span data-release-date>Latest stable release</span>
+          <span data-release-date>Latest stable</span>
         </a>
         <a href={docsHref} class="pill-badge dl-guide-pill">
-          Installation guide <span aria-hidden="true">→</span>
+          Install guide <span aria-hidden="true">&rarr;</span>
         </a>
       </div>
     </header>
@@ -130,7 +133,7 @@ const checksumsAsset = resolveInitialAsset("checksums", "SHA256SUMS.txt", "");
           <p class="eyebrow" id="recommended-heading">{t.recommended}</p>
           <h2 class="dl-rec-title" data-rec-platform>macOS (Apple Silicon)</h2>
           <p class="dl-rec-desc" data-rec-desc>
-            Native Rust Tauri v2 desktop shell for macOS 13.5+ with bundled Node.js orchestrator.
+            Native Rust Tauri v2 shell for macOS 13.5+ with bundled Node.js orchestrator.
           </p>
         </div>
 
@@ -163,9 +166,6 @@ const checksumsAsset = resolveInitialAsset("checksums", "SHA256SUMS.txt", "");
       </div>
 
       <div id="recommended-cmd-wrap" class="dl-cmd-box">
-        <div class="dl-cmd-head">
-          <span class="eyebrow">One-line verified macOS installer (SHA-256 checked)</span>
-        </div>
         <div class="dl-cmd-row">
           <code class="dl-cmd-code">{MACOS_INSTALL_CMD}</code>
           <button
@@ -210,41 +210,27 @@ const checksumsAsset = resolveInitialAsset("checksums", "SHA256SUMS.txt", "");
       </div>
     </section>
 
-    <section class="hairline-card dl-whats-new" aria-labelledby="whats-new-heading">
-      <div class="dl-whats-new-copy">
-        <p class="eyebrow">Release Highlights · v0.6.1</p>
-        <h2 id="whats-new-heading" class="dl-whats-new-title">What's new in v0.6.1</h2>
-        <p class="dl-whats-new-body">
-          Orbis v0.6.1 adds zero-data-loss in-place upgrades from T3 Code (isolated 10001+ migration namespace and automatic backups), a single-instance focus guard, and clearer startup diagnostics—on top of the v0.6.0 Turbo engine and four local-first subsystems.
-        </p>
+    <section class="dl-v070-strip" aria-label="Orbis v0.7.0 Apex Harness highlights">
+      <div class="dl-feature-pill">
+        <span class="dl-feature-name">Spatial /board &amp; 60s Diff</span>
+        <span class="dl-feature-meta">5-lane board · hunk apply · ⌘⇧C</span>
       </div>
-      <ul class="dl-whats-new-pills" aria-label="v0.6.1 highlights">
-        <li class="dl-feature-pill">
-          <span class="dl-feature-name">Zero-Data-Loss T3 Code Upgrade</span>
-          <span class="dl-feature-meta">10001+ migration namespace + auto backup</span>
-        </li>
-        <li class="dl-feature-pill">
-          <span class="dl-feature-name">Single-Instance Guard</span>
-          <span class="dl-feature-meta">Clean focus handoff + real startup diagnostics</span>
-        </li>
-        <li class="dl-feature-pill">
-          <span class="dl-feature-name">Orbis Turbo</span>
-          <span class="dl-feature-meta mono-num">812 ms boot · -31.2% mean</span>
-        </li>
-        <li class="dl-feature-pill">
-          <span class="dl-feature-name">WhatsApp Bot, DAGs, SkillForge &amp; Email</span>
-          <span class="dl-feature-meta">All 4 local-first subsystems from v0.6.0</span>
-        </li>
-      </ul>
+      <div class="dl-feature-pill">
+        <span class="dl-feature-name">Sandbox &amp; 127.0.0.1:0</span>
+        <span class="dl-feature-meta">Seatbelt/bwrap · GIT_ASKPASS proxy</span>
+      </div>
+      <div class="dl-feature-pill">
+        <span class="dl-feature-name">Prompt-Cache &amp; AST</span>
+        <span class="dl-feature-meta">Turn-tail assembly · SQLite symbol graph</span>
+      </div>
+      <div class="dl-feature-pill">
+        <span class="dl-feature-name">12-Server MCP &amp; Fleet</span>
+        <span class="dl-feature-meta">CoW worktrees · Sentry autopilot</span>
+      </div>
     </section>
 
     <section id="all-platforms" class="dl-platforms" aria-labelledby="all-platforms-heading">
-      <div class="dl-section-head">
-        <h2 id="all-platforms-heading" class="display-md">{t.allPlatforms}</h2>
-        <p class="dl-section-sub">
-          Every desktop package includes a self-contained orchestrator runtime with zero global Node.js dependency.
-        </p>
-      </div>
+      <h2 id="all-platforms-heading" class="display-md">{t.allPlatforms}</h2>
 
       <div class="dl-platform-grid">
         <!-- macOS -->
@@ -259,69 +245,24 @@ const checksumsAsset = resolveInitialAsset("checksums", "SHA256SUMS.txt", "");
               </svg>
               <h3 id="platform-mac" class="dl-card-title">{t.macSection}</h3>
             </div>
-            <span class="pill-badge">macOS 13.5+ · Apple Silicon</span>
+            <span class="pill-badge">macOS 13.5+ · arm64</span>
           </div>
 
           <p class="dl-card-desc">
-            Native Rust Tauri v2 + WKWebView shell with 0-MB native wake-word voice standby and 180s tray WebView auto-unload.
+            Native WKWebView shell with 0 MiB tray auto-unload and on-device Seatbelt sandboxing.
           </p>
 
           <div class="dl-asset-list">
             <a href={macArm64Asset.href} class="dl-asset-row" data-asset-kind="mac-arm64">
               <div class="dl-asset-info">
                 <span class="dl-asset-name" data-asset-name>{macArm64Asset.name}</span>
-                <span class="dl-asset-meta">Apple Silicon (arm64) disk image</span>
+                <span class="dl-asset-meta">Apple Silicon disk image</span>
               </div>
               <span class="dl-asset-right">
                 <span class="mono-num dl-asset-size" data-asset-size>{macArm64Asset.size}</span>
-                <span class="dl-asset-arrow" aria-hidden="true">↓</span>
+                <span class="dl-asset-arrow" aria-hidden="true">&darr;</span>
               </span>
             </a>
-          </div>
-
-          <div class="dl-mini-cmd">
-            <div class="dl-mini-cmd-head">
-              <span class="eyebrow">Terminal install (SHA-256 verified)</span>
-              <button
-                type="button"
-                class="dl-mini-copy dl-copy-btn"
-                data-copy-cmd={MACOS_INSTALL_CMD}
-                data-label-copy={t.copyCommand}
-                data-label-copied={t.copied}
-              >
-                <svg
-                  class="icon-copy"
-                  width="12"
-                  height="12"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.8"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                >
-                  <rect x="9" y="9" width="13" height="13" rx="2" />
-                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-                </svg>
-                <svg
-                  class="icon-check"
-                  width="12"
-                  height="12"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M5 13l4 4L19 7" />
-                </svg>
-                <span data-copy-text>{t.copyCommand}</span>
-              </button>
-            </div>
-            <code class="dl-mini-code">{MACOS_INSTALL_CMD}</code>
           </div>
         </article>
 
@@ -337,33 +278,33 @@ const checksumsAsset = resolveInitialAsset("checksums", "SHA256SUMS.txt", "");
               </svg>
               <h3 id="platform-win" class="dl-card-title">{t.winSection}</h3>
             </div>
-            <span class="pill-badge">Windows 10/11 · No admin UAC</span>
+            <span class="pill-badge">Windows 10/11 · No UAC</span>
           </div>
 
           <p class="dl-card-desc">
-            Per-user NSIS installer using the shared OS WebView2 runtime with embedded bootstrapper and self-contained Node.js.
+            Per-user NSIS installer using shared OS WebView2 and bundled Node.js.
           </p>
 
           <div class="dl-asset-list">
             <a href={winX64Asset.href} class="dl-asset-row" data-asset-kind="win-x64">
               <div class="dl-asset-info">
                 <span class="dl-asset-name" data-asset-name>{winX64Asset.name}</span>
-                <span class="dl-asset-meta">Windows 10 / 11 (x64) per-user NSIS</span>
+                <span class="dl-asset-meta">x64 per-user NSIS</span>
               </div>
               <span class="dl-asset-right">
                 <span class="mono-num dl-asset-size" data-asset-size>{winX64Asset.size}</span>
-                <span class="dl-asset-arrow" aria-hidden="true">↓</span>
+                <span class="dl-asset-arrow" aria-hidden="true">&darr;</span>
               </span>
             </a>
 
             <a href={winArm64Asset.href} class="dl-asset-row" data-asset-kind="win-arm64">
               <div class="dl-asset-info">
                 <span class="dl-asset-name" data-asset-name>{winArm64Asset.name}</span>
-                <span class="dl-asset-meta">Windows 11 on ARM (arm64) per-user NSIS</span>
+                <span class="dl-asset-meta">ARM64 per-user NSIS</span>
               </div>
               <span class="dl-asset-right">
                 <span class="mono-num dl-asset-size" data-asset-size>{winArm64Asset.size}</span>
-                <span class="dl-asset-arrow" aria-hidden="true">↓</span>
+                <span class="dl-asset-arrow" aria-hidden="true">&darr;</span>
               </span>
             </a>
           </div>
@@ -378,22 +319,22 @@ const checksumsAsset = resolveInitialAsset("checksums", "SHA256SUMS.txt", "");
               </svg>
               <h3 id="platform-linux" class="dl-card-title">{t.linuxSection}</h3>
             </div>
-            <span class="pill-badge">x86_64 &amp; Debian/Ubuntu</span>
+            <span class="pill-badge">x86_64 &amp; Debian</span>
           </div>
 
           <p class="dl-card-desc">
-            Portable AppImage for any modern distribution or native .deb package with desktop tray and local orchestrator integration.
+            Portable AppImage or Debian/Ubuntu .deb with Bubblewrap sandboxing.
           </p>
 
           <div class="dl-asset-list">
             <a href={linuxAppImageAsset.href} class="dl-asset-row" data-asset-kind="linux-appimage">
               <div class="dl-asset-info">
                 <span class="dl-asset-name" data-asset-name>{linuxAppImageAsset.name}</span>
-                <span class="dl-asset-meta">Portable Linux executable</span>
+                <span class="dl-asset-meta">Portable AppImage</span>
               </div>
               <span class="dl-asset-right">
                 <span class="mono-num dl-asset-size" data-asset-size>{linuxAppImageAsset.size}</span>
-                <span class="dl-asset-arrow" aria-hidden="true">↓</span>
+                <span class="dl-asset-arrow" aria-hidden="true">&darr;</span>
               </span>
             </a>
 
@@ -404,7 +345,7 @@ const checksumsAsset = resolveInitialAsset("checksums", "SHA256SUMS.txt", "");
               </div>
               <span class="dl-asset-right">
                 <span class="mono-num dl-asset-size" data-asset-size>{linuxDebAsset.size}</span>
-                <span class="dl-asset-arrow" aria-hidden="true">↓</span>
+                <span class="dl-asset-arrow" aria-hidden="true">&darr;</span>
               </span>
             </a>
           </div>
@@ -420,32 +361,22 @@ const checksumsAsset = resolveInitialAsset("checksums", "SHA256SUMS.txt", "");
               </svg>
               <h3 id="platform-mobile" class="dl-card-title">{t.mobileSection}</h3>
             </div>
-            <span class="pill-badge">iPhone 11 / iOS 16.4+ &amp; Android</span>
+            <span class="pill-badge">iOS 16.4+ &amp; Android</span>
           </div>
 
           <p class="dl-card-desc">
-            Control active agents, inspect diffs, use Orbis Live Voice, and confirm approvals right from your phone.
+            Pair via 10-second QR from Settings &rarr; Mobile for Needs You thumb triage, or install the Android APK.
           </p>
 
           <div class="dl-asset-list">
-            <div class="dl-pwa-card">
-              <div class="dl-pwa-head">
-                <span class="dl-asset-name">Instant 10-Second QR PWA</span>
-                <span class="pill-badge dl-pwa-badge">No App Store needed</span>
-              </div>
-              <p class="dl-pwa-body">
-                Open <strong>Settings → Mobile</strong> in desktop Orbis, scan the pairing QR code with iPhone Safari or Android Chrome, and tap <strong>Add to Home Screen</strong>.
-              </p>
-            </div>
-
             <a href={androidApkAsset.href} class="dl-asset-row" data-asset-kind="android-apk">
               <div class="dl-asset-info">
                 <span class="dl-asset-name" data-asset-name>{androidApkAsset.name}</span>
-                <span class="dl-asset-meta">Direct signed Android release package</span>
+                <span class="dl-asset-meta">Signed Android APK (or scan QR PWA)</span>
               </div>
               <span class="dl-asset-right">
                 <span class="mono-num dl-asset-size" data-asset-size>{androidApkAsset.size}</span>
-                <span class="dl-asset-arrow" aria-hidden="true">↓</span>
+                <span class="dl-asset-arrow" aria-hidden="true">&darr;</span>
               </span>
             </a>
           </div>
@@ -456,9 +387,9 @@ const checksumsAsset = resolveInitialAsset("checksums", "SHA256SUMS.txt", "");
     <section class="dl-integrity" aria-labelledby="integrity-heading">
       <div class="dl-integrity-bar hairline-card">
         <div class="dl-integrity-copy">
-          <h2 id="integrity-heading" class="dl-integrity-title">Integrity &amp; First-Launch Help</h2>
+          <h2 id="integrity-heading" class="dl-integrity-title">SHA-256 Verification &amp; OS Notices</h2>
           <p class="dl-integrity-sub">
-            Verify downloads fail-closed against the published release manifest before running unsigned community installers.
+            Verify installers fail-closed against SHA256SUMS.txt before first launch.
           </p>
         </div>
 
@@ -477,7 +408,7 @@ const checksumsAsset = resolveInitialAsset("checksums", "SHA256SUMS.txt", "");
             rel="noopener noreferrer"
             class="btn btn-ghost btn-sm"
           >
-            {t.releaseNotes} <span aria-hidden="true">↗</span>
+            {t.releaseNotes} <span aria-hidden="true">&nearr;</span>
           </a>
         </div>
       </div>
@@ -580,7 +511,7 @@ const checksumsAsset = resolveInitialAsset("checksums", "SHA256SUMS.txt", "");
   const presetMap: Record<string, RecommendedPreset> = {
     mac: {
       title: "macOS (Apple Silicon)",
-      desc: "Native Rust Tauri v2 desktop shell for macOS 13.5+ with bundled Node.js orchestrator.",
+      desc: "Native Rust Tauri v2 shell for macOS 13.5+ with bundled Node.js orchestrator.",
       btnLabel: "Download .dmg",
       fallbackSize: VERIFIED_RELEASE_ARTIFACTS.macArm64Dmg.size,
       href: RELEASES_LATEST_URL,
@@ -589,7 +520,7 @@ const checksumsAsset = resolveInitialAsset("checksums", "SHA256SUMS.txt", "");
     },
     "win-x64": {
       title: "Windows 10 / 11 (x64)",
-      desc: "Per-user NSIS installer with shared OS WebView2 and no administrator UAC prompt.",
+      desc: "Per-user NSIS installer using shared OS WebView2 with no admin UAC prompt.",
       btnLabel: "Download x64-setup.exe",
       fallbackSize: VERIFIED_RELEASE_ARTIFACTS.winX64Nsis.size,
       href: RELEASES_LATEST_URL,
@@ -598,7 +529,7 @@ const checksumsAsset = resolveInitialAsset("checksums", "SHA256SUMS.txt", "");
     },
     "win-arm64": {
       title: "Windows 11 on ARM (arm64)",
-      desc: "Per-user NSIS installer built natively for Windows ARM64 devices.",
+      desc: "Per-user NSIS installer built natively for Windows ARM64.",
       btnLabel: "Download arm64-setup.exe",
       fallbackSize: VERIFIED_RELEASE_ARTIFACTS.winArm64Nsis.size,
       href: RELEASES_LATEST_URL,
@@ -609,14 +540,14 @@ const checksumsAsset = resolveInitialAsset("checksums", "SHA256SUMS.txt", "");
       title: "Linux (x86_64)",
       desc: "Portable .AppImage executable or Debian/Ubuntu .deb package below.",
       btnLabel: "Download .AppImage",
-      fallbackSize: "Release asset",
+      fallbackSize: "See releases",
       href: RELEASES_LATEST_URL,
       assetKind: "linux-appimage",
       showMacCommand: false,
     },
     android: {
       title: "Android",
-      desc: "Install the direct .apk build or scan the 10-second QR PWA from desktop Settings → Mobile.",
+      desc: "Direct .apk package or 10-second QR PWA from desktop Settings → Mobile.",
       btnLabel: "Download .apk",
       fallbackSize: VERIFIED_RELEASE_ARTIFACTS.androidApk.size,
       href: RELEASES_LATEST_URL,
@@ -625,8 +556,8 @@ const checksumsAsset = resolveInitialAsset("checksums", "SHA256SUMS.txt", "");
     },
     ios: {
       title: "iPhone & iPad (iOS 16.4+)",
-      desc: "Pair in 10 seconds with zero App Store friction: open Settings → Mobile on desktop Orbis and scan the QR in Safari.",
-      btnLabel: "View 10-Second QR Setup",
+      desc: "Open Settings → Mobile on desktop Orbis and scan the QR code in Safari.",
+      btnLabel: "View QR Setup",
       fallbackSize: "0 MiB PWA",
       href: "#mobile",
       assetKind: null,
@@ -668,15 +599,12 @@ const checksumsAsset = resolveInitialAsset("checksums", "SHA256SUMS.txt", "");
     recCmdWrap.hidden = !activePreset.showMacCommand;
   }
 
-  // Highlight matching platform card in the grid.
-  const highlightKind = preferredKind;
-  if (highlightKind) {
+  if (preferredKind) {
     document
-      .querySelectorAll<HTMLAnchorElement>(`#all-platforms a[data-asset-kind="${highlightKind}"]`)
+      .querySelectorAll<HTMLAnchorElement>(`#all-platforms a[data-asset-kind="${preferredKind}"]`)
       .forEach((row) => row.classList.add("is-recommended-asset"));
   }
 
-  // Copy buttons with Copy -> Check feedback.
   document.querySelectorAll<HTMLButtonElement>("[data-copy-cmd]").forEach((btn) => {
     let timer = 0;
     btn.addEventListener("click", async () => {
@@ -699,7 +627,6 @@ const checksumsAsset = resolveInitialAsset("checksums", "SHA256SUMS.txt", "");
     });
   });
 
-  // Hydrate live GitHub release badge, URLs, and exact byte sizes.
   const releaseBadge = document.getElementById("release-badge") as HTMLAnchorElement | null;
   const releaseTagEl = document.querySelector<HTMLElement>("[data-release-tag]");
   const releaseDateEl = document.querySelector<HTMLElement>("[data-release-date]");
@@ -760,28 +687,34 @@ const checksumsAsset = resolveInitialAsset("checksums", "SHA256SUMS.txt", "");
 
 <style>
   .dl-page {
-    padding-top: clamp(40px, 6vw, 72px);
-    padding-bottom: 96px;
+    padding-top: clamp(24px, 4vw, 44px);
+    padding-bottom: 84px;
     display: grid;
-    gap: 44px;
+    gap: 28px;
   }
 
   .dl-hero {
-    text-align: center;
-    max-width: 680px;
-    margin: 0 auto;
-    display: grid;
-    justify-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+
+  .dl-hero-head {
+    display: flex;
+    align-items: center;
     gap: 14px;
   }
 
   .dl-icon-wrap {
-    width: 72px;
-    height: 72px;
-    border-radius: 18px;
+    width: 52px;
+    height: 52px;
+    border-radius: 14px;
     overflow: hidden;
-    box-shadow: var(--shadow-md);
+    box-shadow: var(--shadow-sm);
     border: 1px solid var(--border);
+    flex-shrink: 0;
   }
 
   .dl-app-icon {
@@ -790,26 +723,26 @@ const checksumsAsset = resolveInitialAsset("checksums", "SHA256SUMS.txt", "");
     object-fit: cover;
   }
 
-  .dl-title {
-    margin-top: 4px;
+  .dl-hero-titles {
+    display: grid;
+    gap: 2px;
   }
 
   .dl-sub {
-    max-width: 54ch;
+    font-size: 14.5px;
+    color: var(--fg-muted);
   }
 
   .dl-hero-meta {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: center;
     gap: 8px;
-    margin-top: 4px;
   }
 
   .dl-release-badge,
   .dl-guide-pill {
-    transition: border-color 0.16s ease, color 0.16s ease, background-color 0.16s ease;
+    transition: border-color 0.16s ease, color 0.16s ease;
   }
 
   .dl-release-badge:hover,
@@ -832,9 +765,9 @@ const checksumsAsset = resolveInitialAsset("checksums", "SHA256SUMS.txt", "");
 
   /* Recommended Device Card */
   .dl-recommended {
-    padding: 26px 28px;
+    padding: 24px 26px;
     display: grid;
-    gap: 20px;
+    gap: 16px;
     border-color: color-mix(in srgb, var(--accent) 30%, var(--border));
     background:
       radial-gradient(640px 220px at 0% 0%, var(--accent-soft), transparent 70%),
@@ -846,12 +779,12 @@ const checksumsAsset = resolveInitialAsset("checksums", "SHA256SUMS.txt", "");
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 20px;
+    gap: 18px;
   }
 
   .dl-rec-copy {
     display: grid;
-    gap: 6px;
+    gap: 4px;
     max-width: 56ch;
   }
 
@@ -863,9 +796,9 @@ const checksumsAsset = resolveInitialAsset("checksums", "SHA256SUMS.txt", "");
   }
 
   .dl-rec-desc {
-    font-size: 14.5px;
+    font-size: 14px;
     color: var(--fg-muted);
-    line-height: 1.55;
+    line-height: 1.5;
   }
 
   .dl-rec-btn {
@@ -880,69 +813,14 @@ const checksumsAsset = resolveInitialAsset("checksums", "SHA256SUMS.txt", "");
   }
 
   .dl-cmd-box {
-    padding: 14px 16px;
+    padding: 12px 14px;
     border-radius: var(--radius-sm);
     border: 1px solid var(--border);
     background: var(--bg-soft);
-    display: grid;
-    gap: 10px;
   }
 
   .dl-cmd-box[hidden] {
     display: none;
-  }
-
-  /* What's new in v0.6.0 */
-  .dl-whats-new {
-    padding: 22px 24px;
-    display: grid;
-    gap: 16px;
-  }
-
-  .dl-whats-new-copy {
-    display: grid;
-    gap: 6px;
-  }
-
-  .dl-whats-new-title {
-    font-size: 1.15rem;
-    font-weight: 600;
-    letter-spacing: -0.02em;
-    color: var(--fg);
-  }
-
-  .dl-whats-new-body {
-    font-size: 14px;
-    line-height: 1.55;
-    color: var(--fg-muted);
-    max-width: 72ch;
-  }
-
-  .dl-whats-new-pills {
-    list-style: none;
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 10px;
-  }
-
-  .dl-feature-pill {
-    padding: 10px 12px;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border);
-    background: var(--bg-soft);
-    display: grid;
-    gap: 2px;
-  }
-
-  .dl-feature-name {
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--fg);
-  }
-
-  .dl-feature-meta {
-    font-size: 11.5px;
-    color: var(--fg-muted);
   }
 
   .dl-cmd-row {
@@ -955,7 +833,7 @@ const checksumsAsset = resolveInitialAsset("checksums", "SHA256SUMS.txt", "");
 
   .dl-cmd-code {
     font-family: var(--font-mono);
-    font-size: 13px;
+    font-size: 12.5px;
     color: var(--fg);
     word-break: break-all;
   }
@@ -982,34 +860,50 @@ const checksumsAsset = resolveInitialAsset("checksums", "SHA256SUMS.txt", "");
     display: inline-block;
   }
 
+  /* v0.7.0 Highlight Strip */
+  .dl-v070-strip {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .dl-feature-pill {
+    padding: 12px 14px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--bg-soft);
+    display: grid;
+    gap: 3px;
+  }
+
+  .dl-feature-name {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--fg);
+  }
+
+  .dl-feature-meta {
+    font-size: 11.5px;
+    color: var(--fg-muted);
+  }
+
   /* All Platforms Grid */
   .dl-platforms {
     display: grid;
-    gap: 24px;
-  }
-
-  .dl-section-head {
-    display: grid;
-    gap: 8px;
-  }
-
-  .dl-section-sub {
-    color: var(--fg-muted);
-    font-size: 15px;
-    max-width: 60ch;
+    gap: 18px;
   }
 
   .dl-platform-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 18px;
+    gap: 16px;
   }
 
   .dl-card {
-    padding: 22px;
+    padding: 20px;
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 12px;
   }
 
   .dl-card-head {
@@ -1034,21 +928,21 @@ const checksumsAsset = resolveInitialAsset("checksums", "SHA256SUMS.txt", "");
   }
 
   .dl-card-title {
-    font-size: 1.125rem;
+    font-size: 1.0625rem;
     font-weight: 600;
     letter-spacing: -0.015em;
   }
 
   .dl-card-desc {
     font-size: 13.5px;
-    line-height: 1.55;
+    line-height: 1.5;
     color: var(--fg-muted);
   }
 
   .dl-asset-list {
     display: grid;
     gap: 8px;
-    margin-top: 2px;
+    margin-top: auto;
   }
 
   .dl-asset-row {
@@ -1056,17 +950,16 @@ const checksumsAsset = resolveInitialAsset("checksums", "SHA256SUMS.txt", "");
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 12px 14px;
+    padding: 11px 13px;
     border-radius: var(--radius-sm);
     border: 1px solid var(--border);
     background: var(--bg-soft);
-    transition: border-color 0.16s ease, background-color 0.16s ease, transform 0.16s ease;
+    transition: border-color 0.16s ease, background-color 0.16s ease;
   }
 
   .dl-asset-row:hover {
     border-color: var(--border-strong);
     background: var(--bg-elev);
-    transform: translateY(-1px);
   }
 
   .dl-asset-row.is-recommended-asset {
@@ -1082,7 +975,7 @@ const checksumsAsset = resolveInitialAsset("checksums", "SHA256SUMS.txt", "");
 
   .dl-asset-name {
     font-family: var(--font-mono);
-    font-size: 13px;
+    font-size: 12.5px;
     font-weight: 600;
     color: var(--fg);
   }
@@ -1109,111 +1002,34 @@ const checksumsAsset = resolveInitialAsset("checksums", "SHA256SUMS.txt", "");
     font-weight: 600;
   }
 
-  .dl-mini-cmd {
-    margin-top: auto;
-    padding: 11px 12px;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border);
-    background: var(--bg-soft);
-    display: grid;
-    gap: 6px;
-  }
-
-  .dl-mini-cmd-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-  }
-
-  .dl-mini-copy {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    height: 24px;
-    padding: 0 9px;
-    border-radius: 999px;
-    border: 1px solid var(--border);
-    background: var(--bg-elev);
-    color: var(--fg-muted);
-    font-size: 11.5px;
-    font-weight: 500;
-    transition: color 0.15s ease, border-color 0.15s ease;
-  }
-
-  .dl-mini-copy:hover {
-    color: var(--fg);
-    border-color: var(--border-strong);
-  }
-
-  .dl-mini-code {
-    font-family: var(--font-mono);
-    font-size: 11.5px;
-    color: var(--fg);
-    word-break: break-all;
-  }
-
-  .dl-pwa-card {
-    padding: 12px 14px;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border);
-    background: var(--bg-soft);
-    display: grid;
-    gap: 6px;
-  }
-
-  .dl-pwa-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-  }
-
-  .dl-pwa-badge {
-    height: 22px;
-    font-size: 11px;
-  }
-
-  .dl-pwa-body {
-    font-size: 12.5px;
-    line-height: 1.55;
-    color: var(--fg-muted);
-  }
-
-  .dl-pwa-body strong {
-    color: var(--fg);
-    font-weight: 600;
-  }
-
   /* Integrity & First-Launch Help */
   .dl-integrity {
     display: grid;
-    gap: 14px;
+    gap: 12px;
   }
 
   .dl-integrity-bar {
-    padding: 20px 22px;
+    padding: 18px 20px;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 16px;
+    gap: 14px;
   }
 
   .dl-integrity-copy {
     display: grid;
-    gap: 4px;
+    gap: 3px;
   }
 
   .dl-integrity-title {
-    font-size: 1rem;
+    font-size: 0.98rem;
     font-weight: 600;
     letter-spacing: -0.015em;
   }
 
   .dl-integrity-sub {
-    font-size: 13.5px;
+    font-size: 13px;
     color: var(--fg-muted);
   }
 
@@ -1227,7 +1043,7 @@ const checksumsAsset = resolveInitialAsset("checksums", "SHA256SUMS.txt", "");
   .dl-accordions {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 14px;
+    gap: 12px;
     align-items: start;
   }
 
@@ -1240,8 +1056,8 @@ const checksumsAsset = resolveInitialAsset("checksums", "SHA256SUMS.txt", "");
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 15px 18px;
-    font-size: 14px;
+    padding: 14px 16px;
+    font-size: 13.5px;
     font-weight: 600;
     color: var(--fg);
     cursor: pointer;
@@ -1263,11 +1079,11 @@ const checksumsAsset = resolveInitialAsset("checksums", "SHA256SUMS.txt", "");
   }
 
   .dl-details-body {
-    padding: 0 18px 16px;
+    padding: 0 16px 14px;
     display: grid;
     gap: 10px;
-    font-size: 13.5px;
-    line-height: 1.58;
+    font-size: 13px;
+    line-height: 1.55;
     color: var(--fg-muted);
   }
 
@@ -1277,7 +1093,7 @@ const checksumsAsset = resolveInitialAsset("checksums", "SHA256SUMS.txt", "");
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 9px 11px;
+    padding: 8px 10px;
     border-radius: var(--radius-sm);
     border: 1px solid var(--border);
     background: var(--bg-soft);
@@ -1289,10 +1105,24 @@ const checksumsAsset = resolveInitialAsset("checksums", "SHA256SUMS.txt", "");
     color: var(--fg);
   }
 
+  .dl-mini-copy {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 24px;
+    padding: 0 9px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--bg-elev);
+    color: var(--fg-muted);
+    font-size: 11.5px;
+    font-weight: 500;
+  }
+
   @media (max-width: 820px) {
     .dl-platform-grid,
     .dl-accordions,
-    .dl-whats-new-pills {
+    .dl-v070-strip {
       grid-template-columns: 1fr;
     }
 

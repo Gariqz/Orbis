@@ -19,5 +19,5 @@ export function withBase(path: string): string {
 }
 
 export const ORBIS_PAPER_PDF_URL = withBase("/papers/Orbis-Systems-Benchmark-2026.pdf");
-export const ORBIS_RELEASE_FALLBACK_VERSION = "v0.6.1";
+export const ORBIS_RELEASE_FALLBACK_VERSION = "v0.7.0";
 export const ORBIS_SITE_ORIGIN = "https://gariqz.github.io/Orbis";

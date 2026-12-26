@@ -49,7 +49,7 @@ export const DOCS_PAGES: ReadonlyArray<DocPage> = [
     title: "Quick Start (2 Minutes)",
     shortTitle: "Quick Start",
     summary:
-      "Install Orbis, connect your existing coding agent subscription, and ship your first verified change in two minutes.",
+      "Install Orbis v0.7.0, connect your existing coding agent subscriptions, and ship verified changes from /board.",
     readTime: "2 min read",
     keywords: [
       "quick start",
@@ -58,6 +58,7 @@ export const DOCS_PAGES: ReadonlyArray<DocPage> = [
       "first thread",
       "plan mode",
       "build mode",
+      "board",
       "macos",
       "windows",
     ],
@@ -66,8 +67,8 @@ export const DOCS_PAGES: ReadonlyArray<DocPage> = [
         id: "install-in-seconds",
         heading: "1. Install Orbis on your workstation",
         paragraphs: [
-          "On macOS Apple Silicon (macOS 13.5+), the one-line installer downloads the latest Rust Tauri build, checks SHA-256 against SHA256SUMS.txt, verifies the bundle, and launches Orbis automatically.",
-          "On Windows 10/11 or Linux, download the per-user installer from /download and run it with no Node.js pre-install or administrator UAC prompt required.",
+          "On macOS Apple Silicon (macOS 13.5+), the one-line installer fetches the latest Rust Tauri v2 build, checks SHA256SUMS.txt fail-closed, swaps /Applications/Orbis.app atomically, and launches Orbis.",
+          "On Windows 10/11 or Linux, download the per-user installer from /download with zero global Node.js or administrator UAC requirement.",
         ],
         codeBlocks: [
           {
@@ -78,32 +79,32 @@ export const DOCS_PAGES: ReadonlyArray<DocPage> = [
         ],
         callout: {
           tone: "tip",
-          title: "Zero separate runtime setup",
-          body: "Orbis bundles its own isolated Node.js orchestrator and native Rust desktop shell. Your existing repositories and global tools remain untouched.",
+          title: "Self-contained runtime",
+          body: "Orbis bundles its own isolated Node.js orchestrator and native Rust shell inside a single package without modifying your global toolchain.",
         },
       },
       {
         id: "connect-a-provider",
         heading: "2. Connect your existing AI subscriptions",
         paragraphs: [
-          "Open Settings → Providers and sign in with any CLI or ACP provider already authenticated on your machine. Orbis supports Claude Code, Codex, Antigravity, OpenCode, Cursor, Kiro, Pi, Muse, and fx side by side.",
-          "Because Orbis works with your own plans and API keys, there is no vendor markup or proprietary cloud account required before you can run a thread.",
+          "Open Settings → Providers (consolidated across 7 clean Settings domains) and authenticate with any CLI or ACP provider on your machine: Claude Code, Codex, Antigravity, OpenCode, Cursor, Kiro, Pi, Muse, or fx.",
+          "Add 1-click tools anytime from the curated 12-server MCP Registry across Web and Mobile.",
         ],
         bullets: [
-          "Check provider health directly in Settings → Providers with live quota and CLI detection.",
-          "Optionally add a fallback chain under Quota auto-failover so rate-limited runs continue seamlessly.",
+          "Live quota and CLI detection inside Settings → Providers.",
+          "Ordered Quota Auto-Failover chains keep multi-turn runs moving when a provider hits rate limits.",
         ],
       },
       {
         id: "run-plan-then-build",
-        heading: "3. Open a folder and run Plan → Build",
+        heading: "3. Plan, build, and triage in 60 seconds",
         paragraphs: [
-          "Create a project by choosing any local Git repository. Start in read-only Plan mode (toggle anytime with Shift+Tab) to inspect files, trace call paths, and review an execution plan before touching disk.",
-          "Once the plan looks right, click Approve & Build or Build in Worktree. Orbis isolates edits if requested and runs your configured verification gates before marking the task finished.",
+          "Open any Git repository and start in read-only Plan mode (Shift+Tab). Approve into an isolated copy-on-write (CoW) worktree and monitor parallel threads across the 5-lane Spatial Mission Control board (/board).",
+          "Review diffs grouped by risk and intent with J/K/V, accept or revert individual hunks (git.applyHunk), steer inline with Cmd+Enter, and capture live DOM/React nodes with ⌘⇧C.",
         ],
         bullets: [
-          "Use Shift+Tab to switch cleanly between Plan (read-only) and Build (write-enabled).",
-          "Press Cmd+K (or Ctrl+K) anywhere inside the workstation to open the command palette, switch threads, or check for updates.",
+          "Shift+Tab switches cleanly between Plan (read-only) and Build (write-enabled).",
+          "Cmd+K (or Ctrl+K) opens the command palette for /board, threads, settings search, and updates.",
         ],
       },
     ],
@@ -114,7 +115,7 @@ export const DOCS_PAGES: ReadonlyArray<DocPage> = [
     title: "Installation (macOS, Windows, Linux & Mobile)",
     shortTitle: "Installation",
     summary:
-      "Platform requirements, verified v0.6.0 CI artifact sizes, seamless T3 Code upgrade, v0.6.x runtime defaults, SHA-256 verification, and 10-second mobile pairing.",
+      "Platform requirements, verified v0.6.0 CI installer sizes, v0.7.0 runtime defaults, SHA-256 verification, and 10-second mobile pairing.",
     readTime: "4 min read",
     keywords: [
       "install",
@@ -128,9 +129,8 @@ export const DOCS_PAGES: ReadonlyArray<DocPage> = [
       "gatekeeper",
       "smartscreen",
       "sha256",
+      "v0.7.0",
       "v0.6.0",
-      "v0.6.1",
-      "upgrade",
       "NODE_COMPILE_CACHE",
       "auto-unload",
     ],
@@ -139,8 +139,8 @@ export const DOCS_PAGES: ReadonlyArray<DocPage> = [
         id: "platform-matrix",
         heading: "Supported platforms and artifacts",
         paragraphs: [
-          "Every official build is published on GitHub Releases and linked dynamically from /download with matching SHA256SUMS.txt manifests.",
-          "Reference installer sizes below reflect exact verified v0.6.0 CI release artifacts across macOS, Windows, and Android.",
+          "Official builds publish on GitHub Releases and hydrate dynamically on /download with matching SHA256SUMS.txt manifests.",
+          "Reference sizes below reflect exact verified v0.6.0 CI release artifacts across macOS, Windows, and Android.",
         ],
         table: {
           headers: ["Platform", "Artifact", "Size (v0.6.0 CI)", "Requirements"],
@@ -168,8 +168,8 @@ export const DOCS_PAGES: ReadonlyArray<DocPage> = [
         id: "macos-install-and-gatekeeper",
         heading: "macOS Apple Silicon & Gatekeeper",
         paragraphs: [
-          "The recommended macOS install script fetches SHA256SUMS.txt first, validates the DMG digest fail-closed, backs up your local database, swaps /Applications/Orbis.app atomically, clears quarantine attributes, and opens Orbis.",
-          "If you download the DMG manually from /download and drag Orbis.app into Applications, macOS Gatekeeper may warn that the community build is unsigned. Clear the quarantine flag once in Terminal or allow it via System Settings → Privacy & Security.",
+          "The macOS installer validates SHA256SUMS.txt fail-closed, writes a rolling database backup, swaps /Applications/Orbis.app atomically, clears quarantine attributes, and launches Orbis.",
+          "If installing manually from the DMG, clear quarantine once in Terminal or allow in System Settings → Privacy & Security after verifying SHA-256.",
         ],
         codeBlocks: [
           {
@@ -181,16 +181,15 @@ export const DOCS_PAGES: ReadonlyArray<DocPage> = [
         callout: {
           tone: "note",
           title: "Verify SHA-256 before bypassing Gatekeeper",
-          body: "Always compare shasum -a 256 Orbis-Rust-*.dmg against the published SHA256SUMS.txt file on the same release page.",
+          body: "Compare shasum -a 256 Orbis-Rust-*.dmg against SHA256SUMS.txt on the same GitHub Release.",
         },
       },
       {
         id: "windows-and-linux",
         heading: "Windows SmartScreen & Linux packages",
         paragraphs: [
-          "Windows installers use a per-user NSIS package with embedded WebView2 bootstrapping, so you do not need administrator UAC permissions or a separate Node.js install.",
-          "Because community releases are unsigned, Windows SmartScreen may display an initial prompt. Verify the installer hash against SHA256SUMS.txt, then click More info → Run anyway.",
-          "On Linux, choose the portable .AppImage (chmod +x and run) or install the .deb package on Debian and Ubuntu systems.",
+          "Windows packages are per-user NSIS installers with shared OS WebView2 and bundled Node.js, with no administrator UAC required.",
+          "Verify SHA-256 in PowerShell or Linux before clicking More info → Run anyway on unsigned community builds.",
         ],
         codeBlocks: [
           {
@@ -209,33 +208,20 @@ export const DOCS_PAGES: ReadonlyArray<DocPage> = [
         id: "mobile-10-second-qr",
         heading: "Mobile setup in 10 seconds (iPhone & Android)",
         paragraphs: [
-          "You do not need an App Store build to drive Orbis from your phone. Open Settings → Mobile inside desktop Orbis to display a paired QR code.",
-          "Scan the QR code with iPhone Camera (iOS 16.4+, Safari) or Android Chrome, then tap Add to Home Screen. Android users who prefer a native APK can also install the signed 145.4 MiB release package directly from /download#mobile.",
+          "Open Settings → Mobile inside desktop Orbis and scan the pairing QR code with iPhone Safari (iOS 16.4+) or Android Chrome, then tap Add to Home Screen.",
+          "Android users can also install the signed 145.4 MiB APK directly from /download#mobile.",
         ],
       },
       {
-        id: "upgrading-from-t3-code",
-        heading: "Upgrading from T3 Code (v0.6.1+)",
+        id: "v070-runtime-defaults",
+        heading: "Orbis v0.7.0 runtime & upgrade defaults",
         paragraphs: [
-          "Starting with Orbis v0.6.1, Orbis-specific SQLite migrations live in an isolated 10001+ namespace. Existing T3 Code databases upgrade in place with zero data loss, keeping all conversation history, projects, threads, and memory intact.",
+          "Orbis ships tuned for sub-second startup, low idle RSS, isolated SQLite migrations (10001+ namespace with automatic statev2.sqlite.bak.1 backups), and single-instance focus handoff.",
         ],
         bullets: [
-          "Quit any running T3 Code or older Orbis tray instance before running the new installer.",
-          "Before applying migrations, Orbis automatically writes a rolling backup (statev2.sqlite.bak.1) alongside your database.",
-          "A built-in single-instance guard focuses your existing window instead of launching a conflicting second server process.",
-        ],
-      },
-      {
-        id: "v060-runtime-defaults",
-        heading: "Orbis v0.6.x runtime defaults",
-        paragraphs: [
-          "Orbis v0.6.0 ships tuned for sub-second startup and low idle memory right out of the box without manual environment tweaks.",
-        ],
-        bullets: [
-          "NODE_COMPILE_CACHE: persistent V8 bytecode cache enabled by default so repeat launches avoid uncached compilation jitter.",
-          "ORBIS_SQLITE_READER_WORKER=0: keeps SQLite reads on the primary orchestrator path (preserving writerWorker: true for serialized non-blocking writes) to trim boot RSS.",
-          "Lazy orbis-hud window: in ptt (push-to-talk) mode, the floating voice HUD WebView destroys after 60s of inactivity instead of holding idle GPU/memory.",
-          "180s tray auto-unload: closing or hiding the main window evicts the UI WebView to 0 MiB after 180s while background agents, automations, and mobile pairing stay alive.",
+          "NODE_COMPILE_CACHE + ORBIS_SQLITE_READER_WORKER=0 (preserving writerWorker: true): 812 ms median cold start and 409.80 MiB 2s server RSS.",
+          "180s tray auto-unload: evicts the UI WebView to 0 MiB while keeping the 68.5 MiB Rust shell, orchestrator, and fleet alive.",
+          "Default workspace-write OS sandbox (Seatbelt on macOS, Bubblewrap on Linux) + ephemeral 127.0.0.1:0 CredentialProxyService.",
         ],
       },
     ],
@@ -265,7 +251,7 @@ export const DOCS_PAGES: ReadonlyArray<DocPage> = [
         heading: "Zero-byte on-device wake word",
         paragraphs: [
           'When Orbis Live Voice is armed, saying "Orbis" wakes the workstation without sending a single byte of background audio to the cloud.',
-          "On macOS, wake-word detection runs natively through Apple's SFSpeechRecognizer and AVAudioEngine with 0 MB of downloaded voice weights. On Windows and Linux, local cpal standby gating waits cleanly for speech onset or your configured push-to-talk hotkey.",
+          "On macOS, wake-word detection runs natively through Apple SFSpeechRecognizer and AVAudioEngine with 0 MB of downloaded voice weights. On Windows and Linux, local cpal standby gating waits for speech onset or your push-to-talk hotkey.",
         ],
         callout: {
           tone: "tip",
@@ -277,20 +263,20 @@ export const DOCS_PAGES: ReadonlyArray<DocPage> = [
         id: "bilingual-barge-in",
         heading: "Two-way conversation and instant barge-in",
         paragraphs: [
-          "Once awake, Orbis streams your turn through your chosen local speech stack or zero-key Cloudflare Workers AI relay, delivering sub-second bilingual replies (English and Indonesian) with automatic language matching.",
-          "Speak at any time while Orbis is replying to barge in cleanly: playback stops within one frame and the next turn captures without waiting for the response to finish.",
+          "Once awake, Orbis streams your turn through your chosen local speech stack or zero-key Cloudflare Workers AI relay for bilingual English/Indonesian replies.",
+          "Speak anytime while Orbis is replying to barge in cleanly: playback stops immediately and captures your next instruction.",
         ],
         bullets: [
-          "Hands-free follow-up keeps the mic window open briefly after a reply so you can iterate naturally.",
-          "Voice approval lets you confirm or cancel high-risk tool calls audibly when away from the keyboard.",
-          "Full mobile parity lets you tap the voice orb from iPhone PWA or Android over LAN, Tailscale, or relay.",
+          "Hands-free follow-up keeps the mic window open briefly after a reply.",
+          "Voice approval confirms or denies high-risk tool calls audibly.",
+          "Full mobile parity on iPhone PWA and Android via the Orbis Live tab.",
         ],
       },
       {
         id: "configuring-voice",
         heading: "Configuring speech backends",
         paragraphs: [
-          "Open Settings → Voice to choose between zero-key relay speech, local Whisper/Piper endpoints, or your own speech provider key. No configuration is needed to try the default macOS wake word and relay loop.",
+          "Open Settings → Voice to switch between zero-key relay speech, local Whisper/Piper endpoints, or your own speech API key.",
         ],
       },
     ],
@@ -298,10 +284,10 @@ export const DOCS_PAGES: ReadonlyArray<DocPage> = [
   {
     slug: "providers-and-plan-build",
     category: "Core Workflows",
-    title: "AI Providers, BYO Subscriptions & Plan → Build",
+    title: "AI Providers, Prompt-Cache Turbo & Plan → Build",
     shortTitle: "Providers & Plan → Build",
     summary:
-      "Orchestrate multiple coding agents under one roof, pair reasoning and coding models, and separate planning from edits.",
+      "Orchestrate 10 provider families with prefix-stable turn-tail caching, effort-first routing, and Plan → Build acceptance contracts.",
     readTime: "4 min read",
     keywords: [
       "providers",
@@ -313,39 +299,42 @@ export const DOCS_PAGES: ReadonlyArray<DocPage> = [
       "cursor",
       "plan mode",
       "build mode",
+      "prompt cache",
+      "taskContract",
       "failover",
       "roles",
     ],
     sections: [
       {
         id: "byo-multi-provider",
-        heading: "Bring your own subscriptions",
+        heading: "Bring your own subscriptions & effort-first routing",
         paragraphs: [
-          "Orbis connects directly to the coding agents you already pay for: Claude Code, Codex, Antigravity, OpenCode, Cursor, Kiro, Pi, Muse, and fx. Threads, checkpoints, and diffs stay unified in Orbis even when you switch providers mid-feature.",
+          "Orbis connects directly to Claude Code, Codex, Antigravity, OpenCode, Cursor, Kiro, Pi, Muse, and fx. Threads, checkpoints, and diffs stay unified even when switching models mid-feature.",
+          "In v0.7.0, the effort-first modelPolicyRouter selects model effort tiers per task while Quota Auto-Failover recovers rate-limited turns automatically.",
         ],
         bullets: [
-          "Configure ordered Quota Auto-Failover chains in Settings → Providers so rate-limited sessions fail over and resume automatically.",
-          "Track cache hit rates, reasoning share, and effective cost per million tokens from the built-in Usage telemetry view.",
+          "Prefix-stable turn-tail context assembly keeps static instructions and repo context cached while appending ephemeral tail state, surfaced live via the ComposerContextMeter (cache-hit % and rot-risk).",
+          "1-click curated 12-server MCP Registry and universal direct MCP Apps reconnection work consistently across all 10 provider families.",
         ],
       },
       {
         id: "plan-build-discipline",
-        heading: "Strict Plan → Build handoff",
+        heading: "Strict Plan → Build with TaskContract checklists",
         paragraphs: [
-          "Press Shift+Tab to keep a thread in Plan mode. In Plan mode, agents can read files, search symbols, and inspect tests in parallel, while write and destructive shell mutations stay blocked.",
-          "When a plan finishes, the handoff bar gives you three explicit choices: Approve & Build in the current workspace, Build in Worktree for isolated branching, or Revise to refine the plan first.",
+          "Press Shift+Tab to keep a thread in read-only Plan mode. Agents inspect code and trace impact via the incremental SQLite AST symbol graph (repo_map_subgraph and repo_map_impact_radius) before touching disk.",
+          "When ready, PlanHandoffBar presents a live TaskContract acceptance checklist alongside Approve & Build, Build in Worktree (CoW cloned), or Revise.",
         ],
         callout: {
           tone: "note",
           title: "Paired Plan and Build models",
-          body: "In Settings → Chat, assign a high-reasoning model for Plan turns and a fast coding model for Build turns so every handoff uses the right model automatically.",
+          body: "Assign a high-reasoning planner model and a fast coding builder model in Settings → Providers & Models.",
         },
       },
       {
         id: "roles-and-pipelines",
-        heading: "Specialist @roles and team pipelines",
+        heading: "Specialist @roles and blind cross-model review",
         paragraphs: [
-          "Route turns directly from the composer using /role or @role prefixes (such as @architect, @coder, @reviewer, @tester, @security, or @ui-ux), or run structured multi-stage flows with /pipeline.",
+          "Route turns via /role or @role (@architect, @coder, @reviewer, @tester, @security, @ui-ux) or launch multi-stage flows via /pipeline. HarnessPipelineService supports blind cross-model peer review so a distinct model family audits changes before completion.",
         ],
         table: {
           headers: ["Command", "Pipeline Stages", "Best For"],
@@ -366,53 +355,54 @@ export const DOCS_PAGES: ReadonlyArray<DocPage> = [
   {
     slug: "verification-and-autopilot",
     category: "Core Workflows",
-    title: "Verification Gates, Worktrees & /goal Autopilot",
-    shortTitle: "Verification & Autopilot",
+    title: "TaskContract Gates, CoW Worktrees & /goal",
+    shortTitle: "Verification & Worktrees",
     summary:
-      "Enforce server-side typecheck, test, HTTP, and pixel-diff gates, isolate edits in Git worktrees, and run unattended /goal loops.",
+      "Enforce tiered TaskContract gates, clone isolated CoW worktrees with lockfile-keyed dep seeding, and run checkpoint-guarded self-healing.",
     readTime: "4 min read",
     keywords: [
       "verification",
       "gates",
+      "taskContract",
       "worktree",
+      "cow",
       "goal",
       "autopilot",
       "pixel diff",
-      "http assertions",
-      "typecheck",
+      "ast",
+      "repo_map",
       "cost budget",
     ],
     sections: [
       {
         id: "server-side-gates",
-        heading: "Server-side verification gates",
+        heading: "Tiered TaskContract verification & self-healing",
         paragraphs: [
-          "Define per-project verification commands under Settings → Agent roles → Verification gates. Orbis runs checks server-side with symlink-safe workspace confinement and live pass, fail, or timeout badges.",
-          "Enable Auto-verify after build and set Max auto-fix retries (0 to 5) to let Orbis run gates after every Build turn and dispatch bounded repair turns automatically when a check fails.",
+          "Orbis v0.7.0 pairs Effect TaskContract schemas with tiered VerificationRunner ordering (fast typecheck/lint before heavier integration and visual gates). VerificationLoopService dispatches checkpoint-guarded auto-fix retries when a check fails.",
         ],
         bullets: [
-          "Shell gates: run typecheck, lint, unit tests, and production builds with process-group timeout cleanup.",
-          "HTTP assertion gates: verify expectedStatus and forbidText against local dev or preview endpoints.",
-          "Visual pixel-diff gates: compare Playwright screenshots against PNG baselines with maxDiffPercent thresholds and diff overlay previews.",
+          "Shell gates: typecheck, lint, unit tests, and builds inside OS workspace-write sandboxes.",
+          "HTTP assertion gates: expectedStatus and forbidText against local dev or preview endpoints.",
+          "Visual pixel-diff gates: Playwright baseline comparisons with maxDiffPercent thresholds.",
         ],
       },
       {
         id: "git-worktrees",
-        heading: "Isolated Git worktrees",
+        heading: "Cross-platform CoW worktrees & SQLite AST graph",
         paragraphs: [
-          "Choose Build in Worktree when approving a plan or pass --worktree to /goal so parallel tasks never collide in the same checkout. Inspect branch diffs inside the Diff Panel and finish with one-click Merge & clean up.",
+          "CheckoutCloner accelerates isolated worktrees using copy-on-write (CoW) cloning with lockfile-keyed dependency seeding and automatic pre-turn snapshots.",
+          "Migration 10010_RepoSymbolGraph maintains an incremental SQLite AST symbol and impact-radius graph exposed to agents via repo_map_subgraph and repo_map_impact_radius MCP tools.",
         ],
       },
       {
         id: "goal-autopilot-and-budgets",
         heading: "/goal autopilot and hard cost caps",
         paragraphs: [
-          "Prefix any composer prompt with /goal to decompose complex work into verified milestones, or pick an overnight preset under Settings → Scheduled tasks → New task.",
-          "Pair unattended runs with workspace Cost budgets (soft warning + optional hard cap block) so autonomous loops always stay within your spending and retry guardrails.",
+          "Prefix any prompt with /goal to decompose complex work into verified milestones, guarded by soft warnings and hard USD caps in CostBudgetGuard.",
         ],
         codeBlocks: [
           {
-            label: "Example /goal directives",
+            label: "Example /goal directive",
             language: "text",
             code: "/goal --worktree --max-retries=3 Implement invoice PDF export and verify all tests pass",
           },
@@ -423,50 +413,47 @@ export const DOCS_PAGES: ReadonlyArray<DocPage> = [
   {
     slug: "remote-mobile-gateways",
     category: "Core Workflows",
-    title: "Remote Access, Mobile PWA & Messaging Gateways",
-    shortTitle: "Remote & Gateways",
+    title: "Spatial /board, 60s Diff Triage, Fleet & Gateways",
+    shortTitle: "Board, Triage & Fleet",
     summary:
-      "Connect from iPhone, Android, or another computer over LAN, Tailscale, or relay, and approve turns from Telegram, Discord, Slack, or WhatsApp.",
+      "Triage parallel runs on /board, accept or revert hunks in 60 seconds, inspect DOM elements with ⌘⇧C, and delegate across Sovereign Fleet 2.0.",
     readTime: "4 min read",
     keywords: [
-      "remote",
+      "board",
+      "mission control",
+      "diff triage",
+      "hunk",
+      "inspector",
+      "fleet",
       "mobile",
       "pwa",
-      "qr",
-      "tailscale",
-      "lan",
       "telegram",
       "discord",
       "slack",
       "whatsapp",
-      "gateway",
     ],
     sections: [
       {
-        id: "lan-tailscale-relay",
-        heading: "Local network, Tailscale, and remote pairing",
+        id: "mission-control-and-triage",
+        heading: "Spatial /board, 60s Diff Triage & ⌘⇧C Inspector",
         paragraphs: [
-          "Your desktop Orbis server streams thin state deltas over WebSockets, making remote control responsive across local Wi-Fi, Tailscale, or relay tunnels without shipping full project trees over the wire.",
-          "Desktop builds expose LAN and Tailscale HTTPS pairing links from Settings → Mobile with one-time QR codes and revocable device tokens.",
+          "Switch to /board for a 5-lane Spatial Mission Control view (Queued, Working, Needs You, Verifying, Done) across all active projects and worktrees.",
+          "Open the Diff Panel to review files grouped by risk and intent with J/K/V navigation, per-file viewed state, inline AI audit annotations, Cmd+Enter turn steering, and hunk-level accept/revert via git.applyHunk. Press ⌘⇧C to pick live DOM/React components and forward console/network diagnostics straight to the active agent.",
         ],
       },
       {
-        id: "mobile-pwa-workflow",
-        heading: "iPhone and Android PWA workflow",
+        id: "sovereign-fleet-and-mobile",
+        heading: "Sovereign Fleet 2.0 & Mobile Needs You deck",
         paragraphs: [
-          "Scan the QR code in Settings → Mobile to open the responsive mobile interface immediately. On iPhone Safari (iOS 16.4+), tap Share → Add to Home Screen for full-screen standalone launch, haptic 2-tap high-risk approvals, and voice orb parity.",
-        ],
-        bullets: [
-          "Inspect live agent timelines, diffs, and verification gate results on the go.",
-          "Send /goal, /role, or /pipeline directives straight from the mobile composer.",
-          "Approve or deny high-risk shell and file operations with a deliberate 2-tap confirmation.",
+          "Sovereign Fleet 2.0 propagates EnvironmentCapabilities across linked hosts for capability-gated remote worktree delegation, loopback-validated PreviewTunnel previews, and aggregated fleet usage telemetry.",
+          "On iPhone PWA and Android, the Needs You / Orbis Live thumb triage deck surfaces pending approvals, diffs, and voice controls over LAN, Tailscale, or Orbis Tunnel.",
         ],
       },
       {
         id: "messaging-gateways",
         heading: "Telegram, Discord, Slack & WhatsApp gateways",
         paragraphs: [
-          "When you want lightweight control from chat apps you already keep open, configure Messaging Gateways in Settings → Gateways. Connections originate outbound from your machine, so no public IP or port forwarding is needed.",
+          "Connect outbound chat gateways in Settings → Integrations with zero public IP exposure and Privacy Firewall redaction before every outbound message.",
         ],
         table: {
           headers: ["Gateway", "Transport", "Interactive Features"],
@@ -481,95 +468,49 @@ export const DOCS_PAGES: ReadonlyArray<DocPage> = [
             ],
           ],
         },
-        callout: {
-          tone: "warning",
-          title: "Outbound secret redaction",
-          body: "Every message dispatched to an external chat gateway passes through Orbis's Privacy Firewall first so API tokens and OTPs are redacted automatically.",
-        },
       },
     ],
   },
   {
     slug: "automations-and-whatsapp-bot",
     category: "Core Workflows",
-    title: "Automation Studio & WhatsApp AI Bot",
-    shortTitle: "Automations & WhatsApp",
+    title: "Automation Studio, Sentry Autopilot & WhatsApp Bot",
+    shortTitle: "Automations & Sentry",
     summary:
-      "Build zero-Docker DAG workflows from plain English or Indonesian prompts and run an opt-in WhatsApp AI responder guarded by hard contact exclusions.",
-    readTime: "5 min read",
+      "Run zero-Docker coding DAGs, HMAC-verified Sentry webhook intake in isolated worktrees, and opt-in WhatsApp AI drafting.",
+    readTime: "4 min read",
     keywords: [
       "automation",
       "dag",
+      "sentry",
+      "autopilot",
       "workflow",
       "triggers",
       "actions",
       "whatsapp",
       "bot",
-      "privacy firewall",
-      "never-read",
-      "draft approval",
-      "voice-to-workflow",
-      "playwright",
+      "dry-run",
     ],
     sections: [
       {
         id: "zero-docker-dag-builder",
-        heading: "Zero-Docker DAG workflow builder",
+        heading: "Zero-Docker coding flows & Sentry autopilot",
         paragraphs: [
-          "Automation Studio compiles plain English or Indonesian prompts into inspectable directed acyclic graphs (DAGs) that execute inside your local Orbis orchestrator, with no Docker daemon or external cloud runner required.",
-          "Start from 8 built-in starter templates or speak a Tier-1 Voice-to-Workflow command in English or Indonesian through Orbis Live Voice. Every workflow supports dry-run mode to validate branching without side effects and includes a live run inspector showing per-node timings, inputs, and outputs.",
+          "Automation Studio compiles English or Indonesian prompts into local DAGs with 6 triggers (schedule, webhook, messaging, folder_watch, calendar_pre_meeting, git_event), 8 actions, dry-run inspection, and worktree-dispatched coding execution.",
+          "In v0.7.0, Sentry Autopilot verifies incoming webhook signatures via HMAC, matches configured 1-click playbooks, and dispatches bounded worktree repair runs automatically.",
         ],
         callout: {
           tone: "tip",
           title: "Dry-run before going live",
-          body: "Toggle dry-run in Automation Studio to trace condition branches, prompt formatting, and SSRF checks end to end before sending real messages or running shell commands.",
-        },
-      },
-      {
-        id: "triggers-and-actions",
-        heading: "6 triggers and 8 composable actions",
-        paragraphs: [
-          "Every DAG pairs one event trigger with composable execution nodes. Browser automation loads playwright-core lazily on demand, HTTP requests enforce SSRF protection against local/private networks, and shell commands stay gated behind explicit approval.",
-        ],
-        table: {
-          headers: ["Category", "Supported Primitives", "Runtime Guardrails"],
-          rows: [
-            [
-              "6 Triggers",
-              "schedule, webhook, messaging, folder_watch, calendar_pre_meeting, git_event",
-              "Local-first dispatch; webhooks and watchers run inside the bounded orchestrator",
-            ],
-            [
-              "Logic & AI",
-              "condition, ai_agent",
-              "Deterministic branch evaluation plus isolated agent turns with scoped context",
-            ],
-            [
-              "Outputs & Notes",
-              "send_message, obsidian_note",
-              "Outbound messages pass through Privacy Firewall redaction; notes write locally",
-            ],
-            [
-              "System & Web",
-              "http_request, shell_cmd, browser_task, approval_gate",
-              "SSRF-guarded HTTP, approval-gated shell, lazy playwright-core, human pause gates",
-            ],
-          ],
+          body: "Toggle dry-run in Automation Studio to trace condition branches and SSRF checks end-to-end without side effects.",
         },
       },
       {
         id: "whatsapp-ai-responder",
         heading: "WhatsApp AI Auto-Responder Bot",
         paragraphs: [
-          "The WhatsApp AI Auto-Responder is strictly opt-in (enabled: false by default) and starts in Draft Approval mode so you inspect and confirm generated replies from Web or Mobile before anything is sent.",
-          "Switch per profile or schedule between Draft Approval (default), Auto-Reply, and Away Hours Only (automatically respecting Calendar busy blocks). Hard neverReadContacts Privacy Firewall rules drop excluded threads before any message touches SQLite or an LLM prompt.",
-        ],
-        bullets: [
-          "3.5s burst coalescing: merges rapid consecutive messages from the same sender into one coherent context window.",
-          "0-LLM FAQ rules: match common questions deterministically at zero token cost before invoking a model.",
-          "Voice-note mirror replies: transcribe incoming WhatsApp voice notes and respond with matching voice notes when enabled.",
-          "15m human-takeover auto-pause: sending a manual fromMe reply from your phone or WhatsApp Web pauses the bot on that chat for 15 minutes.",
-          "Escalation keyword stop: configured escalation phrases immediately halt automated replies and flag the thread in your Web + Mobile approval queue.",
+          "Strictly opt-in (enabled: false by default) and anchored to Draft Approval mode so generated replies wait for Web or Mobile confirmation before sending.",
+          "Hard neverReadContacts rules drop excluded threads before SQLite or any LLM prompt, alongside 3.5s burst coalescing, 0-LLM FAQ rules, and a 15-minute human-takeover auto-pause.",
         ],
       },
     ],
@@ -580,109 +521,78 @@ export const DOCS_PAGES: ReadonlyArray<DocPage> = [
     title: "SkillForge & Lazy TLS Email",
     shortTitle: "SkillForge & Email",
     summary:
-      "Crystallize reusable agentskills.io SKILL.md modules with progressive loading and connect Gmail, iCloud, Fastmail, or custom IMAP/SMTP over zero-dependency TLS.",
-    readTime: "4 min read",
+      "Closed-loop agentskills.io SKILL.md crystallization and zero-dependency node:tls IMAP/SMTP email.",
+    readTime: "3 min read",
     keywords: [
       "skillforge",
       "skills",
       "agentskills.io",
       "skill.md",
-      "refinements",
-      "style profile",
       "email",
       "imap",
       "smtp",
       "tls",
-      "examine",
-      "body.peek",
     ],
     sections: [
       {
         id: "skillforge-crystallization",
-        heading: "SkillForge: agentskills.io SKILL.md library",
+        heading: "SkillForge: closed-loop SKILL.md library",
         paragraphs: [
-          "SkillForge captures repeatable workflows into portable, agentskills.io-compatible SKILL.md files. As you correct an agent or adjust edge cases, SkillForge appends incremental updates under a dedicated ## Learned Refinements section instead of overwriting working instructions.",
-          "To keep prompt overhead low, Orbis uses progressive-disclosure top-3 loading: only the top three matching skills load into active turn context. Manage everything from the Web and Mobile Skill Library with 1-click Import/Export and a User Style Profile that can be inspected or reset anytime.",
-        ],
-        bullets: [
-          "Auto-crystallizes successful multi-step routines into standard SKILL.md manifests.",
-          "Appends feedback cleanly under ## Learned Refinements so skills improve over time.",
-          "Loads only top-3 relevant skills per turn via progressive disclosure.",
-          "Includes 1-click Import/Export and a resettable User Style Profile across Web and Mobile.",
+          "SkillForge crystallizes repeatable routines into portable agentskills.io SKILL.md manifests and refines them from real session feedback under ## Learned Refinements with top-3 progressive loading.",
         ],
       },
       {
         id: "lazy-tls-email",
         heading: "Zero-dependency Lazy TLS Email gateway",
         paragraphs: [
-          "Orbis connects directly to mail servers using Node's built-in node:tls sockets with zero external mail packages. When email integration is disabled, it consumes 0 MiB of RAM and performs zero background network I/O.",
-          "Built-in presets cover Gmail, iCloud, Fastmail, and Custom IMAP/SMTP servers. Inbox digests stay strictly read-only via IMAP EXAMINE and BODY.PEEK so unread state is never silently modified while summarizing threads.",
+          "Built purely on Node's node:tls sockets (0 MiB and zero network I/O when disabled), supporting Gmail, iCloud, Fastmail, and custom IMAP/SMTP using read-only EXAMINE + BODY.PEEK digests, CRLF-sanitized sends, and mandatory human approval.",
         ],
-        bullets: [
-          "Read-only digest fetching: uses IMAP EXAMINE and BODY.PEEK to inspect headers and bodies without flipping Seen flags.",
-          "CRLF-sanitized SMTP send: strips header injection sequences before writing any outbound message payload.",
-          "Mandatory human approval: drafts and replies always pause for explicit confirmation before SMTP dispatch.",
-        ],
-        callout: {
-          tone: "warning",
-          title: "Explicit approval before every send",
-          body: "Orbis never sends an SMTP email autonomously. Generated replies queue for human review and confirmation across desktop, web, or mobile.",
-        },
       },
     ],
   },
   {
     slug: "privacy-and-security",
     category: "Architecture & Trust",
-    title: "Privacy Firewall, Auto-Updater & Security",
-    shortTitle: "Privacy & Security",
+    title: "OS Sandbox, Loopback Proxy & Privacy Firewall",
+    shortTitle: "Security & Sandbox",
     summary:
-      "How Orbis scrubs secrets deterministically before disk write, enforces Never-Read contacts, and verifies every binary with SHA256SUMS.txt.",
+      "Default workspace-write OS sandboxing (Seatbelt/Bubblewrap), ephemeral 127.0.0.1:0 credential proxy, and pre-storage Privacy Firewall.",
     readTime: "4 min read",
     keywords: [
+      "sandbox",
+      "seatbelt",
+      "bubblewrap",
+      "proxy",
+      "credential",
+      "git_askpass",
       "privacy",
       "firewall",
-      "scrubber",
-      "otp",
-      "api key",
-      "never-read",
-      "contacts",
       "sha256sums",
-      "updater",
       "security",
     ],
     sections: [
       {
-        id: "deterministic-firewall",
-        heading: "Deterministic pre-storage Privacy Firewall",
+        id: "os-sandbox-and-proxy",
+        heading: "Default OS Sandbox & 127.0.0.1:0 Credential Proxy",
         paragraphs: [
-          "Before captured context, gateway payloads, or memory entries are written to SQLite (statev2.sqlite) or sent outbound, a deterministic local scrubber strips sensitive patterns with zero cloud round-trips.",
-          'Inspect every captured record anytime in the "What did Orbis read today?" audit log, or pause capture and purge local memory records in one click.',
-        ],
-        bullets: [
-          "Redacts OTPs, PINs, passwords, Luhn-valid payment card numbers, bank accounts, KTP/NIK, NPWP, and provider API keys.",
-          "Runs strictly on-device prior to persistence and again before outbound messaging gateway delivery.",
+          "Agent shell commands default to workspace-write OS sandboxing (macOS sandbox-exec Seatbelt profiles and Linux bwrap Bubblewrap namespaces) paired with deterministic untrusted-content boundary framing.",
+          "Git and HTTP credentials stay isolated inside CredentialProxyService bound to an ephemeral 127.0.0.1:0 loopback socket via a GIT_ASKPASS shim, ensuring secrets never enter environment variables, workspace files, or LLM context.",
         ],
       },
       {
-        id: "never-read-contacts",
-        heading: "Hard Never-Read contact exclusions",
+        id: "deterministic-firewall",
+        heading: "Deterministic pre-storage Privacy Firewall",
         paragraphs: [
-          "Optional chat-context integrations enforce a strict neverReadContacts list (personal, partner, and family threads) that takes absolute precedence over any opt-in workAllowlist rule. Excluded threads are never indexed, summarized, or exposed to coding agents.",
+          "Before captured context or gateway payloads touch statev2.sqlite or leave your machine, a deterministic local scrubber strips OTPs, PINs, cards, KTP/NIK, NPWP, and API keys (inspectable anytime in the daily audit log).",
+          "Hard neverReadContacts lists take strict precedence over any allowlist.",
         ],
       },
       {
         id: "fail-closed-updater",
         heading: "Fail-closed auto-updater & SHA256SUMS.txt",
         paragraphs: [
-          "Desktop Orbis checks GitHub Releases periodically and on focus with clear changelog previews, download progress bars, Remind in 24h, and Skip version controls.",
-          "Both the in-app updater and the one-line macOS installer verify SHA256SUMS.txt fail-closed before extracting or swapping binaries. Any digest mismatch aborts immediately without modifying your installation.",
+          "Both the desktop updater and CLI installer verify SHA256SUMS.txt fail-closed before extracting or swapping binaries.",
         ],
-        callout: {
-          tone: "note",
-          title: "Vulnerability disclosure & full policies",
-          body: "Review our full /privacy-policy and /security-policy, or report security issues privately through GitHub Security Advisories.",
-        },
       },
     ],
   },
@@ -692,8 +602,8 @@ export const DOCS_PAGES: ReadonlyArray<DocPage> = [
     title: "Benchmarks & Reproducibility",
     shortTitle: "Benchmarks",
     summary:
-      "Verified 2026-12-25 v0.6.0 Turbo vs. Wave 1 and v0.5.2 cold-start benchmarks, v0.5.2 CI artifact sizes, 180s tray WebView eviction, and ORBIS-TR-2026-01.",
-    readTime: "5 min read",
+      "Verified 2026-12-25 Turbo cold-start benchmarks, v0.6.0 CI artifact sizes, v0.5.1 tray auto-unload measurements, and ORBIS-TR-2026-01.",
+    readTime: "4 min read",
     keywords: [
       "benchmarks",
       "memory",
@@ -705,19 +615,16 @@ export const DOCS_PAGES: ReadonlyArray<DocPage> = [
       "reproducibility",
       "paper",
       "pdf",
-      "v0.6.0",
-      "turbo",
-      "wave 1",
-      "v0.5.2",
+      "tex",
       "ORBIS-TR-2026-01",
     ],
     sections: [
       {
         id: "v060-turbo-comparison",
-        heading: "Orbis v0.6.0 Turbo vs. Wave 1 & v0.5.2 baseline (2026-12-25)",
+        heading: "Turbo Cold Start & 2s Boot RSS (2026-12-25)",
         paragraphs: [
-          "Verified on 2026-12-25 via bash scripts/bench-orbis.sh --json --runs 5 on Apple M4 (10-core, 16 GiB RAM, macOS 27.2.1, Node v26.13.1, --max-old-space-size=768, UV_THREADPOOL_SIZE=4). Even with all four new v0.6.0 subsystems active, Orbis v0.6.0 Turbo finishes cold start faster and with dramatically tighter variance than the v0.5.2 uncached baseline.",
-          "Compared to v0.5.2, v0.6.0 Turbo cuts mean cold start by -31.2% (860.2 ms vs. 1,249.6 ms), tightens IQR jitter by 39.7x (15 ms vs. 596 ms), and trims 2-second server boot RSS by -22.43 MiB (409.80 MiB vs. 432.23 MiB).",
+          "Verified on 2026-12-25 via bash scripts/bench-orbis.sh --json --runs 5 on Apple M4 (10-core, 16 GiB RAM, macOS 27.2.1, Node v26.13.1, --max-old-space-size=768, UV_THREADPOOL_SIZE=4).",
+          "With NODE_COMPILE_CACHE and ORBIS_SQLITE_READER_WORKER=0, Turbo cuts mean cold start by -31.2% (860.2 ms vs. 1,249.6 ms), tightens IQR jitter by 39.7x (15 ms vs. 596 ms), and trims 2s server RSS by -22.43 MiB (409.80 MiB vs. 432.23 MiB).",
         ],
         table: {
           headers: [
@@ -743,7 +650,7 @@ export const DOCS_PAGES: ReadonlyArray<DocPage> = [
               "407.31 MiB",
             ],
             [
-              "v0.6.0 Turbo (Full Bundle, NODE_COMPILE_CACHE + readerWorker: 0) [Measured]",
+              "v0.6.0 Turbo (NODE_COMPILE_CACHE + readerWorker: 0) [Measured]",
               "812 ms (-58 ms)",
               "860.2 ms (-31.2%)",
               "15 ms (39.7x tighter)",
@@ -751,75 +658,51 @@ export const DOCS_PAGES: ReadonlyArray<DocPage> = [
             ],
           ],
         },
-        bullets: [
-          "[Measured]: directly instrumented on physical Apple M4 hardware via scripts/bench-orbis.sh or live /Applications/Orbis.app process captures.",
-          "[Artifact]: exact byte counts from published GitHub CI release binaries (v0.5.2: 172.1 MiB macOS arm64 DMG, 158.4 MiB Win arm64 NSIS, 185.8 MiB Win x64 NSIS, 145.2 MiB Android .apk).",
-          "[Est. WebView2]: Windows 11 runtime estimates (210-260 MiB idle, 380-490 MiB active, 850-1,150 ms cold start) derived from shared OS WebView2 Evergreen behavior pending physical Windows instrumentation.",
-          "[Electron Range]: published typical memory and cold-start ranges for Chromium + Node.js desktop tools.",
-        ],
       },
       {
         id: "apple-m4-verified-metrics",
-        heading: "Verified Apple M4 & release artifact metrics",
+        heading: "Verified Apple M4 & v0.6.0 CI Artifact Metrics",
         paragraphs: [
-          "Instead of bundling a dedicated Chromium runtime per app, Orbis pairs a native Rust Tauri v2 shell (WKWebView on macOS, WebView2 on Windows) with a bounded local Node orchestrator.",
-          "Live desktop standby and multi-agent RSS below reflect Apple M4 /Applications/Orbis.app captures, paired with verified v0.6.0 Turbo cold-start numbers and v0.5.2 CI artifact sizes.",
+          "Live desktop standby (217.3 MiB settled; 68.5 MiB Rust tray shell with 0 MiB UI WebView after 180s auto-unload) and active multi-agent RSS (446.5 MiB) reflect /Applications/Orbis.app (v0.5.1) captures on Apple M4; installer sizes reflect exact verified v0.6.0 CI artifacts.",
         ],
         table: {
-          headers: ["Metric", "Value", "Provenance & Notes"],
+          headers: ["Metric", "Value", "Provenance"],
           rows: [
-            [
-              "Rust desktop shell (settled)",
-              "68.5 MiB",
-              "[Measured] Native Tauri v2 shell + 0 MiB UI WebView after 180s auto-unload",
-            ],
+            ["Rust tray shell (180s unloaded)", "68.5 MiB", "[Measured · v0.5.1] 0 MiB UI WebView"],
             [
               "Settled tray standby total",
               "217.3 MiB",
-              "[Measured] 68.5 MiB Rust shell + 148.8 MiB orchestrator (0.1% CPU)",
+              "[Measured · v0.5.1] 68.5 shell + 148.8 Node",
             ],
             [
               "Active multi-agent session",
               "446.5 MiB",
-              "[Measured] 71.8 MiB Rust shell + 374.7 MiB orchestrator",
+              "[Measured · v0.5.1] 71.8 shell + 374.7 Node",
             ],
             [
-              "v0.6.0 Turbo cold-start median (N=5)",
-              "812 ms",
-              "[Measured] Mean 860.2 ms, IQR 15 ms, range 798-1,064 ms",
+              "macOS Apple Silicon DMG",
+              "172.3 MiB",
+              "[CI Artifact · v0.6.0] Orbis-Rust-0.6.0-arm64.dmg",
             ],
             [
-              "Installed footprint on disk",
-              "344 MiB",
-              "[Measured] Self-contained Orbis.app bundle including Node runtime",
+              "Windows x64 NSIS",
+              "186.0 MiB",
+              "[CI Artifact · v0.6.0] Orbis-Rust-0.6.0-x64-setup.exe",
             ],
             [
-              "macOS Apple Silicon DMG (v0.5.2 CI)",
-              "172.1 MiB",
-              "[Artifact] Orbis-Rust-0.5.2-arm64.dmg (v0.5.1 reference: 170.42 MiB)",
+              "Windows arm64 NSIS",
+              "158.6 MiB",
+              "[CI Artifact · v0.6.0] Orbis-Rust-0.6.0-arm64-setup.exe",
             ],
-            [
-              "Windows NSIS & Android APK (v0.5.2 CI)",
-              "158.4 / 185.8 / 145.2 MiB",
-              "[Artifact] 158.4 MiB Win arm64 · 185.8 MiB Win x64 · 145.2 MiB Android .apk",
-            ],
+            ["Android APK", "145.4 MiB", "[CI Artifact · v0.6.0] Orbis-0.6.0-android.apk"],
           ],
         },
       },
       {
-        id: "tray-auto-unload",
-        heading: "180-second WebView auto-unload lifecycle",
-        paragraphs: [
-          "When you hide or close the Orbis window to the system tray, background agents, scheduled tasks, and mobile pairing stay alive in the orchestrator. After a 180-second grace window, the UI WebView evicts completely to 0 MiB while the Rust shell holds steady at 68.5 MiB (and in ptt voice mode, lazy orbis-hud WebViews destroy after 60s).",
-          "Reopening the window restores your live thread state from the local orchestrator immediately without losing running turns.",
-        ],
-      },
-      {
         id: "reproduce-locally",
-        heading: "Reproduce on your own machine",
+        heading: "Reproduce locally & read the IEEEtran paper",
         paragraphs: [
-          "Every repository checkout ships with the read-only benchmark harness used in our systems evaluation. It spins up isolated temporary workspaces and never touches your live database or running sessions.",
-          "For full methodology, statistical intervals, provenance definitions, and the 16-reference ORBIS-TR-2026-01 technical report, read the interactive paper at /paper or download the full PDF at /papers/Orbis-Systems-Benchmark-2026.pdf.",
+          "Every repository checkout ships with scripts/bench-orbis.sh and scripts/bench-orbis.ps1. Read the full IEEEtran paper at /paper, download the PDF at /papers/Orbis-Systems-Benchmark-2026.pdf, or inspect the LaTeX source at docs/benchmarks/orbis-systems-benchmark-paper.tex.",
         ],
         codeBlocks: [
           {
@@ -828,11 +711,6 @@ export const DOCS_PAGES: ReadonlyArray<DocPage> = [
             code: "bash scripts/bench-orbis.sh --json --runs 5",
           },
         ],
-        callout: {
-          tone: "tip",
-          title: "ORBIS-TR-2026-01 technical report & PDF",
-          body: "Inspect the 16-reference ORBIS-TR-2026-01 technical report, 180s unload curve, and [Measured]/[Artifact]/[Est. WebView2]/[Electron Range] comparisons at /paper or download /papers/Orbis-Systems-Benchmark-2026.pdf.",
-        },
       },
     ],
   },

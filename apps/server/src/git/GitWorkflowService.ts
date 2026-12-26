@@ -4,8 +4,11 @@ import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
 
 import {
+  GIT_APPLY_HUNK_MAX_PATCH_BYTES,
   GitManagerError,
   GitCommandError,
+  type GitApplyHunkInput,
+  type GitApplyHunkResult,
   type VcsSwitchRefInput,
   type VcsSwitchRefResult,
   type VcsCreateRefInput,
@@ -30,6 +33,7 @@ import {
 } from "@t3tools/contracts";
 
 import { trimAsciiWhitespace } from "@t3tools/contracts";
+import { validateUnifiedHunkPatch } from "@t3tools/shared/diffReviewTriage";
 import * as GitManager from "./GitManager.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
@@ -87,6 +91,9 @@ export class GitWorkflowService extends Context.Service<
     readonly preparePullRequestThread: (
       input: GitPreparePullRequestThreadInput,
     ) => Effect.Effect<GitPreparePullRequestThreadResult, GitManagerServiceError>;
+    readonly applyHunk: (
+      input: GitApplyHunkInput,
+    ) => Effect.Effect<GitApplyHunkResult, GitCommandError>;
     readonly listRefs: (
       input: VcsListRefsInput,
     ) => Effect.Effect<VcsListRefsResult, GitCommandError>;
@@ -552,6 +559,62 @@ export const make = Effect.gen(function* () {
       return ensureGit("GitWorkflowService.renameBranch", input.cwd).pipe(
         Effect.andThen(git.renameBranch(input)),
       );
+    }),
+    applyHunk: Effect.fn("GitWorkflowService.applyHunk")(function* (input) {
+      const normalizedCwd = input.cwd.trim();
+      if (normalizedCwd.length === 0) {
+        return yield* new GitCommandError({
+          operation: "GitWorkflowService.applyHunk",
+          command: "git apply",
+          cwd: input.cwd,
+          detail: "Repository working directory must not be empty.",
+        });
+      }
+      if (input.patch.trim().length === 0) {
+        return yield* new GitCommandError({
+          operation: "GitWorkflowService.applyHunk",
+          command: "git apply",
+          cwd: normalizedCwd,
+          detail: "Hunk patch must not be empty.",
+        });
+      }
+      const patchBytes = Buffer.byteLength(input.patch, "utf8");
+      if (patchBytes > GIT_APPLY_HUNK_MAX_PATCH_BYTES) {
+        return yield* new GitCommandError({
+          operation: "GitWorkflowService.applyHunk",
+          command: "git apply",
+          cwd: normalizedCwd,
+          detail: `Hunk patch exceeds the ${GIT_APPLY_HUNK_MAX_PATCH_BYTES} byte limit.`,
+        });
+      }
+      const validation = validateUnifiedHunkPatch(input.patch);
+      if (!validation.ok) {
+        return yield* new GitCommandError({
+          operation: "GitWorkflowService.applyHunk",
+          command: "git apply",
+          cwd: normalizedCwd,
+          detail: validation.reason,
+        });
+      }
+
+      const handle = yield* ensureGitCommand("GitWorkflowService.applyHunk", normalizedCwd);
+      const args =
+        input.mode === "accept"
+          ? ["apply", "--cached", "--unidiff-zero", "-"]
+          : ["apply", "--reverse", "--unidiff-zero", "-"];
+      const stdin = input.patch.endsWith("\n") ? input.patch : `${input.patch}\n`;
+
+      yield* withCheckoutLease(
+        handle.repository?.rootPath ?? normalizedCwd,
+        git.execute({
+          operation: "GitWorkflowService.applyHunk",
+          cwd: normalizedCwd,
+          args,
+          stdin,
+        }),
+      );
+      yield* gitManager.invalidateLocalStatus(normalizedCwd);
+      return { applied: true, mode: input.mode };
     }),
   });
 });

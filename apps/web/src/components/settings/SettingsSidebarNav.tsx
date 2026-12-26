@@ -8,7 +8,10 @@ import {
   type KeyboardEvent,
 } from "react";
 import {
+  ActivityIcon,
   ArchiveIcon,
+  ArrowUpRightIcon,
+  ChevronDownIcon,
   FlaskConicalIcon,
   BotIcon,
   createLucideIcon,
@@ -32,11 +35,12 @@ import {
   ShieldCheckIcon,
   SmartphoneIcon,
   UsersIcon,
+  WorkflowIcon,
   WrenchIcon,
   XIcon,
 } from "lucide-react";
 import { resolveEventKeys } from "@t3tools/shared/keybindings";
-import { useLocation, useNavigate } from "@tanstack/react-router";
+import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 
 import { cn } from "../../lib/utils";
@@ -56,9 +60,11 @@ import { useSettingsSectionPrefetch } from "./useSettingsSectionPrefetch";
 import {
   searchSettings,
   revealSettingsSearchTarget,
+  settingsDomainForPath,
   settingsNavGroups,
   SETTINGS_NAV_LABELS,
   SETTINGS_SECTION_LABELS,
+  type SettingsNavDomainId,
   type SettingsPath,
   type SettingsSearchItem,
 } from "./settingsSearch";
@@ -96,7 +102,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
   Record<SettingsPath, ComponentType<{ className?: string }>>
 > = {
   "/settings/general": Settings2Icon,
-  "/settings/diagnostics": WrenchIcon,
+  "/settings/diagnostics": ActivityIcon,
   "/settings/voice": MicIcon,
   "/settings/appearance": PaletteIcon,
   "/settings/chat": MessageSquareTextIcon,
@@ -122,9 +128,20 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/archived": ArchiveIcon,
 };
 
+const SETTINGS_DOMAIN_ICONS: Readonly<
+  Record<SettingsNavDomainId, ComponentType<{ className?: string }>>
+> = {
+  general: Settings2Icon,
+  appearance: PaletteIcon,
+  agents: BotIcon,
+  code: GitBranchIcon,
+  environments: ServerIcon,
+  voice: MicIcon,
+  diagnostics: ActivityIcon,
+};
+
 // Detail pages without a nav entry highlight the page that links to them.
 const SETTINGS_DETAIL_PAGE_PARENTS: Readonly<Record<string, SettingsPath>> = {
-  "/settings/diagnostics": "/settings/maintenance",
   "/settings/open-source-licenses": "/settings/about",
 };
 
@@ -151,8 +168,33 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   // Below md the nav is an icon rail; searching expands it over the page.
   const [compactSearchOpen, setCompactSearchOpen] = useState(false);
   const [activeResultIndex, setActiveResultIndex] = useState(0);
+  const hasSecretProviders = useHasSecretProvidersEnvironment();
   const searchableItems = useAvailableSettingsSearchItems();
-  const navGroups = settingsNavGroups(useHasSecretProvidersEnvironment());
+  const navGroups = settingsNavGroups(hasSecretProviders);
+  const activeDomain = settingsDomainForPath(activePath, hasSecretProviders);
+  const activeDomainId = activeDomain?.id ?? navGroups[0]?.id ?? "general";
+  const [expandedDomains, setExpandedDomains] = useState<ReadonlySet<SettingsNavDomainId>>(
+    () => new Set([activeDomainId]),
+  );
+  const [lastSyncedActivePath, setLastSyncedActivePath] = useState(activePath);
+  if (lastSyncedActivePath !== activePath) {
+    setLastSyncedActivePath(activePath);
+    if (!expandedDomains.has(activeDomainId)) {
+      setExpandedDomains((current) => {
+        const next = new Set(current);
+        next.add(activeDomainId);
+        return next;
+      });
+    }
+  }
+  const toggleDomain = (domainId: SettingsNavDomainId) => {
+    setExpandedDomains((current) => {
+      const next = new Set(current);
+      if (next.has(domainId)) next.delete(domainId);
+      else next.add(domainId);
+      return next;
+    });
+  };
   const results = searchSettings(query, searchableItems, m);
   const isSearching = query.trim().length > 0;
   const hasResults = results.length > 0;
@@ -399,54 +441,126 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                     </SidebarMenuItem>
                   </SidebarMenu>
                 )}
-                <div onKeyDown={handleSettingsSectionKeyDown} className="flex flex-col gap-4">
-                  {navGroups.map((group, index) => (
-                    <div
-                      key={group.heading}
-                      className="flex flex-col gap-1 max-md:border-t max-md:border-sidebar-border max-md:pt-4 max-md:first:border-t-0 max-md:first:pt-0"
-                    >
-                      <h3
-                        id={`settings-nav-group-${index}`}
-                        className={cn(
-                          "px-2 text-xs font-medium text-sidebar-muted-foreground/80",
-                          group.headingHidden ? "sr-only" : !compactSearchOpen && "max-md:sr-only",
-                        )}
+                <div onKeyDown={handleSettingsSectionKeyDown} className="flex flex-col gap-1.5">
+                  {navGroups.map((group, index) => {
+                    const DomainIcon = SETTINGS_DOMAIN_ICONS[group.id];
+                    const hasActiveRoute = group.paths.some(
+                      (to) => activePath === to || activePath.startsWith(`${to}/`),
+                    );
+                    const isExpanded = expandedDomains.has(group.id);
+                    const panelId = `settings-nav-group-panel-${index}`;
+                    return (
+                      <div
+                        key={group.id}
+                        className="flex flex-col gap-0.5 max-md:border-t max-md:border-sidebar-border max-md:pt-2 max-md:first:border-t-0 max-md:first:pt-0"
                       >
-                        {m(group.heading)}
-                      </h3>
-                      {/* The heading stays outside the group it names so NVDA does not read the name twice. */}
-                      <div role="group" aria-labelledby={`settings-nav-group-${index}`}>
-                        <SidebarMenu>
-                          {group.paths.map((to) => {
-                            const Icon = SETTINGS_SECTION_ICONS[to];
-                            const isActive = activePath === to || activePath.startsWith(`${to}/`);
-                            return (
-                              <SidebarMenuItem key={to}>
-                                <SidebarMenuButton
-                                  data-settings-section={to}
-                                  aria-current={isActive ? "page" : undefined}
-                                  isActive={isActive}
-                                  onPointerEnter={() => preloadSection(to)}
-                                  onFocus={() => preloadSection(to)}
-                                  onClick={() => handleSectionClick(to)}
-                                >
-                                  <Icon />
-                                  <span
-                                    className={cn(
-                                      "truncate",
-                                      !compactSearchOpen && "max-md:sr-only",
-                                    )}
-                                  >
-                                    {m(SETTINGS_NAV_LABELS[to])}
-                                  </span>
-                                </SidebarMenuButton>
-                              </SidebarMenuItem>
-                            );
-                          })}
+                        <SidebarMenu className={cn(compactSearchOpen ? "hidden" : "md:hidden")}>
+                          <SidebarMenuItem>
+                            <SidebarMenuButton
+                              isActive={hasActiveRoute}
+                              aria-label={m(group.heading)}
+                              title={m(group.heading)}
+                              onClick={() => {
+                                const firstPath = group.paths[0];
+                                if (firstPath) handleSectionClick(firstPath);
+                              }}
+                            >
+                              <DomainIcon />
+                            </SidebarMenuButton>
+                          </SidebarMenuItem>
                         </SidebarMenu>
+                        <h3
+                          id={`settings-nav-group-${index}`}
+                          className={cn(!compactSearchOpen && "max-md:sr-only")}
+                        >
+                          <button
+                            type="button"
+                            aria-expanded={isExpanded}
+                            aria-controls={panelId}
+                            onClick={() => toggleDomain(group.id)}
+                            className={cn(
+                              "flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs font-medium transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                              hasActiveRoute
+                                ? "text-sidebar-foreground"
+                                : "text-sidebar-muted-foreground/85",
+                            )}
+                          >
+                            <DomainIcon
+                              aria-hidden
+                              className="size-3.5 shrink-0 text-(--sidebar-icon-color)"
+                            />
+                            <span className="min-w-0 flex-1 truncate">{m(group.heading)}</span>
+                            {hasActiveRoute && !isExpanded ? (
+                              <span
+                                aria-hidden
+                                className="size-1.5 shrink-0 rounded-full bg-primary"
+                              />
+                            ) : null}
+                            <ChevronDownIcon
+                              aria-hidden
+                              className={cn(
+                                "size-3.5 shrink-0 text-sidebar-muted-foreground/70 transition-transform duration-150",
+                                !isExpanded && "-rotate-90",
+                              )}
+                            />
+                          </button>
+                        </h3>
+                        {/* The heading stays outside the group it names so NVDA does not read the name twice. */}
+                        <div
+                          id={panelId}
+                          role="group"
+                          aria-labelledby={`settings-nav-group-${index}`}
+                          className={cn(
+                            "ms-2 border-s border-sidebar-border/70 ps-2",
+                            !compactSearchOpen && "max-md:hidden",
+                            !isExpanded && "hidden",
+                          )}
+                        >
+                          {isExpanded ? (
+                            <SidebarMenu>
+                              {group.paths.map((to) => {
+                                const Icon = SETTINGS_SECTION_ICONS[to];
+                                const isActive =
+                                  activePath === to || activePath.startsWith(`${to}/`);
+                                return (
+                                  <SidebarMenuItem key={to}>
+                                    <SidebarMenuButton
+                                      data-settings-section={to}
+                                      aria-current={isActive ? "page" : undefined}
+                                      isActive={isActive}
+                                      onPointerEnter={() => preloadSection(to)}
+                                      onFocus={() => preloadSection(to)}
+                                      onClick={() => handleSectionClick(to)}
+                                    >
+                                      <Icon />
+                                      <span className="truncate">{m(SETTINGS_NAV_LABELS[to])}</span>
+                                    </SidebarMenuButton>
+                                  </SidebarMenuItem>
+                                );
+                              })}
+                              {group.id === "agents" ? (
+                                <SidebarMenuItem>
+                                  <SidebarMenuButton
+                                    render={<Link to="/automations" />}
+                                    className="text-sidebar-muted-foreground hover:text-sidebar-foreground"
+                                  >
+                                    <WorkflowIcon />
+                                    <span className="min-w-0 flex-1 truncate">
+                                      <T>Automations Studio</T>
+                                    </span>
+                                    <ArrowUpRightIcon
+                                      aria-hidden
+                                      className="size-3 shrink-0 opacity-60"
+                                    />
+                                  </SidebarMenuButton>
+                                </SidebarMenuItem>
+                              ) : null}
+                            </SidebarMenu>
+                          ) : null}
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             )}

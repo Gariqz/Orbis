@@ -31,6 +31,7 @@ import {
   previewPdfAssetUrl,
   resolveSearchUrlTemplate,
 } from "@t3tools/shared/preview";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
@@ -41,6 +42,7 @@ import {
   useThreadRecentHistory,
 } from "~/browserHistoryStore";
 import { type ComposerImageAttachment, useComposerDraftStore } from "~/composerDraftStore";
+import { attachDiagnosticsToPreviewAnnotation } from "~/lib/elementContext";
 import { capturePreviewAnnotationScreenshot } from "~/lib/previewAnnotation";
 import { readComposerImageBytes } from "../chat/composerAttachmentFiles";
 import { ensureLocalApi } from "~/localApi";
@@ -104,7 +106,11 @@ import {
   useDesktopLoadsLoopback,
   useRendersServerTabNatively,
 } from "~/browser/previewRuntime";
-import { ServerBrowserSurface, type ServerBrowserHandle } from "~/browser/ServerBrowserSurface";
+import {
+  ServerBrowserSurface,
+  type ServerBrowserHandle,
+  type ServerBrowserInspectSelection,
+} from "~/browser/ServerBrowserSurface";
 import { cn } from "~/lib/utils";
 import { useBrowserSurfaceStore } from "~/browser/browserSurfaceStore";
 import { usePreviewSession } from "./usePreviewSession";
@@ -152,6 +158,49 @@ function previewProfileName(
 }
 
 const localApi = typeof window === "undefined" ? null : ensureLocalApi();
+
+interface TauriPickedElementEvent {
+  readonly tabId: string;
+  readonly pageUrl: string;
+  readonly pageTitle: string | null;
+  readonly tagName: string;
+  readonly selector: string | null;
+  readonly htmlPreview: string;
+  readonly componentName: string | null;
+  readonly textSnippet: string | null;
+  readonly bounds: {
+    readonly x: number;
+    readonly y: number;
+    readonly width: number;
+    readonly height: number;
+  };
+  readonly styles: string;
+  readonly pickedAt: string;
+}
+
+interface TauriPreviewElementInspectBridge {
+  readonly startElementPick?: ((tabId: string) => Promise<boolean>) | undefined;
+  readonly cancelElementPick?: ((tabId: string) => Promise<boolean>) | undefined;
+  readonly onElementPicked?:
+    | ((listener: (payload: TauriPickedElementEvent) => void) => () => void)
+    | undefined;
+  readonly onElementPickCancelled?:
+    | ((listener: (payload: { readonly tabId?: string }) => void) => () => void)
+    | undefined;
+}
+
+function getTauriElementInspectBridge(): TauriPreviewElementInspectBridge | null {
+  if (typeof window === "undefined") return null;
+  const candidate = (
+    window as Window & {
+      readonly __ORBIS_TAURI_PREVIEW__?: TauriPreviewElementInspectBridge;
+    }
+  ).__ORBIS_TAURI_PREVIEW__;
+  if (!candidate || typeof candidate.startElementPick !== "function") {
+    return null;
+  }
+  return candidate;
+}
 
 function ServerTabFileNotShown(props: {
   readonly threadRef: ScopedThreadRef;
@@ -205,6 +254,7 @@ export function PreviewView({
 }: Props) {
   const gt = useGT();
   const messages = useMessages();
+  const previewRootRef = useRef<HTMLDivElement | null>(null);
   const urlInputRef = useRef<HTMLInputElement | null>(null);
   const [find, setFind] = useState<{ tabId: string; requestId: number } | null>(null);
   const [pickActive, setPickActive] = useState(false);
@@ -213,6 +263,7 @@ export function PreviewView({
     Boolean(onSendAnnotation);
   const activeRecordingTabIds = useActiveBrowserRecordingTabIds();
   const pickActiveRef = useRef<{ cancelled: boolean } | null>(null);
+  const tauriPickActiveRef = useRef(false);
   const [annotationVoice, setAnnotationVoice] =
     useState<DesktopPreviewAnnotationVoiceConfig | null>(null);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
@@ -787,7 +838,125 @@ export function PreviewView({
     );
   };
 
+  const commitPickedAnnotation = async (
+    rawAnnotation: PreviewAnnotationPayload,
+    submission: "attach" | "send",
+    screenshotFailed = false,
+    diagnosticsTabId?: string | null,
+  ) => {
+    // Send annotations even if the optional crop fails or stalls; drop failed screenshots so prompts cannot
+    // claim an attachment.
+    const capture = capturePreviewAnnotationScreenshot(rawAnnotation);
+    const cropDropped = screenshotFailed || capture.status === "failed";
+    const baseAnnotation =
+      capture.status === "failed" ? { ...rawAnnotation, screenshot: null } : rawAnnotation;
+    const hasTauriDiagnostics =
+      typeof window !== "undefined" &&
+      typeof (window as Window & { __ORBIS_TAURI_PREVIEW__?: { getDiagnostics?: unknown } })
+        .__ORBIS_TAURI_PREVIEW__?.getDiagnostics === "function";
+    const liveDiagnostics =
+      desktopOverlay?.diagnostics ??
+      (diagnosticsTabId && hasTauriDiagnostics
+        ? await readTauriPreviewDiagnostics(diagnosticsTabId)
+        : null);
+    const mergedDiagnostics = mergePreviewDiagnostics({
+      loadFailure: previewLoadFailure,
+      liveDiagnostics,
+    });
+    const annotation = attachDiagnosticsToPreviewAnnotation(baseAnnotation, mergedDiagnostics);
+    if (capture.status === "captured") await readComposerImageBytes(capture.file);
+    addPreviewAnnotation(threadRef, annotation);
+    if (cropDropped) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Could not capture the picked element`,
+          description: gt`The annotation was kept without the screenshot.`,
+        }),
+      );
+    }
+    const screenshotFile = capture.status === "captured" ? capture.file : null;
+    const image =
+      screenshotFile && annotation.screenshot
+        ? ({
+            type: "image",
+            id: annotation.id,
+            name: screenshotFile.name,
+            mimeType: screenshotFile.type,
+            sizeBytes: screenshotFile.size,
+            previewUrl: annotation.screenshot.dataUrl,
+            file: screenshotFile,
+          } satisfies ComposerImageAttachment)
+        : null;
+    if (image) {
+      addImage(threadRef, image);
+    }
+    if (
+      submission === "send" &&
+      readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)
+    ) {
+      onSendAnnotation?.(annotation, image);
+    }
+  };
+
+  const tauriInspectBridge = getTauriElementInspectBridge();
+  const canPickDesktop = Boolean(previewBridge && tabId && !isServerTab);
+  const canPickServer = Boolean(isServerTab && tabId);
+  const canPickTauri = Boolean(!previewBridge && !isServerTab && tauriInspectBridge && tabId);
+  const canPickAny = canPickDesktop || canPickServer || canPickTauri;
+  const pickDisabled = !tabId || isUnreachable || (canPickServer && showEmptyState);
+
+  const handleServerInspectElement = (selection: ServerBrowserInspectSelection) => {
+    setPickActive(false);
+    const annotationId = randomUUID();
+    const fallbackTitle = navStatus._tag === "Idle" ? null : navStatus.title || null;
+    const pageUrl = selection.element?.pageUrl ?? (url || "about:blank");
+    const pageTitle = selection.element?.pageTitle ?? fallbackTitle;
+    const baseAnnotation: PreviewAnnotationPayload = {
+      id: annotationId,
+      pageUrl,
+      pageTitle,
+      comment: selection.element?.selector
+        ? ""
+        : `Inspected at (${Math.round(selection.x)}, ${Math.round(selection.y)})`,
+      elements: selection.element
+        ? [
+            {
+              id: annotationId,
+              element: selection.element,
+              rect: selection.rect,
+            },
+          ]
+        : [],
+      regions: selection.element ? [] : [{ id: annotationId, rect: selection.rect }],
+      strokes: [],
+      styleChanges: [],
+      screenshot: selection.screenshot,
+      createdAt: new Date().toISOString(),
+    };
+    void settlePromise(() => commitPickedAnnotation(baseAnnotation, "attach", false, tabId));
+  };
+
   const handlePickElement = () => {
+    if (canPickServer) {
+      setPickActive((current) => !current);
+      return;
+    }
+    if (canPickTauri && tauriInspectBridge && tabId) {
+      if (pickActive) {
+        tauriPickActiveRef.current = false;
+        setPickActive(false);
+        void tauriInspectBridge.cancelElementPick?.(tabId).catch(() => undefined);
+      } else {
+        tauriPickActiveRef.current = true;
+        setPickActive(true);
+        void tauriInspectBridge.startElementPick?.(tabId).catch(() => {
+          tauriPickActiveRef.current = false;
+          setPickActive(false);
+        });
+      }
+      return;
+    }
     if (!previewBridge || !runtimeTabId) return;
     if (pickActiveRef.current) {
       pickActiveRef.current.cancelled = true;
@@ -848,46 +1017,121 @@ export function PreviewView({
         submitted = true;
       }
       const { annotation: picked, submission, screenshotFailed = false } = result;
-      // Send annotations even if the optional crop fails or stalls; drop failed screenshots so prompts cannot
-      // claim an attachment.
-      const capture = capturePreviewAnnotationScreenshot(picked);
-      const cropDropped = screenshotFailed || capture.status === "failed";
-      const annotation = capture.status === "failed" ? { ...picked, screenshot: null } : picked;
-      if (capture.status === "captured") await readComposerImageBytes(capture.file);
-      addPreviewAnnotation(threadRef, annotation);
-      if (cropDropped) {
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: gt`Could not capture the picked element`,
-            description: gt`The annotation was kept without the screenshot.`,
-          }),
-        );
-      }
-      const screenshotFile = capture.status === "captured" ? capture.file : null;
-      const image =
-        screenshotFile && annotation.screenshot
-          ? ({
-              type: "image",
-              id: annotation.id,
-              name: screenshotFile.name,
-              mimeType: screenshotFile.type,
-              sizeBytes: screenshotFile.size,
-              previewUrl: annotation.screenshot.dataUrl,
-              file: screenshotFile,
-            } satisfies ComposerImageAttachment)
-          : null;
-      if (image) {
-        addImage(threadRef, image);
-      }
-      if (
-        submission === "send" &&
-        readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)
-      ) {
-        onSendAnnotation?.(annotation, image);
-      }
+      await commitPickedAnnotation(picked, submission, screenshotFailed, tabId);
     }).then(finishPick);
   };
+
+  const onInspectShortcut = useEffectEvent((event: globalThis.KeyboardEvent) => {
+    if (event.key === "Escape" && pickActive) {
+      if (canPickServer || canPickTauri) {
+        event.preventDefault();
+        event.stopPropagation();
+        setPickActive(false);
+        if (canPickTauri && tauriInspectBridge && tabId) {
+          tauriPickActiveRef.current = false;
+          void tauriInspectBridge.cancelElementPick?.(tabId).catch(() => undefined);
+        }
+      }
+      return;
+    }
+    const isMac = typeof navigator !== "undefined" && isMacPlatform(navigator.platform);
+    const modPressed = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+    if (!modPressed || !event.shiftKey || event.altKey || event.key.toLowerCase() !== "c") {
+      return;
+    }
+    if (!canPickAny || pickDisabled) return;
+    const root = previewRootRef.current;
+    if (!root) return;
+    const active = document.activeElement;
+    const targetNode = event.target instanceof Node ? event.target : null;
+    const focusedInPreview =
+      (active !== null && root.contains(active)) ||
+      (targetNode !== null && root.contains(targetNode));
+    if (!focusedInPreview) return;
+    const selection = window.getSelection();
+    if (selection && !selection.isCollapsed && selection.toString().length > 0) {
+      return;
+    }
+    if (
+      (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) &&
+      !active.closest("[data-server-browser-surface]") &&
+      (active.selectionStart ?? 0) !== (active.selectionEnd ?? 0)
+    ) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    handlePickElement();
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- handles preview-scoped Inspect (Mod+Shift+C) and Escape shortcuts while visible
+  useEffect(() => {
+    if (!visible) return;
+    const listener = (event: globalThis.KeyboardEvent) => onInspectShortcut(event);
+    window.addEventListener("keydown", listener, true);
+    return () => window.removeEventListener("keydown", listener, true);
+  }, [visible]);
+
+  const onTauriElementPicked = useEffectEvent((picked: TauriPickedElementEvent) => {
+    if (!tabId || picked.tabId !== tabId) return;
+    tauriPickActiveRef.current = false;
+    setPickActive(false);
+    const annotationId = randomUUID();
+    const snippetStyles = picked.textSnippet
+      ? `${picked.styles ? `${picked.styles}\n` : ""}/* text: ${picked.textSnippet} */`
+      : picked.styles;
+    const baseAnnotation: PreviewAnnotationPayload = {
+      id: annotationId,
+      pageUrl: picked.pageUrl,
+      pageTitle: picked.pageTitle,
+      comment: picked.textSnippet ? `${picked.tagName}: ${picked.textSnippet}` : "",
+      elements: [
+        {
+          id: annotationId,
+          element: {
+            pageUrl: picked.pageUrl,
+            pageTitle: picked.pageTitle,
+            tagName: picked.tagName,
+            selector: picked.selector,
+            htmlPreview: picked.htmlPreview,
+            componentName: picked.componentName,
+            source: null,
+            stack: [],
+            styles: snippetStyles,
+            pickedAt: picked.pickedAt,
+          },
+          rect: picked.bounds,
+        },
+      ],
+      regions: [],
+      strokes: [],
+      styleChanges: [],
+      screenshot: null,
+      createdAt: picked.pickedAt,
+    };
+    void settlePromise(() => commitPickedAnnotation(baseAnnotation, "attach", false, tabId));
+  });
+
+  const onTauriElementPickCancelled = useEffectEvent((payload: { readonly tabId?: string }) => {
+    if (payload?.tabId && tabId && payload.tabId !== tabId) return;
+    tauriPickActiveRef.current = false;
+    setPickActive(false);
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to Tauri native preview element pick events for this tab
+  useEffect(() => {
+    if (!canPickTauri || !tauriInspectBridge) return;
+    const unsubPicked = tauriInspectBridge.onElementPicked?.((payload) =>
+      onTauriElementPicked(payload),
+    );
+    const unsubCancelled = tauriInspectBridge.onElementPickCancelled?.((payload) =>
+      onTauriElementPickCancelled(payload),
+    );
+    return () => {
+      unsubPicked?.();
+      unsubCancelled?.();
+    };
+  }, [canPickTauri, tauriInspectBridge]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the preview bridge whether an element pick may send annotations
   useEffect(() => {
@@ -900,16 +1144,21 @@ export function PreviewView({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels an in-progress element pick on the preview bridge when the tab changes or on unmount
   useEffect(() => {
     return () => {
-      if (!pickActiveRef.current) return;
-      pickActiveRef.current.cancelled = true;
-      pickActiveRef.current = null;
-      if (previewBridge && runtimeTabId) {
-        void previewBridge.cancelPickElement(runtimeTabId).catch(() => undefined);
+      if (pickActiveRef.current) {
+        pickActiveRef.current.cancelled = true;
+        pickActiveRef.current = null;
+        if (previewBridge && runtimeTabId) {
+          void previewBridge.cancelPickElement(runtimeTabId).catch(() => undefined);
+        }
+      }
+      if (tauriPickActiveRef.current && tabId && tauriInspectBridge?.cancelElementPick) {
+        tauriPickActiveRef.current = false;
+        void tauriInspectBridge.cancelElementPick(tabId).catch(() => undefined);
       }
       setPickActive(false);
       setAnnotationVoice(null);
     };
-  }, [runtimeTabId]);
+  }, [runtimeTabId, tabId, tauriInspectBridge]);
 
   // Subscribe only while visible; ChatView always owns URL-aware toggle-panel handling.
   const onPreviewAction = useEffectEvent(
@@ -992,6 +1241,7 @@ export function PreviewView({
 
   return (
     <div
+      ref={previewRootRef}
       className="flex min-h-0 flex-1 flex-col bg-background"
       data-thread-key={scopedThreadKey(threadRef)}
       data-preview-view
@@ -1028,9 +1278,9 @@ export function PreviewView({
         pictureInPictureDisabled={
           isUnreachable || (!isServerTab && !desktopOverlay?.hasWebContents)
         }
-        onPickElement={previewBridge && tabId && !isServerTab ? handlePickElement : undefined}
+        onPickElement={canPickAny ? handlePickElement : undefined}
         pickActive={pickActive}
-        pickDisabled={!tabId || isUnreachable}
+        pickDisabled={pickDisabled}
         pickDisabledReason={
           isUnreachable
             ? gt`Page didn't load. Pick is unavailable until the page renders`
@@ -1124,6 +1374,10 @@ export function PreviewView({
                 environmentId={threadRef.environmentId}
                 threadId={threadRef.threadId}
                 tabId={snapshot.tabId}
+                inspectActive={canPickServer && pickActive && !showEmptyState && !isUnreachable}
+                pageUrl={url}
+                pageTitle={navStatus._tag === "Idle" ? null : navStatus.title || null}
+                onInspectElement={handleServerInspectElement}
                 pdfUrl={
                   navStatus._tag === "Success"
                     ? previewPdfAssetUrl(url, environmentHttpBaseUrl)

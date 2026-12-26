@@ -818,6 +818,10 @@
     "./autonomyPolicy": {
       "types": "./src/autonomyPolicy.ts",
       "import": "./src/autonomyPolicy.ts"
+    },
+    "./diffReviewTriage": {
+      "types": "./src/diffReviewTriage.ts",
+      "import": "./src/diffReviewTriage.ts"
     }
   },
   "scripts": {

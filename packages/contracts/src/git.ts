@@ -181,6 +181,26 @@ export const GitPreparePullRequestThreadInput = Schema.Struct({
 });
 export type GitPreparePullRequestThreadInput = typeof GitPreparePullRequestThreadInput.Type;
 
+export const GIT_APPLY_HUNK_MAX_PATCH_BYTES = 512 * 1024;
+const GitApplyHunkMode = Schema.Literals(["accept", "revert"]);
+type GitApplyHunkMode = typeof GitApplyHunkMode.Type;
+
+export const GitApplyHunkInput = Schema.Struct({
+  cwd: TrimmedNonEmptyStringSchema,
+  patch: Schema.String.check(
+    Schema.isNonEmpty(),
+    Schema.isMaxLength(GIT_APPLY_HUNK_MAX_PATCH_BYTES),
+  ),
+  mode: GitApplyHunkMode,
+});
+export type GitApplyHunkInput = typeof GitApplyHunkInput.Type;
+
+export const GitApplyHunkResult = Schema.Struct({
+  applied: Schema.Boolean,
+  mode: GitApplyHunkMode,
+});
+export type GitApplyHunkResult = typeof GitApplyHunkResult.Type;
+
 export const VcsRemoveWorktreeInput = Schema.Struct({
   cwd: TrimmedNonEmptyStringSchema,
   path: TrimmedNonEmptyStringSchema,

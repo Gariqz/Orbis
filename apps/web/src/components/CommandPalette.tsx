@@ -80,6 +80,7 @@ import {
   FolderGit2Icon,
   FolderIcon,
   FolderPlusIcon,
+  KanbanIcon,
   MessageSquareDashedIcon,
   LinkIcon,
   MessageSquareIcon,
@@ -193,6 +194,7 @@ import { resolvePastedPath } from "@t3tools/shared/path";
 import {
   dispatchCommandPalette,
   getCommandPaletteReturnFocus,
+  isCommandPaletteMounted,
   useCommandPaletteMount,
   useCommandPaletteStore,
 } from "../commandPaletteStore";
@@ -300,7 +302,12 @@ import { openDesktopUpdateModal } from "./DesktopUpdateModal";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { resolveShortcutCommand, threadJumpIndexFromCommand } from "../keybindings";
-import { CommandDialog, CommandDialogPopup, CommandFooterAction } from "./ui/command";
+import {
+  CommandDialog,
+  CommandDialogPopup,
+  CommandFooterAction,
+  CommandShortcut,
+} from "./ui/command";
 import { Button } from "./ui/button";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { suggestAppAccessForRemote } from "./sourceControlAppAccessToast";
@@ -354,6 +361,44 @@ function openIntentView(
 
 const NEW_THREAD_NO_PROJECT_VALUE = "new-thread-in:no-project";
 
+function MissionControlShortcutListener() {
+  const navigate = useNavigate();
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window keydown listener that opens the Mission Control Board on Mod+Shift+B without conflicting with Mod+Shift+M (modelPicker.toggle)
+  useEffect(() => {
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.repeat ||
+        event.isComposing ||
+        !isCommandPaletteMounted()
+      ) {
+        return;
+      }
+      if (
+        event.target instanceof HTMLElement &&
+        event.target.closest("[data-keybinding-capture]")
+      ) {
+        return;
+      }
+      const useMetaForMod = isMacPlatform(navigator.platform);
+      const modPressed = useMetaForMod
+        ? event.metaKey && !event.ctrlKey
+        : event.ctrlKey && !event.metaKey;
+      if (!modPressed || !event.shiftKey || event.altKey) return;
+      if (event.key.toLowerCase() !== "b") return;
+      event.preventDefault();
+      event.stopPropagation();
+      dispatchCommandPalette({ _tag: "SetOpen", open: false });
+      void navigate({ to: "/board" });
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [navigate]);
+
+  return null;
+}
+
 export function CommandPalette({ children }: { children: ReactNode }) {
   useCommandPaletteMount();
   const state = useCommandPaletteStore();
@@ -364,6 +409,7 @@ export function CommandPalette({ children }: { children: ReactNode }) {
 
   return (
     <ComposerHandleContext value={composerHandleRef}>
+      <MissionControlShortcutListener />
       <ThreadContextDragGhost />
       <CommandDialog
         open={state.open}
@@ -2056,6 +2102,20 @@ function OpenCommandPaletteDialog(props: {
         type: "success",
         title: gt`AI diff audit started`,
       });
+    },
+  });
+
+  const missionControlShortcutLabel = isMacPlatform(navigator.platform) ? "⌘⇧B" : "Ctrl+Shift+B";
+
+  actionItems.push({
+    kind: "action",
+    value: "action:mission-control-board",
+    searchTerms: ["mission control", "board", "kanban", "fleet", "lanes", "spatial", "threads"],
+    title: gt`Open Mission Control Board`,
+    icon: <KanbanIcon className={ITEM_ICON_CLASS} />,
+    titleTrailingContent: <CommandShortcut>{missionControlShortcutLabel}</CommandShortcut>,
+    run: async () => {
+      await navigate({ to: "/board" });
     },
   });
 

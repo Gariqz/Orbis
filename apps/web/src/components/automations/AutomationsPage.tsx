@@ -9,8 +9,19 @@ import {
 import type { AutomationRecipe } from "@t3tools/shared/harnessPacks";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
-import { InboxIcon, PlusIcon } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import {
+  BlocksIcon,
+  BookOpenIcon,
+  CalendarClockIcon,
+  HistoryIcon,
+  InboxIcon,
+  ListTodoIcon,
+  MessageSquareIcon,
+  PlusIcon,
+  WorkflowIcon,
+  ZapIcon,
+} from "lucide-react";
+import { Fragment, useEffect, useId, useRef, useState, type ComponentType } from "react";
 
 import { isElectron } from "~/env";
 import { cn } from "~/lib/utils";
@@ -172,16 +183,71 @@ export function AutomationsPage() {
     setNewTaskSignal((count) => count + 1);
   };
 
-  const tabs: ReadonlyArray<{ readonly id: AutomationsTab; readonly label: string }> = [
-    { id: "flows", label: gt`Workflows` },
-    { id: "skills", label: gt`Skills` },
-    { id: "schedules", label: gt`Schedules` },
-    { id: "hooks", label: gt`Event Hooks` },
-    { id: "backlog", label: gt`Backlog Queue` },
-    { id: "history", label: gt`Run History` },
-    { id: "channels", label: gt`Channels` },
-    { id: "life", label: gt`Life & Vault` },
+  const tabs: ReadonlyArray<{
+    readonly id: AutomationsTab;
+    readonly label: string;
+    readonly description: string;
+    readonly icon: ComponentType<{ className?: string }>;
+    readonly group: "core" | "companion";
+  }> = [
+    {
+      id: "flows",
+      label: gt`Automation Flows`,
+      description: gt`Visual multi-step workflows combining triggers, AI steps, and webhooks.`,
+      icon: WorkflowIcon,
+      group: "core",
+    },
+    {
+      id: "schedules",
+      label: gt`Scheduled Tasks`,
+      description: gt`Recurring cron schedules and timed agent runs across environments.`,
+      icon: CalendarClockIcon,
+      group: "core",
+    },
+    {
+      id: "hooks",
+      label: gt`Event Hooks`,
+      description: gt`Event-driven triggers from pull requests, CI failures, and repository activity.`,
+      icon: ZapIcon,
+      group: "core",
+    },
+    {
+      id: "backlog",
+      label: gt`Backlog Queue`,
+      description: gt`Queued background tasks waiting for capacity or scheduled execution.`,
+      icon: ListTodoIcon,
+      group: "core",
+    },
+    {
+      id: "history",
+      label: gt`Run History`,
+      description: gt`Recent execution logs, outcomes, and status across scheduled runs.`,
+      icon: HistoryIcon,
+      group: "core",
+    },
+    {
+      id: "skills",
+      label: gt`Skills`,
+      description: gt`Reusable instruction packs and custom agent skills.`,
+      icon: BlocksIcon,
+      group: "companion",
+    },
+    {
+      id: "channels",
+      label: gt`Channels`,
+      description: gt`Messaging gateways and remote approval channels.`,
+      icon: MessageSquareIcon,
+      group: "companion",
+    },
+    {
+      id: "life",
+      label: gt`Life & Vault`,
+      description: gt`Personal capture and Obsidian vault automations.`,
+      icon: BookOpenIcon,
+      group: "companion",
+    },
   ];
+  const activeTabMeta = tabs.find((tab) => tab.id === activeTab) ?? tabs[0]!;
 
   const focusTabByIndex = (nextIndex: number) => {
     const nextTab = tabs[nextIndex];
@@ -239,7 +305,7 @@ export function AutomationsPage() {
 
           <Button size="sm" disabled={connected.length === 0} onClick={handleNewAutomation}>
             <PlusIcon className="size-3.5" aria-hidden />
-            <T>New automation</T>
+            <T>New scheduled task</T>
           </Button>
         </WorkspacePageHeader>
 
@@ -248,58 +314,85 @@ export function AutomationsPage() {
             <AutomationRecipesStrip onSelectRecipe={handleSelectRecipe} />
 
             <div className="space-y-6">
-              <div
-                ref={tabListRef}
-                role="tablist"
-                aria-label={gt`Automations sections`}
-                className="flex flex-wrap gap-1 rounded-xl border border-border bg-muted/40 p-1"
-              >
-                {tabs.map((tab, index) => {
-                  const isSelected = activeTab === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      id={`${tabsId}-tab-${tab.id}`}
-                      type="button"
-                      role="tab"
-                      aria-selected={isSelected}
-                      aria-controls={`${tabsId}-panel-${tab.id}`}
-                      tabIndex={isSelected ? 0 : -1}
-                      onClick={() => selectTab(tab.id)}
-                      onKeyDown={(event) => {
-                        if (event.key === "ArrowRight") {
-                          event.preventDefault();
-                          focusTabByIndex((index + 1) % tabs.length);
-                        } else if (event.key === "ArrowLeft") {
-                          event.preventDefault();
-                          focusTabByIndex((index - 1 + tabs.length) % tabs.length);
-                        } else if (event.key === "Home") {
-                          event.preventDefault();
-                          focusTabByIndex(0);
-                        } else if (event.key === "End") {
-                          event.preventDefault();
-                          focusTabByIndex(tabs.length - 1);
-                        }
-                      }}
-                      className={cn(
-                        "inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                        isSelected
-                          ? "bg-background text-foreground shadow-xs"
-                          : "text-muted-foreground hover:bg-background/60 hover:text-foreground",
-                      )}
-                    >
-                      <span>{tab.label}</span>
-                      {tab.id === "channels" && connectedChannelCount > 0 ? (
-                        <span
-                          aria-label={gt`${{ count: connectedChannelCount }} connected`}
-                          className="rounded-full bg-success/15 px-1.5 py-px text-3xs tabular-nums text-success-foreground"
+              <div className="space-y-2.5">
+                <div
+                  ref={tabListRef}
+                  role="tablist"
+                  aria-label={gt`Automations sections`}
+                  className="flex flex-wrap items-center gap-1 rounded-xl border border-border bg-muted/40 p-1"
+                >
+                  {tabs.map((tab, index) => {
+                    const isSelected = activeTab === tab.id;
+                    const TabIcon = tab.icon;
+                    const startsCompanionGroup =
+                      index > 0 && tab.group === "companion" && tabs[index - 1]?.group === "core";
+                    return (
+                      <Fragment key={tab.id}>
+                        {startsCompanionGroup ? (
+                          <span
+                            aria-hidden
+                            className="mx-0.5 hidden h-4 w-px bg-border/80 sm:inline-block"
+                          />
+                        ) : null}
+                        <button
+                          id={`${tabsId}-tab-${tab.id}`}
+                          type="button"
+                          role="tab"
+                          aria-selected={isSelected}
+                          aria-controls={`${tabsId}-panel-${tab.id}`}
+                          tabIndex={isSelected ? 0 : -1}
+                          onClick={() => selectTab(tab.id)}
+                          onKeyDown={(event) => {
+                            if (event.key === "ArrowRight") {
+                              event.preventDefault();
+                              focusTabByIndex((index + 1) % tabs.length);
+                            } else if (event.key === "ArrowLeft") {
+                              event.preventDefault();
+                              focusTabByIndex((index - 1 + tabs.length) % tabs.length);
+                            } else if (event.key === "Home") {
+                              event.preventDefault();
+                              focusTabByIndex(0);
+                            } else if (event.key === "End") {
+                              event.preventDefault();
+                              focusTabByIndex(tabs.length - 1);
+                            }
+                          }}
+                          className={cn(
+                            "inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                            isSelected
+                              ? "bg-background text-foreground shadow-xs"
+                              : "text-muted-foreground hover:bg-background/60 hover:text-foreground",
+                          )}
                         >
-                          {connectedChannelCount}
-                        </span>
-                      ) : null}
-                    </button>
-                  );
-                })}
+                          <TabIcon aria-hidden className="size-3.5 shrink-0 opacity-75" />
+                          <span>{tab.label}</span>
+                          {tab.id === "channels" && connectedChannelCount > 0 ? (
+                            <span
+                              aria-label={gt`${{ count: connectedChannelCount }} connected`}
+                              className="rounded-full bg-success/15 px-1.5 py-px text-3xs tabular-nums text-success-foreground"
+                            >
+                              {connectedChannelCount}
+                            </span>
+                          ) : null}
+                        </button>
+                      </Fragment>
+                    );
+                  })}
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                  <p className="text-xs text-muted-foreground">{activeTabMeta.description}</p>
+                  {activeTab === "flows" ? (
+                    <Button size="xs" variant="ghost-muted" onClick={() => selectTab("schedules")}>
+                      <CalendarClockIcon className="size-3.5" aria-hidden />
+                      <T>View scheduled tasks</T>
+                    </Button>
+                  ) : activeTab === "schedules" ? (
+                    <Button size="xs" variant="ghost-muted" onClick={() => selectTab("flows")}>
+                      <WorkflowIcon className="size-3.5" aria-hidden />
+                      <T>Open Automation Flows</T>
+                    </Button>
+                  ) : null}
+                </div>
               </div>
 
               <SettingsScopeProvider search={scopeSearch} onChange={() => {}}>

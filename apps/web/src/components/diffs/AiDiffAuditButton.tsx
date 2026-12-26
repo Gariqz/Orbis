@@ -1,6 +1,7 @@
 import { T, useGT } from "gt-react";
 import { ChevronDownIcon, FileSearchIcon, ShieldAlertIcon, ShieldCheckIcon } from "lucide-react";
 
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { buildAiDiffAuditPrompt, type AiDiffAuditFocus } from "./aiDiffAudit.logic";
@@ -10,6 +11,7 @@ export interface AiDiffAuditButtonProps {
   readonly additions?: number;
   readonly deletions?: number;
   readonly commitSha?: string | null;
+  readonly findingCount?: number;
   readonly disabled?: boolean;
   readonly onTriggerAudit: (prompt: string) => void;
 }
@@ -19,6 +21,7 @@ export function AiDiffAuditButton({
   additions,
   deletions,
   commitSha,
+  findingCount,
   disabled = false,
   onTriggerAudit,
 }: AiDiffAuditButtonProps) {
@@ -48,6 +51,11 @@ export function AiDiffAuditButton({
         <span>
           <T>AI Audit</T>
         </span>
+        {findingCount !== undefined && findingCount > 0 ? (
+          <Badge size="sm" variant="warning">
+            {findingCount}
+          </Badge>
+        ) : null}
         <ChevronDownIcon className="size-3 shrink-0 text-muted-foreground" aria-hidden />
       </MenuTrigger>
       <MenuPopup align="end">

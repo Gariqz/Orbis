@@ -1,3 +1,4 @@
+import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import {
   ArrowLeft,
@@ -18,6 +19,7 @@ import { T, useGT } from "gt-react";
 
 import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
+import { Kbd } from "~/components/ui/kbd";
 import { Tooltip, TooltipTrigger } from "~/components/ui/tooltip";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { cn } from "~/lib/utils";
@@ -83,6 +85,8 @@ export function PreviewChromeRow({
   const gt = useGT();
   const [draft, setDraft] = useState(url);
   const [inputFocused, setInputFocused] = useState(false);
+  const inspectShortcutLabel =
+    typeof navigator !== "undefined" && isMacPlatform(navigator.platform) ? "⌘⇧C" : "Ctrl+Shift+C";
 
   const submit = (event?: FormEvent | KeyboardEvent) => {
     event?.preventDefault();
@@ -228,12 +232,13 @@ export function PreviewChromeRow({
           <SharedTooltipTrigger
             render={
               <Button
-                variant={pickActive ? "secondary" : "ghost"}
-                size="icon-xs"
+                variant={pickActive ? "secondary" : "outline"}
+                size="sm-pill"
                 onClick={onPickElement}
                 disabled={pickDisabled}
                 aria-label={pickActive ? gt`Cancel annotation` : gt`Annotate preview`}
                 aria-pressed={pickActive ? "true" : "false"}
+                data-preview-inspect-button
                 type="button"
               />
             }
@@ -241,11 +246,17 @@ export function PreviewChromeRow({
               pickDisabled && pickDisabledReason
                 ? pickDisabledReason
                 : pickActive
-                  ? gt`Cancel annotation (Esc)`
-                  : gt`Annotate elements, regions, and drawings`
+                  ? gt`Cancel inspect (${{ shortcut: "Esc" }})`
+                  : gt`Inspect element (${{ shortcut: inspectShortcutLabel }})`
             }
           >
             <MousePointerClick className={cn(pickActive && "text-primary")} />
+            <span>
+              <T>Inspect</T>
+            </span>
+            <span className="hidden sm:inline-flex" aria-hidden="true">
+              <Kbd>{inspectShortcutLabel}</Kbd>
+            </span>
           </SharedTooltipTrigger>
         ) : null}
         {onCapture ? (

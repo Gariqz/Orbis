@@ -510,6 +510,17 @@
       invoke("clear_preview_diagnostics", {
         tabId: String(tabId ?? ""),
       }),
+    startElementPick: (tabId) =>
+      invoke("start_preview_element_pick", {
+        tabId: String(tabId ?? ""),
+      }),
+    cancelElementPick: (tabId) =>
+      invoke("cancel_preview_element_pick", {
+        tabId: String(tabId ?? ""),
+      }),
+    onElementPicked: (listener) => listenEvent("orbis:preview-element-picked", listener),
+    onElementPickCancelled: (listener) =>
+      listenEvent("orbis:preview-element-pick-cancelled", listener),
   };
 
   window.__ORBIS_TAURI_POWER__ = {

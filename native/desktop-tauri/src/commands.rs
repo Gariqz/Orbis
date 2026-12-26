@@ -17,9 +17,10 @@ use tauri_plugin_opener::OpenerExt;
 use crate::backend::{BackendExposureConfig, BackendManager, LocalBootstrapEntry};
 use crate::paths::{expand_tilde, T3Paths};
 use crate::preview::{
-    build_preview_diagnostics_init_script, preview_window_label, validate_preview_url,
-    PreviewDiagnosticsRegistry, PreviewDiagnosticsSnapshot, PreviewWindowEntry,
-    PreviewWindowRegistry,
+    build_preview_diagnostics_init_script, build_preview_element_picker_script,
+    preview_window_label, validate_picked_element_payload, validate_preview_tab_id,
+    validate_preview_url, PreviewDiagnosticsRegistry, PreviewDiagnosticsSnapshot,
+    PreviewPickedElementPayload, PreviewWindowEntry, PreviewWindowRegistry,
 };
 use crate::settings::{
     extract_macos_backdrop_style, normalize_server_exposure_mode, normalize_tailscale_serve_port,
@@ -896,6 +897,76 @@ pub fn get_preview_diagnostics(
 #[tauri::command]
 pub fn clear_preview_diagnostics(state: State<'_, AppState>, tab_id: String) {
     state.preview_diagnostics.clear(&tab_id);
+}
+
+fn resolve_registered_preview_window(
+    app: &AppHandle,
+    state: &AppState,
+    tab_id: &str,
+) -> Result<(String, WebviewWindow), String> {
+    let clean_tab_id = validate_preview_tab_id(tab_id)?;
+    let entry = state
+        .preview_windows
+        .get(&clean_tab_id)
+        .ok_or_else(|| format!("Preview window not registered for tab '{clean_tab_id}'"))?;
+    let label = preview_window_label(&entry.tab_id);
+    let window = app
+        .get_webview_window(&label)
+        .ok_or_else(|| format!("Preview webview window not found for tab '{clean_tab_id}'"))?;
+    Ok((entry.tab_id, window))
+}
+
+#[tauri::command]
+pub fn start_preview_element_pick(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    tab_id: String,
+) -> Result<bool, String> {
+    let (clean_tab_id, window) = resolve_registered_preview_window(&app, &state, &tab_id)?;
+    let script = build_preview_element_picker_script(&clean_tab_id, true)?;
+    window.eval(&script).map_err(|err| err.to_string())?;
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
+    Ok(true)
+}
+
+#[tauri::command]
+pub fn cancel_preview_element_pick(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    tab_id: String,
+) -> Result<bool, String> {
+    let (clean_tab_id, window) = resolve_registered_preview_window(&app, &state, &tab_id)?;
+    let script = build_preview_element_picker_script(&clean_tab_id, false)?;
+    let _ = window.eval(&script);
+    let payload = serde_json::json!({ "tabId": clean_tab_id });
+    if let Some(main_window) = app.get_webview_window("main") {
+        let _ = main_window.emit("orbis:preview-element-pick-cancelled", &payload);
+    } else {
+        let _ = app.emit("orbis:preview-element-pick-cancelled", &payload);
+    }
+    Ok(true)
+}
+
+#[tauri::command]
+pub fn submit_preview_element_pick(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    tab_id: String,
+    payload: PreviewPickedElementPayload,
+) -> Result<PreviewPickedElementPayload, String> {
+    let (clean_tab_id, window) = resolve_registered_preview_window(&app, &state, &tab_id)?;
+    let validated = validate_picked_element_payload(&clean_tab_id, payload)?;
+    let disable_script = build_preview_element_picker_script(&clean_tab_id, false)?;
+    let _ = window.eval(&disable_script);
+    if let Some(main_window) = app.get_webview_window("main") {
+        let _ = main_window.emit("orbis:preview-element-picked", &validated);
+        let _ = main_window.set_focus();
+    } else {
+        let _ = app.emit("orbis:preview-element-picked", &validated);
+    }
+    Ok(validated)
 }
 
 pub const UPDATE_STATE_EVENT: &str = "orbis:update-state";

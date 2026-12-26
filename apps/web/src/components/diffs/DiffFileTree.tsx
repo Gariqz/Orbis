@@ -1,7 +1,12 @@
 import type { GitStatusEntry } from "@pierre/trees";
 import { FileTree, useFileTree } from "@pierre/trees/react";
-import { T, useGT } from "gt-react";
-import { ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react";
+import {
+  countViewedFiles,
+  type DiffFileIntent,
+  type DiffFileRisk,
+} from "@t3tools/shared/diffReviewTriage";
+import { T, Var, useGT } from "gt-react";
+import { ChevronsDownUpIcon, ChevronsUpDownIcon, FolderTreeIcon, LayersIcon } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -18,13 +23,18 @@ import {
   setAllDirectoriesExpanded,
   subscribeOncePerTask,
 } from "../files/fileTreeExpansion";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
+import { Toggle } from "../ui/toggle";
 import {
   buildDiffFileTreeUpdates,
   compareDiffFileTreeEntries,
   collectDirectoryPaths,
   diffFileTreeModel,
+  groupDiffFilesByIntent,
   type DiffFileTreeEntry,
+  type DiffFileTriageEntry,
 } from "./diffFileTree.logic";
 import { diffFileTreePositions } from "@t3tools/client-runtime/diff-file-order";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -40,6 +50,57 @@ interface DiffFileTreeProps {
   readonly headerAccessory?: ReactNode;
   readonly footer?: ReactNode;
   readonly className?: string;
+  readonly triageEntries?: ReadonlyArray<DiffFileTriageEntry>;
+  readonly viewedPaths?: ReadonlySet<string>;
+  readonly onToggleViewed?: (path: string) => void;
+}
+
+function intentLabel(intent: DiffFileIntent, gt: ReturnType<typeof useGT>): string {
+  switch (intent) {
+    case "security_and_data":
+      return gt`Security & data`;
+    case "core_logic":
+      return gt`Core logic`;
+    case "ui_and_copy":
+      return gt`UI & copy`;
+    case "config_and_ci":
+      return gt`Config & CI`;
+    case "tests_and_docs":
+      return gt`Tests & docs`;
+  }
+}
+
+function riskLabel(risk: DiffFileRisk, gt: ReturnType<typeof useGT>): string {
+  switch (risk) {
+    case "high":
+      return gt({ context: "diff risk level" })`High`;
+    case "medium":
+      return gt({ context: "diff risk level" })`Med`;
+    case "low":
+      return gt({ context: "diff risk level" })`Low`;
+  }
+}
+
+function riskDotClass(risk: DiffFileRisk): string {
+  switch (risk) {
+    case "high":
+      return "bg-destructive";
+    case "medium":
+      return "bg-warning";
+    case "low":
+      return "bg-muted-foreground/50";
+  }
+}
+
+function riskBadgeVariant(risk: DiffFileRisk): "error" | "warning" | "secondary" {
+  switch (risk) {
+    case "high":
+      return "error";
+    case "medium":
+      return "warning";
+    case "low":
+      return "secondary";
+  }
 }
 
 export function DiffFileTree({
@@ -51,10 +112,19 @@ export function DiffFileTree({
   headerAccessory,
   footer,
   className,
+  triageEntries,
+  viewedPaths,
+  onToggleViewed,
 }: DiffFileTreeProps) {
   const gt = useGT();
   const { resolvedTheme } = useTheme();
+  const [viewMode, setViewMode] = useState<"tree" | "triage">("tree");
   const paths = entries.map((entry) => entry.path);
+  const triageEnabled = triageEntries !== undefined && triageEntries.length > 0;
+  const activeViewMode = triageEnabled ? viewMode : "tree";
+  const viewedProgress = viewedPaths !== undefined ? countViewedFiles(paths, viewedPaths) : null;
+  const triageGroups =
+    activeViewMode === "triage" && triageEntries ? groupDiffFilesByIntent(triageEntries) : [];
   const presented = diffFileTreeModel(paths);
   const modelPaths = presented.paths;
   const icons = presented.icons;
@@ -199,9 +269,45 @@ export function DiffFileTree({
         <span className="px-1 font-medium text-foreground">
           <T>Files</T>
         </span>
-        <span className="ml-auto tabular-nums">{entries.length}</span>
+        {viewedProgress !== null ? (
+          <span className="ml-auto text-2xs tabular-nums text-muted-foreground">
+            <T>
+              <Var>{viewedProgress.viewed}</Var> / <Var>{viewedProgress.total}</Var> viewed
+            </T>
+          </span>
+        ) : (
+          <span className="ml-auto tabular-nums">{entries.length}</span>
+        )}
         {headerAccessory}
-        {directoryPaths.length > 0 ? (
+        {triageEnabled ? (
+          <SharedTooltipTrigger
+            render={
+              <Toggle
+                size="xs"
+                variant="ghost"
+                pressed={activeViewMode === "triage"}
+                aria-label={
+                  activeViewMode === "triage"
+                    ? gt`Switch to folder tree view`
+                    : gt`Group by risk and intent`
+                }
+                onPressedChange={(pressed) => setViewMode(pressed ? "triage" : "tree")}
+              />
+            }
+            label={
+              activeViewMode === "triage"
+                ? gt`Switch to folder tree view`
+                : gt`Group by risk and intent`
+            }
+          >
+            {activeViewMode === "triage" ? (
+              <FolderTreeIcon className="size-3.5" />
+            ) : (
+              <LayersIcon className="size-3.5" />
+            )}
+          </SharedTooltipTrigger>
+        ) : null}
+        {activeViewMode === "tree" && directoryPaths.length > 0 ? (
           <SharedTooltipTrigger
             render={
               <Button
@@ -226,35 +332,96 @@ export function DiffFileTree({
           </SharedTooltipTrigger>
         ) : null}
       </div>
-      <FileTree
-        model={model}
-        aria-label={ariaLabel}
-        onClickCapture={(event) => {
-          if (
-            event.defaultPrevented ||
-            event.button !== 0 ||
-            event.ctrlKey ||
-            event.metaKey ||
-            event.shiftKey ||
-            event.altKey
-          ) {
-            return;
-          }
-          // Pierre emits no change for its sole selected row; read before the click to avoid double reveals.
-          const selected = model.getSelectedPaths();
-          const path = selected.length === 1 ? selected[0] : undefined;
-          if (!path || !modelPaths.includes(path)) return;
-          const clickedSelectedRow = event.nativeEvent
-            .composedPath()
-            .some(
-              (node) => node instanceof HTMLElement && node.getAttribute("data-item-path") === path,
-            );
-          if (clickedSelectedRow) onSelectFile(presented.selectionPath(path));
-        }}
-        className="min-h-0 flex-1 overflow-hidden"
-        style={pierreTreeStyle(resolvedTheme)}
-        onPointerOver={titleClippedPierreTreeRow}
-      />
+      {activeViewMode === "triage" ? (
+        <div
+          aria-label={ariaLabel}
+          className="min-h-0 flex-1 space-y-2.5 overflow-y-auto px-1.5 py-2"
+        >
+          {triageGroups.map((group) => (
+            <section key={group.intent} className="space-y-1">
+              <div className="flex items-center justify-between px-1.5 text-3xs font-medium tracking-wide text-muted-foreground uppercase">
+                <span>{intentLabel(group.intent, gt)}</span>
+                <span className="tabular-nums">{group.entries.length}</span>
+              </div>
+              <div className="space-y-0.5">
+                {group.entries.map((entry) => {
+                  const slashIndex = entry.path.lastIndexOf("/");
+                  const fileName = slashIndex >= 0 ? entry.path.slice(slashIndex + 1) : entry.path;
+                  const dirPath = slashIndex >= 0 ? entry.path.slice(0, slashIndex) : "";
+                  const isSelected = selectedPath === entry.path;
+                  const isViewed = viewedPaths?.has(entry.path) ?? false;
+                  return (
+                    <div
+                      key={entry.path}
+                      className={cn(
+                        "flex items-center gap-1.5 rounded-sm px-1.5 py-1 text-xs transition-colors hover:bg-accent/60",
+                        isSelected && "bg-accent text-accent-foreground",
+                        isViewed && "opacity-65",
+                      )}
+                    >
+                      {onToggleViewed ? (
+                        <Checkbox
+                          checked={isViewed}
+                          aria-label={gt`Mark ${{ path: entry.path }} as viewed`}
+                          onCheckedChange={() => onToggleViewed(entry.path)}
+                        />
+                      ) : null}
+                      <span
+                        aria-hidden="true"
+                        className={cn("size-1.5 shrink-0 rounded-full", riskDotClass(entry.risk))}
+                      />
+                      <button
+                        type="button"
+                        className="flex min-w-0 flex-1 flex-col text-left outline-none"
+                        onClick={() => onSelectFile(entry.path)}
+                      >
+                        <span className="truncate font-medium text-foreground">{fileName}</span>
+                        {dirPath ? (
+                          <span className="truncate text-3xs text-muted-foreground">{dirPath}</span>
+                        ) : null}
+                      </button>
+                      <Badge size="sm" variant={riskBadgeVariant(entry.risk)}>
+                        {riskLabel(entry.risk, gt)}
+                      </Badge>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          ))}
+        </div>
+      ) : (
+        <FileTree
+          model={model}
+          aria-label={ariaLabel}
+          onClickCapture={(event) => {
+            if (
+              event.defaultPrevented ||
+              event.button !== 0 ||
+              event.ctrlKey ||
+              event.metaKey ||
+              event.shiftKey ||
+              event.altKey
+            ) {
+              return;
+            }
+            // Pierre emits no change for its sole selected row; read before the click to avoid double reveals.
+            const selected = model.getSelectedPaths();
+            const path = selected.length === 1 ? selected[0] : undefined;
+            if (!path || !modelPaths.includes(path)) return;
+            const clickedSelectedRow = event.nativeEvent
+              .composedPath()
+              .some(
+                (node) =>
+                  node instanceof HTMLElement && node.getAttribute("data-item-path") === path,
+              );
+            if (clickedSelectedRow) onSelectFile(presented.selectionPath(path));
+          }}
+          className="min-h-0 flex-1 overflow-hidden"
+          style={pierreTreeStyle(resolvedTheme)}
+          onPointerOver={titleClippedPierreTreeRow}
+        />
+      )}
       {footer}
     </div>
   );

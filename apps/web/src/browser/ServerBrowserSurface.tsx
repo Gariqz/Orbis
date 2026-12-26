@@ -17,6 +17,8 @@ import {
 } from "@t3tools/client-runtime/preview/server-browser-stream";
 import type {
   EnvironmentId,
+  PickedElementPayload,
+  PreviewAnnotationPayload,
   PreviewStreamHostSetup,
   PreviewViewportSetting,
 } from "@t3tools/contracts";
@@ -48,6 +50,20 @@ import { cn } from "~/lib/utils";
 import { refreshPreviewStreamAccess, usePreviewStreamAccess } from "~/state/previewStream";
 import { observeResize } from "~/lib/observeResize";
 
+export interface ServerBrowserInspectSelection {
+  readonly x: number;
+  readonly y: number;
+  readonly viewport: PreviewStreamViewport | null;
+  readonly element: PickedElementPayload | null;
+  readonly rect: {
+    readonly x: number;
+    readonly y: number;
+    readonly width: number;
+    readonly height: number;
+  };
+  readonly screenshot: PreviewAnnotationPayload["screenshot"];
+}
+
 export interface ServerBrowserHandle {
   readonly navigate: (url: string) => void;
   readonly history: (delta: -1 | 1) => void;
@@ -55,6 +71,62 @@ export interface ServerBrowserHandle {
   readonly stopLoading: () => void;
   readonly viewport: (setting: PreviewViewportSetting) => void;
   readonly canvas: () => HTMLCanvasElement | null;
+}
+
+interface InspectHoverPoint {
+  readonly overlayX: number;
+  readonly overlayY: number;
+  readonly pageX: number;
+  readonly pageY: number;
+  readonly containerWidth: number;
+  readonly containerHeight: number;
+}
+
+function captureCanvasReticleScreenshot(
+  canvas: HTMLCanvasElement | null,
+  point: InspectHoverPoint,
+): PreviewAnnotationPayload["screenshot"] {
+  if (!canvas || canvas.width < 1 || canvas.height < 1) return null;
+  if (point.containerWidth < 1 || point.containerHeight < 1) return null;
+  try {
+    const scaleX = canvas.width / point.containerWidth;
+    const scaleY = canvas.height / point.containerHeight;
+    const cropWidthCss = Math.min(280, point.containerWidth);
+    const cropHeightCss = Math.min(180, point.containerHeight);
+    const cropLeftCss = Math.min(
+      Math.max(0, point.overlayX - cropWidthCss / 2),
+      Math.max(0, point.containerWidth - cropWidthCss),
+    );
+    const cropTopCss = Math.min(
+      Math.max(0, point.overlayY - cropHeightCss / 2),
+      Math.max(0, point.containerHeight - cropHeightCss),
+    );
+    const sx = Math.max(0, Math.round(cropLeftCss * scaleX));
+    const sy = Math.max(0, Math.round(cropTopCss * scaleY));
+    const sw = Math.max(1, Math.min(canvas.width - sx, Math.round(cropWidthCss * scaleX)));
+    const sh = Math.max(1, Math.min(canvas.height - sy, Math.round(cropHeightCss * scaleY)));
+    const offscreen = document.createElement("canvas");
+    offscreen.width = sw;
+    offscreen.height = sh;
+    const ctx = offscreen.getContext("2d");
+    if (!ctx) return null;
+    ctx.drawImage(canvas, sx, sy, sw, sh, 0, 0, sw, sh);
+    const dataUrl = offscreen.toDataURL("image/png");
+    if (!dataUrl.startsWith("data:image/png;base64,")) return null;
+    return {
+      dataUrl,
+      width: sw,
+      height: sh,
+      cropRect: {
+        x: Math.round(cropLeftCss),
+        y: Math.round(cropTopCss),
+        width: Math.round(cropWidthCss),
+        height: Math.round(cropHeightCss),
+      },
+    };
+  } catch {
+    return null;
+  }
 }
 
 const RESIZE_THROTTLE_MS = 150;
@@ -155,6 +227,13 @@ export function ServerBrowserSurface(props: {
   readonly visible: boolean;
   readonly followSize?: boolean;
   readonly controlPosition?: "top" | "bottom";
+  readonly inspectActive?: boolean | undefined;
+  readonly pageUrl?: string | undefined;
+  readonly pageTitle?: string | null | undefined;
+  readonly evaluateElementAtPoint?:
+    | ((point: { readonly x: number; readonly y: number }) => Promise<PickedElementPayload | null>)
+    | undefined;
+  readonly onInspectElement?: ((selection: ServerBrowserInspectSelection) => void) | undefined;
   readonly onFirstFrame?: () => void;
   readonly onNoFrames?: () => void;
   readonly onViewport?: (viewport: PreviewStreamViewport) => void;
@@ -171,6 +250,11 @@ export function ServerBrowserSurface(props: {
     visible,
     followSize = true,
     controlPosition = "top",
+    inspectActive = false,
+    pageUrl,
+    pageTitle = null,
+    evaluateElementAtPoint,
+    onInspectElement,
     onFirstFrame,
     onNoFrames,
     onViewport,
@@ -197,6 +281,9 @@ export function ServerBrowserSurface(props: {
   const [agentCursor, setAgentCursor] = useState<AgentCursorPlacement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [selectMenu, setSelectMenu] = useState<PreviewStreamSelectMenu | null>(null);
+  const [inspectHover, setInspectHover] = useState<InspectHoverPoint | null>(null);
+  const [inspectResolving, setInspectResolving] = useState(false);
+  const visibleInspectHover = inspectActive ? inspectHover : null;
   const answerFileChooser = (files: ReadonlyArray<File>) => {
     const chooser = fileChooser;
     if (!chooser) return;
@@ -692,6 +779,104 @@ export function ServerBrowserSurface(props: {
     send({ type: "history", delta });
   };
 
+  const surfaceInspectPoint = (clientX: number, clientY: number): InspectHoverPoint | null => {
+    const canvas = canvasRef.current;
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    if (!(rect.width > 0 && rect.height > 0)) return null;
+    const overlayX = Math.min(Math.max(clientX - rect.left, 0), rect.width);
+    const overlayY = Math.min(Math.max(clientY - rect.top, 0), rect.height);
+    const viewport = viewportRef.current;
+    if (viewport && hasFrameRef.current && canvas.width > 0 && canvas.height > 0) {
+      const fit = Math.min(rect.width / canvas.width, rect.height / canvas.height);
+      const width = canvas.width * fit;
+      const height = canvas.height * fit;
+      if (width > 0 && height > 0) {
+        const offsetX = (rect.width - width) / 2;
+        const offsetY = (rect.height - height) / 2;
+        const pageX = Math.min(
+          Math.max(((overlayX - offsetX) / width) * viewport.width, 0),
+          viewport.width,
+        );
+        const pageY = Math.min(
+          Math.max(((overlayY - offsetY) / height) * viewport.height, 0),
+          viewport.height,
+        );
+        return {
+          overlayX,
+          overlayY,
+          pageX,
+          pageY,
+          containerWidth: rect.width,
+          containerHeight: rect.height,
+        };
+      }
+    }
+    return {
+      overlayX,
+      overlayY,
+      pageX: overlayX,
+      pageY: overlayY,
+      containerWidth: rect.width,
+      containerHeight: rect.height,
+    };
+  };
+
+  const handleInspectClick = async (event: MouseEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!inspectActive || inspectResolving) return;
+    const point = surfaceInspectPoint(event.clientX, event.clientY);
+    if (!point) return;
+    const x = Math.round(point.pageX);
+    const y = Math.round(point.pageY);
+    const screenshot = captureCanvasReticleScreenshot(canvasRef.current, point);
+    const streamClient = clientRef.current as
+      | (PreviewStreamClient & {
+          readonly evaluateAtPoint?: (coords: {
+            readonly x: number;
+            readonly y: number;
+          }) => Promise<PickedElementPayload | null>;
+        })
+      | null;
+    const evaluator = evaluateElementAtPoint ?? streamClient?.evaluateAtPoint;
+    let evaluated: PickedElementPayload | null = null;
+    if (evaluator) {
+      setInspectResolving(true);
+      evaluated = await evaluator({ x, y }).catch(() => null);
+      setInspectResolving(false);
+    }
+    const viewport = viewportRef.current;
+    const element: PickedElementPayload = evaluated ?? {
+      pageUrl: pageUrl?.trim() || "about:blank",
+      pageTitle: pageTitle ?? null,
+      tagName: "element",
+      selector: null,
+      htmlPreview: `Remote browser coordinate (${x}, ${y})`,
+      componentName: null,
+      source: null,
+      stack: [],
+      styles: viewport
+        ? `/* Coordinate (${x}, ${y}) in ${viewport.width}×${viewport.height} viewport */`
+        : `/* Coordinate (${x}, ${y}) */`,
+      pickedAt: new Date().toISOString(),
+    };
+    setInspectHover(null);
+    onInspectElement?.({
+      x,
+      y,
+      viewport,
+      element,
+      rect: {
+        x: Math.max(0, x - 16),
+        y: Math.max(0, y - 16),
+        width: 32,
+        height: 32,
+      },
+      screenshot,
+    });
+  };
+
   const resetInput = (textarea: HTMLTextAreaElement) => {
     keySentRef.current = false;
     textarea.value = INPUT_SENTINEL;
@@ -832,6 +1017,69 @@ export function ServerBrowserSurface(props: {
           onMouseDown={(event) => event.preventDefault()}
           onContextMenu={(event) => event.preventDefault()}
         />
+        {inspectActive && !pdfUrl ? (
+          <div
+            role="region"
+            aria-label={gt`Inspect remote browser`}
+            data-server-browser-inspect-overlay
+            className="absolute inset-0 z-20 cursor-crosshair select-none"
+            onPointerMove={(event) => {
+              const point = surfaceInspectPoint(event.clientX, event.clientY);
+              if (point) setInspectHover(point);
+            }}
+            onPointerLeave={() => setInspectHover(null)}
+            onMouseDown={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+            }}
+            onClick={(event) => {
+              void handleInspectClick(event);
+            }}
+          >
+            {visibleInspectHover ? (
+              <>
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 h-px bg-primary/45"
+                  style={{ top: visibleInspectHover.overlayY }}
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-y-0 w-px bg-primary/45"
+                  style={{ left: visibleInspectHover.overlayX }}
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute size-6 -translate-x-1/2 -translate-y-1/2 rounded-sm border-2 border-primary bg-primary/12"
+                  style={{
+                    left: visibleInspectHover.overlayX,
+                    top: visibleInspectHover.overlayY,
+                  }}
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute rounded-md border border-border bg-popover/95 px-1.5 py-0.5 font-mono text-2xs text-popover-foreground shadow-sm"
+                  style={{
+                    left: Math.min(
+                      Math.max(8, visibleInspectHover.overlayX + 12),
+                      Math.max(8, visibleInspectHover.containerWidth - 130),
+                    ),
+                    top:
+                      visibleInspectHover.overlayY > 36
+                        ? visibleInspectHover.overlayY - 28
+                        : visibleInspectHover.overlayY + 14,
+                  }}
+                >
+                  {`${Math.round(visibleInspectHover.pageX)}, ${Math.round(visibleInspectHover.pageY)}`}
+                </div>
+              </>
+            ) : (
+              <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 rounded-full border border-border bg-popover/95 px-2.5 py-0.5 text-xs text-popover-foreground shadow-sm">
+                <T>Click to inspect coordinates · Esc to cancel</T>
+              </div>
+            )}
+          </div>
+        ) : null}
         {!pdfUrl && agentCursor && control?.controller !== "you" ? (
           <AgentCursorMark
             {...agentCursor}

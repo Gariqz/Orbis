@@ -133,52 +133,78 @@ export const SETTINGS_NAV_LABELS: Readonly<Record<SettingsPath, string | Msg>> =
   "/settings/access": msg({ context: "settings navigation item" })`Sharing & access`,
 };
 
-type SettingsNavGroup = {
+export type SettingsNavDomainId =
+  | "general"
+  | "appearance"
+  | "agents"
+  | "code"
+  | "environments"
+  | "voice"
+  | "diagnostics";
+
+export interface SettingsNavGroup {
+  readonly id: SettingsNavDomainId;
   readonly heading: string;
   readonly headingHidden?: true;
   readonly paths: ReadonlyArray<SettingsPath>;
-};
+}
 
-/** Sidebar order. A group with a hidden heading is set apart on screen by space alone. */
+/** Seven top-level settings domains keeping every existing route accessible without flat clutter. */
 const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   {
-    heading: msg("Preferences"),
-    headingHidden: true,
-    paths: [
-      "/settings/general",
-      "/settings/appearance",
-      "/settings/chat",
-      "/settings/diffs",
-      "/settings/keybindings",
-      "/settings/voice",
-      "/settings/snap-shot",
-    ],
+    id: "general",
+    heading: msg("General"),
+    paths: ["/settings/general", "/settings/keybindings", "/settings/projects"],
   },
   {
-    heading: msg("Agents"),
+    id: "appearance",
+    heading: msg("Appearance"),
+    paths: ["/settings/appearance", "/settings/chat", "/settings/threads", "/settings/browser"],
+  },
+  {
+    id: "agents",
+    heading: msg("Agents & Models"),
+    paths: ["/settings/providers", "/settings/agent-roles", "/settings/scheduled-tasks"],
+  },
+  {
+    id: "code",
+    heading: msg("Code & Review"),
+    paths: ["/settings/diffs", "/settings/source-control", "/settings/worktrees"],
+  },
+  {
+    id: "environments",
+    heading: msg("Environments & Access"),
     paths: [
-      "/settings/providers",
-      "/settings/agent-roles",
-      "/settings/threads",
-      "/settings/browser",
+      "/settings/access",
+      "/settings/connections",
       "/settings/devices",
-      "/settings/scheduled-tasks",
+      "/settings/gateways",
+      "/settings/secrets",
     ],
   },
   {
-    heading: msg("Code"),
-    paths: ["/settings/projects", "/settings/source-control", "/settings/worktrees"],
+    id: "voice",
+    heading: msg("Voice & Capture"),
+    paths: ["/settings/voice", "/settings/snap-shot"],
   },
   {
-    heading: msg("Connections"),
-    paths: ["/settings/connections", "/settings/gateways", "/settings/access", "/settings/secrets"],
-  },
-  {
-    heading: msg("More"),
-    headingHidden: true,
-    paths: ["/settings/maintenance", "/settings/labs", "/settings/about", "/settings/archived"],
+    id: "diagnostics",
+    heading: msg("Diagnostics"),
+    paths: [
+      "/settings/diagnostics",
+      "/settings/maintenance",
+      "/settings/archived",
+      "/settings/labs",
+      "/settings/about",
+    ],
   },
 ];
+
+const SETTINGS_DOMAIN_HEADING_BY_PATH: Readonly<Record<SettingsPath, string>> = Object.fromEntries(
+  ALL_SETTINGS_NAV_GROUPS.flatMap((group) =>
+    group.paths.map((path) => [path, group.heading] as const),
+  ),
+) as Record<SettingsPath, string>;
 
 const SETTINGS_NAV_GROUPS_WITHOUT_SECRETS = ALL_SETTINGS_NAV_GROUPS.map((group) => ({
   ...group,
@@ -186,7 +212,9 @@ const SETTINGS_NAV_GROUPS_WITHOUT_SECRETS = ALL_SETTINGS_NAV_GROUPS.map((group) 
 }));
 
 /** Sidebar groups; Secrets shows only when some environment's server enables secret providers. */
-export function settingsNavGroups(hasSecretProvidersEnvironment: boolean) {
+export function settingsNavGroups(
+  hasSecretProvidersEnvironment: boolean,
+): ReadonlyArray<SettingsNavGroup> {
   const groups = hasSecretProvidersEnvironment
     ? ALL_SETTINGS_NAV_GROUPS
     : SETTINGS_NAV_GROUPS_WITHOUT_SECRETS;
@@ -195,6 +223,23 @@ export function settingsNavGroups(hasSecretProvidersEnvironment: boolean) {
     ...group,
     paths: group.paths.filter((path) => path !== "/settings/snap-shot"),
   }));
+}
+
+export function settingsDomainForPath(
+  pathname: string,
+  hasSecretProvidersEnvironment: boolean,
+): SettingsNavGroup | null {
+  const normalized = pathname.replace(/\/+$/, "") || "/";
+  const resolved =
+    normalized === "/settings/open-source-licenses"
+      ? "/settings/about"
+      : (RENAMED_SETTINGS_PATHS[normalized] ?? normalized);
+  const groups = settingsNavGroups(hasSecretProvidersEnvironment);
+  return (
+    groups.find((group) =>
+      group.paths.some((path) => resolved === path || resolved.startsWith(`${path}/`)),
+    ) ?? null
+  );
 }
 
 export function keybindingSearchAnchorId<Command extends KeybindingCommand>(command: Command) {
@@ -1898,12 +1943,15 @@ export function searchSettings(
       const displayedTitle = normalizeSearchText(translate(item.title));
       const navLabel = SETTINGS_NAV_LABELS[item.to];
       const displayedNavLabel = translate(navLabel);
+      const domainHeading = SETTINGS_DOMAIN_HEADING_BY_PATH[item.to];
       const fields = [
         title,
         normalizeSearchText(SETTINGS_SECTION_LABELS[item.to]),
+        normalizeSearchText(domainHeading),
         displayedTitle,
         normalizeSearchText(translate(SETTINGS_SECTION_LABELS[item.to])),
         normalizeSearchText(displayedNavLabel),
+        normalizeSearchText(translate(domainHeading)),
         ...(item.searchTerms ?? []).map(normalizeSearchText),
         ...(item.searchTerms ?? []).map((term) => normalizeSearchText(translate(term))),
       ];

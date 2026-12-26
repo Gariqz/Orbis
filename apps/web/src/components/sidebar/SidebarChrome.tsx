@@ -3,8 +3,10 @@ import {
   ArrowRightIcon,
   CalendarClockIcon,
   ChartNoAxesColumnIcon,
+  KanbanIcon,
   SettingsIcon,
 } from "lucide-react";
+import { deriveMissionControlFleetCounts } from "@t3tools/client-runtime/state/mission-control";
 import type { ReactNode } from "react";
 import { part, plural, T, useGT } from "gt-react";
 import { memo } from "react";
@@ -18,7 +20,11 @@ import {
   useCanNavigateHistory,
   type HistoryDirection,
 } from "../../navigationHistory";
-import { useServerConfigs } from "../../state/entities";
+import {
+  useDelegatedUnderParent,
+  useServerConfigs,
+  useVisibleThreadShells,
+} from "../../state/entities";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
@@ -239,11 +245,47 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const gt = useGT();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const isOnUtilityPage = useLocation({
-    select: (location) => isSidebarUtilityPage(location.pathname),
+    select: (location) => isSidebarUtilityPage(location.pathname) || location.pathname === "/board",
   });
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
   const serverConfigs = useServerConfigs();
+  const visibleThreads = useVisibleThreadShells();
+  const delegatedUnderParent = useDelegatedUnderParent();
+  const fleetCounts = deriveMissionControlFleetCounts(visibleThreads, { delegatedUnderParent });
+  const boardSummaryParts: string[] = [];
+  if (fleetCounts.byLane.input_needed > 0) {
+    boardSummaryParts.push(gt`${{ count: fleetCounts.byLane.input_needed }} needing input`);
+  }
+  if (fleetCounts.activeCount > 0) {
+    boardSummaryParts.push(gt`${{ count: fleetCounts.activeCount }} active`);
+  }
+  if (fleetCounts.machineCount > 1) {
+    boardSummaryParts.push(
+      gt`${plural(
+        { count: fleetCounts.machineCount },
+        {
+          one: part`${{ count: fleetCounts.machineCount }} machine`,
+          other: part`${{ count: fleetCounts.machineCount }} machines`,
+        },
+      )}`,
+    );
+  }
+  const boardTooltip =
+    boardSummaryParts.length > 0
+      ? `${gt`Mission Control Board`} · ${boardSummaryParts.join(" · ")}`
+      : fleetCounts.total > 0
+        ? `${gt`Mission Control Board`} · ${gt`${plural(
+            { count: fleetCounts.total },
+            {
+              one: part`${{ count: fleetCounts.total }} thread`,
+              other: part`${{ count: fleetCounts.total }} threads`,
+            },
+          )}`}`
+        : gt`Mission Control Board`;
+  const boardBadgeCount =
+    fleetCounts.byLane.input_needed > 0 ? fleetCounts.byLane.input_needed : fleetCounts.activeCount;
+  const boardBadgeLabel = boardBadgeCount > 9 ? "9+" : String(boardBadgeCount);
   const enabledGatewayChannelCount = (() => {
     let count = 0;
     for (const serverConfig of serverConfigs.values()) {
@@ -299,6 +341,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     void navigate({ to: "/automations" });
   };
 
+  const handleBoardClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/board" });
+  };
+
   const handleBackClick = () => {
     closeMobileSidebar();
     void navigateToMainApp();
@@ -336,6 +383,34 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handleIssuesClick}
             />
           ) : null}
+          <SidebarUtilityItem
+            icon={
+              <span className="relative inline-flex items-center justify-center">
+                <KanbanIcon />
+                {boardBadgeCount > 0 ? (
+                  <span
+                    aria-hidden
+                    className={cn(
+                      "absolute -top-1 -right-1.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-0.5 text-4xs font-semibold leading-none tabular-nums ring-1 ring-sidebar",
+                      fleetCounts.byLane.input_needed > 0
+                        ? "bg-warning text-warning-foreground"
+                        : "bg-info text-info-foreground",
+                    )}
+                  >
+                    {boardBadgeLabel}
+                  </span>
+                ) : fleetCounts.machineCount > 1 ? (
+                  <span
+                    aria-hidden
+                    className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-success ring-1 ring-sidebar"
+                  />
+                ) : null}
+              </span>
+            }
+            label={gt`Mission Control Board`}
+            tooltip={boardTooltip}
+            onClick={handleBoardClick}
+          />
           <SidebarUtilityItem
             icon={
               <span className="relative inline-flex items-center justify-center">

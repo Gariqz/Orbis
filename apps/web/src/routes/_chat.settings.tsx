@@ -1,8 +1,17 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
-import { Outlet, createFileRoute, redirect, useLocation, useRouter } from "@tanstack/react-router";
+import {
+  Link,
+  Outlet,
+  createFileRoute,
+  redirect,
+  useLocation,
+  useNavigate,
+  useRouter,
+} from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { RotateCcwIcon } from "lucide-react";
+import { ArrowUpRightIcon, RotateCcwIcon } from "lucide-react";
+import { cn } from "../lib/utils";
 import { Button } from "../components/ui/button";
 import { useSettingsRestore } from "../components/settings/SettingsPanels";
 
@@ -27,7 +36,10 @@ import {
   getThreadAutoSettlementSearchAvailability,
   isSettingsSearchScopeAvailable,
   movedSettingsPath,
+  settingsDomainForPath,
+  SETTINGS_NAV_LABELS,
 } from "../components/settings/settingsSearch";
+import { useHasSecretProvidersEnvironment } from "../components/settings/useAvailableSettingsSearchItems";
 
 function RestoreDeviceDefaultsButton({ onRestored }: { onRestored: () => void }) {
   const { changedSettingLabels, restoreDefaults } = useSettingsRestore(onRestored);
@@ -136,6 +148,61 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
   return children;
 }
 
+function SettingsDomainSubNav({ pathname }: { pathname: string }) {
+  const gt = useGT();
+  const m = useMessages();
+  const navigate = useNavigate();
+  const hasSecretProviders = useHasSecretProvidersEnvironment();
+  const domain = settingsDomainForPath(pathname, hasSecretProviders);
+  if (!domain || domain.paths.length <= 1) return null;
+
+  const normalizedPathname =
+    pathname === "/settings/open-source-licenses" ? "/settings/about" : pathname;
+
+  return (
+    <div
+      aria-label={gt`${{ domain: m(domain.heading) }} sections`}
+      className="flex shrink-0 items-center gap-1 overflow-x-auto border-b bg-muted/20 px-5 py-1.5"
+    >
+      {domain.paths.map((to) => {
+        const isActive = normalizedPathname === to || normalizedPathname.startsWith(`${to}/`);
+        return (
+          <button
+            key={to}
+            type="button"
+            aria-current={isActive ? "page" : undefined}
+            onClick={() => {
+              void navigate({
+                to,
+                hash: "",
+                replace: true,
+                hashScrollIntoView: false,
+              });
+            }}
+            className={cn(
+              "inline-flex shrink-0 cursor-pointer items-center rounded-md px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              isActive
+                ? "bg-background text-foreground shadow-xs ring-1 ring-border/70"
+                : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+            )}
+          >
+            {m(SETTINGS_NAV_LABELS[to])}
+          </button>
+        );
+      })}
+      {domain.id === "agents" ? (
+        <Link
+          to="/automations"
+          className="ms-auto inline-flex shrink-0 items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          <T>Automations Studio</T>
+          <ArrowUpRightIcon aria-hidden className="size-3 opacity-70" />
+        </Link>
+      ) : null}
+    </div>
+  );
+}
+
 function SettingsContentLayout() {
   const gt = useGT();
   const contentArea = workspaceAreaProps("settings", 1, gt`Settings content`);
@@ -166,6 +233,7 @@ function SettingsContentLayout() {
               <AppRouteModalClose />
             </div>
           </header>
+          <SettingsDomainSubNav pathname={pathname} />
           <div key={`${contentScopeKey}:${restoreSignal}`} className="min-h-0 flex flex-1 flex-col">
             <SettingsScopeBoundary pathname={pathname}>
               <Outlet />

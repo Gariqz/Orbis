@@ -1,7 +1,7 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import { reviewCommentRangeText } from "~/lib/composerContextRecords";
-import { MessageCircle, Trash2 } from "lucide-react";
+import { MessageCircle, SendHorizontalIcon, Trash2 } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -41,6 +41,7 @@ interface DiffCommentAnnotationProps {
   submitLabel?: string;
   pending?: boolean;
   secondaryAction?: DiffCommentSecondaryAction;
+  onSteerAgent?: (text: string) => void;
   focusOnMount?: boolean;
   /** Set only for pull request comments, where `@` completes the repository's users. */
   completionScope?: PullRequestCompletionScope | null;
@@ -61,6 +62,7 @@ export function DiffCommentAnnotation({
   submitLabel,
   pending = false,
   secondaryAction,
+  onSteerAgent,
   focusOnMount = true,
   completionScope = null,
 }: DiffCommentAnnotationProps) {
@@ -95,16 +97,29 @@ export function DiffCommentAnnotation({
         >
           {displayedText}
         </p>
-        {onDelete ? (
-          <span className="-my-1 -mr-1 flex shrink-0 opacity-0 transition-opacity group-hover/comment:opacity-100 focus-within:opacity-100 max-sm:opacity-100">
-            <Button
-              variant="ghost-muted"
-              size="icon-xs"
-              aria-label={gt`Delete comment`}
-              onClick={onDelete}
-            >
-              <Trash2 className="size-3" />
-            </Button>
+        {onSteerAgent || onDelete ? (
+          <span className="-my-1 -mr-1 flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover/comment:opacity-100 focus-within:opacity-100 max-sm:opacity-100">
+            {onSteerAgent ? (
+              <Button
+                variant="ghost-muted"
+                size="xs"
+                aria-label={gt`Steer agent now`}
+                onClick={() => onSteerAgent(displayedText)}
+              >
+                <SendHorizontalIcon className="size-3" />
+                <T>Steer agent now</T>
+              </Button>
+            ) : null}
+            {onDelete ? (
+              <Button
+                variant="ghost-muted"
+                size="icon-xs"
+                aria-label={gt`Delete comment`}
+                onClick={onDelete}
+              >
+                <Trash2 className="size-3" />
+              </Button>
+            ) : null}
           </span>
         ) : null}
       </div>
@@ -160,13 +175,13 @@ export function DiffCommentAnnotation({
           }
           if (isCommentSubmitShortcut(event, trimmedText, pending, speech?.blocksSubmission)) {
             event.preventDefault();
-            submit(speech, onComment);
+            submit(speech, onSteerAgent ?? onComment);
           }
         }}
       />
       <div className="mt-1.5 flex flex-wrap items-center gap-1">
         <span className="mr-auto text-3xs text-muted-foreground/70">
-          <T>⌘/Ctrl Enter to send</T>
+          {onSteerAgent ? <T>⌘/Ctrl Enter to steer agent</T> : <T>⌘/Ctrl Enter to send</T>}
         </span>
         {speech ? <TextFieldSpeechControls speech={speech} disabled={pending} /> : null}
         <Button variant="ghost-muted" size="xs" onClick={onCancel}>
@@ -187,13 +202,34 @@ export function DiffCommentAnnotation({
             {secondaryAction.label}
           </Button>
         ) : null}
-        <Button
-          size="xs"
-          disabled={speech?.preparing || pending || (!speech?.blocksSubmission && !trimmedText)}
-          onClick={() => submit(speech, onComment)}
-        >
-          {submitLabel ?? gt({ context: "verb, submit button" })`Comment`}
-        </Button>
+        {onSteerAgent ? (
+          <>
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={speech?.preparing || pending || (!speech?.blocksSubmission && !trimmedText)}
+              onClick={() => submit(speech, onComment)}
+            >
+              {submitLabel ?? gt({ context: "verb, submit button" })`Comment`}
+            </Button>
+            <Button
+              size="xs"
+              disabled={speech?.preparing || pending || (!speech?.blocksSubmission && !trimmedText)}
+              onClick={() => submit(speech, onSteerAgent)}
+            >
+              <SendHorizontalIcon className="size-3" />
+              <T>Steer agent now</T>
+            </Button>
+          </>
+        ) : (
+          <Button
+            size="xs"
+            disabled={speech?.preparing || pending || (!speech?.blocksSubmission && !trimmedText)}
+            onClick={() => submit(speech, onComment)}
+          >
+            {submitLabel ?? gt({ context: "verb, submit button" })`Comment`}
+          </Button>
+        )}
       </div>
     </div>
   );

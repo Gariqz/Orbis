@@ -8,6 +8,15 @@ pub const MAX_PREVIEW_URL_CHARS: usize = 4096;
 pub const MAX_PREVIEW_WINDOWS: usize = 16;
 pub const MAX_PREVIEW_DIAGNOSTIC_ENTRIES: usize = 25;
 pub const MAX_PREVIEW_DIAGNOSTIC_CHARS: usize = 500;
+pub const MAX_PREVIEW_TAB_ID_CHARS: usize = 256;
+pub const MAX_PICKED_ELEMENT_TAG_CHARS: usize = 64;
+pub const MAX_PICKED_ELEMENT_TITLE_CHARS: usize = 512;
+pub const MAX_PICKED_ELEMENT_SELECTOR_CHARS: usize = 1024;
+pub const MAX_PICKED_ELEMENT_HTML_CHARS: usize = 4000;
+pub const MAX_PICKED_ELEMENT_COMPONENT_CHARS: usize = 256;
+pub const MAX_PICKED_ELEMENT_TEXT_SNIPPET_CHARS: usize = 300;
+pub const MAX_PICKED_ELEMENT_STYLE_VALUE_CHARS: usize = 256;
+pub const MAX_PICKED_ELEMENT_STYLES_CHARS: usize = 4000;
 const MAX_PREVIEW_LABEL_SLUG_CHARS: usize = 48;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -353,6 +362,553 @@ pub fn build_preview_diagnostics_init_script(tab_id: &str) -> String {
     template.replace("__TAB_ID__", &tab_id_literal)
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewPickedElementBounds {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewPickedElementStyles {
+    pub color: String,
+    pub background: String,
+    pub font: String,
+    pub padding: String,
+    pub margin: String,
+    pub display: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewPickedElementPayload {
+    pub tab_id: String,
+    pub page_url: String,
+    pub page_title: Option<String>,
+    pub tag_name: String,
+    pub selector: Option<String>,
+    pub html_preview: String,
+    pub component_name: Option<String>,
+    pub text_snippet: Option<String>,
+    pub bounds: PreviewPickedElementBounds,
+    pub computed_styles: PreviewPickedElementStyles,
+    pub styles: String,
+    pub picked_at: String,
+}
+
+pub fn validate_preview_tab_id(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Preview tabId cannot be empty".to_string());
+    }
+    if trimmed.chars().count() > MAX_PREVIEW_TAB_ID_CHARS {
+        return Err(format!(
+            "Preview tabId exceeds maximum length of {MAX_PREVIEW_TAB_ID_CHARS} characters"
+        ));
+    }
+    if trimmed.chars().any(char::is_control) {
+        return Err("Preview tabId cannot contain control characters".to_string());
+    }
+    Ok(trimmed.to_string())
+}
+
+fn sanitize_bounded_text(raw: &str, max_chars: usize, collapse_whitespace: bool) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|ch| {
+            if ch.is_control() {
+                if ch == '\n' || ch == '\r' || ch == '\t' {
+                    ' '
+                } else {
+                    '\0'
+                }
+            } else {
+                ch
+            }
+        })
+        .filter(|&ch| ch != '\0')
+        .collect();
+
+    if collapse_whitespace {
+        let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+        collapsed.chars().take(max_chars).collect()
+    } else {
+        cleaned.trim().chars().take(max_chars).collect()
+    }
+}
+
+fn sanitize_optional_bounded_text(
+    raw: Option<String>,
+    max_chars: usize,
+    collapse_whitespace: bool,
+) -> Option<String> {
+    raw.map(|value| sanitize_bounded_text(&value, max_chars, collapse_whitespace))
+        .filter(|value| !value.is_empty())
+}
+
+pub fn validate_picked_element_payload(
+    tab_id: &str,
+    payload: PreviewPickedElementPayload,
+) -> Result<PreviewPickedElementPayload, String> {
+    let clean_tab_id = validate_preview_tab_id(tab_id)?;
+    let parsed_url = validate_preview_url(&payload.page_url)?;
+
+    let tag_name = sanitize_bounded_text(&payload.tag_name, MAX_PICKED_ELEMENT_TAG_CHARS, true)
+        .to_ascii_lowercase();
+    if tag_name.is_empty() {
+        return Err("Picked element tagName cannot be empty".to_string());
+    }
+
+    let bounds = payload.bounds;
+    if !bounds.x.is_finite()
+        || !bounds.y.is_finite()
+        || !bounds.width.is_finite()
+        || !bounds.height.is_finite()
+    {
+        return Err("Picked element bounds must be finite numbers".to_string());
+    }
+    if bounds.width < 0.0 || bounds.height < 0.0 {
+        return Err("Picked element bounds width and height cannot be negative".to_string());
+    }
+
+    let normalize_zero = |value: f64| if value == 0.0 { 0.0 } else { value };
+    let clean_bounds = PreviewPickedElementBounds {
+        x: normalize_zero(bounds.x),
+        y: normalize_zero(bounds.y),
+        width: normalize_zero(bounds.width),
+        height: normalize_zero(bounds.height),
+    };
+
+    let clean_computed = PreviewPickedElementStyles {
+        color: sanitize_bounded_text(
+            &payload.computed_styles.color,
+            MAX_PICKED_ELEMENT_STYLE_VALUE_CHARS,
+            true,
+        ),
+        background: sanitize_bounded_text(
+            &payload.computed_styles.background,
+            MAX_PICKED_ELEMENT_STYLE_VALUE_CHARS,
+            true,
+        ),
+        font: sanitize_bounded_text(
+            &payload.computed_styles.font,
+            MAX_PICKED_ELEMENT_STYLE_VALUE_CHARS,
+            true,
+        ),
+        padding: sanitize_bounded_text(
+            &payload.computed_styles.padding,
+            MAX_PICKED_ELEMENT_STYLE_VALUE_CHARS,
+            true,
+        ),
+        margin: sanitize_bounded_text(
+            &payload.computed_styles.margin,
+            MAX_PICKED_ELEMENT_STYLE_VALUE_CHARS,
+            true,
+        ),
+        display: sanitize_bounded_text(
+            &payload.computed_styles.display,
+            MAX_PICKED_ELEMENT_STYLE_VALUE_CHARS,
+            true,
+        ),
+    };
+
+    let picked_at = {
+        let trimmed = sanitize_bounded_text(&payload.picked_at, 64, true);
+        if trimmed.is_empty() {
+            "unknown".to_string()
+        } else {
+            trimmed
+        }
+    };
+
+    Ok(PreviewPickedElementPayload {
+        tab_id: clean_tab_id,
+        page_url: parsed_url.to_string(),
+        page_title: sanitize_optional_bounded_text(
+            payload.page_title,
+            MAX_PICKED_ELEMENT_TITLE_CHARS,
+            true,
+        ),
+        tag_name,
+        selector: sanitize_optional_bounded_text(
+            payload.selector,
+            MAX_PICKED_ELEMENT_SELECTOR_CHARS,
+            true,
+        ),
+        html_preview: sanitize_bounded_text(
+            &payload.html_preview,
+            MAX_PICKED_ELEMENT_HTML_CHARS,
+            false,
+        ),
+        component_name: sanitize_optional_bounded_text(
+            payload.component_name,
+            MAX_PICKED_ELEMENT_COMPONENT_CHARS,
+            true,
+        ),
+        text_snippet: sanitize_optional_bounded_text(
+            payload.text_snippet,
+            MAX_PICKED_ELEMENT_TEXT_SNIPPET_CHARS,
+            true,
+        ),
+        bounds: clean_bounds,
+        computed_styles: clean_computed,
+        styles: sanitize_bounded_text(&payload.styles, MAX_PICKED_ELEMENT_STYLES_CHARS, false),
+        picked_at,
+    })
+}
+
+pub fn build_preview_element_picker_script(tab_id: &str, active: bool) -> Result<String, String> {
+    let clean_tab_id = validate_preview_tab_id(tab_id)?;
+    if !active {
+        return Ok(
+            r#"(() => { try { window.__ORBIS_TAURI_ELEMENT_PICKER__?.teardown?.(); } catch {} })();"#
+                .to_string(),
+        );
+    }
+
+    let tab_id_literal =
+        serde_json::to_string(&clean_tab_id).map_err(|err| format!("Failed to encode tabId: {err}"))?;
+    let template = r#"(() => {
+  try {
+    if (typeof window === "undefined" || typeof document === "undefined") return;
+    try {
+      window.__ORBIS_TAURI_ELEMENT_PICKER__?.teardown?.();
+    } catch {}
+
+    const tabId = __TAB_ID__;
+    const OVERLAY_ATTR = "data-orbis-tauri-picker";
+    const STYLE_ATTR = "data-orbis-tauri-picker-style";
+    let cleaned = false;
+    let hoveredElement = null;
+
+    const styleEl = document.createElement("style");
+    styleEl.setAttribute(STYLE_ATTR, "true");
+    styleEl.textContent = `html, html *:not([${OVERLAY_ATTR}]):not([${OVERLAY_ATTR}] *) { cursor: crosshair !important; }`;
+    (document.head || document.documentElement).appendChild(styleEl);
+
+    const overlayRoot = document.createElement("div");
+    overlayRoot.setAttribute(OVERLAY_ATTR, "true");
+    overlayRoot.style.cssText =
+      "position:fixed;inset:0;pointer-events:none;z-index:2147483647;margin:0;padding:0;border:0;background:transparent;";
+
+    const highlightBox = document.createElement("div");
+    highlightBox.setAttribute(OVERLAY_ATTR, "true");
+    highlightBox.style.cssText =
+      "position:fixed;display:none;pointer-events:none;box-sizing:border-box;border:2px solid #3b82f6;background:rgba(59,130,246,0.12);border-radius:3px;";
+
+    const tooltip = document.createElement("div");
+    tooltip.setAttribute(OVERLAY_ATTR, "true");
+    tooltip.style.cssText =
+      "position:fixed;display:none;pointer-events:none;max-width:360px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:6px;background:#0f172a;color:#f8fafc;padding:4px 8px;font:600 11px/1.35 ui-monospace,SFMono-Regular,Menlo,monospace;box-shadow:0 4px 14px rgba(0,0,0,0.35);border:1px solid rgba(148,163,184,0.28);";
+
+    overlayRoot.appendChild(highlightBox);
+    overlayRoot.appendChild(tooltip);
+    (document.documentElement || document.body).appendChild(overlayRoot);
+
+    const isPickerNode = (node) =>
+      node instanceof Element &&
+      (node.hasAttribute(OVERLAY_ATTR) || node.closest(`[${OVERLAY_ATTR}]`) !== null);
+
+    const describeTagClass = (el) => {
+      const tag = el.tagName.toLowerCase();
+      const id = el.id ? `#${el.id}` : "";
+      const classes =
+        typeof el.className === "string"
+          ? el.className
+              .trim()
+              .split(/\s+/)
+              .filter(Boolean)
+              .slice(0, 2)
+              .map((c) => `.${c}`)
+              .join("")
+          : "";
+      return `${tag}${id}${classes}`;
+    };
+
+    const escapeCssIdent = (ident) => {
+      if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
+        return CSS.escape(ident);
+      }
+      return String(ident).replace(/[^a-zA-Z0-9_-]/g, (ch) => `\\${ch}`);
+    };
+
+    const buildSelector = (el) => {
+      if (el.id) {
+        const byId = `#${escapeCssIdent(el.id)}`;
+        try {
+          if (document.querySelectorAll(byId).length === 1) return byId;
+        } catch {}
+      }
+      const parts = [];
+      let cur = el;
+      let depth = 0;
+      while (cur && cur.nodeType === 1 && cur !== document.documentElement && depth < 5) {
+        const tag = cur.tagName.toLowerCase();
+        if (cur.id) {
+          parts.unshift(`${tag}#${escapeCssIdent(cur.id)}`);
+          break;
+        }
+        let seg = tag;
+        if (typeof cur.className === "string") {
+          const classes = cur.className.trim().split(/\s+/).filter(Boolean).slice(0, 2);
+          if (classes.length > 0) {
+            seg += classes.map((c) => `.${escapeCssIdent(c)}`).join("");
+          }
+        }
+        const parent = cur.parentElement;
+        if (parent) {
+          const siblings = Array.from(parent.children).filter(
+            (child) => child.tagName === cur.tagName,
+          );
+          if (siblings.length > 1) {
+            const idx = siblings.indexOf(cur) + 1;
+            if (idx > 0) seg += `:nth-of-type(${idx})`;
+          }
+        }
+        parts.unshift(seg);
+        cur = parent;
+        depth += 1;
+      }
+      return parts.join(" > ") || el.tagName.toLowerCase();
+    };
+
+    const readFiberName = (fiberType) => {
+      if (!fiberType) return null;
+      if (typeof fiberType === "function") {
+        return fiberType.displayName || fiberType.name || null;
+      }
+      if (typeof fiberType === "object") {
+        return (
+          fiberType.displayName ||
+          fiberType.name ||
+          fiberType.render?.displayName ||
+          fiberType.render?.name ||
+          fiberType.type?.displayName ||
+          fiberType.type?.name ||
+          null
+        );
+      }
+      return null;
+    };
+
+    const extractReactComponentName = (el) => {
+      let node = el;
+      let hops = 0;
+      while (node && hops < 12) {
+        try {
+          const keys = Object.keys(node);
+          const fiberKey = keys.find(
+            (k) => k.startsWith("__reactFiber$") || k.startsWith("__reactInternalInstance$"),
+          );
+          const propsKey = keys.find((k) => k.startsWith("__reactProps$"));
+          let fiber = fiberKey ? node[fiberKey] : null;
+          if (!fiber && propsKey && node[propsKey] && typeof node[propsKey] === "object") {
+            const maybeOwner = node[propsKey]._owner || node[propsKey].__owner;
+            if (maybeOwner) fiber = maybeOwner;
+          }
+          let cur = fiber;
+          let depth = 0;
+          while (cur && depth < 40) {
+            const name = readFiberName(cur.type) || readFiberName(cur.elementType);
+            if (typeof name === "string" && name.trim().length > 1 && name !== "Fragment") {
+              return name.trim();
+            }
+            cur = cur.return;
+            depth += 1;
+          }
+        } catch {}
+        node = node.parentElement;
+        hops += 1;
+      }
+      return null;
+    };
+
+    const extractComputedStyles = (el) => {
+      const cs = window.getComputedStyle(el);
+      const bg =
+        cs.backgroundColor && cs.backgroundColor !== "rgba(0, 0, 0, 0)" && cs.backgroundColor !== "transparent"
+          ? cs.backgroundColor
+          : cs.backgroundImage && cs.backgroundImage !== "none"
+            ? cs.backgroundImage
+            : cs.backgroundColor || "transparent";
+      const font = `${cs.fontSize} ${cs.fontFamily}`.trim();
+      const computedStyles = {
+        color: cs.color || "",
+        background: bg || "",
+        font,
+        padding: cs.padding || "",
+        margin: cs.margin || "",
+        display: cs.display || "",
+      };
+      const styles = [
+        `color: ${computedStyles.color};`,
+        `background: ${computedStyles.background};`,
+        `font: ${computedStyles.font};`,
+        `padding: ${computedStyles.padding};`,
+        `margin: ${computedStyles.margin};`,
+        `display: ${computedStyles.display};`,
+      ].join("\n");
+      return { computedStyles, styles };
+    };
+
+    const extractTextSnippet = (el) => {
+      const raw = (el instanceof HTMLElement ? el.innerText : el.textContent) || el.textContent || "";
+      const normalized = String(raw).replace(/\s+/g, " ").trim();
+      return normalized ? normalized.slice(0, 200) : null;
+    };
+
+    const updateHighlight = (target) => {
+      if (!target || !target.isConnected) {
+        highlightBox.style.display = "none";
+        tooltip.style.display = "none";
+        return;
+      }
+      const rect = target.getBoundingClientRect();
+      if (rect.width <= 0 && rect.height <= 0) {
+        highlightBox.style.display = "none";
+        tooltip.style.display = "none";
+        return;
+      }
+      highlightBox.style.display = "block";
+      highlightBox.style.left = `${rect.left}px`;
+      highlightBox.style.top = `${rect.top}px`;
+      highlightBox.style.width = `${rect.width}px`;
+      highlightBox.style.height = `${rect.height}px`;
+
+      const componentName = extractReactComponentName(target);
+      const dims = `${Math.round(rect.width)}×${Math.round(rect.height)}`;
+      const baseLabel = describeTagClass(target);
+      tooltip.textContent = componentName
+        ? `${componentName} · ${baseLabel}  ${dims}`
+        : `${baseLabel}  ${dims}`;
+      tooltip.style.display = "block";
+
+      const tipRect = tooltip.getBoundingClientRect();
+      const maxX = Math.max(4, window.innerWidth - tipRect.width - 8);
+      const tipX = Math.min(Math.max(4, rect.left), maxX);
+      const tipY = rect.top >= tipRect.height + 10 ? rect.top - tipRect.height - 6 : Math.min(window.innerHeight - tipRect.height - 4, rect.bottom + 6);
+      tooltip.style.left = `${tipX}px`;
+      tooltip.style.top = `${Math.max(4, tipY)}px`;
+    };
+
+    const pickTargetAt = (x, y) => {
+      const candidates = document.elementsFromPoint(x, y);
+      for (const el of candidates) {
+        if (!isPickerNode(el) && el !== document.documentElement) {
+          return el;
+        }
+      }
+      return null;
+    };
+
+    const onPointerMove = (event) => {
+      if (cleaned) return;
+      const target = pickTargetAt(event.clientX, event.clientY);
+      hoveredElement = target;
+      updateHighlight(target);
+    };
+
+    const onViewportChange = () => {
+      if (!cleaned && hoveredElement) {
+        updateHighlight(hoveredElement);
+      }
+    };
+
+    const teardown = () => {
+      if (cleaned) return;
+      cleaned = true;
+      window.removeEventListener("pointermove", onPointerMove, true);
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("click", onClick, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("scroll", onViewportChange, true);
+      window.removeEventListener("resize", onViewportChange, true);
+      styleEl.remove();
+      overlayRoot.remove();
+      hoveredElement = null;
+      if (window.__ORBIS_TAURI_ELEMENT_PICKER__?.teardown === teardown) {
+        delete window.__ORBIS_TAURI_ELEMENT_PICKER__;
+      }
+    };
+
+    const invokeHost = (cmd, args) => {
+      try {
+        const promise = window.__TAURI_INTERNALS__?.invoke(cmd, args);
+        if (promise && typeof promise.catch === "function") {
+          promise.catch(() => {});
+        }
+      } catch {}
+    };
+
+    const onPointerDown = (event) => {
+      if (cleaned) return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+    };
+
+    const onClick = (event) => {
+      if (cleaned) return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      const target = pickTargetAt(event.clientX, event.clientY) || hoveredElement;
+      if (!target) {
+        teardown();
+        invokeHost("cancel_preview_element_pick", { tabId });
+        return;
+      }
+      const rect = target.getBoundingClientRect();
+      const { computedStyles, styles } = extractComputedStyles(target);
+      const payload = {
+        tabId,
+        pageUrl: location.href,
+        pageTitle: document.title ? document.title.trim() : null,
+        tagName: target.tagName.toLowerCase(),
+        selector: buildSelector(target),
+        htmlPreview: String(target.outerHTML || "").slice(0, 1500),
+        componentName: extractReactComponentName(target),
+        textSnippet: extractTextSnippet(target),
+        bounds: {
+          x: Number.isFinite(rect.left) ? rect.left : 0,
+          y: Number.isFinite(rect.top) ? rect.top : 0,
+          width: Number.isFinite(rect.width) ? Math.max(0, rect.width) : 0,
+          height: Number.isFinite(rect.height) ? Math.max(0, rect.height) : 0,
+        },
+        computedStyles,
+        styles,
+        pickedAt: new Date().toISOString(),
+      };
+      teardown();
+      invokeHost("submit_preview_element_pick", { tabId, payload });
+    };
+
+    const onKeyDown = (event) => {
+      if (cleaned) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+        teardown();
+        invokeHost("cancel_preview_element_pick", { tabId });
+      }
+    };
+
+    window.__ORBIS_TAURI_ELEMENT_PICKER__ = { active: true, tabId, teardown };
+    window.addEventListener("pointermove", onPointerMove, { capture: true, passive: true });
+    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("click", onClick, true);
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("scroll", onViewportChange, { capture: true, passive: true });
+    window.addEventListener("resize", onViewportChange, { capture: true, passive: true });
+  } catch {}
+})();"#;
+    Ok(template.replace("__TAB_ID__", &tab_id_literal))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -548,5 +1104,124 @@ mod tests {
 
         let expected_literal = serde_json::to_string(malicious_tab_id).unwrap();
         assert!(script.contains(&format!("const tabId = {expected_literal};")));
+    }
+
+    #[test]
+    fn validate_preview_tab_id_rejects_empty_oversized_and_control_chars() {
+        assert_eq!(validate_preview_tab_id("  tab-1 ").unwrap(), "tab-1");
+        assert!(validate_preview_tab_id("").is_err());
+        assert!(validate_preview_tab_id("   ").is_err());
+        assert!(validate_preview_tab_id("tab\n1").is_err());
+        assert!(validate_preview_tab_id("tab\0").is_err());
+        let over_limit = "a".repeat(MAX_PREVIEW_TAB_ID_CHARS + 1);
+        assert!(validate_preview_tab_id(&over_limit).is_err());
+    }
+
+    #[test]
+    fn build_preview_element_picker_script_escapes_tab_id_and_supports_disable() {
+        let malicious_tab_id = "tab-\"quoted\"-'single'\\slash";
+        let enable_script = build_preview_element_picker_script(malicious_tab_id, true)
+            .expect("enable script should build");
+        assert!(enable_script.contains("__ORBIS_TAURI_ELEMENT_PICKER__"));
+        assert!(enable_script.contains("__reactFiber$"));
+        assert!(enable_script.contains("__reactProps$"));
+        assert!(enable_script.contains("submit_preview_element_pick"));
+        assert!(enable_script.contains("cancel_preview_element_pick"));
+        assert!(enable_script.contains("Escape"));
+        let expected_literal = serde_json::to_string(malicious_tab_id).unwrap();
+        assert!(enable_script.contains(&format!("const tabId = {expected_literal};")));
+
+        let disable_script =
+            build_preview_element_picker_script("tab-1", false).expect("disable script should build");
+        assert!(disable_script.contains("__ORBIS_TAURI_ELEMENT_PICKER__?.teardown?.()"));
+        assert!(!disable_script.contains("submit_preview_element_pick"));
+
+        assert!(build_preview_element_picker_script("   ", true).is_err());
+    }
+
+    #[test]
+    fn validate_picked_element_payload_sanitizes_bounds_utf8_and_urls() {
+        let raw = PreviewPickedElementPayload {
+            tab_id: "ignored-raw".to_string(),
+            page_url: "  http://localhost:3000/app?x=1  ".to_string(),
+            page_title: Some("  My\nApp\u{0007}  ".to_string()),
+            tag_name: "  BUTTON ".to_string(),
+            selector: Some("  button.primary  ".to_string()),
+            html_preview: "🔥".repeat(MAX_PICKED_ELEMENT_HTML_CHARS + 20),
+            component_name: Some("  PrimaryButton ".to_string()),
+            text_snippet: Some("  Save\n  changes  ".to_string()),
+            bounds: PreviewPickedElementBounds {
+                x: -0.0,
+                y: 24.5,
+                width: 120.0,
+                height: 36.0,
+            },
+            computed_styles: PreviewPickedElementStyles {
+                color: "rgb(255, 255, 255)".to_string(),
+                background: "rgb(0, 0, 0)".to_string(),
+                font: "14px Inter".to_string(),
+                padding: "8px 12px".to_string(),
+                margin: "0px".to_string(),
+                display: "inline-flex".to_string(),
+            },
+            styles: "color: rgb(255, 255, 255);".to_string(),
+            picked_at: "2026-12-26T00:00:00.000Z".to_string(),
+        };
+
+        let validated =
+            validate_picked_element_payload("  tab-1 ", raw).expect("payload should validate");
+        assert_eq!(validated.tab_id, "tab-1");
+        assert_eq!(validated.page_url, "http://localhost:3000/app?x=1");
+        assert_eq!(validated.page_title.as_deref(), Some("My App"));
+        assert_eq!(validated.tag_name, "button");
+        assert_eq!(validated.selector.as_deref(), Some("button.primary"));
+        assert_eq!(
+            validated.html_preview.chars().count(),
+            MAX_PICKED_ELEMENT_HTML_CHARS
+        );
+        assert_eq!(validated.component_name.as_deref(), Some("PrimaryButton"));
+        assert_eq!(validated.text_snippet.as_deref(), Some("Save changes"));
+        assert_eq!(validated.bounds.x, 0.0);
+        assert!(validated.bounds.x.is_sign_positive());
+        assert_eq!(validated.computed_styles.display, "inline-flex");
+    }
+
+    #[test]
+    fn validate_picked_element_payload_rejects_invalid_inputs() {
+        let base = PreviewPickedElementPayload {
+            tab_id: "tab-1".to_string(),
+            page_url: "http://localhost:3000".to_string(),
+            page_title: None,
+            tag_name: "div".to_string(),
+            selector: None,
+            html_preview: "<div></div>".to_string(),
+            component_name: None,
+            text_snippet: None,
+            bounds: PreviewPickedElementBounds {
+                x: 0.0,
+                y: 0.0,
+                width: 10.0,
+                height: 10.0,
+            },
+            computed_styles: PreviewPickedElementStyles::default(),
+            styles: String::new(),
+            picked_at: "2026-12-26T00:00:00.000Z".to_string(),
+        };
+
+        let mut bad_url = base.clone();
+        bad_url.page_url = "javascript:alert(1)".to_string();
+        assert!(validate_picked_element_payload("tab-1", bad_url).is_err());
+
+        let mut bad_tag = base.clone();
+        bad_tag.tag_name = "   ".to_string();
+        assert!(validate_picked_element_payload("tab-1", bad_tag).is_err());
+
+        let mut bad_nan = base.clone();
+        bad_nan.bounds.x = f64::NAN;
+        assert!(validate_picked_element_payload("tab-1", bad_nan).is_err());
+
+        let mut bad_width = base;
+        bad_width.bounds.width = -1.0;
+        assert!(validate_picked_element_payload("tab-1", bad_width).is_err());
     }
 }

@@ -20,10 +20,13 @@ import {
   ArrowRightIcon,
   CheckIcon,
   ChevronDownIcon,
+  ChevronLeftIcon,
   Columns2Icon,
+  EyeIcon,
   FlaskConicalOffIcon,
   FolderGit2Icon,
   FolderTreeIcon,
+  ImageIcon,
   PilcrowIcon,
   Rows3Icon,
   TextWrapIcon,
@@ -59,7 +62,14 @@ import {
 } from "../diffPanelStore";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
+import {
+  countViewedFiles,
+  nextUnviewedFile,
+  prevUnviewedFile,
+  type DiffFileRisk,
+} from "@t3tools/shared/diffReviewTriage";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import { isEditableFocused } from "../lib/editableFocus";
 import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { ChatMarkdownAssetImage } from "./chat/ChatMarkdownMedia";
@@ -92,10 +102,18 @@ import { DiffPanelLoadingState, DiffPanelShell, type DiffPanelMode } from "./Dif
 import { DiffStatLabel } from "./chat/DiffStatLabel";
 import { AnnotatableCodeView, type AnnotatableCodeViewHandle } from "./diffs/AnnotatableCodeView";
 import { AiDiffAuditButton } from "./diffs/AiDiffAuditButton";
+import { parseAiDiffAuditFindings, type AuditConversationMessage } from "./diffs/aiDiffAudit.logic";
 import { DiffFileTree } from "./diffs/DiffFileTree";
 import { FileExplorerPane } from "./files/FileExplorerPane";
-import { diffFileTreeEntries } from "./diffs/diffFileTree.logic";
+import {
+  diffFileTreeEntries,
+  diffFileTriageEntries,
+  flattenTriageOrderPaths,
+  readViewedDiffFiles,
+  writeViewedDiffFiles,
+} from "./diffs/diffFileTree.logic";
 import { getDiffHeaderClickAction } from "./diffs/diffHeaderClick";
+import { Badge } from "./ui/badge";
 import { Button, InlineButton } from "./ui/button";
 import { ToggleGroup, Toggle } from "./ui/toggle-group";
 import { Switch } from "./ui/switch";
@@ -159,6 +177,29 @@ const DIFF_FILE_TREE_STORAGE_KEY = "t3code.diffFileTreeOpen";
 
 const EMPTY_COLLAPSED_DIFF_FILE_KEYS: ReadonlySet<string> = new Set();
 const EMPTY_SCOPED_PROJECT_REFS: ReadonlyArray<ScopedProjectRef> = [];
+const EMPTY_AUDIT_MESSAGES: ReadonlyArray<AuditConversationMessage> = [];
+
+function riskBadgeVariant(risk: DiffFileRisk): "error" | "warning" | "secondary" {
+  switch (risk) {
+    case "high":
+      return "error";
+    case "medium":
+      return "warning";
+    case "low":
+      return "secondary";
+  }
+}
+
+function riskBadgeLabel(risk: DiffFileRisk, gt: ReturnType<typeof useGT>): string {
+  switch (risk) {
+    case "high":
+      return gt({ context: "diff risk level" })`High`;
+    case "medium":
+      return gt({ context: "diff risk level" })`Med`;
+    case "low":
+      return gt({ context: "diff risk level" })`Low`;
+  }
+}
 
 function DiffFileCollapseToggle({
   filePath,
@@ -220,6 +261,9 @@ function DiffFileHeaderSuffix({
   error,
   truncated,
   onRetry,
+  risk,
+  viewed,
+  onToggleViewed,
 }: {
   filePath: string;
   workspaceRoot: string | undefined;
@@ -227,9 +271,43 @@ function DiffFileHeaderSuffix({
   error: boolean;
   truncated: boolean;
   onRetry: (path: string) => void;
+  risk?: DiffFileRisk | undefined;
+  viewed?: boolean | undefined;
+  onToggleViewed?: ((path: string) => void) | undefined;
 }) {
+  const gt = useGT();
   return (
     <>
+      {risk !== undefined ? (
+        <Badge size="sm" variant={riskBadgeVariant(risk)}>
+          {riskBadgeLabel(risk, gt)}
+        </Badge>
+      ) : null}
+      {onToggleViewed ? (
+        <SharedTooltipTrigger
+          render={
+            <Button
+              type="button"
+              size="xs"
+              variant={viewed ? "secondary" : "ghost-muted"}
+              aria-label={
+                viewed
+                  ? gt`Mark ${{ path: filePath }} unviewed`
+                  : gt`Mark ${{ path: filePath }} viewed`
+              }
+              aria-pressed={viewed === true}
+              onClick={(event) => {
+                event.stopPropagation();
+                onToggleViewed(filePath);
+              }}
+            />
+          }
+          label={viewed ? gt`Viewed (V to toggle)` : gt`Mark viewed (V)`}
+        >
+          <EyeIcon className="size-3" />
+          <span className="text-3xs">{viewed ? <T>Viewed</T> : <T>Mark viewed</T>}</span>
+        </SharedTooltipTrigger>
+      ) : null}
       <span data-diff-copy-path className="inline-flex">
         <DiffFilePathCopyButton filePath={filePath} workspaceRoot={workspaceRoot} />
       </span>
@@ -280,6 +358,8 @@ export default function DiffPanel({
   const [baseRefQuery, setBaseRefQuery] = useState("");
   // The open commit menu keeps the list it opened with, so rows do not move under the pointer.
   const [openCommitMenu, setOpenCommitMenu] = useState<ReviewBranchCommitsResult | null>(null);
+  const [activeReviewFilePath, setActiveReviewFilePath] = useState<string | null>(null);
+  const [visualProofOpen, setVisualProofOpen] = useState(true);
 
   const routeThreadRef = useThreadRouteRef();
   const navigate = useNavigate();
@@ -882,6 +962,71 @@ export default function DiffPanel({
   const allDiffFilesCollapsed = areAllDiffFilesCollapsed(shownFileKeys, collapsedDiffFileKeys);
   const diffLineStat = sourceLineStat ?? getDiffLineStat(renderableFiles);
   const fileTreeEntries = diffFileTreeEntries(renderableFiles.filter(isFileShown));
+  const shownTriageEntries = diffFileTriageEntries(renderableFiles.filter(isFileShown), fileStats);
+  const triageByPath = new Map(shownTriageEntries.map((entry) => [entry.path, entry]));
+  const orderedTriagePaths = flattenTriageOrderPaths(shownTriageEntries);
+  const shownFilePaths = shownFileEntries.map(({ fileDiff }) => resolveFileDiffPath(fileDiff));
+  const navigationPaths = orderedTriagePaths.length > 0 ? orderedTriagePaths : shownFilePaths;
+  const viewedThreadKey = panelThreadRef
+    ? `${panelThreadRef.environmentId}:${panelThreadRef.threadId}`
+    : typeof composerDraftTarget === "string"
+      ? `draft:${composerDraftTarget}`
+      : null;
+  const [viewedFilesState, setViewedFilesState] = useState<{
+    readonly key: string | null;
+    readonly paths: ReadonlySet<string>;
+  }>(() => ({
+    key: viewedThreadKey,
+    paths: readViewedDiffFiles(viewedThreadKey),
+  }));
+  const viewedFileSet =
+    viewedFilesState.key === viewedThreadKey
+      ? viewedFilesState.paths
+      : readViewedDiffFiles(viewedThreadKey);
+  const viewedProgress = countViewedFiles(shownFilePaths, viewedFileSet);
+  const resolvedActiveReviewPath =
+    activeReviewFilePath !== null && navigationPaths.includes(activeReviewFilePath)
+      ? activeReviewFilePath
+      : selectedFilePath !== null && navigationPaths.includes(selectedFilePath)
+        ? selectedFilePath
+        : null;
+  const nextUnviewedPath = nextUnviewedFile(
+    navigationPaths,
+    viewedFileSet,
+    resolvedActiveReviewPath,
+  );
+  const prevUnviewedPath = prevUnviewedFile(
+    navigationPaths,
+    viewedFileSet,
+    resolvedActiveReviewPath,
+  );
+  const siblingQueueThreads = projectThreadShells.filter(
+    (thread) =>
+      thread.archivedAt === null &&
+      thread.id !== activeThreadId &&
+      (thread.worktreePath !== null || thread.branch !== null),
+  );
+  const auditMessages = repositoryStructure?.projection.messages ?? EMPTY_AUDIT_MESSAGES;
+  const auditFindings = parseAiDiffAuditFindings(auditMessages, auditFilePaths);
+  const hunkApplyCwd =
+    isGitSelection && selectedCommitSha === null && gitCwd != null ? gitCwd : undefined;
+  const imageArtifactEntries = shownFileEntries.filter(({ fileDiff }) =>
+    isWorkspaceImagePreviewPath(resolveFileDiffPath(fileDiff)),
+  );
+  const toggleFileViewed = useStableCallback((filePath: string) => {
+    const current =
+      viewedFilesState.key === viewedThreadKey
+        ? viewedFilesState.paths
+        : readViewedDiffFiles(viewedThreadKey);
+    const next = new Set(current);
+    if (next.has(filePath)) {
+      next.delete(filePath);
+    } else {
+      next.add(filePath);
+    }
+    writeViewedDiffFiles(viewedThreadKey, next);
+    setViewedFilesState({ key: viewedThreadKey, paths: next });
+  });
   const codeViewReveal = useCodeViewFileReveal();
   // Lazy files that sat above the saved position load again only when asked for.
   const codeViewScroll = useCodeViewScrollRestore(
@@ -903,6 +1048,7 @@ export default function DiffPanel({
     );
     const file = renderableFileEntries[index];
     if (!file) return false;
+    setActiveReviewFilePath(filePath);
     codeViewScroll.discard();
     updateCollapsedDiffFiles((current) => {
       const next = new Set(current);
@@ -913,6 +1059,55 @@ export default function DiffPanel({
     codeViewReveal.request(file.fileKey);
     return true;
   };
+  const revealDiffFileStable = useStableCallback(revealDiffFile);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches a window keydown listener for J/K/V diff triage shortcuts while the panel is visible
+  useEffect(() => {
+    if (!visible || navigationPaths.length === 0) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.shiftKey
+      ) {
+        return;
+      }
+      if (isEditableFocused(event.target) || isEditableFocused(document.activeElement)) {
+        return;
+      }
+      if (event.target instanceof HTMLElement && event.target.isContentEditable) {
+        return;
+      }
+      const lower = event.key.toLowerCase();
+      if (lower === "j") {
+        event.preventDefault();
+        const currentIndex =
+          resolvedActiveReviewPath === null
+            ? -1
+            : navigationPaths.indexOf(resolvedActiveReviewPath);
+        const nextPath = navigationPaths[(currentIndex + 1) % navigationPaths.length];
+        if (nextPath) revealDiffFileStable(nextPath);
+      } else if (lower === "k") {
+        event.preventDefault();
+        const currentIndex =
+          resolvedActiveReviewPath === null ? 0 : navigationPaths.indexOf(resolvedActiveReviewPath);
+        const prevIndex = (currentIndex - 1 + navigationPaths.length) % navigationPaths.length;
+        const prevPath = navigationPaths[prevIndex];
+        if (prevPath) revealDiffFileStable(prevPath);
+      } else if (lower === "v") {
+        const targetPath = resolvedActiveReviewPath ?? navigationPaths[0];
+        if (!targetPath) return;
+        event.preventDefault();
+        toggleFileViewed(targetPath);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [navigationPaths, resolvedActiveReviewPath, revealDiffFileStable, toggleFileViewed, visible]);
 
   // A file another view asked to reveal (a chat diff link): retried as the diff loads until it
   // holds the file, then not again until a new request, so it does not undo what the user did since.
@@ -1625,6 +1820,7 @@ export default function DiffPanel({
             additions={diffLineStat.additions}
             deletions={diffLineStat.deletions}
             commitSha={headerCommitSha}
+            findingCount={auditFindings.length}
             onTriggerAudit={onSendPrompt}
           />
         )}
@@ -1790,6 +1986,193 @@ export default function DiffPanel({
       ) : (
         <>
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
+            {(shownFilePaths.length > 0 || siblingQueueThreads.length > 0) && (
+              <div
+                data-diff-review-queue
+                className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border/60 bg-muted/20 px-3 py-1 text-xs"
+              >
+                {shownFilePaths.length > 0 ? (
+                  <>
+                    <span className="font-medium text-foreground tabular-nums">
+                      <T>
+                        <Var>{viewedProgress.viewed}</Var>/<Var>{viewedProgress.total}</Var> viewed
+                      </T>
+                    </span>
+                    {viewedProgress.remaining > 0 ? (
+                      <Badge size="sm" variant="warning">
+                        {gt`${{ count: viewedProgress.remaining }} pending`}
+                      </Badge>
+                    ) : (
+                      <Badge size="sm" variant="success">
+                        <T>All viewed</T>
+                      </Badge>
+                    )}
+                    <div className="flex items-center gap-0.5">
+                      <SharedTooltipTrigger
+                        render={
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="ghost"
+                            disabled={prevUnviewedPath === null}
+                            aria-label={gt`Previous unviewed file`}
+                            onClick={() => {
+                              if (prevUnviewedPath) revealDiffFile(prevUnviewedPath);
+                            }}
+                          />
+                        }
+                        label={gt`Previous unviewed file`}
+                      >
+                        <ChevronLeftIcon className="size-3.5" />
+                      </SharedTooltipTrigger>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="ghost"
+                        disabled={nextUnviewedPath === null}
+                        onClick={() => {
+                          if (nextUnviewedPath) revealDiffFile(nextUnviewedPath);
+                        }}
+                      >
+                        <T>Next unviewed</T>
+                        <ChevronRightIcon className="size-3.5" />
+                      </Button>
+                    </div>
+                    <span className="hidden text-3xs text-muted-foreground/70 sm:inline">
+                      J/K · V
+                    </span>
+                  </>
+                ) : null}
+                {siblingQueueThreads.length > 0 ? (
+                  <div className="ml-auto flex items-center gap-1.5">
+                    <span className="text-2xs text-muted-foreground tabular-nums">
+                      {gt`${plural(
+                        { count: siblingQueueThreads.length },
+                        {
+                          one: part`${{ count: siblingQueueThreads.length }} thread in queue`,
+                          other: part`${{ count: siblingQueueThreads.length }} threads in queue`,
+                        },
+                      )}`}
+                    </span>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      onClick={() => {
+                        const nextThread = siblingQueueThreads[0];
+                        if (!nextThread) return;
+                        void navigate({
+                          to: "/$environmentId/$threadId",
+                          params: buildThreadRouteParams(
+                            scopeThreadRef(nextThread.environmentId, nextThread.id),
+                          ),
+                        });
+                      }}
+                    >
+                      <FolderGit2Icon className="size-3" />
+                      <T>Next thread</T>
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
+            )}
+            {imageArtifactEntries.length > 0 && activeThread && activeCwd ? (
+              <div
+                data-diff-visual-proof
+                className="shrink-0 border-b border-border/60 bg-muted/15 px-3 py-2 text-xs"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 font-medium text-foreground">
+                    <ImageIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                    <T>Visual proof</T>
+                    <Badge size="sm" variant="info">
+                      {imageArtifactEntries.length}
+                    </Badge>
+                  </div>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => setVisualProofOpen((open) => !open)}
+                  >
+                    {visualProofOpen ? <T>Hide</T> : <T>Show</T>}
+                  </Button>
+                </div>
+                {visualProofOpen ? (
+                  <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                    {imageArtifactEntries.slice(0, 4).map(({ fileDiff, fileKey }) => {
+                      const path = resolveFileDiffPath(fileDiff);
+                      const absolutePath = workingTreeImagePath(path);
+                      const resource =
+                        panelThreadRef && absolutePath !== null
+                          ? workspaceAssetResource({
+                              kind: "workspace-file",
+                              threadRef: panelThreadRef,
+                              draft: routeThreadRef === null,
+                              workspaceRoot: activeCwd,
+                              absolutePath,
+                            })
+                          : null;
+                      const canRenderImage =
+                        resource !== null &&
+                        (resource._tag === "workspace-file" ||
+                          resource._tag === "media-file" ||
+                          resource._tag === "draft-workspace-file");
+                      return (
+                        <div
+                          key={`proof:${fileKey}`}
+                          className="rounded-md border border-border/60 bg-background/80 p-2"
+                        >
+                          <div className="mb-1.5 flex items-center justify-between gap-2">
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="ghost"
+                              onClick={() => revealDiffFile(path)}
+                            >
+                              <span className="max-w-44 truncate font-mono text-2xs">{path}</span>
+                            </Button>
+                            <Badge size="sm" variant="secondary">
+                              {fileDiff.type === "new" ? (
+                                <T>Added</T>
+                              ) : fileDiff.type === "deleted" ? (
+                                <T>Removed</T>
+                              ) : (
+                                <T>Updated</T>
+                              )}
+                            </Badge>
+                          </div>
+                          <div className="grid grid-cols-2 gap-2 text-3xs text-muted-foreground">
+                            <div className="flex min-h-14 items-center justify-center rounded border border-dashed border-border/60 bg-muted/25 p-1.5 text-center">
+                              {fileDiff.type === "new" ? (
+                                <T>Before: none</T>
+                              ) : (
+                                <span>{gt`Before: ${{ ref: comparisonBaseRef }}`}</span>
+                              )}
+                            </div>
+                            <div className="flex min-h-14 items-center justify-center overflow-hidden rounded border border-border/60 bg-muted/20 p-1">
+                              {fileDiff.type === "deleted" ? (
+                                <T>After: deleted</T>
+                              ) : canRenderImage && panelThreadRef ? (
+                                <ChatMarkdownAssetImage
+                                  environmentId={panelThreadRef.environmentId}
+                                  resource={resource}
+                                  alt={gt`After: ${{ path }}`}
+                                  workspaceRoot={activeCwd}
+                                  workspaceMutationId={`${workspaceMutationId ?? ""}:${branchDiffPreview.dataUpdatedAt}`}
+                                />
+                              ) : (
+                                <T>After: working tree</T>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
             {preview?.incomplete && (
               <p className="shrink-0 border-b border-border/70 bg-muted/40 px-3 py-1.5 text-2xs text-muted-foreground">
                 {selectedPatchError
@@ -1922,9 +2305,14 @@ export default function DiffPanel({
                     sectionId={reviewSectionId}
                     sectionTitle={reviewSectionTitle}
                     composerDraftTarget={composerDraftTarget}
+                    hunkApplyCwd={hunkApplyCwd}
+                    onHunkApplied={refreshDiffFromUserAction}
+                    auditFindings={auditFindings}
+                    onSendPrompt={onSendPrompt}
                     renderHeaderFilenameSuffix={(fileDiff) => {
                       const path = resolveFileDiffPath(fileDiff);
                       const state = fileStates.get(path);
+                      const triage = triageByPath.get(path);
                       return (
                         <DiffFileHeaderSuffix
                           filePath={path}
@@ -1933,6 +2321,9 @@ export default function DiffPanel({
                           error={state?.error ?? false}
                           truncated={state?.truncated ?? false}
                           onRetry={retry}
+                          risk={triage?.risk}
+                          viewed={viewedFileSet.has(path)}
+                          onToggleViewed={toggleFileViewed}
                         />
                       );
                     }}
@@ -1993,7 +2384,10 @@ export default function DiffPanel({
                     <DiffFileTree
                       ariaLabel={gt`${{ section: reviewSectionTitle }} files`}
                       entries={fileTreeEntries}
-                      selectedPath={selectedFilePath}
+                      triageEntries={shownTriageEntries}
+                      viewedPaths={viewedFileSet}
+                      onToggleViewed={toggleFileViewed}
+                      selectedPath={resolvedActiveReviewPath ?? selectedFilePath}
                       revealRequestId={selectedFileRevealRequestId}
                       onSelectFile={revealDiffFile}
                     />

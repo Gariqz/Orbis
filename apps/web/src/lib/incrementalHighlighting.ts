@@ -74,22 +74,23 @@ export function createIncrementalHighlightedDocument(
 
   return Object.assign(
     (code: string) => {
-      // ANSI and partial CRLF sequences need the full-source normalization path.
-      if (language === "ansi" || code.includes("\r")) {
+      const normalized = code.replaceAll("\r\n", "\n");
+      // ANSI and standalone/partial CR sequences need the full-source normalization path.
+      if (language === "ansi" || normalized.includes("\r")) {
         dispose();
         return highlightCodeToHast(highlighter, code, language, theme);
       }
-      if (!code.startsWith(previous)) dispose();
+      if (!normalized.startsWith(previous)) dispose();
       // Created on first use so an unknown language throws inside the caller's fallback.
       shell ??= highlighter.codeToTokens("", options);
       tokenizer ??= highlighter.createStreamTokenizer(options);
-      const update = tokenizer.enqueue(code.slice(previous.length));
+      const update = tokenizer.enqueue(normalized.slice(previous.length));
       if (update instanceof Promise) {
         dispose();
         void update.catch(() => {});
         return highlightCodeToHast(highlighter, code, language, theme);
       }
-      previous = code;
+      previous = normalized;
       let line: ThemedToken[] = [];
       for (const token of update.stable) {
         if (token.content === "\n") {

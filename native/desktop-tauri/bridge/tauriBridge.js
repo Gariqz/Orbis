@@ -104,6 +104,10 @@
     }
   });
 
+  listenEvent("orbis:quick-command", () => {
+    window.dispatchEvent(new CustomEvent("orbis:quick-command"));
+  });
+
   // Match Electron's macOS traffic-light top-left clearance inset before first paint.
   if (init.clientPlatform === "darwin") {
     document.documentElement.style.setProperty("--desktop-window-controls-inset", "90px");
@@ -272,7 +276,21 @@
       throw new Error("Provider OAuth callback server is unavailable in Tauri MVP.");
     },
     cancelProviderAuthCallback: async () => {},
-    startFileDrag: async () => false,
+    sendNativeNotification: (payload, maybeBody) => {
+      const isObject = payload && typeof payload === "object" && !Array.isArray(payload);
+      const title = isObject ? String(payload.title ?? "") : String(payload ?? "");
+      const body = isObject ? String(payload.body ?? "") : String(maybeBody ?? "");
+      const actions =
+        isObject && payload.actions && typeof payload.actions === "object"
+          ? payload.actions
+          : isObject && (payload.approveUrl != null || payload.denyUrl != null)
+            ? {
+                approveUrl: payload.approveUrl == null ? null : String(payload.approveUrl),
+                denyUrl: payload.denyUrl == null ? null : String(payload.denyUrl),
+              }
+            : null;
+      return invoke("send_native_notification", { title, body, actions });
+    },
     openExternal: (url) => invoke("open_external", { url }),
     readMedia: async (url) => {
       const result = await invoke("read_media", { url });
@@ -357,7 +375,7 @@
     getWindowZoomFactor: () => windowZoomFactor,
     setWindowZoomFactor: (factor) => invoke("set_window_zoom_factor", { factor }),
     getUpdateState: async () => invoke("get_update_state").catch(() => disabledUpdateState),
-    setUpdateChannel: async () => invoke("get_update_state").catch(() => disabledUpdateState),
+    setUpdateChannel: (channel) => invoke("set_update_channel", { channel: String(channel ?? "") }),
     checkForUpdate: async () => {
       try {
         const state = await invoke("check_for_update");

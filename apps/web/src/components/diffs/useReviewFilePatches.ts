@@ -239,7 +239,7 @@ const parsedPatchAtom = Atom.family((key: string) => {
       }
       return { source, patch };
     }),
-  );
+  ).pipe(Atom.setIdleTTL("30 seconds"));
 });
 
 const reviewPatchesAtom = Atom.family((key: string) => {
@@ -250,5 +250,7 @@ const reviewPatchesAtom = Atom.family((key: string) => {
   const parsed = entries.map(
     ([index, target]) => [index, parsedPatchAtom(JSON.stringify([theme, target]))] as const,
   );
-  return Atom.make((get) => new Map(parsed.map(([index, atom]) => [index, get(atom)])));
+  return Atom.make((get) => new Map(parsed.map(([index, atom]) => [index, get(atom)]))).pipe(
+    Atom.setIdleTTL("30 seconds"),
+  );
 });

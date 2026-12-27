@@ -683,17 +683,7 @@ export function main() {
       detachDmgWithRetries(devEntry);
     }
 
-    runCommand("/usr/bin/hdiutil", [
-      "convert",
-      rwDmg,
-      "-format",
-      "UDZO",
-      "-imagekey",
-      "zlib-level=9",
-      "-ov",
-      "-o",
-      dmgOut,
-    ]);
+    runCommand("/usr/bin/hdiutil", ["convert", rwDmg, "-format", "ULFO", "-ov", "-o", dmgOut]);
 
     if (isDeveloperId) {
       runCommand("/usr/bin/codesign", ["--force", "--sign", identity, "--timestamp", dmgOut]);

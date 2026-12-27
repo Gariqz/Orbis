@@ -16,5 +16,19 @@
 	<string>Orbis uses your microphone for hands-free &quot;Orbis&quot; wake-word listening and voice capture into your workspace and Obsidian vault.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Orbis uses speech recognition for hands-free voice commands and voice capture.</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLName</key>
+			<string>com.t3tools.t3code.tauri</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>orbis</string>
+				<string>t3code</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

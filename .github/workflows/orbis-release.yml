@@ -218,6 +218,8 @@ jobs:
       matrix: ${{ fromJson(needs.prepare.outputs.tauri_matrix) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    env:
+      WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -432,6 +434,45 @@ jobs:
             Copy-Item -Path $msiInstaller.FullName -Destination "release/Orbis-Rust-$version-$arch.msi" -Force
           }
 
+      - name: Sign Windows Tauri installers (Authenticode)
+        if: startsWith(matrix.target, 'windows-') && env.WINDOWS_CERT_PFX_BASE64 != ''
+        shell: pwsh
+        env:
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $pfxPath = Join-Path $env:RUNNER_TEMP "orbis-signing.pfx"
+          try {
+            $bytes = [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64.Trim())
+            [IO.File]::WriteAllBytes($pfxPath, $bytes)
+            $signtool = Get-ChildItem -Path "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Filter "signtool.exe" -Recurse -ErrorAction SilentlyContinue |
+              Where-Object { $_.FullName -match '\\x64\\' } |
+              Sort-Object FullName -Descending |
+              Select-Object -First 1 -ExpandProperty FullName
+            if (-not $signtool) {
+              throw "signtool.exe not found under Windows Kits 10"
+            }
+            $targets = Get-ChildItem -Path "release" -Include "Orbis-Rust-*.exe", "Orbis-Rust-*.msi" -File -Recurse
+            if (-not $targets) {
+              throw "No Windows Tauri installers found to sign in release/"
+            }
+            foreach ($file in $targets) {
+              $signArgs = @("sign", "/fd", "SHA256", "/f", $pfxPath, "/tr", "http://timestamp.digicert.com", "/td", "SHA256")
+              if ($env:WINDOWS_CERT_PASSWORD) {
+                $signArgs += @("/p", $env:WINDOWS_CERT_PASSWORD)
+              }
+              $signArgs += $file.FullName
+              & $signtool @signArgs
+              if ($LASTEXITCODE -ne 0) {
+                throw "signtool failed for $($file.FullName) with exit code $LASTEXITCODE"
+              }
+            }
+          } finally {
+            if (Test-Path $pfxPath) {
+              Remove-Item -Path $pfxPath -Force -ErrorAction SilentlyContinue
+            }
+          }
+
       - name: Upload Tauri macOS artifacts
         if: matrix.target == 'darwin-arm64'
         uses: actions/upload-artifact@v4
@@ -511,8 +552,19 @@ jobs:
           NODE_OPTIONS: "--max-old-space-size=4096"
           ORG_GRADLE_PROJECT_reactNativeArchitectures: "arm64-v8a"
           RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+          T3CODE_ANDROID_GOOGLE_SERVICES_FILE: ${{ secrets.T3CODE_ANDROID_GOOGLE_SERVICES_FILE }}
+          T3CODE_RELAY_URL: ${{ secrets.T3CODE_RELAY_URL }}
+          ORBIS_EAS_PROJECT_ID: ${{ secrets.ORBIS_EAS_PROJECT_ID }}
         run: |
           set -euo pipefail
+          [[ -z "${T3CODE_ANDROID_GOOGLE_SERVICES_FILE:-}" ]] && unset T3CODE_ANDROID_GOOGLE_SERVICES_FILE
+          [[ -z "${T3CODE_RELAY_URL:-}" ]] && unset T3CODE_RELAY_URL
+          [[ -z "${ORBIS_EAS_PROJECT_ID:-}" ]] && unset ORBIS_EAS_PROJECT_ID
+          if [[ -n "${T3CODE_ANDROID_GOOGLE_SERVICES_FILE:-}" && "${T3CODE_ANDROID_GOOGLE_SERVICES_FILE}" == \{* ]]; then
+            gs_path="$RUNNER_TEMP/google-services.json"
+            (umask 077 && printf '%s' "$T3CODE_ANDROID_GOOGLE_SERVICES_FILE" > "$gs_path")
+            export T3CODE_ANDROID_GOOGLE_SERVICES_FILE="$gs_path"
+          fi
           if [[ "$RELEASE_TAG" =~ ^v[0-9] ]]; then
             VERSION="${RELEASE_TAG#v}"
           else

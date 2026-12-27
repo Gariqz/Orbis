@@ -130,7 +130,11 @@ export default mergeConfig(
                   const wasmSrcDir = NodePath.join(NodePath.dirname(baileysCoreEntry), "wasm");
                   const wasmDestDir = NodePath.join(outDir, "wasm");
                   NodeFS.mkdirSync(wasmDestDir, { recursive: true });
-                  for (const fileName of ["simd.wasm", "nosimd.wasm"]) {
+                  const wasmFiles =
+                    process.env.ORBIS_KEEP_NOSIMD_WASM === "1"
+                      ? ["simd.wasm", "nosimd.wasm"]
+                      : ["simd.wasm"];
+                  for (const fileName of wasmFiles) {
                     const srcPath = NodePath.join(wasmSrcDir, fileName);
                     if (!NodeFS.existsSync(srcPath)) {
                       throw new Error(

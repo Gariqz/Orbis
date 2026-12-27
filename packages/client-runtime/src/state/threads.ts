@@ -16,6 +16,7 @@ import { pendingBackgroundTurnItems } from "@t3tools/shared/orchestrationV2Pendi
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Scope from "effect/Scope";
@@ -1121,6 +1122,119 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     defectRetries += 1;
     return setStreamError(THREAD_SYNC_ERROR).pipe(Effect.andThen(Effect.sleep(retryDelay)));
   });
+  const isStreamingDeltaItem = (item: OrchestrationV2ThreadStreamItem): boolean => {
+    if (item.kind !== "event") return false;
+    switch (item.event.type) {
+      case "message.updated":
+        return item.event.payload.streaming;
+      case "turn-item.updated":
+        return (
+          item.event.payload.status === "running" &&
+          (item.event.payload.type !== "assistant_message" || item.event.payload.streaming)
+        );
+      default:
+        return false;
+    }
+  };
+  const runThreadStream = Effect.fn("EnvironmentThreadState.runThreadStream")(function* <E, R>(
+    stream: Stream.Stream<readonly [input: unknown, item: OrchestrationV2ThreadStreamItem], E, R>,
+  ) {
+    if (typeof requestAnimationFrame !== "function") {
+      return yield* stream.pipe(
+        Stream.runForEachArray((items) =>
+          receiveItems(items).pipe(
+            Effect.andThen(
+              Effect.sync(() => {
+                defectRetries = 0;
+              }),
+            ),
+          ),
+        ),
+      );
+    }
+
+    const flushLock = yield* Semaphore.make(1);
+    const frameSignals = yield* Queue.unbounded<void>();
+    const flusherFailed = yield* Deferred.make<void, never>();
+    let pendingItems: Array<readonly [input: unknown, item: OrchestrationV2ThreadStreamItem]> = [];
+    let scheduledFrameId: number | null = null;
+
+    const cancelScheduledFrame = () => {
+      if (scheduledFrameId !== null) {
+        if (typeof cancelAnimationFrame === "function") {
+          cancelAnimationFrame(scheduledFrameId);
+        }
+        scheduledFrameId = null;
+      }
+    };
+
+    const flushPending = flushLock.withPermits(1)(
+      Effect.suspend(() => {
+        cancelScheduledFrame();
+        if (pendingItems.length === 0) return Effect.void;
+        const batch = pendingItems;
+        pendingItems = [];
+        return receiveItems(batch).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              defectRetries = 0;
+            }),
+          ),
+        );
+      }),
+    );
+
+    const flusherFiber = yield* Stream.fromQueue(frameSignals).pipe(
+      Stream.runForEach(() => flushPending),
+      Effect.catchCause((cause) =>
+        Cause.hasInterrupts(cause)
+          ? Effect.interrupt
+          : Deferred.failCause(flusherFailed, cause as Cause.Cause<never>),
+      ),
+      Effect.forkChild,
+    );
+
+    const streamRunner = stream.pipe(
+      Stream.runForEachArray((items) =>
+        items.every(([, item]) => isStreamingDeltaItem(item))
+          ? Effect.sync(() => {
+              pendingItems.push(...items);
+              if (scheduledFrameId === null) {
+                scheduledFrameId = requestAnimationFrame(() => {
+                  scheduledFrameId = null;
+                  Queue.offerUnsafe(frameSignals, undefined);
+                });
+              }
+            })
+          : flushLock.withPermits(1)(
+              Effect.suspend(() => {
+                cancelScheduledFrame();
+                const combined = pendingItems.length > 0 ? [...pendingItems, ...items] : items;
+                pendingItems = [];
+                return receiveItems(combined).pipe(
+                  Effect.andThen(
+                    Effect.sync(() => {
+                      defectRetries = 0;
+                    }),
+                  ),
+                );
+              }),
+            ),
+      ),
+    );
+
+    yield* Effect.raceFirst(streamRunner, Deferred.await(flusherFailed)).pipe(
+      Effect.ensuring(
+        Effect.gen(function* () {
+          cancelScheduledFrame();
+          yield* Queue.shutdown(frameSignals);
+          yield* Fiber.await(flusherFiber);
+          yield* flushPending;
+        }),
+      ),
+    );
+  });
+
   const followThread = (): Effect.Effect<
     void,
     never,
@@ -1256,15 +1370,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         resubscribe: Stream.merge(foregroundResubscriptions, Stream.fromQueue(resubscribes)),
       },
     ).pipe(
-      Stream.runForEachArray((items) =>
-        receiveItems(items).pipe(
-          Effect.andThen(
-            Effect.sync(() => {
-              defectRetries = 0;
-            }),
-          ),
-        ),
-      ),
+      runThreadStream,
       // A defect while applying items ends the stream; resubscribe for a fresh snapshot.
       Effect.catchCause((cause) =>
         Cause.hasInterrupts(cause)

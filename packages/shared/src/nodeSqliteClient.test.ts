@@ -1048,3 +1048,168 @@ it.effect("keeps writes moving while an outside reader pins the WAL, then trims 
     }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it.effect("writes, reads, checkpoints inline, and closes without a checkpoint worker", () =>
+  Effect.gen(function* () {
+    const { filename } = yield* makeTempDatabase;
+    const startedBefore = startedWorkers.length;
+    const checkpointBefore = checkpointWorkers.length;
+
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      assert.equal(checkpointWorkers.length, checkpointBefore);
+      assert.equal(startedWorkers.length, startedBefore + 1);
+
+      const writer = startedWorkers.at(-1)!;
+      const checkpointed = Promise.withResolvers<void>();
+      const originalPostMessage = writer.postMessage.bind(writer);
+      using postMessageSpy = vi.spyOn(writer, "postMessage").mockImplementation((...args) => {
+        const msg = args[0] as { readonly sql?: unknown } | undefined;
+        if (msg?.sql === "PRAGMA wal_checkpoint(PASSIVE)") {
+          checkpointed.resolve();
+        }
+        return originalPostMessage(...args);
+      });
+
+      yield* sql.withTransaction(sql`UPDATE counters SET value = 42 WHERE id = 1`);
+      assert.deepEqual(yield* sql`SELECT value FROM counters WHERE id = 1`, [{ value: 42 }]);
+      yield* TestClock.adjust("100 millis");
+      yield* Effect.promise(() => checkpointed.promise);
+      assert.isTrue(
+        postMessageSpy.mock.calls.some(
+          (call) =>
+            (call[0] as { readonly sql?: unknown } | undefined)?.sql ===
+            "PRAGMA wal_checkpoint(PASSIVE)",
+        ),
+      );
+      assert.equal(checkpointWorkers.length, checkpointBefore);
+    }).pipe(
+      Effect.provide(SqliteClient.layer({ filename, writerWorker: true, checkpointWorker: false })),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("caps concurrent reader workers via readerPoolSize", () =>
+  Effect.gen(function* () {
+    const { filename } = yield* makeTempDatabase;
+    const startedBefore = startedWorkers.length;
+
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const holders = yield* Effect.forEach([0, 1], () =>
+        Effect.gen(function* () {
+          const held = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          const fiber = yield* sql
+            .withTransaction(
+              sql`SELECT value FROM counters WHERE id = 1`.pipe(
+                Effect.andThen(Deferred.succeed(held, undefined)),
+                Effect.andThen(Deferred.await(release)),
+              ),
+            )
+            .pipe(SqliteClient.readOnly, Effect.forkChild);
+          yield* Deferred.await(held);
+          return { fiber, release };
+        }),
+      );
+
+      // A third and fourth read must wait for one of the 2 reader slots rather than spawning more workers.
+      const queued = yield* Effect.forEach([0, 1], () =>
+        sql<{ readonly value: number }>`SELECT value FROM counters WHERE id = 1`.pipe(
+          SqliteClient.readOnly,
+          (effect) => Effect.forkChild(effect, { startImmediately: true }),
+        ),
+      );
+      yield* eventLoopTurn;
+      assert.equal(startedWorkers.length - startedBefore, 2);
+
+      for (const { fiber, release } of holders) {
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(fiber);
+      }
+      for (const fiber of queued) {
+        assert.deepEqual(yield* Fiber.join(fiber), [{ value: 0 }]);
+      }
+      assert.equal(startedWorkers.length - startedBefore, 2);
+    }).pipe(
+      Effect.provide(SqliteClient.layer({ filename, readerWorker: true, readerPoolSize: 2 })),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("clamps readerPoolSize to [1, 4]", () =>
+  Effect.gen(function* () {
+    const { filename } = yield* makeTempDatabase;
+
+    // Lower bound: readerPoolSize 0 clamps to 1 worker.
+    const minStartedBefore = startedWorkers.length;
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const held = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const holder = yield* sql
+        .withTransaction(
+          sql`SELECT value FROM counters WHERE id = 1`.pipe(
+            Effect.andThen(Deferred.succeed(held, undefined)),
+            Effect.andThen(Deferred.await(release)),
+          ),
+        )
+        .pipe(SqliteClient.readOnly, Effect.forkChild);
+      yield* Deferred.await(held);
+
+      const queued = yield* Effect.forEach([0, 1, 2], () =>
+        sql<{ readonly value: number }>`SELECT value FROM counters WHERE id = 1`.pipe(
+          SqliteClient.readOnly,
+          (effect) => Effect.forkChild(effect, { startImmediately: true }),
+        ),
+      );
+      yield* eventLoopTurn;
+      assert.equal(startedWorkers.length - minStartedBefore, 1);
+
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(holder);
+      for (const fiber of queued) {
+        assert.deepEqual(yield* Fiber.join(fiber), [{ value: 0 }]);
+      }
+    }).pipe(
+      Effect.provide(SqliteClient.layer({ filename, readerWorker: true, readerPoolSize: 0 })),
+    );
+
+    // Upper bound: readerPoolSize 10 clamps to 4 workers.
+    const maxStartedBefore = startedWorkers.length;
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const holders = yield* Effect.forEach([0, 1, 2, 3], () =>
+        Effect.gen(function* () {
+          const held = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          const fiber = yield* sql
+            .withTransaction(
+              sql`SELECT value FROM counters WHERE id = 1`.pipe(
+                Effect.andThen(Deferred.succeed(held, undefined)),
+                Effect.andThen(Deferred.await(release)),
+              ),
+            )
+            .pipe(SqliteClient.readOnly, Effect.forkChild);
+          yield* Deferred.await(held);
+          return { fiber, release };
+        }),
+      );
+      const queued = yield* sql<{ readonly value: number }>`
+        SELECT value FROM counters WHERE id = 1
+      `.pipe(SqliteClient.readOnly, (effect) =>
+        Effect.forkChild(effect, { startImmediately: true }),
+      );
+      yield* eventLoopTurn;
+      assert.equal(startedWorkers.length - maxStartedBefore, 4);
+
+      for (const { fiber, release } of holders) {
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(fiber);
+      }
+      assert.deepEqual(yield* Fiber.join(queued), [{ value: 0 }]);
+    }).pipe(
+      Effect.provide(SqliteClient.layer({ filename, readerWorker: true, readerPoolSize: 10 })),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);

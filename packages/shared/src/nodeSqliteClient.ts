@@ -35,8 +35,12 @@ export interface SqliteClientConfig {
   readonly spanAttributes?: Record<string, unknown> | undefined;
   /** Ignored for in-memory databases, which cannot share a second connection. */
   readonly readerWorker?: boolean | undefined;
+  /** Maximum number of concurrent reader workers when `readerWorker` is enabled (clamped to 1..4). */
+  readonly readerPoolSize?: number | undefined;
   /** Runs the writer and WAL checkpoints off the event loop. Ignored for in-memory databases. */
   readonly writerWorker?: boolean | undefined;
+  /** Spawns a separate checkpoint worker isolate when `writerWorker` is enabled. Defaults to `true`. */
+  readonly checkpointWorker?: boolean | undefined;
 }
 
 // SqlClient masks transaction acquisition, so readOnly carries the caller's interruption policy.
@@ -781,6 +785,67 @@ const startCheckpointWorker = Effect.fnUntraced(function* (filename: string) {
   };
 });
 
+// Debounced idle PASSIVE checkpoint on the writer connection when the dedicated checkpoint worker is disabled.
+const startInlineCheckpointer = Effect.fnUntraced(function* (options: {
+  readonly semaphore: Semaphore.Semaphore;
+  readonly connection: Connection;
+}) {
+  const runFork = Effect.runForkWith(yield* Effect.context<never>());
+  let closed = false;
+  let checkpointing = false;
+  let pendingFiber: Fiber.Fiber<void, never> | undefined;
+
+  yield* Effect.addFinalizer(() =>
+    Effect.suspend(() => {
+      closed = true;
+      const fiber = pendingFiber;
+      pendingFiber = undefined;
+      return fiber === undefined ? Effect.void : Fiber.interrupt(fiber);
+    }),
+  );
+
+  return () => {
+    if (closed || checkpointing) return;
+    const previous = pendingFiber;
+    let current: Fiber.Fiber<void, never> | undefined;
+    current = runFork(
+      Effect.gen(function* () {
+        if (previous !== undefined) yield* Fiber.interrupt(previous);
+        yield* Effect.sleep(Duration.millis(CHECKPOINT_IDLE_MS));
+        if (closed || checkpointing) return;
+        checkpointing = true;
+        yield* options.semaphore
+          .withPermits(1)(
+            Effect.suspend(() =>
+              closed
+                ? Effect.void
+                : options.connection.executeUnprepared(
+                    "PRAGMA wal_checkpoint(PASSIVE)",
+                    [],
+                    undefined,
+                  ),
+            ),
+          )
+          .pipe(
+            Effect.ignore,
+            Effect.ensuring(
+              Effect.sync(() => {
+                checkpointing = false;
+              }),
+            ),
+          );
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (pendingFiber === current) pendingFiber = undefined;
+          }),
+        ),
+      ),
+    );
+    pendingFiber = current;
+  };
+});
+
 const make = Effect.fn("makeWithDatabase")(function* (
   options: SqliteClientConfig,
 ): Effect.fn.Return<Client.SqlClient, SqlError, Scope.Scope | Reactivity.Reactivity> {
@@ -941,19 +1006,30 @@ const make = Effect.fn("makeWithDatabase")(function* (
   const opened = yield* writerConnection;
   // Started after the writer, so it stops first and the writer's close can checkpoint.
   if (writerWorker && options.readonly !== true) {
-    checkpointAfterWrite = yield* startCheckpointWorker(options.filename);
-    if (checkpointAfterWrite !== undefined) {
-      yield* opened.executeUnprepared(
-        `PRAGMA wal_autocheckpoint = ${WRITER_BACKSTOP_FRAMES}`,
-        [],
-        undefined,
-      );
+    if (options.checkpointWorker !== false) {
+      checkpointAfterWrite = yield* startCheckpointWorker(options.filename);
+      if (checkpointAfterWrite !== undefined) {
+        yield* opened.executeUnprepared(
+          `PRAGMA wal_autocheckpoint = ${WRITER_BACKSTOP_FRAMES}`,
+          [],
+          undefined,
+        );
+      }
+    } else {
+      checkpointAfterWrite = yield* startInlineCheckpointer({
+        semaphore,
+        connection: opened,
+      });
     }
   }
+  const readerPoolSize = Math.max(
+    1,
+    Math.min(4, Math.floor(options.readerPoolSize ?? READER_POOL_SIZE)),
+  );
   const readerPool = { unavailable: false };
   const readers =
     options.readerWorker && isFileDatabase
-      ? yield* Effect.forEach(Array.from({ length: READER_POOL_SIZE }), () =>
+      ? yield* Effect.forEach(Array.from({ length: readerPoolSize }), () =>
           Effect.map(
             Effect.all([makeReader(options.filename, readerPool), Semaphore.make(1)]),
             ([acquire, lock]) => ({

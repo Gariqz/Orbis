@@ -32,7 +32,6 @@ import {
   offerCliInstall,
 } from "./cli/install.ts";
 import { uninstallCommand } from "./cli/uninstall.ts";
-import { runServiceLauncherCli } from "./cli/serviceLauncher.ts";
 import { speechWorkerCommand } from "./cli/speechWorker.ts";
 import { claudeHistoryCommand } from "./cli/claudeHistory.ts";
 import { sshHelperCommand } from "./cli/sshHelper.ts";
@@ -107,7 +106,13 @@ export const makeCli = ({ cloudEnabled = hasCloudPublicConfig } = {}) =>
       Command.make("__service-launcher").pipe(
         Command.unlisted,
         // The launcher owns shutdown until its child exits; `runMain` would interrupt that shutdown.
-        Command.withHandler(() => Effect.sync(() => void runServiceLauncherCli())),
+        Command.withHandler(() =>
+          Effect.promise(() => import("./cli/serviceLauncher.ts")).pipe(
+            Effect.flatMap(({ runServiceLauncherCli }) =>
+              Effect.sync(() => void runServiceLauncherCli()),
+            ),
+          ),
+        ),
       ),
       claudeHistoryCommand,
       speechWorkerCommand,

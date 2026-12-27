@@ -51,6 +51,8 @@ const TAURI_BRIDGE_SCRIPT: &str = include_str!("../bridge/tauriBridge.js");
 const WINDOW_HIDDEN_SCRIPT: &str = "window.dispatchEvent(new CustomEvent('orbis:window-hidden'))";
 const WINDOW_SHOWN_SCRIPT: &str = "window.dispatchEvent(new CustomEvent('orbis:window-shown'))";
 const OPEN_UPDATE_MODAL_EVENT: &str = "orbis:open-update-modal";
+const QUICK_COMMAND_SHORTCUT: &str = "CmdOrCtrl+Shift+Space";
+const QUICK_COMMAND_EVENT: &str = "orbis:quick-command";
 pub const VOICE_HUD_WINDOW_LABEL: &str = "orbis-hud";
 pub const VOICE_HUD_STATE_EVENT: &str = "orbis:voice-hud-state";
 const VOICE_HUD_WIDTH: f64 = 380.0;
@@ -903,6 +905,35 @@ pub fn reveal_main_window(app: &AppHandle) {
 
 pub fn reveal_main_window_to_route(app: &AppHandle, route: &str) {
     reveal_main_window_to(app, Some(route));
+}
+
+pub fn register_quick_command_shortcut(app: &AppHandle) {
+    use tauri_plugin_global_shortcut::{GlobalShortcut, ShortcutState};
+
+    let Some(gs) = app.try_state::<GlobalShortcut<Wry>>() else {
+        eprintln!("[orbis-quick-command] Warning: global shortcut service unavailable.");
+        return;
+    };
+    if gs.is_registered(QUICK_COMMAND_SHORTCUT) {
+        return;
+    }
+    if let Err(err) = gs.on_shortcut(QUICK_COMMAND_SHORTCUT, move |app_handle, _shortcut, event| {
+        if event.state == ShortcutState::Pressed {
+            let handle = app_handle.clone();
+            let _ = app_handle.run_on_main_thread(move || {
+                reveal_main_window(&handle);
+                if let Some(window) = handle.get_webview_window("main") {
+                    let _ = window.emit(QUICK_COMMAND_EVENT, ());
+                } else {
+                    let _ = handle.emit(QUICK_COMMAND_EVENT, ());
+                }
+            });
+        }
+    }) {
+        eprintln!(
+            "[orbis-quick-command] Warning: could not register global shortcut {QUICK_COMMAND_SHORTCUT}: {err}"
+        );
+    }
 }
 
 fn reveal_main_window_to(app: &AppHandle, route: Option<&str>) {
@@ -1845,6 +1876,9 @@ pub fn run() {
                 &app_version,
                 detect_arch(),
             );
+            if let Some(saved_channel) = updater::read_persisted_update_channel(&state_dir) {
+                updater_runtime.set_channel_preference(&saved_channel);
+            }
             updater_runtime.set_skip_snooze_preferences(
                 desktop_settings.skipped_update_version.clone(),
                 desktop_settings.snoozed_update_until.clone(),
@@ -1915,6 +1949,7 @@ pub fn run() {
                     voice.initialize(&handle_for_voice);
                 }
                 os_control::register_kill_switch(&handle_for_voice);
+                register_quick_command_shortcut(&handle_for_voice);
             });
 
             #[cfg(unix)]
@@ -2041,6 +2076,7 @@ pub fn run() {
             commands::cancel_preview_element_pick,
             commands::submit_preview_element_pick,
             commands::get_update_state,
+            commands::set_update_channel,
             commands::check_for_update,
             commands::download_update,
             commands::install_update,

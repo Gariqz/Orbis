@@ -15,3 +15,20 @@
 !macro NSIS_HOOK_PREUNINSTALL
   !insertmacro ORBIS_STOP_INSTDIR_PROCESSES
 !macroend
+
+!macro NSIS_HOOK_POSTINSTALL
+  WriteRegStr HKCU "Software\Classes\orbis" "" "URL:Orbis Protocol"
+  WriteRegStr HKCU "Software\Classes\orbis" "URL Protocol" ""
+  WriteRegStr HKCU "Software\Classes\orbis\DefaultIcon" "" "$INSTDIR\t3-code-tauri.exe,0"
+  WriteRegStr HKCU "Software\Classes\orbis\shell\open\command" "" '"$INSTDIR\t3-code-tauri.exe" "%1"'
+
+  WriteRegStr HKCU "Software\Classes\t3code" "" "URL:T3 Code Protocol"
+  WriteRegStr HKCU "Software\Classes\t3code" "URL Protocol" ""
+  WriteRegStr HKCU "Software\Classes\t3code\DefaultIcon" "" "$INSTDIR\t3-code-tauri.exe,0"
+  WriteRegStr HKCU "Software\Classes\t3code\shell\open\command" "" '"$INSTDIR\t3-code-tauri.exe" "%1"'
+!macroend
+
+!macro NSIS_HOOK_POSTUNINSTALL
+  DeleteRegKey HKCU "Software\Classes\orbis"
+  DeleteRegKey HKCU "Software\Classes\t3code"
+!macroend

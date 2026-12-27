@@ -3190,7 +3190,7 @@ it.each(["epub", "odt", "ipynb", "html", "encoded-html", "wrapped-jpeg-html", "u
 );
 
 it.each([
-  ["standardFontDataUrl", "FoxitSerif.pfb", "standard_fonts"],
+  ["standardFontDataUrl", "LiberationSans-Regular.ttf", "standard_fonts"],
   ["cMapUrl", "78-EUC-H.bcmap", "cmaps"],
   ["wasmUrl", "openjpeg.wasm", "wasm"],
 ])("validates PDF %s assets before decoding", async (kind, filename, directory) => {

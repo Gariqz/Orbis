@@ -22,6 +22,10 @@ export function resolveReaderWorkerEnabled(env: NodeJS.ProcessEnv = process.env)
   return value !== "0" && value !== "false";
 }
 
+function resolveCheckpointWorkerEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.ORBIS_SQLITE_CHECKPOINT_WORKER === "1";
+}
+
 export class ServerOwnsDatabaseError extends Schema.TaggedError<ServerOwnsDatabaseError>()(
   "ServerOwnsDatabaseError",
   { stateDir: Schema.String },
@@ -114,9 +118,12 @@ const makeLayerSetup = <E, R>(migrate: Effect.Effect<unknown, E, R>, dbPath = ":
       }
       yield* migrate;
       // Collecting stats scans every page, and stale small-table stats cause scans after growth; use indexes by default.
-      // Connections cache stats; reload after deleting them.
+      // Connections cache stats; reload after deleting them, skipping warm boots without migrations or stale stats.
       const statTables = yield* sql`SELECT 1 FROM sqlite_schema WHERE name = 'sqlite_stat1'`;
-      if (statTables.length > 0) {
+      if (
+        statTables.length > 0 &&
+        (shouldBackupAndVerify || (yield* sql`SELECT 1 FROM sqlite_stat1 LIMIT 1`).length > 0)
+      ) {
         yield* sql`DELETE FROM sqlite_stat1;`;
         yield* sql`ANALYZE sqlite_schema;`;
       }
@@ -152,6 +159,7 @@ const makeLayerFromPath = <E, R>(makeSetup: (dbPath: string) => Layer.Layer<neve
         readerWorker: resolveReaderWorkerEnabled(),
         // A slow disk then delays writes instead of freezing every client.
         writerWorker: true,
+        checkpointWorker: resolveCheckpointWorkerEnabled(),
         spanAttributes: {
           "db.name": path.basename(dbPath),
           "service.name": "t3code-server",

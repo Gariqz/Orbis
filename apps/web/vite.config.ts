@@ -1,4 +1,5 @@
 import * as NodeZlib from "node:zlib";
+import * as NodeURL from "node:url";
 
 import { vite as gtCompiler } from "@generaltranslation/compiler";
 import react from "@vitejs/plugin-react";
@@ -221,6 +222,45 @@ function devCompressionPlugin(): Plugin {
   };
 }
 
+function disableShikiPlugin(): Plugin {
+  const stubId = NodeURL.fileURLToPath(new URL("./src/lib/shikiDisabledStub.ts", import.meta.url));
+  return {
+    name: "t3code:disable-shiki",
+    apply: "build",
+    enforce: "pre",
+    resolveId(source, importer) {
+      const cleanSource = source.split("?")[0] ?? source;
+      if (
+        cleanSource === "shiki" ||
+        cleanSource.startsWith("shiki/") ||
+        cleanSource.startsWith("@shikijs/") ||
+        /(?:^|[\\/])@pierre[\\/]diffs[\\/]dist[\\/]highlighter[\\/]backends[\\/]shiki\.js$/.test(
+          cleanSource,
+        ) ||
+        /(?:^|[\\/])@pierre[\\/]diffs[\\/]dist[\\/]worker[\\/]shiki-[^\\/]+\.js$/.test(cleanSource)
+      ) {
+        return stubId;
+      }
+      if (importer) {
+        const normalizedImporter = importer.replaceAll("\\", "/");
+        if (
+          normalizedImporter.includes("/@pierre/diffs/dist/highlighter/") &&
+          (cleanSource === "./backends/shiki.js" || cleanSource === "../backends/shiki.js")
+        ) {
+          return stubId;
+        }
+        if (
+          normalizedImporter.includes("/@pierre/diffs/dist/worker/") &&
+          /^\.\/shiki-[^/\\]+\.js$/.test(cleanSource)
+        ) {
+          return stubId;
+        }
+      }
+      return null;
+    },
+  };
+}
+
 // A static import cycle between chunks can run a chunk before the values it imports exist,
 // which blanks the app at boot. Fail the build instead of shipping it.
 function chunkCycleGuardPlugin(): Plugin {
@@ -296,6 +336,7 @@ export default defineConfig(({ command, mode }) => {
     (command === "build" && !builtDev
       ? resolveTaggedSourceVersion(`${import.meta.dirname}/../..`, pkg.version)
       : pkg.version);
+  const disableShiki = mode !== "test";
   return {
     run: {
       tasks: {
@@ -311,6 +352,7 @@ export default defineConfig(({ command, mode }) => {
       bootstrapTitlePlugin(),
       devCompressionPlugin(),
       chunkCycleGuardPlugin(),
+      disableShiki ? disableShikiPlugin() : undefined,
       builtDev
         ? undefined
         : thirdPartyLicensesPlugin({
@@ -435,7 +477,10 @@ export default defineConfig(({ command, mode }) => {
         },
       },
     },
-    worker: { format: "es" },
+    worker: {
+      format: "es",
+      plugins: () => (disableShiki ? [disableShikiPlugin()] : []),
+    },
     test: {
       projects: [
         ...(namesUnitTest === false ? [] : [defineProject(unitTestProject)]),

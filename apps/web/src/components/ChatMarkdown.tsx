@@ -135,6 +135,7 @@ import { useDiffThemeName } from "../lib/diffRendering";
 import { RenderErrorBoundary } from "./RenderErrorBoundary";
 import { useRenderedAppearance } from "../hooks/useTheme";
 import { useClientSettings } from "../hooks/useSettings";
+import { useStableCallback } from "../hooks/useStableCallback";
 import { chatMarkdownClipboardPayload } from "../markdown-clipboard";
 import {
   isLocalEditorFileHref,
@@ -293,6 +294,7 @@ export interface ChatMarkdownContextReference {
 
 const EMPTY_MARKDOWN_SKILLS: ReadonlyArray<ServerProviderSkill> = [];
 const NO_EXTENSIONS: MarkdownExtensions = {};
+const MAX_SHOWN_STREAMING_IDS = 2_000;
 const shownStreamingIds = new Set<string>();
 
 const ARTIFACT_TEMPLATE_ICON_BY_KIND = {
@@ -630,9 +632,29 @@ function useChatMarkdownState(
   } | null>(null);
   const localMediaPreview = localMedia?.scope === mediaScopeKey ? localMedia.preview : null;
   const closeLocalMediaPreview = () => setLocalMedia(null);
-  const expandMedia =
-    onImageExpand ??
-    ((preview: ExpandedImagePreview) => setLocalMedia({ scope: mediaScopeKey, preview }));
+  const expandMedia = useStableCallback((preview: ExpandedImagePreview) => {
+    if (onImageExpand) {
+      onImageExpand(preview);
+      return;
+    }
+    setLocalMedia({ scope: mediaScopeKey, preview });
+  });
+  const readAgentDirectories = useStableCallback(() => agentDirectories?.() ?? []);
+  const stableAgentDirectories = agentDirectories ? readAgentDirectories : undefined;
+  const handleTaskListChange = useStableCallback(
+    (input: { markerOffset: number; checked: boolean }) => {
+      onTaskListChange?.(input);
+    },
+  );
+  const stableOnTaskListChange = onTaskListChange ? handleTaskListChange : undefined;
+  const handleUseArtifactTemplate = useStableCallback((template: CodexArtifactTemplate) => {
+    onUseArtifactTemplate?.(template);
+  });
+  const stableOnUseArtifactTemplate = onUseArtifactTemplate ? handleUseArtifactTemplate : undefined;
+  const handleRunShellCommand = useStableCallback((command: string) => {
+    onRunShellCommand?.(command);
+  });
+  const stableOnRunShellCommand = onRunShellCommand ? handleRunShellCommand : undefined;
   const [mediaScope, setMediaScope] = useState(mediaScopeKey);
   if (mediaScope !== mediaScopeKey) {
     setMediaScope(mediaScopeKey);
@@ -943,7 +965,7 @@ function useChatMarkdownState(
         ? [project.workspaceRoot]
         : [],
     );
-    const agentRoots = (agentDirectories?.() ?? []).filter((root) => root !== cwd);
+    const agentRoots = (stableAgentDirectories?.() ?? []).filter((root) => root !== cwd);
     if (otherRoots.length === 0 && agentRoots.length === 0) return null;
     // Another project's file never replaces a thread-local file the search missed.
     if (basenameLookup) {
@@ -1118,7 +1140,7 @@ function useChatMarkdownState(
   };
 
   const componentState = {
-    agentDirectories,
+    agentDirectories: stableAgentDirectories,
     canOperateHost,
     canOperatePreview,
     cwd,
@@ -1139,9 +1161,9 @@ function useChatMarkdownState(
     previewMarkdownFences,
     linkTargetPreference,
     markdownFileLinkMetaByHref,
-    onTaskListChange,
-    onUseArtifactTemplate,
-    onRunShellCommand,
+    onTaskListChange: stableOnTaskListChange,
+    onUseArtifactTemplate: stableOnUseArtifactTemplate,
+    onRunShellCommand: stableOnRunShellCommand,
     openChangeRequestLink,
     startDeferredLinkOpen,
     openIssueLink,
@@ -2215,7 +2237,13 @@ function ChatMarkdown({
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Records the reply outside React so the next mount after a thread switch or virtualized scroll knows it was shown.
   useEffect(() => {
-    if (isStreaming && streamingId !== undefined) shownStreamingIds.add(streamingId);
+    if (isStreaming && streamingId !== undefined) {
+      shownStreamingIds.add(streamingId);
+      if (shownStreamingIds.size > MAX_SHOWN_STREAMING_IDS) {
+        const oldest = shownStreamingIds.values().next().value;
+        if (oldest !== undefined) shownStreamingIds.delete(oldest);
+      }
+    }
   }, [isStreaming, streamingId]);
   // Streaming re-renders only the last block; offsets for task edits, and extensions that read
   // the whole message, need the whole text.

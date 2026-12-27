@@ -1,15 +1,20 @@
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use base64::Engine;
+use hmac::{Hmac, Mac};
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 const GITHUB_LATEST_RELEASE_URL: &str = "https://api.github.com/repos/Gariqz/Orbis/releases/latest";
+const GITHUB_RELEASES_LIST_URL: &str = "https://api.github.com/repos/Gariqz/Orbis/releases?per_page=10";
+const UPDATE_CHANNEL_FILENAME: &str = "update-channel.json";
 const RELEASE_CHECK_TIMEOUT: Duration = Duration::from_secs(8);
 const RELEASE_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_RELEASE_NOTE_ITEMS: usize = 20;
@@ -93,6 +98,7 @@ pub enum GitHubReleaseCheckOutcome {
         state: TauriUpdateState,
         asset: Option<ReleaseAssetInfo>,
         checksum_candidates: Vec<ReleaseAssetInfo>,
+        checksum_sig_urls: HashMap<String, String>,
         etag: Option<String>,
     },
 }
@@ -120,6 +126,7 @@ pub struct TauriUpdaterRuntime {
     pub available_checksum_url: Option<String>,
     pub available_checksum_name: Option<String>,
     pub available_checksum_urls: Vec<String>,
+    pub available_checksum_sig_urls: HashMap<String, String>,
     pub downloaded_path: Option<PathBuf>,
     pub cached_etag: Option<String>,
     pre_check_state: Option<TauriUpdateState>,
@@ -134,10 +141,26 @@ impl TauriUpdaterRuntime {
             available_checksum_url: None,
             available_checksum_name: None,
             available_checksum_urls: Vec::new(),
+            available_checksum_sig_urls: HashMap::new(),
             downloaded_path: None,
             cached_etag: None,
             pre_check_state: None,
         }
+    }
+
+    pub fn set_channel_preference(&mut self, channel: &str) {
+        if let Ok(normalized) = normalize_update_channel(channel) {
+            self.state.channel = normalized.to_string();
+        }
+    }
+
+    pub fn set_channel(&mut self, channel: &str) -> Result<TauriUpdateState, String> {
+        let normalized = normalize_update_channel(channel)?;
+        if self.state.channel != normalized {
+            self.state.channel = normalized.to_string();
+            self.cached_etag = None;
+        }
+        Ok(self.state.clone())
     }
 
     pub fn set_skip_snooze_preferences(
@@ -237,24 +260,46 @@ impl TauriUpdaterRuntime {
                 state,
                 asset,
                 checksum_candidates,
+                checksum_sig_urls,
                 etag,
             } => {
                 self.pre_check_state = None;
                 if state.status != "error" {
                     self.cached_etag = etag;
                 }
-                self.apply_check_result_with_checksums(state, asset, checksum_candidates)
+                self.apply_check_result_with_checksums_and_sigs(
+                    state,
+                    asset,
+                    checksum_candidates,
+                    checksum_sig_urls,
+                )
             }
         }
     }
 
     pub fn apply_check_result_with_checksums(
         &mut self,
-        mut next_state: TauriUpdateState,
+        next_state: TauriUpdateState,
         asset: Option<ReleaseAssetInfo>,
         checksum_candidates: Vec<ReleaseAssetInfo>,
     ) -> TauriUpdateState {
+        self.apply_check_result_with_checksums_and_sigs(
+            next_state,
+            asset,
+            checksum_candidates,
+            HashMap::new(),
+        )
+    }
+
+    pub fn apply_check_result_with_checksums_and_sigs(
+        &mut self,
+        mut next_state: TauriUpdateState,
+        asset: Option<ReleaseAssetInfo>,
+        checksum_candidates: Vec<ReleaseAssetInfo>,
+        checksum_sig_urls: HashMap<String, String>,
+    ) -> TauriUpdateState {
         self.pre_check_state = None;
+        next_state.channel = self.state.channel.clone();
         if next_state.skipped_version.is_none() {
             next_state.skipped_version = self.state.skipped_version.clone();
         }
@@ -294,6 +339,7 @@ impl TauriUpdaterRuntime {
             self.available_checksum_url = urls.first().cloned();
             self.available_checksum_name = primary_name;
             self.available_checksum_urls = urls;
+            self.available_checksum_sig_urls = checksum_sig_urls;
 
             if same_downloaded {
                 self.state.available_version = next_state.available_version;
@@ -323,6 +369,7 @@ impl TauriUpdaterRuntime {
                 self.available_checksum_url = None;
                 self.available_checksum_name = None;
                 self.available_checksum_urls.clear();
+                self.available_checksum_sig_urls.clear();
                 self.downloaded_path = None;
             }
         }
@@ -522,6 +569,42 @@ impl TauriUpdateState {
     }
 }
 
+pub fn normalize_update_channel(raw: &str) -> Result<&'static str, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "stable" => Ok("stable"),
+        "beta" => Ok("beta"),
+        other => Err(format!(
+            "Invalid update channel '{other}'; expected 'stable' or 'beta'"
+        )),
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct PersistedUpdateChannelDoc {
+    channel: String,
+}
+
+pub fn read_persisted_update_channel(state_dir: &Path) -> Option<String> {
+    let path = state_dir.join(UPDATE_CHANNEL_FILENAME);
+    let raw = std::fs::read_to_string(path).ok()?;
+    if let Ok(doc) = serde_json::from_str::<PersistedUpdateChannelDoc>(&raw)
+        && let Ok(valid) = normalize_update_channel(&doc.channel)
+    {
+        return Some(valid.to_string());
+    }
+    normalize_update_channel(&raw).ok().map(str::to_string)
+}
+
+pub fn write_persisted_update_channel(state_dir: &Path, channel: &str) -> Result<(), String> {
+    let normalized = normalize_update_channel(channel)?;
+    let path = state_dir.join(UPDATE_CHANNEL_FILENAME);
+    let serialized = serde_json::to_string_pretty(&PersistedUpdateChannelDoc {
+        channel: normalized.to_string(),
+    })
+    .map_err(|err| format!("Failed to serialize update channel: {err}"))?;
+    crate::settings::atomic_write_string(&path, &format!("{serialized}\n"))
+}
+
 pub fn normalize_version(raw: &str) -> String {
     raw.trim()
         .strip_prefix('v')
@@ -574,42 +657,64 @@ pub fn sanitize_asset_filename(raw: &str) -> Option<String> {
     Some(trimmed.to_string())
 }
 
-pub fn validate_download_url(raw: &str) -> Result<reqwest::Url, String> {
+fn parse_https_url_with_allowed_hosts(
+    raw: &str,
+    label: &str,
+    allowed_hosts: &[&str],
+) -> Result<reqwest::Url, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return Err("Download URL cannot be empty".to_string());
+        return Err(format!("{label} cannot be empty"));
     }
 
-    let parsed =
-        reqwest::Url::parse(trimmed).map_err(|err| format!("Invalid download URL: {err}"))?;
+    let parsed = reqwest::Url::parse(trimmed).map_err(|err| format!("Invalid {label}: {err}"))?;
     if parsed.scheme() != "https" {
         return Err(format!(
-            "Unsupported download URL scheme '{}'; only https is allowed",
+            "Unsupported {label} scheme '{}'; only https is allowed",
             parsed.scheme()
         ));
     }
 
     if !parsed.username().is_empty() || parsed.password().is_some() {
-        return Err("Download URL must not contain embedded credentials".to_string());
+        return Err(format!("{label} must not contain embedded credentials"));
     }
 
     let host = parsed
         .host_str()
         .map(str::to_ascii_lowercase)
         .filter(|h| !h.is_empty() && !h.ends_with('.'))
-        .ok_or_else(|| "Download URL is missing a valid host".to_string())?;
+        .ok_or_else(|| format!("{label} is missing a valid host"))?;
 
-    let is_allowed_host = host == "github.com"
-        || host == "objects.githubusercontent.com"
-        || host == "release-assets.githubusercontent.com"
-        || (host.ends_with(".githubusercontent.com")
-            && host.len() > ".githubusercontent.com".len());
-
-    if !is_allowed_host {
-        return Err(format!("Untrusted update download host '{host}'"));
+    if !allowed_hosts.iter().any(|allowed| host == *allowed) {
+        return Err(format!("Untrusted update host '{host}'"));
     }
 
     Ok(parsed)
+}
+
+pub fn validate_manifest_url(raw: &str) -> Result<reqwest::Url, String> {
+    parse_https_url_with_allowed_hosts(
+        raw,
+        "Manifest URL",
+        &[
+            "api.github.com",
+            "github.com",
+            "objects.githubusercontent.com",
+            "release-assets.githubusercontent.com",
+        ],
+    )
+}
+
+pub fn validate_download_url(raw: &str) -> Result<reqwest::Url, String> {
+    parse_https_url_with_allowed_hosts(
+        raw,
+        "Download URL",
+        &[
+            "github.com",
+            "objects.githubusercontent.com",
+            "release-assets.githubusercontent.com",
+        ],
+    )
 }
 
 pub fn select_release_asset(
@@ -828,6 +933,244 @@ pub fn select_checksum_asset(
     select_checksum_candidates(assets, os, arch, installer_name)
         .into_iter()
         .next()
+}
+
+pub fn select_checksum_signature_urls(
+    assets: &[ReleaseAssetInfo],
+    checksum_candidates: &[ReleaseAssetInfo],
+) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    for checksum_asset in checksum_candidates {
+        let checksum_url = checksum_asset.browser_download_url.trim();
+        let expected_sig_name = format!("{}.sig", checksum_asset.name.trim());
+        if checksum_url.is_empty() || expected_sig_name == ".sig" {
+            continue;
+        }
+        if let Some(sig_asset) = assets.iter().find(|asset| {
+            let trimmed_name = asset.name.trim();
+            !asset.browser_download_url.trim().is_empty()
+                && trimmed_name.eq_ignore_ascii_case(&expected_sig_name)
+        }) {
+            map.insert(
+                checksum_url.to_string(),
+                sig_asset.browser_download_url.trim().to_string(),
+            );
+        }
+    }
+    map
+}
+
+pub fn configured_updater_signing_pubkey() -> Option<String> {
+    option_env!("ORBIS_UPDATER_SIGNING_PUBKEY")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            std::env::var("ORBIS_UPDATER_SIGNING_PUBKEY")
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        })
+}
+
+fn decode_signature_bytes(raw: &[u8]) -> Result<Vec<u8>, String> {
+    if raw.is_empty() {
+        return Err("SHA256SUMS.txt.sig signature is empty".to_string());
+    }
+    if let Ok(as_str) = std::str::from_utf8(raw) {
+        let trimmed = as_str.trim();
+        if trimmed.is_empty() {
+            return Err("SHA256SUMS.txt.sig signature is empty".to_string());
+        }
+        if let Ok(hex_bytes) = hex::decode(trimmed)
+            && !hex_bytes.is_empty()
+        {
+            return Ok(hex_bytes);
+        }
+        if let Ok(b64_bytes) = base64::engine::general_purpose::STANDARD.decode(trimmed)
+            && !b64_bytes.is_empty()
+        {
+            return Ok(b64_bytes);
+        }
+    }
+    Ok(raw.to_vec())
+}
+
+fn write_temp_verify_file(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    let path = dir.join(name);
+    let mut file = {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&path)
+        }
+        #[cfg(not(unix))]
+        {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+        }
+    }
+    .map_err(|err| format!("Failed to stage signature verification file: {err}"))?;
+    file.write_all(bytes)
+        .map_err(|err| format!("Failed to write signature verification file: {err}"))?;
+    file.flush()
+        .map_err(|err| format!("Failed to flush signature verification file: {err}"))?;
+    Ok(path)
+}
+
+/// Verifies a detached signature over `SHA256SUMS.txt` using the configured
+/// `ORBIS_UPDATER_SIGNING_PUBKEY`. Supports:
+/// - `hmac-sha256:<hex_or_base64_key>` via built-in `hmac` + `sha2` crates
+/// - PEM public keys (`-----BEGIN PUBLIC KEY-----` or `openssl:<pem>`) via external `openssl`
+/// - Minisign public keys (`untrusted comment:` / `RW...` or `minisign:<key>`) via external `minisign`
+///
+/// Never silently accepts missing tools, invalid keys, or bad signatures.
+pub fn verify_detached_checksum_signature(
+    checksums_bytes: &[u8],
+    signature_bytes: &[u8],
+    pubkey_spec: &str,
+) -> Result<(), String> {
+    let trimmed_key = pubkey_spec.trim();
+    if trimmed_key.is_empty() {
+        return Err("ORBIS_UPDATER_SIGNING_PUBKEY is empty".to_string());
+    }
+    if signature_bytes.is_empty() {
+        return Err("Detached signature SHA256SUMS.txt.sig is empty".to_string());
+    }
+
+    if let Some(hmac_key_spec) = trimmed_key.strip_prefix("hmac-sha256:") {
+        let key_str = hmac_key_spec.trim();
+        let key_bytes = hex::decode(key_str)
+            .ok()
+            .filter(|b| !b.is_empty())
+            .or_else(|| {
+                base64::engine::general_purpose::STANDARD
+                    .decode(key_str)
+                    .ok()
+                    .filter(|b| !b.is_empty())
+            })
+            .ok_or_else(|| {
+                "ORBIS_UPDATER_SIGNING_PUBKEY hmac-sha256 key must be valid hex or base64"
+                    .to_string()
+            })?;
+        let sig_raw = decode_signature_bytes(signature_bytes)?;
+        let mut mac = <Hmac<Sha256>>::new_from_slice(&key_bytes)
+            .map_err(|err| format!("Invalid updater HMAC signing key: {err}"))?;
+        mac.update(checksums_bytes);
+        return mac
+            .verify_slice(&sig_raw)
+            .map_err(|_| "SHA256SUMS.txt.sig signature verification failed".to_string());
+    }
+
+    let is_pem = trimmed_key.contains("-----BEGIN PUBLIC KEY-----")
+        || trimmed_key.starts_with("openssl:");
+    let is_minisign = trimmed_key.starts_with("minisign:")
+        || trimmed_key.starts_with("untrusted comment:")
+        || (trimmed_key.starts_with("RW") && !trimmed_key.contains('\n'));
+
+    if !is_pem && !is_minisign {
+        return Err("Unsupported ORBIS_UPDATER_SIGNING_PUBKEY format".to_string());
+    }
+
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let temp_dir = std::env::temp_dir().join(format!(
+        "orbis-sig-verify-{}-{nanos}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&temp_dir)
+        .map_err(|err| format!("Failed to create signature verification dir: {err}"))?;
+
+    let result = (|| -> Result<(), String> {
+        let sums_path = write_temp_verify_file(&temp_dir, "SHA256SUMS.txt", checksums_bytes)?;
+        if is_pem {
+            let pem_body = trimmed_key.strip_prefix("openssl:").unwrap_or(trimmed_key).trim();
+            let pem_path = write_temp_verify_file(&temp_dir, "pubkey.pem", pem_body.as_bytes())?;
+            let sig_raw = decode_signature_bytes(signature_bytes)?;
+            let sig_path = write_temp_verify_file(&temp_dir, "SHA256SUMS.txt.sig", &sig_raw)?;
+
+            let pkeyutl = std::process::Command::new("openssl")
+                .args(["pkeyutl", "-verify", "-pubin", "-inkey"])
+                .arg(&pem_path)
+                .arg("-rawin")
+                .arg("-in")
+                .arg(&sums_path)
+                .arg("-sigfile")
+                .arg(&sig_path)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .output();
+            match pkeyutl {
+                Ok(out) if out.status.success() => return Ok(()),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                    return Err(
+                        "openssl is required to verify SHA256SUMS.txt.sig when ORBIS_UPDATER_SIGNING_PUBKEY is set"
+                            .to_string(),
+                    );
+                }
+                Err(err) => return Err(format!("Failed to execute openssl: {err}")),
+                Ok(_) => {}
+            }
+
+            let dgst = std::process::Command::new("openssl")
+                .args(["dgst", "-sha256", "-verify"])
+                .arg(&pem_path)
+                .arg("-signature")
+                .arg(&sig_path)
+                .arg(&sums_path)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .output()
+                .map_err(|err| format!("Failed to execute openssl dgst: {err}"))?;
+            if dgst.status.success() {
+                Ok(())
+            } else {
+                Err("SHA256SUMS.txt.sig openssl signature verification failed".to_string())
+            }
+        } else {
+            let minisign_key = trimmed_key.strip_prefix("minisign:").unwrap_or(trimmed_key).trim();
+            let pub_path =
+                write_temp_verify_file(&temp_dir, "minisign.pub", minisign_key.as_bytes())?;
+            let sig_path =
+                write_temp_verify_file(&temp_dir, "SHA256SUMS.txt.sig", signature_bytes)?;
+            let out = std::process::Command::new("minisign")
+                .arg("-Vm")
+                .arg(&sums_path)
+                .arg("-p")
+                .arg(&pub_path)
+                .arg("-x")
+                .arg(&sig_path)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .output()
+                .map_err(|err| {
+                    if err.kind() == std::io::ErrorKind::NotFound {
+                        "minisign is required to verify SHA256SUMS.txt.sig when ORBIS_UPDATER_SIGNING_PUBKEY is set".to_string()
+                    } else {
+                        format!("Failed to execute minisign: {err}")
+                    }
+                })?;
+            if out.status.success() {
+                Ok(())
+            } else {
+                Err("SHA256SUMS.txt.sig minisign signature verification failed".to_string())
+            }
+        }
+    })();
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    result
 }
 
 fn is_valid_sha256_hex(raw: &str) -> bool {
@@ -1212,6 +1555,7 @@ pub fn parse_github_release_payload_with_candidates(
         arch,
         selected_asset.as_ref().map(|a| a.name.as_str()),
     );
+    let checksum_sig_urls = select_checksum_signature_urls(&assets, &checksum_candidates);
 
     let mut state = TauriUpdateState::initial(current_version, arch);
     state.status = "available".to_string();
@@ -1226,7 +1570,26 @@ pub fn parse_github_release_payload_with_candidates(
     };
     state.checked_at = checked_at;
 
+    let _ = checksum_sig_urls;
     Ok((state, selected_asset, checksum_candidates))
+}
+
+pub fn select_release_for_channel<'a>(releases: &'a [Value], channel: &str) -> Option<&'a Value> {
+    let allow_prerelease = channel.trim().eq_ignore_ascii_case("beta");
+    releases.iter().find(|release| {
+        let is_draft = release
+            .get("draft")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if is_draft {
+            return false;
+        }
+        let is_prerelease = release
+            .get("prerelease")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        allow_prerelease || !is_prerelease
+    })
 }
 
 pub fn extract_etag_header(headers: &reqwest::header::HeaderMap) -> Option<String> {
@@ -1259,6 +1622,7 @@ pub fn resolve_github_check_response(
             state: TauriUpdateState::up_to_date(current_version, arch, Some(timestamp)),
             asset: None,
             checksum_candidates: Vec::new(),
+            checksum_sig_urls: HashMap::new(),
             etag: None,
         };
     }
@@ -1273,6 +1637,7 @@ pub fn resolve_github_check_response(
             ),
             asset: None,
             checksum_candidates: Vec::new(),
+            checksum_sig_urls: HashMap::new(),
             etag: None,
         };
     }
@@ -1287,17 +1652,21 @@ pub fn resolve_github_check_response(
             ),
             asset: None,
             checksum_candidates: Vec::new(),
+            checksum_sig_urls: HashMap::new(),
             etag: None,
         };
     };
 
+    let assets = extract_release_assets(body);
     match parse_github_release_payload_with_candidates(current_version, os, arch, body) {
         Ok((mut state, asset, checksum_candidates)) => {
             state.checked_at = Some(timestamp);
+            let checksum_sig_urls = select_checksum_signature_urls(&assets, &checksum_candidates);
             GitHubReleaseCheckOutcome::Updated {
                 state,
                 asset,
                 checksum_candidates,
+                checksum_sig_urls,
                 etag,
             }
         }
@@ -1305,6 +1674,7 @@ pub fn resolve_github_check_response(
             state: TauriUpdateState::error(current_version, arch, err, Some(timestamp)),
             asset: None,
             checksum_candidates: Vec::new(),
+            checksum_sig_urls: HashMap::new(),
             etag: None,
         },
     }
@@ -1316,11 +1686,47 @@ pub async fn check_github_release_update_with_etag(
     arch: &str,
     cached_etag: Option<&str>,
 ) -> GitHubReleaseCheckOutcome {
+    check_github_release_update_with_etag_for_channel(
+        client,
+        current_version,
+        arch,
+        cached_etag,
+        "stable",
+    )
+    .await
+}
+
+pub async fn check_github_release_update_with_etag_for_channel(
+    client: &reqwest::Client,
+    current_version: &str,
+    arch: &str,
+    cached_etag: Option<&str>,
+    channel: &str,
+) -> GitHubReleaseCheckOutcome {
     let checked_at = now_iso8601();
     let user_agent = format!("Orbis-Desktop/{}", normalize_version(current_version));
+    let is_beta = channel.trim().eq_ignore_ascii_case("beta");
+    let manifest_url_raw = if is_beta {
+        GITHUB_RELEASES_LIST_URL
+    } else {
+        GITHUB_LATEST_RELEASE_URL
+    };
+
+    let validated_manifest_url = match validate_manifest_url(manifest_url_raw) {
+        Ok(url) => url,
+        Err(err) => {
+            return GitHubReleaseCheckOutcome::Updated {
+                state: TauriUpdateState::error(current_version, arch, err, Some(checked_at)),
+                asset: None,
+                checksum_candidates: Vec::new(),
+                checksum_sig_urls: HashMap::new(),
+                etag: None,
+            };
+        }
+    };
 
     let mut request = client
-        .get(GITHUB_LATEST_RELEASE_URL)
+        .get(validated_manifest_url)
         .timeout(RELEASE_CHECK_TIMEOUT)
         .header(reqwest::header::USER_AGENT, user_agent)
         .header(reqwest::header::ACCEPT, "application/vnd.github+json");
@@ -1341,10 +1747,21 @@ pub async fn check_github_release_update_with_etag(
                 ),
                 asset: None,
                 checksum_candidates: Vec::new(),
+                checksum_sig_urls: HashMap::new(),
                 etag: None,
             };
         }
     };
+
+    if let Err(err) = validate_manifest_url(response.url().as_str()) {
+        return GitHubReleaseCheckOutcome::Updated {
+            state: TauriUpdateState::error(current_version, arch, err, Some(checked_at)),
+            asset: None,
+            checksum_candidates: Vec::new(),
+            checksum_sig_urls: HashMap::new(),
+            etag: None,
+        };
+    }
 
     let status = response.status();
     if status == StatusCode::NOT_MODIFIED {
@@ -1376,10 +1793,46 @@ pub async fn check_github_release_update_with_etag(
                 ),
                 asset: None,
                 checksum_candidates: Vec::new(),
+                checksum_sig_urls: HashMap::new(),
                 etag: None,
             };
         }
     };
+
+    if is_beta {
+        let Some(releases) = payload.as_array() else {
+            return GitHubReleaseCheckOutcome::Updated {
+                state: TauriUpdateState::error(
+                    current_version,
+                    arch,
+                    "Invalid update response JSON: expected releases array",
+                    Some(checked_at),
+                ),
+                asset: None,
+                checksum_candidates: Vec::new(),
+                checksum_sig_urls: HashMap::new(),
+                etag: None,
+            };
+        };
+        let Some(selected) = select_release_for_channel(releases, "beta") else {
+            return GitHubReleaseCheckOutcome::Updated {
+                state: TauriUpdateState::up_to_date(current_version, arch, Some(checked_at)),
+                asset: None,
+                checksum_candidates: Vec::new(),
+                checksum_sig_urls: HashMap::new(),
+                etag,
+            };
+        };
+        return resolve_github_check_response(
+            status,
+            etag,
+            Some(selected),
+            current_version,
+            std::env::consts::OS,
+            arch,
+            Some(checked_at),
+        );
+    }
 
     resolve_github_check_response(
         status,
@@ -1412,25 +1865,26 @@ pub async fn check_github_release_update(
     }
 }
 
-async fn fetch_checksum_text(
+async fn fetch_url_bytes_capped(
     client: &reqwest::Client,
-    checksum_url_str: &str,
+    url_str: &str,
     user_agent: &str,
-) -> Result<String, String> {
-    let validated_checksum_url = validate_download_url(checksum_url_str)?;
+    label: &str,
+) -> Result<Vec<u8>, String> {
+    let validated_url = validate_download_url(url_str)?;
 
     let mut response = client
-        .get(validated_checksum_url)
+        .get(validated_url)
         .timeout(RELEASE_CHECK_TIMEOUT)
         .header(reqwest::header::USER_AGENT, user_agent)
         .header(reqwest::header::ACCEPT, "text/plain, application/octet-stream")
         .send()
         .await
-        .map_err(|err| format!("Failed to fetch SHA256SUMS.txt: {err}"))?;
+        .map_err(|err| format!("Failed to fetch {label}: {err}"))?;
 
     if !response.status().is_success() {
         return Err(format!(
-            "Failed to fetch SHA256SUMS.txt (HTTP {})",
+            "Failed to fetch {label} (HTTP {})",
             response.status().as_u16()
         ));
     }
@@ -1440,24 +1894,42 @@ async fn fetch_checksum_text(
     if let Some(len) = response.content_length()
         && len > MAX_CHECKSUM_DOWNLOAD_BYTES
     {
-        return Err("SHA256SUMS.txt exceeds maximum allowed size".to_string());
+        return Err(format!("{label} exceeds maximum allowed size"));
     }
 
     let mut buf = Vec::new();
     while let Some(chunk) = response
         .chunk()
         .await
-        .map_err(|err| format!("Failed reading SHA256SUMS.txt: {err}"))?
+        .map_err(|err| format!("Failed reading {label}: {err}"))?
     {
         if (buf.len() as u64).saturating_add(chunk.len() as u64) > MAX_CHECKSUM_DOWNLOAD_BYTES {
-            return Err("SHA256SUMS.txt exceeds maximum allowed size".to_string());
+            return Err(format!("{label} exceeds maximum allowed size"));
         }
         buf.extend_from_slice(&chunk);
     }
 
+    Ok(buf)
+}
+
+async fn fetch_checksum_text(
+    client: &reqwest::Client,
+    checksum_url_str: &str,
+    user_agent: &str,
+) -> Result<String, String> {
+    let buf = fetch_url_bytes_capped(client, checksum_url_str, user_agent, "SHA256SUMS.txt").await?;
     String::from_utf8(buf).map_err(|err| format!("SHA256SUMS.txt is not valid UTF-8: {err}"))
 }
 
+async fn fetch_signature_bytes(
+    client: &reqwest::Client,
+    sig_url_str: &str,
+    user_agent: &str,
+) -> Result<Vec<u8>, String> {
+    fetch_url_bytes_capped(client, sig_url_str, user_agent, "SHA256SUMS.txt.sig").await
+}
+
+#[allow(dead_code)]
 async fn resolve_expected_sha256_from_candidates_with<F, Fut>(
     checksum_urls: &[&str],
     asset_filename: &str,
@@ -1466,6 +1938,32 @@ async fn resolve_expected_sha256_from_candidates_with<F, Fut>(
 where
     F: FnMut(String) -> Fut,
     Fut: std::future::Future<Output = Result<String, String>>,
+{
+    let empty_sigs = HashMap::new();
+    resolve_expected_sha256_from_candidates_with_sig(
+        checksum_urls,
+        &empty_sigs,
+        None,
+        asset_filename,
+        |url| fetch_text(url),
+        |_sig_url| async { Err("Signature missing".to_string()) },
+    )
+    .await
+}
+
+async fn resolve_expected_sha256_from_candidates_with_sig<F, Fut, S, SFut>(
+    checksum_urls: &[&str],
+    sig_urls: &HashMap<String, String>,
+    signing_pubkey: Option<&str>,
+    asset_filename: &str,
+    mut fetch_text: F,
+    mut fetch_sig: S,
+) -> Result<String, String>
+where
+    F: FnMut(String) -> Fut,
+    Fut: std::future::Future<Output = Result<String, String>>,
+    S: FnMut(String) -> SFut,
+    SFut: std::future::Future<Output = Result<Vec<u8>, String>>,
 {
     let mut unique_urls = Vec::new();
     for raw_url in checksum_urls {
@@ -1481,17 +1979,52 @@ where
 
     let mut last_err = None;
     for url in unique_urls {
-        match fetch_text(url).await {
-            Ok(sums_text) => {
-                if let Some(hash) = parse_sha256_for_asset(&sums_text, asset_filename) {
-                    return Ok(hash);
+        if let Some(pubkey) = signing_pubkey {
+            let Some(sig_url) = sig_urls.get(&url).map(|s| s.trim()).filter(|s| !s.is_empty()) else {
+                last_err = Some(
+                    "Release is missing required SHA256SUMS.txt.sig detached signature".to_string(),
+                );
+                continue;
+            };
+            let sig_bytes = match fetch_sig(sig_url.to_string()).await {
+                Ok(bytes) => bytes,
+                Err(err) => {
+                    last_err = Some(err);
+                    continue;
                 }
-                last_err = Some(format!(
-                    "Checksum for '{asset_filename}' was not found in SHA256SUMS.txt"
-                ));
-            }
-            Err(err) => {
+            };
+            let sums_text = match fetch_text(url).await {
+                Ok(text) => text,
+                Err(err) => {
+                    last_err = Some(err);
+                    continue;
+                }
+            };
+            if let Err(err) =
+                verify_detached_checksum_signature(sums_text.as_bytes(), &sig_bytes, pubkey)
+            {
                 last_err = Some(err);
+                continue;
+            }
+            if let Some(hash) = parse_sha256_for_asset(&sums_text, asset_filename) {
+                return Ok(hash);
+            }
+            last_err = Some(format!(
+                "Checksum for '{asset_filename}' was not found in SHA256SUMS.txt"
+            ));
+        } else {
+            match fetch_text(url).await {
+                Ok(sums_text) => {
+                    if let Some(hash) = parse_sha256_for_asset(&sums_text, asset_filename) {
+                        return Ok(hash);
+                    }
+                    last_err = Some(format!(
+                        "Checksum for '{asset_filename}' was not found in SHA256SUMS.txt"
+                    ));
+                }
+                Err(err) => {
+                    last_err = Some(err);
+                }
             }
         }
     }
@@ -1506,16 +2039,47 @@ pub async fn fetch_expected_sha256_from_candidates(
     asset_filename: &str,
     user_agent: &str,
 ) -> Result<String, String> {
+    let empty_sigs = HashMap::new();
+    fetch_expected_sha256_from_candidates_with_sigs(
+        client,
+        checksum_urls,
+        &empty_sigs,
+        configured_updater_signing_pubkey().as_deref(),
+        asset_filename,
+        user_agent,
+    )
+    .await
+}
+
+pub async fn fetch_expected_sha256_from_candidates_with_sigs(
+    client: &reqwest::Client,
+    checksum_urls: &[&str],
+    sig_urls: &HashMap<String, String>,
+    signing_pubkey: Option<&str>,
+    asset_filename: &str,
+    user_agent: &str,
+) -> Result<String, String> {
     for raw_url in checksum_urls {
         let trimmed = raw_url.trim();
         if !trimmed.is_empty() {
             validate_download_url(trimmed)?;
         }
     }
+    for sig_url in sig_urls.values() {
+        let trimmed = sig_url.trim();
+        if !trimmed.is_empty() {
+            validate_download_url(trimmed)?;
+        }
+    }
 
-    resolve_expected_sha256_from_candidates_with(checksum_urls, asset_filename, |url| async move {
-        fetch_checksum_text(client, &url, user_agent).await
-    })
+    resolve_expected_sha256_from_candidates_with_sig(
+        checksum_urls,
+        sig_urls,
+        signing_pubkey,
+        asset_filename,
+        |url| async move { fetch_checksum_text(client, &url, user_agent).await },
+        |sig_url| async move { fetch_signature_bytes(client, &sig_url, user_agent).await },
+    )
     .await
 }
 
@@ -1555,6 +2119,34 @@ pub async fn download_release_asset_with_checksums<F>(
     checksum_urls: &[&str],
     current_version: &str,
     updates_dir: &Path,
+    on_progress: F,
+) -> Result<PathBuf, String>
+where
+    F: FnMut(DownloadProgressUpdate),
+{
+    let empty_sigs = HashMap::new();
+    download_release_asset_with_checksums_and_sigs(
+        client,
+        raw_url,
+        raw_filename,
+        checksum_urls,
+        &empty_sigs,
+        current_version,
+        updates_dir,
+        on_progress,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn download_release_asset_with_checksums_and_sigs<F>(
+    client: &reqwest::Client,
+    raw_url: &str,
+    raw_filename: &str,
+    checksum_urls: &[&str],
+    checksum_sig_urls: &HashMap<String, String>,
+    current_version: &str,
+    updates_dir: &Path,
     mut on_progress: F,
 ) -> Result<PathBuf, String>
 where
@@ -1565,9 +2157,16 @@ where
         .ok_or_else(|| "Release asset filename failed validation".to_string())?;
 
     let user_agent = format!("Orbis-Desktop/{}", normalize_version(current_version));
-    let expected_sha256 =
-        fetch_expected_sha256_from_candidates(client, checksum_urls, &safe_filename, &user_agent)
-            .await?;
+    let signing_pubkey = configured_updater_signing_pubkey();
+    let expected_sha256 = fetch_expected_sha256_from_candidates_with_sigs(
+        client,
+        checksum_urls,
+        checksum_sig_urls,
+        signing_pubkey.as_deref(),
+        &safe_filename,
+        &user_agent,
+    )
+    .await?;
 
     std::fs::create_dir_all(updates_dir)
         .map_err(|err| format!("Failed to create updates directory: {err}"))?;
@@ -2450,7 +3049,11 @@ mod tests {
             .is_ok()
         );
         assert!(
-            validate_download_url("https://media.githubusercontent.com/media/asset.dmg").is_ok()
+            validate_download_url("https://media.githubusercontent.com/media/asset.dmg").is_err()
+        );
+        assert!(
+            validate_download_url("https://raw.githubusercontent.com/Gariqz/Orbis/main/a.dmg")
+                .is_err()
         );
 
         assert!(validate_download_url("").is_err());
@@ -2460,6 +3063,15 @@ mod tests {
         assert!(validate_download_url("https://github.com.evil.com/Orbis.dmg").is_err());
         assert!(validate_download_url("https://githubusercontent.com/Orbis.dmg").is_err());
         assert!(validate_download_url("https://user:pass@github.com/Orbis.dmg").is_err());
+
+        assert!(
+            validate_manifest_url("https://api.github.com/repos/Gariqz/Orbis/releases/latest")
+                .is_ok()
+        );
+        assert!(validate_manifest_url("https://github.com/Gariqz/Orbis/releases.json").is_ok());
+        assert!(validate_manifest_url("http://api.github.com/repos/Gariqz/Orbis").is_err());
+        assert!(validate_manifest_url("https://evil.example.com/releases.json").is_err());
+        assert!(validate_manifest_url("https://raw.githubusercontent.com/a/b.json").is_err());
     }
 
     #[test]
@@ -3241,5 +3853,166 @@ mod tests {
         stale_next.skipped_version = Some("0.5.2".to_string());
         let cleared = future_runtime.apply_check_result(stale_next, None);
         assert_eq!(cleared.skipped_version, None);
+    }
+
+    #[test]
+    fn update_channel_validation_persistence_and_beta_prerelease_selection() {
+        assert_eq!(normalize_update_channel("stable"), Ok("stable"));
+        assert_eq!(normalize_update_channel("  BETA "), Ok("beta"));
+        assert!(normalize_update_channel("latest").is_err());
+        assert!(normalize_update_channel("nightly").is_err());
+        assert!(normalize_update_channel("").is_err());
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system time after unix epoch")
+            .as_nanos();
+        let temp_dir = std::env::temp_dir().join(format!(
+            "orbis-updater-channel-test-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&temp_dir).expect("create temp dir");
+
+        assert_eq!(read_persisted_update_channel(&temp_dir), None);
+        write_persisted_update_channel(&temp_dir, "beta").expect("persist beta");
+        assert_eq!(
+            read_persisted_update_channel(&temp_dir).as_deref(),
+            Some("beta")
+        );
+        write_persisted_update_channel(&temp_dir, "stable").expect("persist stable");
+        assert_eq!(
+            read_persisted_update_channel(&temp_dir).as_deref(),
+            Some("stable")
+        );
+        assert!(write_persisted_update_channel(&temp_dir, "invalid").is_err());
+
+        let mut runtime = TauriUpdaterRuntime::initial("0.8.0", "arm64");
+        runtime.cached_etag = Some("\"etag-1\"".to_string());
+        let beta_state = runtime.set_channel("beta").expect("beta channel should succeed");
+        assert_eq!(beta_state.channel, "beta");
+        assert_eq!(runtime.cached_etag, None);
+
+        let check_state = TauriUpdateState::up_to_date("0.8.0", "arm64", None);
+        let preserved = runtime.apply_check_result(check_state, None);
+        assert_eq!(preserved.channel, "beta");
+
+        let releases = vec![
+            json!({ "tag_name": "v0.9.1-draft", "draft": true, "prerelease": true }),
+            json!({ "tag_name": "v0.9.0-beta.1", "draft": false, "prerelease": true }),
+            json!({ "tag_name": "v0.8.0", "draft": false, "prerelease": false }),
+        ];
+        assert_eq!(
+            select_release_for_channel(&releases, "beta")
+                .and_then(|v| v.get("tag_name"))
+                .and_then(Value::as_str),
+            Some("v0.9.0-beta.1")
+        );
+        assert_eq!(
+            select_release_for_channel(&releases, "stable")
+                .and_then(|v| v.get("tag_name"))
+                .and_then(Value::as_str),
+            Some("v0.8.0")
+        );
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn detached_signature_verification_rejects_missing_or_invalid_when_pubkey_configured() {
+        let key_bytes = b"orbis-test-signing-key-32-bytes!";
+        let pubkey_spec = format!("hmac-sha256:{}", hex::encode(key_bytes));
+        let expected_hash = "d".repeat(64);
+        let sums_text = format!("{expected_hash}  Orbis-Rust-0.9.0-arm64.dmg\n");
+
+        let mut mac = <Hmac<Sha256>>::new_from_slice(key_bytes).expect("hmac key");
+        mac.update(sums_text.as_bytes());
+        let valid_sig = mac.finalize().into_bytes().to_vec();
+
+        assert!(
+            verify_detached_checksum_signature(sums_text.as_bytes(), &valid_sig, &pubkey_spec)
+                .is_ok()
+        );
+        assert!(
+            verify_detached_checksum_signature(
+                sums_text.as_bytes(),
+                hex::encode(&valid_sig).as_bytes(),
+                &pubkey_spec,
+            )
+            .is_ok()
+        );
+
+        // Tampered sums or wrong/empty signature or unknown pubkey format must fail loudly
+        assert!(
+            verify_detached_checksum_signature(b"tampered", &valid_sig, &pubkey_spec).is_err()
+        );
+        assert!(
+            verify_detached_checksum_signature(sums_text.as_bytes(), b"", &pubkey_spec).is_err()
+        );
+        assert!(
+            verify_detached_checksum_signature(sums_text.as_bytes(), b"bad-sig", &pubkey_spec)
+                .is_err()
+        );
+        assert!(
+            verify_detached_checksum_signature(sums_text.as_bytes(), &valid_sig, "unknown-key-fmt")
+                .is_err()
+        );
+
+        let rt = tokio::runtime::Runtime::new().expect("create tokio runtime");
+        let sums_url = "https://github.com/Gariqz/Orbis/releases/download/v0.9.0/SHA256SUMS.txt";
+        let sig_url =
+            "https://github.com/Gariqz/Orbis/releases/download/v0.9.0/SHA256SUMS.txt.sig";
+
+        // Missing .sig URL when pubkey is configured -> rejected
+        let missing_sig_err = rt
+            .block_on(resolve_expected_sha256_from_candidates_with_sig(
+                &[sums_url],
+                &HashMap::new(),
+                Some(&pubkey_spec),
+                "Orbis-Rust-0.9.0-arm64.dmg",
+                |_| {
+                    let text = sums_text.clone();
+                    async move { Ok(text) }
+                },
+                |_| async { Ok(Vec::new()) },
+            ))
+            .unwrap_err();
+        assert!(missing_sig_err.contains("SHA256SUMS.txt.sig"));
+
+        // Invalid signature bytes when pubkey is configured -> rejected
+        let mut sig_map = HashMap::new();
+        sig_map.insert(sums_url.to_string(), sig_url.to_string());
+        let bad_sig_err = rt
+            .block_on(resolve_expected_sha256_from_candidates_with_sig(
+                &[sums_url],
+                &sig_map,
+                Some(&pubkey_spec),
+                "Orbis-Rust-0.9.0-arm64.dmg",
+                |_| {
+                    let text = sums_text.clone();
+                    async move { Ok(text) }
+                },
+                |_| async { Ok(b"invalid-signature".to_vec()) },
+            ))
+            .unwrap_err();
+        assert!(bad_sig_err.contains("verification failed"));
+
+        // Valid signature resolves the expected SHA-256
+        let resolved = rt
+            .block_on(resolve_expected_sha256_from_candidates_with_sig(
+                &[sums_url],
+                &sig_map,
+                Some(&pubkey_spec),
+                "Orbis-Rust-0.9.0-arm64.dmg",
+                |_| {
+                    let text = sums_text.clone();
+                    async move { Ok(text) }
+                },
+                |_| {
+                    let sig = valid_sig.clone();
+                    async move { Ok(sig) }
+                },
+            ))
+            .expect("valid detached signature should resolve sha256");
+        assert_eq!(resolved, expected_hash);
     }
 }

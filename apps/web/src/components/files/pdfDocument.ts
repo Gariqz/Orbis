@@ -1,11 +1,14 @@
 import { getDocument, GlobalWorkerOptions, PDFWorker } from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-import fallbackUrl from "pdfjs-dist/wasm/openjpeg_nowasm_fallback.js?url";
+import wasmAnchorUrl from "pdfjs-dist/wasm/openjpeg.wasm?url";
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 
 const standardFonts = import.meta.glob<string>(
-  "../../../node_modules/pdfjs-dist/standard_fonts/*",
+  [
+    "../../../node_modules/pdfjs-dist/standard_fonts/*",
+    "!../../../node_modules/pdfjs-dist/standard_fonts/*.pfb",
+  ],
   { query: "?url", import: "default", eager: true },
 );
 const cMaps = import.meta.glob<string>("../../../node_modules/pdfjs-dist/cmaps/*.bcmap", {
@@ -13,11 +16,18 @@ const cMaps = import.meta.glob<string>("../../../node_modules/pdfjs-dist/cmaps/*
   import: "default",
   eager: true,
 });
-const wasm = import.meta.glob<string>("../../../node_modules/pdfjs-dist/wasm/*.{wasm,js}", {
-  query: "?url",
-  import: "default",
-  eager: true,
-});
+const wasm = import.meta.glob<string>(
+  [
+    "../../../node_modules/pdfjs-dist/wasm/*.{wasm,js}",
+    "!../../../node_modules/pdfjs-dist/wasm/quickjs-eval.wasm",
+    "!../../../node_modules/pdfjs-dist/wasm/openjpeg_nowasm_fallback.js",
+  ],
+  {
+    query: "?url",
+    import: "default",
+    eager: true,
+  },
+);
 export class BinaryDataFactory {
   async fetch({ kind, filename }: { kind: string; filename: string }) {
     const assets = kind === "cMapUrl" ? cMaps : kind === "wasmUrl" ? wasm : standardFonts;
@@ -43,7 +53,7 @@ export function openPdf(bytes: ArrayBuffer) {
     useWorkerFetch: false,
     BinaryDataFactory,
     // PDF.js imports JavaScript decoders directly, bypassing BinaryDataFactory.
-    wasmUrl: new URL(".", new URL(fallbackUrl, window.location.href)).href,
+    wasmUrl: new URL(".", new URL(wasmAnchorUrl, window.location.href)).href,
     canvasMaxAreaInBytes: 32 * 1024 * 1024,
     useWasm: true,
   });

@@ -31,11 +31,11 @@ use crate::settings::{
     write_connection_catalog, write_local_environment_enabled, WindowBounds,
 };
 use crate::updater::{
-    check_github_release_update_with_etag, compute_snooze_until_iso,
-    download_release_asset_with_checksums, install_downloaded_asset, normalize_version,
-    now_iso8601, should_notify_update, will_install_launch_atomic_swap, DownloadProgressUpdate,
-    GitHubReleaseCheckOutcome, InstallAssetOutcome, TauriUpdateActionResult, TauriUpdateState,
-    TauriUpdaterRuntime,
+    check_github_release_update_with_etag_for_channel, compute_snooze_until_iso,
+    download_release_asset_with_checksums_and_sigs, install_downloaded_asset, normalize_version,
+    now_iso8601, should_notify_update, will_install_launch_atomic_swap,
+    write_persisted_update_channel, DownloadProgressUpdate, GitHubReleaseCheckOutcome,
+    InstallAssetOutcome, TauriUpdateActionResult, TauriUpdateState, TauriUpdaterRuntime,
 };
 use crate::vibrancy::{apply_macos_backdrop, apply_window_theme};
 
@@ -582,8 +582,17 @@ pub fn web_links_set_ready(state: State<'_, AppState>) -> Vec<String> {
 }
 
 #[tauri::command]
-pub async fn send_native_notification(title: String, body: String) -> Result<(), String> {
-    tokio::task::spawn_blocking(move || crate::notifications::send_os_notification(&title, &body))
+pub async fn send_native_notification(
+    title: String,
+    body: String,
+    actions: Option<crate::notifications::NotificationActions>,
+) -> Result<(), String> {
+    let request = crate::notifications::NotificationRequest {
+        title,
+        body,
+        actions,
+    };
+    tokio::task::spawn_blocking(move || crate::notifications::send_os_notification_request(&request))
         .await
         .map_err(|err| err.to_string())?
 }
@@ -1006,9 +1015,34 @@ pub fn get_update_state(state: State<'_, AppState>) -> Result<TauriUpdateState, 
         .map_err(|_| "Update state mutex poisoned".to_string())
 }
 
+#[tauri::command]
+pub fn set_update_channel(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    channel: String,
+) -> Result<TauriUpdateState, String> {
+    let state_dir = state
+        .paths
+        .desktop_settings_path
+        .parent()
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_else(|| state.paths.base_dir.join("userdata"));
+    let normalized = crate::updater::normalize_update_channel(&channel)?;
+    write_persisted_update_channel(&state_dir, normalized)?;
+    let next_state = {
+        let mut guard = state
+            .updater
+            .lock()
+            .map_err(|_| "Update state mutex poisoned".to_string())?;
+        guard.set_channel(normalized)?
+    };
+    emit_update_state(&app, &next_state);
+    Ok(next_state)
+}
+
 pub async fn run_update_check(app: &AppHandle) -> Result<TauriUpdateState, String> {
     let state = app.state::<AppState>();
-    let (current_version, arch, cached_etag, checking_state) = {
+    let (current_version, arch, cached_etag, channel, checking_state) = {
         let mut guard = state
             .updater
             .lock()
@@ -1017,21 +1051,24 @@ pub async fn run_update_check(app: &AppHandle) -> Result<TauriUpdateState, Strin
             return Ok(guard.state.clone());
         }
         let cached_etag = guard.cached_etag.clone();
+        let channel = guard.state.channel.clone();
         let checking = guard.begin_check();
         (
             guard.state.current_version.clone(),
             guard.state.host_arch.clone(),
             cached_etag,
+            channel,
             checking,
         )
     };
     emit_update_state(app, &checking_state);
 
-    let outcome = check_github_release_update_with_etag(
+    let outcome = check_github_release_update_with_etag_for_channel(
         &state.http_client,
         &current_version,
         &arch,
         cached_etag.as_deref(),
+        &channel,
     )
     .await;
 
@@ -1059,7 +1096,7 @@ pub async fn run_background_update_check(app: &AppHandle) {
         std::sync::atomic::Ordering::Release,
     );
 
-    let (current_version, arch, cached_etag) = {
+    let (current_version, arch, cached_etag, channel) = {
         let Ok(guard) = state.updater.lock() else {
             return;
         };
@@ -1073,14 +1110,16 @@ pub async fn run_background_update_check(app: &AppHandle) {
             guard.state.current_version.clone(),
             guard.state.host_arch.clone(),
             guard.cached_etag.clone(),
+            guard.state.channel.clone(),
         )
     };
 
-    let outcome = check_github_release_update_with_etag(
+    let outcome = check_github_release_update_with_etag_for_channel(
         &state.http_client,
         &current_version,
         &arch,
         cached_etag.as_deref(),
+        &channel,
     )
     .await;
 
@@ -1127,13 +1166,14 @@ async fn download_update_inner(
     app: &AppHandle,
     state: &AppState,
 ) -> Result<TauriUpdateActionResult, String> {
-    let (version, url, filename, checksum_urls, current_version, downloading_state) = {
+    let (version, url, filename, checksum_urls, checksum_sig_urls, current_version, downloading_state) = {
         let mut guard = state
             .updater
             .lock()
             .map_err(|_| "Update state mutex poisoned".to_string())?;
         match guard.begin_download_with_checksums() {
             Ok((version, url, filename, checksum_urls)) => {
+                let checksum_sig_urls = guard.available_checksum_sig_urls.clone();
                 let current_version = guard.state.current_version.clone();
                 let downloading_state = guard.state.clone();
                 (
@@ -1141,6 +1181,7 @@ async fn download_update_inner(
                     url,
                     filename,
                     checksum_urls,
+                    checksum_sig_urls,
                     current_version,
                     downloading_state,
                 )
@@ -1181,11 +1222,12 @@ async fn download_update_inner(
     };
 
     let checksum_url_refs: Vec<&str> = checksum_urls.iter().map(String::as_str).collect();
-    let download_result = download_release_asset_with_checksums(
+    let download_result = download_release_asset_with_checksums_and_sigs(
         &state.http_client,
         &url,
         &filename,
         &checksum_url_refs,
+        &checksum_sig_urls,
         &current_version,
         &updates_dir,
         |progress| match progress {
@@ -2348,6 +2390,7 @@ pub async fn set_voice_settings(
             );
         }
         crate::os_control::register_kill_switch(&app_handle);
+        crate::register_quick_command_shortcut(&app_handle);
         status
     })
     .await

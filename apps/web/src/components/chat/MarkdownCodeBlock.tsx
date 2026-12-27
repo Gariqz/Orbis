@@ -1,6 +1,5 @@
 import { useGT } from "gt-react";
 import { PlayIcon, WrapTextIcon, CheckIcon, CopyIcon } from "lucide-react";
-import { toHtml } from "hast-util-to-html";
 import React, { use, useEffect, useState, type ReactNode } from "react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
@@ -29,7 +28,7 @@ import { reportMarkdownActionFailure } from "./markdownActionFailure";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 
 const MAX_HIGHLIGHT_CACHE_ENTRIES = 500;
-const MAX_HIGHLIGHT_CACHE_MEMORY_BYTES = 50 * 1024 * 1024;
+const MAX_HIGHLIGHT_CACHE_MEMORY_BYTES = 15 * 1024 * 1024;
 
 const highlightedCodeCache = new LRUCache<string>(
   MAX_HIGHLIGHT_CACHE_ENTRIES,
@@ -352,14 +351,10 @@ function UncachedShikiCodeBlock({
           : highlighter.codeToHtml(code, { lang: "text", theme: themeName });
       }
     })();
-    // A finished block is cached for the next mount; a streaming one is still changing.
-    if (!isStreaming) {
-      const highlightedHtml = typeof result === "string" ? result : toHtml(result);
-      highlightedCodeCache.set(
-        cacheKey,
-        highlightedHtml,
-        estimateHighlightedSize(highlightedHtml, cacheKey),
-      );
+    // A finished non-streamed block is cached for the next mount; streamed blocks keep their
+    // line nodes and skip HAST->HTML serialization + cache insertion on this mount.
+    if (!isStreaming && !preserveLines && typeof result === "string") {
+      highlightedCodeCache.set(cacheKey, result, estimateHighlightedSize(result, cacheKey));
     }
     return result;
   })();

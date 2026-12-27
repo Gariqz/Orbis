@@ -1,10 +1,10 @@
 ---
 import { getImage } from "astro:assets";
 import heroImg from "../../assets/orbis-hero.webp";
-import rolesImg from "../../assets/orbis-roles.webp";
-import gatesImg from "../../assets/orbis-gates.webp";
-import usageImg from "../../assets/orbis-usage.webp";
-import glassImg from "../../assets/orbis-glass.webp";
+import diffImg from "../../assets/orbis-diff.webp";
+import automationsImg from "../../assets/orbis-automations.webp";
+import mcpImg from "../../assets/orbis-mcp.webp";
+import welcomeImg from "../../assets/orbis-welcome.webp";
 import type { Messages } from "../../i18n/en";
 import { localizedHref, type Locale } from "../../i18n/locales";
 import {
@@ -22,42 +22,52 @@ interface Props {
 const { locale, t } = Astro.props;
 const downloadPageHref = localizedHref(locale, "/download");
 const initialVersion = MARKETING_STATS.latestTag || ORBIS_RELEASE_FALLBACK_VERSION;
+const tabById = new Map((t.stageTabs ?? []).map((tab) => [tab.id, tab]));
 
 const rawSlides = [
   {
     id: "hero",
-    label: t.stageTabs[0]?.label ?? "Workstation",
-    caption: t.stageTabs[0]?.caption ?? "Multiple agents, live timeline, and zero-lag glass.",
+    label: tabById.get("hero")?.label ?? "Workstation",
+    caption:
+      tabById.get("hero")?.caption ??
+      "Multi-agent workspace, uncommitted diff summary, and zero-lag glass shell.",
     src: heroImg,
-    alt: "Orbis workstation running multiple coding agents side by side",
+    alt: "Orbis v0.9.0 workstation with multi-agent threads, uncommitted diff summary, and native glass shell",
   },
   {
-    id: "roles",
-    label: t.stageTabs[1]?.label ?? "Roles & Pipelines",
-    caption: t.stageTabs[1]?.caption ?? "Route Architect, Coder, Tester, and Security turns.",
-    src: rolesImg,
-    alt: "Orbis multi-agent role and pipeline routing view",
+    id: "diff",
+    label: tabById.get("diff")?.label ?? "Diff Review 2.0",
+    caption:
+      tabById.get("diff")?.caption ??
+      "Group changes by Contracts, Implementation, and Tests with risk badges and batched comments.",
+    src: diffImg,
+    alt: "Orbis Diff Review 2.0 grouping changed files by role with risk badges and inline comment batching",
   },
   {
-    id: "gates",
-    label: t.stageTabs[2]?.label ?? "Verification",
-    caption: t.stageTabs[2]?.caption ?? "Run typecheck, tests, HTTP, and pixel-diff gates.",
-    src: gatesImg,
-    alt: "Orbis verification gates running typecheck, tests, and visual checks",
+    id: "automations",
+    label: tabById.get("automations")?.label ?? "Automations",
+    caption:
+      tabById.get("automations")?.caption ??
+      "1-click Coding Autopilot playbooks, Sentry and GitHub webhooks, and SkillForge workflows.",
+    src: automationsImg,
+    alt: "Orbis Automations studio showing Coding Autopilot playbooks, webhooks, and SkillForge workflows",
   },
   {
-    id: "usage",
-    label: t.stageTabs[3]?.label ?? "Telemetry",
-    caption: t.stageTabs[3]?.caption ?? "Track cache hit rates, token cost, and quota.",
-    src: usageImg,
-    alt: "Orbis token usage, cache hit rate, and quota telemetry dashboard",
+    id: "mcp",
+    label: tabById.get("mcp")?.label ?? "MCP Registry",
+    caption:
+      tabById.get("mcp")?.caption ??
+      "12 curated MCP servers, custom stdio/http CRUD, and the 7-domain Settings shell.",
+    src: mcpImg,
+    alt: "Orbis MCP Registry with 12 curated servers, custom stdio and http CRUD, and 7-domain Settings shell",
   },
   {
-    id: "glass",
-    label: "Glass",
-    caption: "Native vibrancy and custom workspace glass.",
-    src: glassImg,
-    alt: "Orbis native macOS vibrancy and custom glass workspace theme",
+    id: "ollama",
+    label: "Local Ollama",
+    caption:
+      "1-screen Fast Start with free local Ollama coding models (zero API keys).",
+    src: welcomeImg,
+    alt: "Orbis Fast Start welcome screen configuring free local Ollama coding models with zero API keys",
   },
 ] as const;
 

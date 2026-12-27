@@ -26,11 +26,11 @@ export const en = {
   home: {
     title: "Orbis | Coding Agent Workstation",
     description:
-      "Orchestrate Claude Code, Codex, Antigravity, OpenCode, and Cursor from one local-first workstation.",
+      "Orchestrate Claude Code, Codex, Antigravity, OpenCode, Cursor, and local Ollama from one OS-sandboxed workstation.",
     eyebrow: "Local-first agent workstation",
     heroTitle: "One workstation for every coding agent.",
     heroSub:
-      "Bring your own subscriptions. Plan safely, build in isolated worktrees, and verify every change.",
+      "Bring your own subscriptions or run local Ollama with zero API keys. Race models in isolated worktrees, review role-grouped diffs, and verify every TaskContract.",
     downloadForMac: "Download for macOS",
     downloadForWindows: "Download for Windows",
     downloadForLinux: "Download for Linux",
@@ -42,39 +42,41 @@ export const en = {
       {
         id: "hero",
         label: "Workstation",
-        caption: "Multiple agents, live timeline, and zero-lag glass.",
+        caption: "Multi-agent workspace, uncommitted diff summary, and zero-lag glass shell.",
       },
       {
-        id: "roles",
-        label: "Roles & Pipelines",
-        caption: "Route Architect, Coder, Tester, and Security turns.",
+        id: "diff",
+        label: "Diff Review 2.0",
+        caption:
+          "Group changes by Contracts, Implementation, and Tests with risk badges and batched comments.",
       },
       {
-        id: "gates",
-        label: "Verification",
-        caption: "Run typecheck, tests, HTTP, and pixel-diff gates.",
+        id: "automations",
+        label: "Automations",
+        caption:
+          "1-click Coding Autopilot playbooks, Sentry and GitHub webhooks, and SkillForge workflows.",
       },
       {
-        id: "usage",
-        label: "Telemetry",
-        caption: "Track cache hit rates, token cost, and quota.",
+        id: "mcp",
+        label: "MCP Registry",
+        caption: "12 curated MCP servers, custom stdio/http CRUD, and the 7-domain Settings shell.",
       },
     ],
     capabilities: [
       {
-        eyebrow: "Bring your own plan",
-        title: "Every provider. Zero lock-in.",
-        body: "Connect Claude Code, Codex, Antigravity, OpenCode, and Cursor with your existing credentials. Fail over automatically when quotas hit.",
+        eyebrow: "Local & cloud agents",
+        title: "Local Ollama or cloud plans. Zero lock-in.",
+        body: "Run local Ollama coding models on 127.0.0.1:11434 with zero API keys, or connect Claude Code, Codex, Antigravity, OpenCode, and Cursor. Race models side by side in Mission Control.",
       },
       {
-        eyebrow: "Plan, build, verify",
-        title: "Strict plans before any edit.",
-        body: "Inspect in read-only Plan mode, approve into isolated Git worktrees, and enforce server-side test and visual gates.",
+        eyebrow: "Diff Review 2.0 & TaskContract",
+        title: "Role-grouped diffs. Verified contracts.",
+        body: "Group files by Contracts, Implementation, and Tests, batch inline comments to the agent, and enforce checkable TaskContract criteria inside OS sandboxes.",
       },
       {
-        eyebrow: "Anywhere access",
-        title: "Control runs from your phone.",
-        body: "Pair iOS or Android in ten seconds via QR, or approve changes from Telegram, Discord, Slack, and WhatsApp.",
+        eyebrow: "Automations & Custom MCP",
+        title: "SkillForge workflows. Custom MCP CRUD.",
+        body: "Run Coding Autopilot playbooks from Sentry or GitHub webhooks, configure custom stdio and http MCP servers, and approve runs from iOS or Android.",
       },
     ],
     voiceTitle: "Speak naturally. Ship faster.",
@@ -83,7 +85,7 @@ export const en = {
     voiceModes: ["Standby (0 bytes sent)", "Hands-free follow-up", "Voice approval"],
     benchTitle: "Measured, not guessed.",
     benchSub:
-      "Reproducible macOS and Windows benchmarks measuring idle memory, cold launch, voice latency, and installer size.",
+      "Reproducible Apple M4 and Windows benchmarks: 40.67 MiB web bundle, 78.41 MiB Apple Silicon DMG, 851 ms cold start median, and 537.73 MiB core idle RSS.",
     paperCta: "Read the benchmark paper",
     privacyTitle: "Private before anything is saved.",
     privacySub:
@@ -93,9 +95,9 @@ export const en = {
       "Hard contact allowlists over chat context",
       "One-click pause and purge",
     ],
-    installTitle: "Start in one command.",
+    installTitle: "Start v0.9.0 in one command.",
     installSub:
-      "Verify SHA-256 automatically on macOS, or grab the lightweight Tauri installer for Windows and Linux.",
+      "Verify SHA-256 automatically on macOS (78.41 MiB ULFO DMG), or grab the Tauri installer for Windows, Linux, and Android.",
   },
   download: {
     title: "Download Orbis | macOS, Windows, Linux & Mobile",

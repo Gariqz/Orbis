@@ -1,10 +1,13 @@
 ---
 import type { Messages } from "../../i18n/en";
 import {
-  MACOS_BENCHMARKS,
-  TURBO_V060_COMPARISON,
-  VERIFIED_RELEASE_ARTIFACTS,
-  type BenchmarkSource,
+  ARTIFACT_EVOLUTION,
+  BENCHMARK_ENV,
+  DESKTOP_HEAD_TO_HEAD_M4,
+  PUBLISHED_LITERATURE_BASELINES,
+  SERVER_DIST_V090,
+  SERVER_LONGITUDINAL_N5,
+  WEB_BUNDLE_EVOLUTION,
 } from "../../lib/benchmarks";
 import { ORBIS_PAPER_PDF_URL, withBase } from "../../lib/site";
 
@@ -14,33 +17,138 @@ interface Props {
 
 const { t } = Astro.props;
 
-const v060Turbo = TURBO_V060_COMPARISON.find((row) => row.id === "v060-turbo");
-
 const kpis = [
-  { value: "55.65 MiB", label: "v0.8.0 web dist (-70.5% vs v0.7.0)" },
-  { value: "847.6 ms", label: "v0.8.0 Turbo cold start mean (N=5)" },
-  {
-    value: `${v060Turbo?.bootRss2sMedianMib.toFixed(2) ?? "409.80"} MiB`,
-    label: "2s server RSS (-22.43 MiB vs v0.5.2)",
-  },
-  { value: "68.5 MiB", label: "v0.5.1 tray shell · 0 MiB WebView" },
+  { value: "40.67 MiB", label: "v0.9.0 web dist (-78.5% vs v0.7.0)" },
+  { value: "78.41 MiB", label: "macOS ULFO DMG (-54.5% vs v0.6.0)" },
+  { value: "851 ms", label: "N=5 cold start median (IQR 6 ms)" },
+  { value: "838.98 MiB", label: "Cold UI vs VS Code 1,674.11 MiB (2.00x less)" },
 ] as const;
 
-const SOURCE_LABELS: Record<BenchmarkSource, string> = {
-  measured: "Measured",
-  "ci-artifact": "CI Artifact",
-  "typical-range": "Typical Range",
-};
+const maxColdMedian = Math.max(...SERVER_LONGITUDINAL_N5.map((r) => r.coldStartMedianMs), 1);
 
-const initialMetric = "idleRss" as const;
-const initialRows = MACOS_BENCHMARKS.rows;
-const maxInitial = Math.max(...initialRows.map((r) => r[initialMetric].numericValue ?? 0), 1);
+const desktopRssRows = [
+  {
+    id: "orbis-standby",
+    name: "Orbis Live Standby Host",
+    runtime: "76.66 MiB shell + 275.42 MiB Node (range 291.28-352.08 MiB)",
+    isOrbis: true,
+    value: DESKTOP_HEAD_TO_HEAD_M4.orbisLiveStandbyHost.shellPlusNodeMiB,
+    display: "352.08 MiB",
+    tag: "Measured",
+  },
+  {
+    id: "orbis-cold-ui",
+    name: "Orbis v0.9.0 (Cold Active UI)",
+    runtime: "537.73 MiB core (118.69 shell + 419.05 Node) + 301.25 MiB WKWebView (5 procs)",
+    isOrbis: true,
+    value: DESKTOP_HEAD_TO_HEAD_M4.orbisV090Tauri.totalWithWebKitRssMiB,
+    display: "838.98 MiB",
+    tag: "Measured",
+  },
+  {
+    id: "vscode-rss",
+    name: "VS Code 1.147.0 (Electron, 0 ext)",
+    runtime: "11 procs, isolated fresh profile, 2.00x more RSS than Orbis cold UI",
+    isOrbis: false,
+    value: DESKTOP_HEAD_TO_HEAD_M4.vscodeElectron.totalIdleRssMiB,
+    display: "1,674.11 MiB",
+    tag: "Measured",
+  },
+] as const;
+
+const maxDesktopRss = Math.max(...desktopRssRows.map((r) => r.value), 1);
+
+const desktopDiskRows = [
+  {
+    id: "orbis-disk",
+    name: "Orbis v0.9.0 (.app)",
+    runtime: "20.39 shell + 140.54 node + 47.80 node_modules + 32.87 dist",
+    isOrbis: true,
+    value: DESKTOP_HEAD_TO_HEAD_M4.diskBreakdown.orbisV090AppMiB,
+    display: "242.38 MiB",
+    tag: "Measured",
+  },
+  {
+    id: "antigravity-disk",
+    name: "Antigravity IDE 2.38.0",
+    runtime: "2.13x larger disk footprint (runtime RSS omitted to avoid host perturbation)",
+    isOrbis: false,
+    value: DESKTOP_HEAD_TO_HEAD_M4.antigravityDiskOnly.appDiskMiB,
+    display: "516.31 MiB",
+    tag: "Measured",
+  },
+  {
+    id: "vscode-disk",
+    name: "VS Code 1.147.0",
+    runtime: "4.17x larger disk footprint",
+    isOrbis: false,
+    value: DESKTOP_HEAD_TO_HEAD_M4.vscodeElectron.appDiskMiB,
+    display: "1,010.66 MiB",
+    tag: "Measured",
+  },
+] as const;
+
+const maxDesktopDisk = Math.max(...desktopDiskRows.map((r) => r.value), 1);
+
+const maxWebBundle = Math.max(...WEB_BUNDLE_EVOLUTION.map((w) => w.mib), 1);
+
+const appDiskSegments = [
+  {
+    label: "Node.js v26.13.1 runtime",
+    mib: DESKTOP_HEAD_TO_HEAD_M4.diskBreakdown.orbisV090ServerNodeMiB,
+    pct: (
+      (DESKTOP_HEAD_TO_HEAD_M4.diskBreakdown.orbisV090ServerNodeMiB /
+        DESKTOP_HEAD_TO_HEAD_M4.diskBreakdown.orbisV090AppMiB) *
+      100
+    ).toFixed(1),
+    tone: "accent",
+  },
+  {
+    label: "Server node_modules",
+    mib: DESKTOP_HEAD_TO_HEAD_M4.diskBreakdown.orbisV090ServerNodeModulesMiB,
+    pct: (
+      (DESKTOP_HEAD_TO_HEAD_M4.diskBreakdown.orbisV090ServerNodeModulesMiB /
+        DESKTOP_HEAD_TO_HEAD_M4.diskBreakdown.orbisV090AppMiB) *
+      100
+    ).toFixed(1),
+    tone: "muted",
+  },
+  {
+    label: "Server + web dist",
+    mib: DESKTOP_HEAD_TO_HEAD_M4.diskBreakdown.orbisV090ServerDistMiB,
+    pct: (
+      (DESKTOP_HEAD_TO_HEAD_M4.diskBreakdown.orbisV090ServerDistMiB /
+        DESKTOP_HEAD_TO_HEAD_M4.diskBreakdown.orbisV090AppMiB) *
+      100
+    ).toFixed(1),
+    tone: "ok",
+  },
+  {
+    label: "Rust Tauri v2 shell",
+    mib: DESKTOP_HEAD_TO_HEAD_M4.diskBreakdown.orbisV090ShellBinaryMiB,
+    pct: (
+      (DESKTOP_HEAD_TO_HEAD_M4.diskBreakdown.orbisV090ShellBinaryMiB /
+        DESKTOP_HEAD_TO_HEAD_M4.diskBreakdown.orbisV090AppMiB) *
+      100
+    ).toFixed(1),
+    tone: "subtle",
+  },
+] as const;
+
+const defaultServerRun = SERVER_LONGITUDINAL_N5[SERVER_LONGITUDINAL_N5.length - 1];
+
+function formatRunsInline(run: (typeof SERVER_LONGITUDINAL_N5)[number]): string {
+  if (run.coldStartRunsMs) {
+    return `Runs: ${run.coldStartRunsMs.join(", ")} ms · mean ${run.coldStartMeanMs.toFixed(1)} ms`;
+  }
+  return `Range: ${run.coldStartMinMs}-${run.coldStartMaxMs} ms · mean ${run.coldStartMeanMs.toFixed(1)} ms`;
+}
 ---
 
 <section id="benchmarks" class="bench-section">
   <div class="container">
     <div class="bench-header" data-reveal>
-      <span class="eyebrow">Verified Benchmarks</span>
+      <span class="eyebrow">Verified Empirical Benchmarks · ORBIS-TR-2026-02</span>
       <h2 class="display-lg bench-title">{t.benchTitle}</h2>
       <p class="lead bench-sub">{t.benchSub}</p>
     </div>
@@ -56,77 +164,296 @@ const maxInitial = Math.max(...initialRows.map((r) => r[initialMetric].numericVa
 
     <div class="bench-studio hairline-card" data-bench-studio>
       <div class="bench-controls">
-        <div class="segmented" role="tablist" aria-label="Benchmark operating system">
-          <button type="button" role="tab" aria-selected="true" data-bench-os="macos">
-            macOS (Apple Silicon)
+        <div class="segmented bench-main-tabs" role="tablist" aria-label="Empirical benchmark view">
+          <button type="button" role="tab" aria-selected="true" data-bench-tab="server">
+            Server Evolution (N=5)
           </button>
-          <button type="button" role="tab" aria-selected="false" data-bench-os="windows">
-            Windows 11
+          <button type="button" role="tab" aria-selected="false" data-bench-tab="desktop">
+            Live Desktop (M4)
+          </button>
+          <button type="button" role="tab" aria-selected="false" data-bench-tab="bundle">
+            Bundle Diet
+          </button>
+          <button type="button" role="tab" aria-selected="false" data-bench-tab="installers">
+            Installers &amp; Literature
           </button>
         </div>
 
-        <div class="segmented bench-metrics-tabs" role="tablist" aria-label="Benchmark metric">
-          <button type="button" role="tab" aria-selected="true" data-bench-metric="idleRss">
-            Idle RAM
+        <div class="segmented bench-metrics-tabs" role="tablist" aria-label="Server metric" data-server-metric-bar>
+          <button type="button" role="tab" aria-selected="true" data-server-metric="coldStartMedianMs">
+            Cold Start Median
           </button>
-          <button type="button" role="tab" aria-selected="false" data-bench-metric="activeRss">
-            Active RAM
+          <button type="button" role="tab" aria-selected="false" data-server-metric="coldStartIqrMs">
+            Cold Start IQR
           </button>
-          <button type="button" role="tab" aria-selected="false" data-bench-metric="coldStart">
-            Cold Start
+          <button type="button" role="tab" aria-selected="false" data-server-metric="bootRss2sMedianMib">
+            2s Server RSS
           </button>
-          <button type="button" role="tab" aria-selected="false" data-bench-metric="installerSize">
-            Installer Size
+          <button type="button" role="tab" aria-selected="false" data-server-metric="idleCpuMedianPct">
+            Idle CPU
           </button>
         </div>
       </div>
 
       <div class="bench-spec-row">
-        <span class="mono-num bench-hw-spec" data-bench-hw>{MACOS_BENCHMARKS.hardwareSpec}</span>
-        <span class="bench-lower-better">Lower is better</span>
+        <span class="mono-num bench-hw-spec">
+          {BENCHMARK_ENV.cpuBrand} ({BENCHMARK_ENV.cpuCores}-core, {BENCHMARK_ENV.totalRamGiB} GiB RAM) · {BENCHMARK_ENV.os} · Node {BENCHMARK_ENV.nodeVersion} ({BENCHMARK_ENV.nodeFlags[0]}, UV_THREADPOOL_SIZE={BENCHMARK_ENV.uvThreadpoolSize})
+        </span>
+        <span class="bench-lower-better">100% direct measurements · Zero estimates</span>
       </div>
 
-      <div class="bench-chart" role="region" aria-label="macOS and Windows benchmark comparison">
-        {initialRows.map((row) => {
-          const reading = row[initialMetric];
-          const ratio = Math.max(0.04, (reading.numericValue ?? 0) / maxInitial);
-          return (
-            <div class:list={["bench-row", row.isOrbis && "is-orbis"]} data-bench-row={row.id}>
-              <div class="bench-row-label">
-                <span class="bench-row-name">{row.name}</span>
-                <span class="bench-row-runtime">{row.runtime}</span>
-              </div>
+      <!-- Tab 1: Server Evolution (N=5) -->
+      <div class="bench-panel" data-bench-panel="server" role="tabpanel">
+        <div class="bench-chart" role="region" aria-label="Server N=5 longitudinal benchmark">
+          {SERVER_LONGITUDINAL_N5.map((row) => {
+            const ratio = Math.max(0.04, row.coldStartMedianMs / maxColdMedian);
+            const isLatest = row.id === "v090-ultra-lean";
+            return (
+              <button
+                type="button"
+                class:list={["bench-row bench-row-btn", isLatest && "is-orbis"]}
+                data-server-row={row.id}
+                aria-pressed={isLatest ? "true" : "false"}
+              >
+                <div class="bench-row-label">
+                  <span class="bench-row-name">{row.label}</span>
+                  <span class="bench-row-runtime">{row.condition}</span>
+                  <span class="mono-num bench-runs-inline" data-server-runs={row.id}>
+                    {formatRunsInline(row)}
+                  </span>
+                </div>
 
-              <div class="bench-bar-track">
-                <div
-                  class="bench-bar-fill"
-                  data-bench-bar={row.id}
-                  style={`transform: scaleX(${ratio.toFixed(4)})`}
-                ></div>
-              </div>
+                <div class="bench-bar-track">
+                  <div
+                    class="bench-bar-fill"
+                    data-server-bar={row.id}
+                    style={`transform: scaleX(${ratio.toFixed(4)})`}
+                  ></div>
+                </div>
 
-              <div class="bench-row-val">
-                <span class="mono-num bench-val-text" data-bench-val={row.id}>
-                  {reading.display}
-                </span>
-                <span class="bench-source-tag" data-bench-src={row.id} data-source={reading.source}>
-                  {SOURCE_LABELS[reading.source]}
-                </span>
-              </div>
+                <div class="bench-row-val">
+                  <span class="mono-num bench-val-text" data-server-val={row.id}>
+                    {row.coldStartMedianMs} ms
+                  </span>
+                  <span class="bench-source-tag" data-source="measured">
+                    Measured (N=5)
+                  </span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        <div class="bench-detail-strip" data-server-detail>
+          <div class="bench-detail-head">
+            <span class="mono-num bench-detail-title" data-detail-title>
+              {defaultServerRun.label} ({defaultServerRun.date})
+            </span>
+            <span class="mono-num bench-detail-summary" data-detail-summary>
+              Min {defaultServerRun.coldStartMinMs} ms · Median {defaultServerRun.coldStartMedianMs} ms · Max {defaultServerRun.coldStartMaxMs} ms · IQR {defaultServerRun.coldStartIqrMs} ms
+            </span>
+          </div>
+          <div class="mono-num bench-detail-runs" data-detail-runs>
+            Cold start runs (ms): {defaultServerRun.coldStartRunsMs?.join(", ")} · 2s RSS runs (MiB): {defaultServerRun.bootRss2sRunsMib?.join(", ")} (median {defaultServerRun.bootRss2sMedianMib.toFixed(2)} MiB, IQR {defaultServerRun.bootRss2sIqrMib} MiB)
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 2: Live Desktop (M4) -->
+      <div class="bench-panel" data-bench-panel="desktop" role="tabpanel" hidden>
+        <div class="desktop-grid">
+          <div class="desktop-card">
+            <div class="desktop-card-head">
+              <h3 class="desktop-card-title">Idle / Active RSS (MiB)</h3>
+              <span class="bench-lower-better">Lower is better</span>
             </div>
-          );
-        })}
+            <div class="desktop-bars">
+              {desktopRssRows.map((row) => {
+                const ratio = Math.max(0.04, row.value / maxDesktopRss);
+                return (
+                  <div class:list={["desktop-row", row.isOrbis && "is-orbis"]}>
+                    <div class="desktop-row-top">
+                      <span class="bench-row-name">{row.name}</span>
+                      <span class="mono-num bench-val-text">{row.display}</span>
+                    </div>
+                    <div class="bench-bar-track">
+                      <div class="bench-bar-fill" style={`transform: scaleX(${ratio.toFixed(4)})`}></div>
+                    </div>
+                    <div class="bench-row-runtime">{row.runtime}</div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <div class="desktop-card">
+            <div class="desktop-card-head">
+              <h3 class="desktop-card-title">Installed App Disk (MiB)</h3>
+              <span class="bench-lower-better">Lower is better</span>
+            </div>
+            <div class="desktop-bars">
+              {desktopDiskRows.map((row) => {
+                const ratio = Math.max(0.04, row.value / maxDesktopDisk);
+                return (
+                  <div class:list={["desktop-row", row.isOrbis && "is-orbis"]}>
+                    <div class="desktop-row-top">
+                      <span class="bench-row-name">{row.name}</span>
+                      <span class="mono-num bench-val-text">{row.display}</span>
+                    </div>
+                    <div class="bench-bar-track">
+                      <div class="bench-bar-fill" style={`transform: scaleX(${ratio.toFixed(4)})`}></div>
+                    </div>
+                    <div class="bench-row-runtime">{row.runtime}</div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        <div class="bench-note-box">
+          <strong>Antigravity IDE 2.38.0 runtime RSS omitted:</strong> Disk footprint ({DESKTOP_HEAD_TO_HEAD_M4.antigravityDiskOnly.appDiskMiB} MiB, {DESKTOP_HEAD_TO_HEAD_M4.antigravityDiskOnly.diskRatioVsOrbis}x Orbis) was measured directly; runtime RSS is explicitly omitted to avoid perturbing the active host session. Methodology: {DESKTOP_HEAD_TO_HEAD_M4.methodology}
+        </div>
       </div>
 
-      <div class="ci-artifacts-row mono-num">
-        <span>v0.6.0 CI Artifacts:</span>
-        <span>macOS arm64 {VERIFIED_RELEASE_ARTIFACTS.macArm64Dmg.size}</span>
-        <span>&middot;</span>
-        <span>Win x64 {VERIFIED_RELEASE_ARTIFACTS.winX64Nsis.size}</span>
-        <span>&middot;</span>
-        <span>Win arm64 {VERIFIED_RELEASE_ARTIFACTS.winArm64Nsis.size}</span>
-        <span>&middot;</span>
-        <span>Android APK {VERIFIED_RELEASE_ARTIFACTS.androidApk.size}</span>
+      <!-- Tab 3: Bundle Diet -->
+      <div class="bench-panel" data-bench-panel="bundle" role="tabpanel" hidden>
+        <div class="bundle-grid">
+          <div class="desktop-card">
+            <div class="desktop-card-head">
+              <h3 class="desktop-card-title">Web Bundle (apps/web/dist)</h3>
+              <span class="mono-num bench-badge-ok">-78.5% vs v0.7.0</span>
+            </div>
+            <div class="desktop-bars">
+              {WEB_BUNDLE_EVOLUTION.map((item) => {
+                const ratio = Math.max(0.04, item.mib / maxWebBundle);
+                const isV090 = item.version === "v0.9.0";
+                return (
+                  <div class:list={["desktop-row", isV090 && "is-orbis"]}>
+                    <div class="desktop-row-top">
+                      <span class="bench-row-name">
+                        {item.version}{item.files ? ` (${item.files.toLocaleString("en-US")} files)` : ""}
+                      </span>
+                      <span class="mono-num bench-val-text">{item.mib.toFixed(2)} MiB</span>
+                    </div>
+                    <div class="bench-bar-track">
+                      <div class="bench-bar-fill" style={`transform: scaleX(${ratio.toFixed(4)})`}></div>
+                    </div>
+                    <div class="bench-row-runtime">{item.note}</div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <div class="desktop-card">
+            <div class="desktop-card-head">
+              <h3 class="desktop-card-title">Orbis.app Disk Breakdown ({DESKTOP_HEAD_TO_HEAD_M4.diskBreakdown.orbisV090AppMiB} MiB)</h3>
+              <span class="mono-num bench-hw-spec">apps/server/dist: {SERVER_DIST_V090.serverOnlyMiB} MiB ({SERVER_DIST_V090.serverOnlyFiles} files)</span>
+            </div>
+
+            <div class="stacked-bar" role="img" aria-label="Orbis.app disk composition">
+              {appDiskSegments.map((seg) => (
+                <div
+                  class={`stacked-seg tone-${seg.tone}`}
+                  style={`width: ${seg.pct}%`}
+                  title={`${seg.label}: ${seg.mib.toFixed(2)} MiB (${seg.pct}%)`}
+                ></div>
+              ))}
+            </div>
+
+            <div class="disk-legend">
+              {appDiskSegments.map((seg) => (
+                <div class="disk-legend-item">
+                  <span class={`legend-swatch tone-${seg.tone}`} aria-hidden="true"></span>
+                  <span class="disk-legend-label">{seg.label}</span>
+                  <span class="mono-num disk-legend-val">{seg.mib.toFixed(2)} MiB ({seg.pct}%)</span>
+                </div>
+              ))}
+            </div>
+
+            <div class="server-dist-pill mono-num">
+              <span>Server dist: {SERVER_DIST_V090.serverOnlyMiB} MiB (down from {SERVER_DIST_V090.v080ServerOnlyMiB} MiB in v0.8.0)</span>
+              <span>·</span>
+              <span>WASM retained: {SERVER_DIST_V090.wasmFiles.join(", ")} only</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 4: Installers & Literature -->
+      <div class="bench-panel" data-bench-panel="installers" role="tabpanel" hidden>
+        <div class="artifacts-table-wrap">
+          <table class="artifacts-table">
+            <thead>
+              <tr>
+                <th>Release &amp; Platform</th>
+                <th>Artifact</th>
+                <th>Runtime</th>
+                <th class="num-col">Size</th>
+                <th>Source</th>
+              </tr>
+            </thead>
+            <tbody>
+              {ARTIFACT_EVOLUTION.map((art) => (
+                <tr class:list={[art.version === "v0.9.0" && "is-highlight-row"]}>
+                  <td>
+                    <div class="art-label">{art.label}</div>
+                    {art.note && <div class="art-note">{art.note}</div>}
+                  </td>
+                  <td class="mono-num art-file">{art.filename}</td>
+                  <td>{art.runtime}</td>
+                  <td class="mono-num num-col">
+                    <strong>{art.mib.toFixed(2)} MiB</strong>
+                    <div class="art-bytes">{art.bytes.toLocaleString("en-US")} B</div>
+                  </td>
+                  <td>
+                    <span class="bench-source-tag" data-source={art.source}>
+                      {art.source === "local-build" ? "Local Build" : "CI Artifact"}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <div class="literature-card">
+          <div class="literature-head">
+            <div>
+              <span class="eyebrow">Published Literature Context (Non-Local Baselines)</span>
+              <h3 class="literature-title">External architectural reference points</h3>
+            </div>
+            <span class="bench-source-tag">Literature Only</span>
+          </div>
+          <p class="literature-sub">
+            Strictly separated from local Apple M4 measurements. These figures come from published architecture documentation and engineering literature rather than local runs.
+          </p>
+          <div class="literature-grid">
+            {PUBLISHED_LITERATURE_BASELINES.map((item) => (
+              <div class="literature-item">
+                <div class="literature-name">{item.name}</div>
+                <div class="literature-runtime">{item.runtime}</div>
+                <div class="mono-num literature-metric">{item.metric}</div>
+                <div class="literature-source">{item.source}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div class="repro-box">
+          <div class="repro-copy">
+            <span class="eyebrow">Reproduce on your workstation</span>
+            <code class="mono-num repro-cmd">{BENCHMARK_ENV.command}</code>
+          </div>
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm repro-copy-btn"
+            data-copy-bench={BENCHMARK_ENV.command}
+          >
+            <span data-copy-bench-label>Copy command</span>
+          </button>
+        </div>
       </div>
 
       <div class="bench-footer">
@@ -141,8 +468,8 @@ const maxInitial = Math.max(...initialRows.map((r) => r[initialMetric].numericVa
             <span>Download IEEEtran PDF</span>
           </a>
         </div>
-        <p class="bench-methodology" data-bench-method>
-          {MACOS_BENCHMARKS.methodologyNote}
+        <p class="bench-methodology">
+          All Orbis, VS Code 1.147.0, and Antigravity 2.38.0 values are direct Apple M4 measurements (2026-12-25 through 2026-12-27) and verified release builds.
         </p>
       </div>
     </div>
@@ -151,77 +478,173 @@ const maxInitial = Math.max(...initialRows.map((r) => r[initialMetric].numericVa
 
 <script>
   import {
-    MACOS_BENCHMARKS,
-    WINDOWS_BENCHMARKS,
-    type BenchmarkSource,
-    type PlatformBenchmarkDataset,
+    SERVER_LONGITUDINAL_N5,
+    type ServerLongitudinalRun,
   } from "../../lib/benchmarks";
 
-  type BenchMetricKey = "idleRss" | "activeRss" | "coldStart" | "installerSize";
-
-  const SOURCE_LABELS: Record<BenchmarkSource, string> = {
-    measured: "Measured",
-    "ci-artifact": "CI Artifact",
-    "typical-range": "Typical Range",
-  };
+  type MainTabKey = "server" | "desktop" | "bundle" | "installers";
+  type ServerMetricKey =
+    | "coldStartMedianMs"
+    | "coldStartIqrMs"
+    | "bootRss2sMedianMib"
+    | "idleCpuMedianPct";
 
   function initBenchmarkStudio() {
     const studio = document.querySelector<HTMLElement>("[data-bench-studio]");
     if (!studio) return;
 
-    const osTabs = Array.from(studio.querySelectorAll<HTMLButtonElement>("[data-bench-os]"));
-    const metricTabs = Array.from(studio.querySelectorAll<HTMLButtonElement>("[data-bench-metric]"));
-    const hwEl = studio.querySelector<HTMLElement>("[data-bench-hw]");
-    const methodEl = studio.querySelector<HTMLElement>("[data-bench-method]");
+    const mainTabs = Array.from(studio.querySelectorAll<HTMLButtonElement>("[data-bench-tab]"));
+    const panels = Array.from(studio.querySelectorAll<HTMLElement>("[data-bench-panel]"));
+    const serverMetricBar = studio.querySelector<HTMLElement>("[data-server-metric-bar]");
+    const serverMetricTabs = Array.from(
+      studio.querySelectorAll<HTMLButtonElement>("[data-server-metric]"),
+    );
+    const serverRowBtns = Array.from(
+      studio.querySelectorAll<HTMLButtonElement>("[data-server-row]"),
+    );
 
-    let currentOs: "macos" | "windows" = "macos";
-    let currentMetric: BenchMetricKey = "idleRss";
+    const detailTitle = studio.querySelector<HTMLElement>("[data-detail-title]");
+    const detailSummary = studio.querySelector<HTMLElement>("[data-detail-summary]");
+    const detailRuns = studio.querySelector<HTMLElement>("[data-detail-runs]");
 
-    const datasets: Record<"macos" | "windows", PlatformBenchmarkDataset> = {
-      macos: MACOS_BENCHMARKS,
-      windows: WINDOWS_BENCHMARKS,
-    };
+    let currentTab: MainTabKey = "server";
+    let currentMetric: ServerMetricKey = "coldStartMedianMs";
+    let selectedRunId: ServerLongitudinalRun["id"] = "v090-ultra-lean";
 
-    const renderChart = () => {
-      const ds = datasets[currentOs];
-      if (hwEl) hwEl.textContent = ds.hardwareSpec;
-      if (methodEl) methodEl.textContent = ds.methodologyNote;
-
-      const maxVal = Math.max(...ds.rows.map((r) => r[currentMetric].numericValue ?? 0), 1);
-
-      for (const row of ds.rows) {
-        const reading = row[currentMetric];
-        const ratio = Math.max(0.04, (reading.numericValue ?? 0) / maxVal);
-        const bar = studio.querySelector<HTMLElement>(`[data-bench-bar="${row.id}"]`);
-        const val = studio.querySelector<HTMLElement>(`[data-bench-val="${row.id}"]`);
-        const src = studio.querySelector<HTMLElement>(`[data-bench-src="${row.id}"]`);
-
-        if (bar) bar.style.transform = `scaleX(${ratio.toFixed(4)})`;
-        if (val) val.textContent = reading.display;
-        if (src) {
-          src.textContent = SOURCE_LABELS[reading.source];
-          src.dataset.source = reading.source;
-        }
+    const switchMainTab = (next: MainTabKey) => {
+      currentTab = next;
+      mainTabs.forEach((tab) => {
+        tab.setAttribute("aria-selected", String(tab.dataset.benchTab === next));
+      });
+      panels.forEach((panel) => {
+        panel.hidden = panel.dataset.benchPanel !== next;
+      });
+      if (serverMetricBar) {
+        serverMetricBar.hidden = next !== "server";
       }
     };
 
-    osTabs.forEach((tab) => {
+    const formatMetricReading = (run: ServerLongitudinalRun, metric: ServerMetricKey): string => {
+      if (metric === "coldStartMedianMs") return `${run.coldStartMedianMs} ms`;
+      if (metric === "coldStartIqrMs") return `${run.coldStartIqrMs} ms`;
+      if (metric === "bootRss2sMedianMib") return `${run.bootRss2sMedianMib.toFixed(2)} MiB`;
+      return run.idleCpuMedianPct !== undefined ? `${run.idleCpuMedianPct.toFixed(2)}%` : "Not captured";
+    };
+
+    const formatInlineRuns = (run: ServerLongitudinalRun, metric: ServerMetricKey): string => {
+      if (metric === "bootRss2sMedianMib") {
+        if (run.bootRss2sRunsMib) {
+          return `2s RSS runs: ${run.bootRss2sRunsMib.join(", ")} MiB · IQR ${run.bootRss2sIqrMib} MiB`;
+        }
+        return `2s RSS median ${run.bootRss2sMedianMib.toFixed(2)} MiB · IQR ${run.bootRss2sIqrMib} MiB`;
+      }
+      if (metric === "idleCpuMedianPct") {
+        if (run.idleCpuMedianPct !== undefined && run.idleCpuMeanPct !== undefined) {
+          return `Idle CPU median ${run.idleCpuMedianPct.toFixed(2)}% · mean ${run.idleCpuMeanPct.toFixed(2)}%`;
+        }
+        return "Idle CPU not captured in v0.8.0 summary run";
+      }
+      if (run.coldStartRunsMs) {
+        return `Runs: ${run.coldStartRunsMs.join(", ")} ms · mean ${run.coldStartMeanMs.toFixed(1)} ms`;
+      }
+      return `Range: ${run.coldStartMinMs}-${run.coldStartMaxMs} ms · mean ${run.coldStartMeanMs.toFixed(1)} ms`;
+    };
+
+    const renderServerChart = () => {
+      const numericValues = SERVER_LONGITUDINAL_N5.map((r) => {
+        const raw = r[currentMetric];
+        return typeof raw === "number" ? raw : 0;
+      });
+      const maxVal = Math.max(...numericValues, 1);
+
+      for (const run of SERVER_LONGITUDINAL_N5) {
+        const raw = run[currentMetric];
+        const ratio = typeof raw === "number" ? Math.max(0.04, raw / maxVal) : 0;
+        const bar = studio.querySelector<HTMLElement>(`[data-server-bar="${run.id}"]`);
+        const val = studio.querySelector<HTMLElement>(`[data-server-val="${run.id}"]`);
+        const runsEl = studio.querySelector<HTMLElement>(`[data-server-runs="${run.id}"]`);
+
+        if (bar) bar.style.transform = `scaleX(${ratio.toFixed(4)})`;
+        if (val) val.textContent = formatMetricReading(run, currentMetric);
+        if (runsEl) runsEl.textContent = formatInlineRuns(run, currentMetric);
+      }
+    };
+
+    const renderSelectedDetail = (runId: ServerLongitudinalRun["id"]) => {
+      selectedRunId = runId;
+      const run =
+        SERVER_LONGITUDINAL_N5.find((item) => item.id === runId) ?? SERVER_LONGITUDINAL_N5[0];
+      if (!run) return;
+
+      serverRowBtns.forEach((btn) => {
+        btn.setAttribute("aria-pressed", String(btn.dataset.serverRow === run.id));
+      });
+
+      if (detailTitle) {
+        detailTitle.textContent = `${run.label} (${run.date})`;
+      }
+      if (detailSummary) {
+        detailSummary.textContent = `Min ${run.coldStartMinMs} ms · Median ${run.coldStartMedianMs} ms · Max ${run.coldStartMaxMs} ms · IQR ${run.coldStartIqrMs} ms`;
+      }
+      if (detailRuns) {
+        const coldPart = run.coldStartRunsMs
+          ? `Cold start runs (ms): ${run.coldStartRunsMs.join(", ")}`
+          : `Cold start min/median/max (ms): ${run.coldStartMinMs} / ${run.coldStartMedianMs} / ${run.coldStartMaxMs}`;
+        const rssPart = run.bootRss2sRunsMib
+          ? `2s RSS runs (MiB): ${run.bootRss2sRunsMib.join(", ")} (median ${run.bootRss2sMedianMib.toFixed(2)} MiB, IQR ${run.bootRss2sIqrMib} MiB)`
+          : `2s RSS median: ${run.bootRss2sMedianMib.toFixed(2)} MiB (IQR ${run.bootRss2sIqrMib} MiB)`;
+        detailRuns.textContent = `${coldPart} · ${rssPart}`;
+      }
+    };
+
+    mainTabs.forEach((tab) => {
       tab.addEventListener("click", () => {
-        currentOs = tab.dataset.benchOs === "windows" ? "windows" : "macos";
-        osTabs.forEach((t) => t.setAttribute("aria-selected", String(t === tab)));
-        renderChart();
+        const next = tab.dataset.benchTab as MainTabKey | undefined;
+        if (!next || next === currentTab) return;
+        switchMainTab(next);
       });
     });
 
-    metricTabs.forEach((tab) => {
+    serverMetricTabs.forEach((tab) => {
       tab.addEventListener("click", () => {
-        const next = tab.dataset.benchMetric as BenchMetricKey | undefined;
+        const next = tab.dataset.serverMetric as ServerMetricKey | undefined;
         if (!next) return;
         currentMetric = next;
-        metricTabs.forEach((t) => t.setAttribute("aria-selected", String(t === tab)));
-        renderChart();
+        serverMetricTabs.forEach((t) => t.setAttribute("aria-selected", String(t === tab)));
+        renderServerChart();
       });
     });
+
+    serverRowBtns.forEach((btn) => {
+      const id = btn.dataset.serverRow as ServerLongitudinalRun["id"] | undefined;
+      if (!id) return;
+      btn.addEventListener("click", () => renderSelectedDetail(id));
+      btn.addEventListener("mouseenter", () => renderSelectedDetail(id));
+      btn.addEventListener("focus", () => renderSelectedDetail(id));
+    });
+
+    const copyBtn = studio.querySelector<HTMLButtonElement>("[data-copy-bench]");
+    const copyLabel = studio.querySelector<HTMLElement>("[data-copy-bench-label]");
+    if (copyBtn && copyLabel) {
+      let timer = 0;
+      copyBtn.addEventListener("click", async () => {
+        const cmd = copyBtn.dataset.copyBench ?? "";
+        try {
+          await navigator.clipboard.writeText(cmd);
+          copyLabel.textContent = "Copied";
+          copyBtn.classList.add("is-copied");
+          window.clearTimeout(timer);
+          timer = window.setTimeout(() => {
+            copyLabel.textContent = "Copy command";
+            copyBtn.classList.remove("is-copied");
+          }, 1600);
+        } catch {
+          copyLabel.textContent = cmd;
+        }
+      });
+    }
+
+    renderSelectedDetail(selectedRunId);
   }
 
   initBenchmarkStudio();
@@ -235,7 +658,7 @@ const maxInitial = Math.max(...initialRows.map((r) => r[initialMetric].numericVa
 
   .bench-header {
     text-align: center;
-    max-width: 640px;
+    max-width: 660px;
     margin: 0 auto clamp(28px, 4vw, 40px);
     display: flex;
     flex-direction: column;
@@ -285,9 +708,15 @@ const maxInitial = Math.max(...initialRows.map((r) => r[initialMetric].numericVa
     gap: 12px;
   }
 
+  .bench-main-tabs,
   .bench-metrics-tabs {
     overflow-x: auto;
     max-width: 100%;
+  }
+
+  .bench-metrics-tabs[hidden],
+  .bench-panel[hidden] {
+    display: none;
   }
 
   .bench-spec-row {
@@ -310,22 +739,46 @@ const maxInitial = Math.max(...initialRows.map((r) => r[initialMetric].numericVa
     color: var(--fg-subtle);
   }
 
+  .bench-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
   .bench-chart {
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 10px;
   }
 
   .bench-row {
     display: grid;
-    grid-template-columns: 210px minmax(0, 1fr) 210px;
+    grid-template-columns: minmax(220px, 300px) minmax(0, 1fr) 190px;
     align-items: center;
     gap: 16px;
+    width: 100%;
+    text-align: left;
+  }
+
+  .bench-row-btn {
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    border: 1px solid transparent;
+    transition:
+      background-color 0.16s ease,
+      border-color 0.16s ease;
+  }
+
+  .bench-row-btn:hover,
+  .bench-row-btn[aria-pressed="true"] {
+    background: var(--bg-soft);
+    border-color: var(--border);
   }
 
   .bench-row-label {
     display: flex;
     flex-direction: column;
+    gap: 2px;
     min-width: 0;
   }
 
@@ -342,6 +795,13 @@ const maxInitial = Math.max(...initialRows.map((r) => r[initialMetric].numericVa
   .bench-row-runtime {
     font-size: 12px;
     color: var(--fg-subtle);
+    line-height: 1.4;
+  }
+
+  .bench-runs-inline {
+    font-size: 11px;
+    color: var(--fg-muted);
+    margin-top: 2px;
   }
 
   .bench-bar-track {
@@ -361,7 +821,8 @@ const maxInitial = Math.max(...initialRows.map((r) => r[initialMetric].numericVa
     transition: transform 0.36s cubic-bezier(0.22, 1, 0.36, 1);
   }
 
-  .bench-row.is-orbis .bench-bar-fill {
+  .bench-row.is-orbis .bench-bar-fill,
+  .desktop-row.is-orbis .bench-bar-fill {
     background: var(--accent);
   }
 
@@ -398,22 +859,347 @@ const maxInitial = Math.max(...initialRows.map((r) => r[initialMetric].numericVa
     border-color: color-mix(in srgb, var(--ok) 30%, transparent);
   }
 
-  .bench-source-tag[data-source="ci-artifact"] {
+  .bench-source-tag[data-source="local-build"] {
     color: var(--accent);
     border-color: color-mix(in srgb, var(--accent) 30%, transparent);
   }
 
-  .ci-artifacts-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-    padding: 10px 14px;
+  .bench-source-tag[data-source="ci-artifact"] {
+    color: var(--fg-muted);
+    border-color: var(--border-strong);
+  }
+
+  .bench-detail-strip,
+  .bench-note-box {
+    padding: 12px 14px;
     border-radius: var(--radius-sm);
     background: var(--bg-soft);
     border: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
     font-size: 12px;
     color: var(--fg-muted);
+    line-height: 1.5;
+  }
+
+  .bench-detail-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .bench-detail-title {
+    font-weight: 600;
+    color: var(--fg);
+  }
+
+  .desktop-grid,
+  .bundle-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+
+  .desktop-card {
+    padding: 16px 18px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--bg-soft);
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .desktop-card-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .desktop-card-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--fg);
+  }
+
+  .desktop-bars {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .desktop-row {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .desktop-row-top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .desktop-row.is-orbis .bench-row-name {
+    color: var(--accent);
+  }
+
+  .bench-badge-ok {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ok);
+  }
+
+  .stacked-bar {
+    display: flex;
+    height: 14px;
+    border-radius: 999px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    background: var(--bg-elev);
+    gap: 2px;
+  }
+
+  .stacked-seg.tone-accent {
+    background: var(--accent);
+  }
+
+  .stacked-seg.tone-muted {
+    background: color-mix(in srgb, var(--fg-muted) 65%, transparent);
+  }
+
+  .stacked-seg.tone-ok {
+    background: var(--ok);
+  }
+
+  .stacked-seg.tone-subtle {
+    background: color-mix(in srgb, var(--fg-subtle) 45%, transparent);
+  }
+
+  .disk-legend {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 12px;
+  }
+
+  .disk-legend-item {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12px;
+  }
+
+  .legend-swatch {
+    width: 9px;
+    height: 9px;
+    border-radius: 3px;
+    flex-shrink: 0;
+  }
+
+  .legend-swatch.tone-accent {
+    background: var(--accent);
+  }
+
+  .legend-swatch.tone-muted {
+    background: color-mix(in srgb, var(--fg-muted) 65%, transparent);
+  }
+
+  .legend-swatch.tone-ok {
+    background: var(--ok);
+  }
+
+  .legend-swatch.tone-subtle {
+    background: color-mix(in srgb, var(--fg-subtle) 45%, transparent);
+  }
+
+  .disk-legend-label {
+    color: var(--fg-muted);
+    margin-right: auto;
+  }
+
+  .disk-legend-val {
+    color: var(--fg);
+    font-weight: 500;
+  }
+
+  .server-dist-pill {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
+    font-size: 11.5px;
+    color: var(--fg-muted);
+  }
+
+  .artifacts-table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+  }
+
+  .artifacts-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+    text-align: left;
+  }
+
+  .artifacts-table th {
+    padding: 10px 12px;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--fg-subtle);
+    background: var(--bg-soft);
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+  }
+
+  .artifacts-table td {
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--border);
+    color: var(--fg-muted);
+    vertical-align: middle;
+  }
+
+  .artifacts-table tbody tr:last-child td {
+    border-bottom: 0;
+  }
+
+  .artifacts-table tr.is-highlight-row td {
+    background: var(--accent-soft);
+  }
+
+  .art-label {
+    font-weight: 600;
+    color: var(--fg);
+  }
+
+  .art-note {
+    font-size: 11.5px;
+    color: var(--ok);
+  }
+
+  .art-file {
+    color: var(--fg);
+    font-size: 12px;
+  }
+
+  .num-col {
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  .art-bytes {
+    font-size: 11px;
+    color: var(--fg-subtle);
+  }
+
+  .literature-card {
+    padding: 16px 18px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--bg-soft);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .literature-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .literature-title {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--fg);
+    margin-top: 2px;
+  }
+
+  .literature-sub {
+    font-size: 12.5px;
+    color: var(--fg-muted);
+    line-height: 1.5;
+  }
+
+  .literature-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .literature-item {
+    padding: 12px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-elev);
+    border: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .literature-name {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--fg);
+  }
+
+  .literature-runtime {
+    font-size: 11.5px;
+    color: var(--fg-subtle);
+  }
+
+  .literature-metric {
+    font-size: 12px;
+    color: var(--fg);
+    margin-top: 2px;
+  }
+
+  .literature-source {
+    font-size: 11px;
+    color: var(--fg-muted);
+    margin-top: auto;
+    padding-top: 4px;
+  }
+
+  .repro-box {
+    padding: 12px 14px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--bg-soft);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .repro-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .repro-cmd {
+    font-size: 12.5px;
+    color: var(--fg);
+  }
+
+  .repro-copy-btn.is-copied {
+    color: var(--ok);
+    border-color: color-mix(in srgb, var(--ok) 45%, transparent);
   }
 
   .bench-footer {
@@ -440,7 +1226,10 @@ const maxInitial = Math.max(...initialRows.map((r) => r[initialMetric].numericVa
   }
 
   @media (max-width: 900px) {
-    .kpi-strip {
+    .kpi-strip,
+    .desktop-grid,
+    .bundle-grid,
+    .literature-grid {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
@@ -454,8 +1243,12 @@ const maxInitial = Math.max(...initialRows.map((r) => r[initialMetric].numericVa
     }
   }
 
-  @media (max-width: 520px) {
-    .kpi-strip {
+  @media (max-width: 600px) {
+    .kpi-strip,
+    .desktop-grid,
+    .bundle-grid,
+    .literature-grid,
+    .disk-legend {
       grid-template-columns: 1fr;
     }
   }

@@ -1,320 +1,1101 @@
 ---
-const boardLanes = [
-  { name: "Queued", count: "2", state: "muted" },
-  { name: "Working", count: "3", state: "accent" },
-  { name: "Needs You", count: "1", state: "warn" },
-  { name: "Verifying", count: "2", state: "accent" },
-  { name: "Done", count: "6", state: "ok" },
+const initialMissionCards = [
+  {
+    id: "card-auth",
+    branch: "feat/checkout-guard",
+    agent: "Claude Code",
+    lane: "input",
+    statusText: "Awaiting approval: run vitest + update order schema",
+    meta: "2 files · +42 / -9",
+  },
+  {
+    id: "card-sandbox",
+    branch: "fix/seatbelt-ro",
+    agent: "Ollama qwen2.5-coder:14b",
+    lane: "running",
+    statusText: "Streaming local patch on 127.0.0.1:11434",
+    meta: "1 file · +18 / -4",
+  },
+  {
+    id: "card-cache",
+    branch: "perf/turn-tail-kv",
+    agent: "Codex",
+    lane: "verified",
+    statusText: "TaskContract passed (4/4) · typecheck + vitest",
+    meta: "3 files · +61 / -27",
+  },
 ] as const;
 
-const diffHunks = [
-  { file: "apps/server/src/auth/CredentialProxyService.ts", risk: "High · Auth", action: "Accept hunk" },
-  { file: "packages/shared/src/osSandbox.ts", risk: "Medium · Sandbox", action: "Accept hunk" },
-  { file: "apps/web/src/components/DiffPanel.tsx", risk: "Low · UI", action: "Revert hunk" },
+const diffFiles = [
+  {
+    id: "contracts",
+    path: "src/contracts/order.ts",
+    role: "Contracts / Types",
+    risk: "High · Contract",
+    riskTone: "warn",
+    lines: [
+      { num: 14, type: "ctx", code: "export interface ApplyCouponInput {" },
+      { num: 15, type: "del", code: "  readonly code: string;" },
+      { num: 16, type: "add", code: "  readonly code: string;" },
+      { num: 17, type: "add", code: "  readonly expiresAtMs: number;" },
+      { num: 18, type: "ctx", code: "}" },
+    ],
+  },
+  {
+    id: "impl",
+    path: "src/services/checkout.ts",
+    role: "Implementation",
+    risk: "Medium · Service",
+    riskTone: "accent",
+    lines: [
+      { num: 41, type: "ctx", code: "export function validateCoupon(input: ApplyCouponInput, nowMs: number) {" },
+      { num: 42, type: "add", code: "  if (input.expiresAtMs <= nowMs) {" },
+      { num: 43, type: "add", code: "    return { ok: false as const, status: 422, reason: \"coupon_expired\" };" },
+      { num: 44, type: "add", code: "  }" },
+      { num: 45, type: "ctx", code: "  return { ok: true as const, status: 200 };" },
+    ],
+  },
+  {
+    id: "tests",
+    path: "src/services/checkout.test.ts",
+    role: "Tests",
+    risk: "Low · Test",
+    riskTone: "ok",
+    lines: [
+      { num: 28, type: "ctx", code: "it(\"rejects expired coupon codes\", () => {" },
+      { num: 29, type: "add", code: "  const res = validateCoupon({ code: \"SAVE20\", expiresAtMs: 1000 }, 2000);" },
+      { num: 30, type: "add", code: "  expect(res.status).toBe(422);" },
+      { num: 31, type: "ctx", code: "});" },
+    ],
+  },
+] as const;
+
+const initialCriteria = [
+  { id: "c1", text: "Reject expired coupons with HTTP 422 in checkout.ts", state: "passed" },
+  { id: "c2", text: "Keep ApplyCouponInput backwards-compatible in contracts", state: "passed" },
+  { id: "c3", text: "Run vitest checkout suite with zero skipped assertions", state: "failed" },
+  { id: "c4", text: "Verify Seatbelt workspace-write sandbox passes on macOS", state: "pending" },
 ] as const;
 ---
 
-<section class="cap-section surface-soft">
+<section id="capabilities" class="cap-section surface-soft">
   <div class="container">
-    <div class="cap-stack" data-stagger>
-      <!-- Beat 1: Spatial Mission Control & 60s Diff Triage -->
-      <article class="cap-beat hairline-card" data-stagger-item data-cap-group="triage">
-        <div class="cap-copy">
-          <span class="eyebrow">Mission Control · v0.8.0</span>
-          <h2 class="display-md cap-title">5-lane board. 60-second diff triage.</h2>
-          <p class="cap-body">
-            Orchestrate parallel threads on /board, review risk-grouped hunks with J/K/V, and inspect live DOM nodes with ⌘⇧C.
-          </p>
+    <div class="cap-header" data-reveal>
+      <span class="eyebrow">Interactive Playground · v0.9.0</span>
+      <h2 class="display-lg cap-heading">Inspect every workflow live.</h2>
+      <p class="lead cap-lead">
+        Switch between Mission Control, Diff Review 2.0, TaskContract verification, and Local Ollama + Custom MCP.
+      </p>
+    </div>
 
-          <div class="segmented" role="tablist" aria-label="Mission control views">
-            <button type="button" role="tab" aria-selected="true" tabindex="0" data-cap-tab="board">
-              /board
+    <div class="pg-shell hairline-card" data-pg-root>
+      <div class="pg-tablist-wrap">
+        <div class="segmented pg-tablist" role="tablist" aria-label="Orbis v0.9.0 interactive capabilities">
+          <button
+            type="button"
+            role="tab"
+            id="pg-tab-mission"
+            aria-controls="pg-panel-mission"
+            aria-selected="true"
+            tabindex="0"
+            data-pg-tab="mission"
+          >
+            Mission Control &amp; Model Race
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="pg-tab-diff"
+            aria-controls="pg-panel-diff"
+            aria-selected="false"
+            tabindex="-1"
+            data-pg-tab="diff"
+          >
+            Diff Review 2.0
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="pg-tab-contract"
+            aria-controls="pg-panel-contract"
+            aria-selected="false"
+            tabindex="-1"
+            data-pg-tab="contract"
+          >
+            TaskContract &amp; Terminal Fix
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="pg-tab-ollama-mcp"
+            aria-controls="pg-panel-ollama-mcp"
+            aria-selected="false"
+            tabindex="-1"
+            data-pg-tab="ollama-mcp"
+          >
+            Local Ollama &amp; Custom MCP
+          </button>
+        </div>
+      </div>
+
+      <!-- TAB 1: Mission Control & Model Race -->
+      <div
+        id="pg-panel-mission"
+        role="tabpanel"
+        aria-labelledby="pg-tab-mission"
+        class="pg-panel"
+        data-pg-panel="mission"
+      >
+        <div class="pg-panel-head">
+          <div>
+            <span class="eyebrow">Mission Control</span>
+            <h3 class="pg-panel-title">Approve queued turns, steer inline, or race two models on one prompt.</h3>
+          </div>
+          <div class="pg-head-actions">
+            <button type="button" class="btn btn-ghost btn-sm" data-mission-reset>Reset lanes</button>
+          </div>
+        </div>
+
+        <div class="mission-lanes" data-mission-lanes>
+          <div class="mission-lane" data-lane="input">
+            <div class="lane-head">
+              <span class="lane-title">Input needed</span>
+              <span class="mono-num lane-pill is-warn" data-lane-count="input">1</span>
+            </div>
+            <div class="lane-cards" data-lane-list="input">
+              {initialMissionCards
+                .filter((c) => c.lane === "input")
+                .map((card) => (
+                  <article class="mission-card" data-mission-card={card.id} data-card-lane="input">
+                    <div class="mc-top">
+                      <span class="mono-num mc-branch">{card.branch}</span>
+                      <span class="mc-agent">{card.agent}</span>
+                    </div>
+                    <p class="mc-status" data-mc-status>{card.statusText}</p>
+                    <p class="mono-num mc-meta">{card.meta}</p>
+                    <div class="mc-actions">
+                      <button type="button" class="btn btn-primary btn-sm" data-mission-approve={card.id}>
+                        Approve
+                      </button>
+                      <button type="button" class="btn btn-secondary btn-sm" data-mission-reply-toggle={card.id}>
+                        Quick Reply
+                      </button>
+                    </div>
+                    <form class="mc-reply-form" data-mission-reply-form={card.id} hidden>
+                      <input
+                        type="text"
+                        class="pg-input"
+                        placeholder="Steer agent (e.g. skip snapshot update)"
+                        aria-label="Quick reply to agent"
+                        data-mission-reply-input={card.id}
+                      />
+                      <button type="submit" class="btn btn-primary btn-sm">Send</button>
+                    </form>
+                  </article>
+                ))}
+            </div>
+          </div>
+
+          <div class="mission-lane" data-lane="running">
+            <div class="lane-head">
+              <span class="lane-title">Running</span>
+              <span class="mono-num lane-pill is-accent" data-lane-count="running">1</span>
+            </div>
+            <div class="lane-cards" data-lane-list="running">
+              {initialMissionCards
+                .filter((c) => c.lane === "running")
+                .map((card) => (
+                  <article class="mission-card" data-mission-card={card.id} data-card-lane="running">
+                    <div class="mc-top">
+                      <span class="mono-num mc-branch">{card.branch}</span>
+                      <span class="mc-agent">{card.agent}</span>
+                    </div>
+                    <p class="mc-status" data-mc-status>{card.statusText}</p>
+                    <p class="mono-num mc-meta">{card.meta}</p>
+                  </article>
+                ))}
+            </div>
+          </div>
+
+          <div class="mission-lane" data-lane="verified">
+            <div class="lane-head">
+              <span class="lane-title">Verified</span>
+              <span class="mono-num lane-pill is-ok" data-lane-count="verified">1</span>
+            </div>
+            <div class="lane-cards" data-lane-list="verified">
+              {initialMissionCards
+                .filter((c) => c.lane === "verified")
+                .map((card) => (
+                  <article class="mission-card" data-mission-card={card.id} data-card-lane="verified">
+                    <div class="mc-top">
+                      <span class="mono-num mc-branch">{card.branch}</span>
+                      <span class="mc-agent">{card.agent}</span>
+                    </div>
+                    <p class="mc-status" data-mc-status>{card.statusText}</p>
+                    <p class="mono-num mc-meta">{card.meta}</p>
+                  </article>
+                ))}
+            </div>
+          </div>
+        </div>
+
+        <div class="race-box" data-race-box>
+          <div class="race-head">
+            <div>
+              <span class="eyebrow">Model Race · Parallel Worktrees</span>
+              <p class="race-sub">Prompt: "Add coupon expiry validation with 422 guard and unit test"</p>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" data-race-run>
+              Run Model Race
             </button>
-            <button type="button" role="tab" aria-selected="false" tabindex="-1" data-cap-tab="diff">
-              60s Diff Triage
+          </div>
+
+          <div class="race-grid">
+            <div class="race-card" data-race-contender="claude">
+              <div class="race-card-top">
+                <span class="race-model">Claude Sonnet (Worktree A)</span>
+                <span class="mono-num race-badge" data-race-state="claude">Ready</span>
+              </div>
+              <div class="race-bar-track" aria-hidden="true">
+                <div class="race-bar-fill" data-race-bar="claude" style="width: 0%"></div>
+              </div>
+              <div class="race-stats mono-num" data-race-stats="claude">Waiting for launch</div>
+              <div class="race-footer">
+                <button type="button" class="btn btn-secondary btn-sm" data-race-promote="claude" hidden>
+                  Promote Winner
+                </button>
+              </div>
+            </div>
+
+            <div class="race-card" data-race-contender="codex">
+              <div class="race-card-top">
+                <span class="race-model">Codex (Worktree B)</span>
+                <span class="mono-num race-badge" data-race-state="codex">Ready</span>
+              </div>
+              <div class="race-bar-track" aria-hidden="true">
+                <div class="race-bar-fill" data-race-bar="codex" style="width: 0%"></div>
+              </div>
+              <div class="race-stats mono-num" data-race-stats="codex">Waiting for launch</div>
+              <div class="race-footer">
+                <button type="button" class="btn btn-secondary btn-sm" data-race-promote="codex" hidden>
+                  Promote Winner
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <p class="race-banner mono-num" aria-live="polite" data-race-banner hidden></p>
+        </div>
+      </div>
+
+      <!-- TAB 2: Diff Review 2.0 -->
+      <div
+        id="pg-panel-diff"
+        role="tabpanel"
+        aria-labelledby="pg-tab-diff"
+        class="pg-panel"
+        data-pg-panel="diff"
+        hidden
+      >
+        <div class="pg-panel-head">
+          <div>
+            <span class="eyebrow">Diff Review 2.0</span>
+            <h3 class="pg-panel-title">Toggle Flat vs Role grouping, click any line to draft comments, and batch-send.</h3>
+          </div>
+          <div class="segmented" role="group" aria-label="Diff grouping mode">
+            <button type="button" aria-pressed="true" data-diff-mode="role">
+              Group by role
             </button>
-            <button type="button" role="tab" aria-selected="false" tabindex="-1" data-cap-tab="inspector">
-              ⌘⇧C Inspector
+            <button type="button" aria-pressed="false" data-diff-mode="flat">
+              Flat
             </button>
           </div>
         </div>
 
-        <div class="cap-visual">
-          <div class="cap-panel" data-cap-panel="board">
-            <div class="cap-panel-head">
-              <span class="cap-panel-title mono-num">/board · Spatial Mission Control</span>
-              <span class="cap-status cap-status--ok">7-domain Settings + Thumb Triage</span>
-            </div>
-            <div class="lane-grid">
-              {boardLanes.map((lane) => (
-                <div class="lane-col">
-                  <span class="lane-name">{lane.name}</span>
-                  <span class:list={["mono-num", "lane-count", `is-${lane.state}`]}>{lane.count}</span>
-                </div>
-              ))}
-            </div>
-            <p class="cap-foot mono-num">
-              Mobile Needs You deck mirrors pending approvals and diffs over LAN, Tailscale, or relay.
-            </p>
-          </div>
+        <div class="diff-confirm mono-num" aria-live="polite" data-diff-banner hidden></div>
 
-          <div class="cap-panel" data-cap-panel="diff" hidden>
-            <div class="cap-panel-head">
-              <span class="cap-panel-title mono-num">Risk &amp; Intent Grouping</span>
-              <span class="cap-status">J / K / V · Cmd+Enter</span>
+        <div class="diff-list" data-diff-list data-mode="role">
+          {diffFiles.map((file) => (
+            <div class="diff-file-card" data-diff-file={file.id} data-file-role={file.role}>
+              <div class="diff-role-bar" data-diff-role-bar>
+                <span class="eyebrow">{file.role}</span>
+              </div>
+              <div class="diff-file-head">
+                <span class="mono-num diff-file-path">{file.path}</span>
+                <span class:list={["mono-num", "diff-risk", `is-${file.riskTone}`]}>{file.risk}</span>
+              </div>
+              <div class="diff-lines">
+                {file.lines.map((line) => {
+                  const lineKey = `${file.path}:${line.num}`;
+                  return (
+                    <div class="diff-line-wrap" data-diff-line-wrap={lineKey}>
+                      <button
+                        type="button"
+                        class:list={["diff-line", `is-${line.type}`]}
+                        data-diff-line={lineKey}
+                        title="Click to add inline review comment"
+                      >
+                        <span class="mono-num diff-lnum">{line.num}</span>
+                        <span class="mono-num diff-sigil">
+                          {line.type === "add" ? "+" : line.type === "del" ? "-" : " "}
+                        </span>
+                        <code class="mono-num diff-code">{line.code}</code>
+                        <span class="diff-line-cta">+ Comment</span>
+                      </button>
+
+                      <div class="diff-comment-draft" data-diff-draft-box={lineKey} hidden>
+                        <input
+                          type="text"
+                          class="pg-input"
+                          placeholder={`Comment on ${file.path}:${line.num}`}
+                          aria-label={`Draft review comment for ${file.path} line ${line.num}`}
+                          data-diff-draft-input={lineKey}
+                        />
+                        <button
+                          type="button"
+                          class="btn btn-primary btn-sm"
+                          data-diff-draft-save={lineKey}
+                        >
+                          Queue
+                        </button>
+                        <button
+                          type="button"
+                          class="btn btn-ghost btn-sm"
+                          data-diff-draft-cancel={lineKey}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+
+                      <div class="diff-queued-note mono-num" data-diff-queued-note={lineKey} hidden></div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-            <ul class="cap-rows">
-              {diffHunks.map((hunk) => (
-                <li>
-                  <span class="cap-key mono-num">{hunk.file}</span>
-                  <span class="mono-num cap-val">{hunk.risk} · {hunk.action}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          <div class="cap-panel" data-cap-panel="inspector" hidden>
-            <div class="cap-panel-head">
-              <span class="cap-panel-title mono-num">Universal Visual Inspector · ⌘⇧C</span>
-              <span class="cap-status cap-status--ok">Tauri DOM + React</span>
-            </div>
-            <ul class="cap-rows">
-              <li>
-                <span class="cap-key">Element picker</span>
-                <span class="mono-num cap-val">Component fiber + selector</span>
-              </li>
-              <li>
-                <span class="cap-key">Live diagnostics</span>
-                <span class="mono-num cap-val">Console + network + layout bounds</span>
-              </li>
-              <li>
-                <span class="cap-key">Inline steer</span>
-                <span class="mono-num cap-val">Cmd+Enter into active turn</span>
-              </li>
-            </ul>
-          </div>
-        </div>
-      </article>
-
-      <!-- Beat 2: OS Sandbox, Loopback Proxy & Prompt-Cache Turbo -->
-      <article class="cap-beat hairline-card" data-stagger-item data-cap-group="runtime">
-        <div class="cap-copy">
-          <span class="eyebrow">Zero-Trust Runtime</span>
-          <h2 class="display-md cap-title">Sandboxed execution. Loopback auth. Hot prompt caches.</h2>
-          <p class="cap-body">
-            Commands default to OS workspace-write sandboxes, Git auth stays on 127.0.0.1:0, and turn-tail assembly preserves prefix KV caches.
-          </p>
-
-          <div class="segmented" role="tablist" aria-label="Runtime security and caching">
-            <button type="button" role="tab" aria-selected="true" tabindex="0" data-cap-tab="sandbox">
-              OS Sandbox
-            </button>
-            <button type="button" role="tab" aria-selected="false" tabindex="-1" data-cap-tab="proxy">
-              127.0.0.1:0 Proxy
-            </button>
-            <button type="button" role="tab" aria-selected="false" tabindex="-1" data-cap-tab="cache">
-              Prompt-Cache Turbo
-            </button>
-          </div>
+          ))}
         </div>
 
-        <div class="cap-visual">
-          <div class="cap-panel" data-cap-panel="sandbox">
-            <div class="cap-panel-head">
-              <span class="cap-panel-title mono-num">Default workspace-write</span>
-              <span class="cap-status cap-status--ok">Untrusted content framed</span>
-            </div>
-            <ul class="cap-rows">
-              <li>
-                <span class="cap-key">macOS</span>
-                <span class="mono-num cap-val">sandbox-exec (Seatbelt profile)</span>
-              </li>
-              <li>
-                <span class="cap-key">Linux</span>
-                <span class="mono-num cap-val">bwrap (Bubblewrap namespace)</span>
-              </li>
-              <li>
-                <span class="cap-key">Boundary</span>
-                <span class="mono-num cap-val">Repo writes scoped · secrets stripped</span>
-              </li>
-            </ul>
-          </div>
-
-          <div class="cap-panel" data-cap-panel="proxy" hidden>
-            <div class="cap-panel-head">
-              <span class="cap-panel-title mono-num">CredentialProxyService</span>
-              <span class="cap-status cap-status--ok">Ephemeral loopback</span>
-            </div>
-            <ul class="cap-rows">
-              <li>
-                <span class="cap-key">Bind address</span>
-                <span class="mono-num cap-val">127.0.0.1:0 (session-scoped)</span>
-              </li>
-              <li>
-                <span class="cap-key">Git transport</span>
-                <span class="mono-num cap-val">GIT_ASKPASS shim · zero disk writes</span>
-              </li>
-              <li>
-                <span class="cap-key">Token exposure</span>
-                <span class="mono-num cap-val">Never in env vars or LLM context</span>
-              </li>
-            </ul>
-          </div>
-
-          <div class="cap-panel" data-cap-panel="cache" hidden>
-            <div class="cap-panel-head">
-              <span class="cap-panel-title mono-num">Prefix-Stable Turn-Tail Context</span>
-              <span class="cap-status cap-status--ok">Cache-hit telemetry</span>
-            </div>
-            <ul class="cap-rows">
-              <li>
-                <span class="cap-key">Assembly</span>
-                <span class="mono-num cap-val">Immutable prefix · ephemeral tail</span>
-              </li>
-              <li>
-                <span class="cap-key">Composer meter</span>
-                <span class="mono-num cap-val">Live cache-hit % &amp; context rot risk</span>
-              </li>
-              <li>
-                <span class="cap-key">Model routing</span>
-                <span class="mono-num cap-val">Effort-first modelPolicyRouter</span>
-              </li>
-            </ul>
-          </div>
+        <div class="diff-sticky-bar">
+          <span class="mono-num diff-queue-summary" data-diff-summary>
+            0 queued comments (click any diff line to draft)
+          </span>
+          <button type="button" class="btn btn-primary btn-sm" data-diff-send disabled>
+            Send 0 comments to agent
+          </button>
         </div>
-      </article>
+      </div>
 
-      <!-- Beat 3: Cross-Model Verification, Fleet & Zero-Docker Automations -->
-      <article class="cap-beat hairline-card" data-stagger-item data-cap-group="harness">
-        <div class="cap-copy">
-          <span class="eyebrow">Apex Harness</span>
-          <h2 class="display-md cap-title">Cross-model review. CoW fleet. Zero-Docker autopilot.</h2>
-          <p class="cap-body">
-            Pair blind peer verification, copy-on-write worktrees, and a SQLite AST graph with 1-click MCP servers and Sentry coding flows.
-          </p>
-
-          <div class="segmented" role="tablist" aria-label="Verification and fleet capabilities">
-            <button type="button" role="tab" aria-selected="true" tabindex="0" data-cap-tab="verify">
-              Verify &amp; AST
-            </button>
-            <button type="button" role="tab" aria-selected="false" tabindex="-1" data-cap-tab="mcp">
-              1-Click MCP
-            </button>
-            <button type="button" role="tab" aria-selected="false" tabindex="-1" data-cap-tab="fleet">
-              Fleet &amp; Sentry
-            </button>
+      <!-- TAB 3: TaskContract & Terminal Fix -->
+      <div
+        id="pg-panel-contract"
+        role="tabpanel"
+        aria-labelledby="pg-tab-contract"
+        class="pg-panel"
+        data-pg-panel="contract"
+        hidden
+      >
+        <div class="pg-panel-head">
+          <div>
+            <span class="eyebrow">TaskContract &amp; Verification</span>
+            <h3 class="pg-panel-title">Cycle acceptance criteria states, add checks, and dispatch terminal failures to the agent.</h3>
           </div>
+          <span class="mono-num contract-counts" data-contract-counts>2/4 passed · 1 failed · 1 pending</span>
         </div>
 
-        <div class="cap-visual">
-          <div class="cap-panel" data-cap-panel="verify">
-            <div class="cap-panel-head">
-              <span class="cap-panel-title mono-num">Blind Cross-Model Review</span>
-              <span class="cap-status cap-status--ok">Tiered TaskContract</span>
+        <div class="contract-progress-track" aria-hidden="true">
+          <div class="contract-bar-pass" data-contract-bar-pass style="width: 50%"></div>
+          <div class="contract-bar-fail" data-contract-bar-fail style="width: 25%"></div>
+        </div>
+
+        <ul class="contract-list" data-contract-list>
+          {initialCriteria.map((item) => (
+            <li class="contract-item" data-criterion-id={item.id} data-criterion-state={item.state}>
+              <button
+                type="button"
+                class="contract-toggle"
+                data-criterion-toggle={item.id}
+                aria-label={`Toggle status for ${item.text}`}
+              >
+                <span class="mono-num contract-pill" data-criterion-pill>{item.state}</span>
+                <span class="contract-text">{item.text}</span>
+                <span class="contract-hint mono-num">Click to cycle</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+
+        <form class="contract-add-form" data-contract-add-form>
+          <input
+            type="text"
+            class="pg-input"
+            placeholder="Add acceptance criterion (e.g. Confirm SHA-256 matches build)"
+            aria-label="New acceptance criterion"
+            data-contract-add-input
+          />
+          <button type="submit" class="btn btn-secondary btn-sm">+ Add criterion</button>
+        </form>
+
+        <div class="terminal-box" data-terminal-box>
+          <div class="terminal-head">
+            <span class="mono-num terminal-title">vitest run src/services/checkout.test.ts</span>
+            <div class="terminal-actions">
+              <button type="button" class="btn btn-primary btn-sm" data-fix-run>
+                Ask Agent to Fix
+              </button>
+              <button type="button" class="btn btn-ghost btn-sm" data-fix-reset hidden>
+                Reset trace
+              </button>
             </div>
-            <ul class="cap-rows">
-              <li>
-                <span class="cap-key">Worktrees</span>
-                <span class="mono-num cap-val">Cross-platform CoW + lockfile seed</span>
-              </li>
-              <li>
-                <span class="cap-key">Symbol graph</span>
-                <span class="mono-num cap-val">SQLite AST · repo_map_subgraph</span>
-              </li>
-              <li>
-                <span class="cap-key">Self-healing</span>
-                <span class="mono-num cap-val">Checkpoint-guarded verification</span>
-              </li>
-            </ul>
           </div>
 
-          <div class="cap-panel" data-cap-panel="mcp" hidden>
-            <div class="cap-panel-head">
-              <span class="cap-panel-title mono-num">12-Server Curated Registry</span>
-              <span class="cap-status cap-status--ok">10 provider families</span>
-            </div>
-            <ul class="cap-rows">
-              <li>
-                <span class="cap-key">Install</span>
-                <span class="mono-num cap-val">1-click across Web &amp; Mobile</span>
-              </li>
-              <li>
-                <span class="cap-key">MCP Apps</span>
-                <span class="mono-num cap-val">Universal direct fallback reconnect</span>
-              </li>
-              <li>
-                <span class="cap-key">Providers</span>
-                <span class="mono-num cap-val">Claude, Codex, Antigravity, OpenCode +6</span>
-              </li>
-            </ul>
-          </div>
+          <pre class="terminal-pre mono-num" data-terminal-trace>{`FAIL  src/services/checkout.test.ts > rejects expired coupon codes
+AssertionError: expected 200 to be 422
+  - Expected: 422
+  + Received: 200
+  at src/services/checkout.test.ts:30:22`}</pre>
 
-          <div class="cap-panel" data-cap-panel="fleet" hidden>
-            <div class="cap-panel-head">
-              <span class="cap-panel-title mono-num">Sovereign Fleet 2.0</span>
-              <span class="cap-status cap-status--ok">Zero-Docker DAGs</span>
-            </div>
-            <ul class="cap-rows">
-              <li>
-                <span class="cap-key">Remote fleet</span>
-                <span class="mono-num cap-val">Capability-gated worktree delegation</span>
-              </li>
-              <li>
-                <span class="cap-key">Sentry autopilot</span>
-                <span class="mono-num cap-val">HMAC webhook → isolated PR fix</span>
-              </li>
-              <li>
-                <span class="cap-key">Automations</span>
-                <span class="mono-num cap-val">6 triggers · 8 actions · dry-run</span>
-              </li>
-            </ul>
+          <div class="terminal-fix-status mono-num" aria-live="polite" data-fix-status hidden></div>
+        </div>
+      </div>
+
+      <!-- TAB 4: Local Ollama & Custom MCP -->
+      <div
+        id="pg-panel-ollama-mcp"
+        role="tabpanel"
+        aria-labelledby="pg-tab-ollama-mcp"
+        class="pg-panel"
+        data-pg-panel="ollama-mcp"
+        hidden
+      >
+        <div class="pg-panel-head">
+          <div>
+            <span class="eyebrow">Zero-Key Local Inference &amp; MCP CRUD</span>
+            <h3 class="pg-panel-title">Switch between local Ollama and cloud APIs, and validate custom stdio or http MCP servers.</h3>
+          </div>
+          <div class="segmented" role="group" aria-label="Provider mode">
+            <button type="button" aria-pressed="true" data-provider-mode="ollama">
+              Ollama Local ($0)
+            </button>
+            <button type="button" aria-pressed="false" data-provider-mode="cloud">
+              Cloud API
+            </button>
           </div>
         </div>
-      </article>
+
+        <div class="ollama-mcp-grid">
+          <div class="provider-card" data-provider-panel="ollama">
+            <div class="provider-card-head">
+              <span class="provider-name">Local Ollama Coding Agent</span>
+              <span class="mono-num provider-cost is-ok">$0.00 / token</span>
+            </div>
+            <ul class="provider-specs">
+              <li>
+                <span class="spec-key">Endpoint</span>
+                <span class="mono-num spec-val">http://127.0.0.1:11434</span>
+              </li>
+              <li>
+                <span class="spec-key">Runtime</span>
+                <span class="mono-num spec-val">qwen2.5-coder:14b (OpenAI-compat tool calls)</span>
+              </li>
+              <li>
+                <span class="spec-key">Network egress</span>
+                <span class="mono-num spec-val">0 bytes external · OS sandbox active</span>
+              </li>
+              <li>
+                <span class="spec-key">Tradeoff</span>
+                <span class="spec-val">Zero API keys and offline-capable; slower multi-file reasoning than frontier cloud models.</span>
+              </li>
+            </ul>
+          </div>
+
+          <div class="provider-card" data-provider-panel="cloud" hidden>
+            <div class="provider-card-head">
+              <span class="provider-name">Cloud Subscriptions &amp; APIs</span>
+              <span class="mono-num provider-cost is-accent">BYO Plan / Key</span>
+            </div>
+            <ul class="provider-specs">
+              <li>
+                <span class="spec-key">Providers</span>
+                <span class="mono-num spec-val">Claude Code, Codex, Antigravity, OpenCode, Cursor</span>
+              </li>
+              <li>
+                <span class="spec-key">Routing</span>
+                <span class="mono-num spec-val">Automatic quota failover + Model Race</span>
+              </li>
+              <li>
+                <span class="spec-key">Auth boundary</span>
+                <span class="mono-num spec-val">127.0.0.1:0 loopback credential proxy</span>
+              </li>
+              <li>
+                <span class="spec-key">Tradeoff</span>
+                <span class="spec-val">Fastest frontier reasoning and deep subagent delegation; requires provider subscription or API key.</span>
+              </li>
+            </ul>
+          </div>
+
+          <form class="mcp-form" data-mcp-form novalidate>
+            <div class="mcp-form-head">
+              <span class="provider-name">Custom MCP Server</span>
+              <div class="segmented" role="group" aria-label="MCP transport">
+                <button type="button" aria-pressed="true" data-mcp-transport="stdio">stdio</button>
+                <button type="button" aria-pressed="false" data-mcp-transport="http">http</button>
+              </div>
+            </div>
+
+            <label class="mcp-field">
+              <span class="mcp-label">Server name</span>
+              <input
+                type="text"
+                class="pg-input"
+                value="postgres-local"
+                data-mcp-name
+              />
+            </label>
+
+            <label class="mcp-field">
+              <span class="mcp-label" data-mcp-target-label>Command &amp; arguments</span>
+              <input
+                type="text"
+                class="pg-input mono-num"
+                value="npx -y @modelcontextprotocol/server-postgres postgresql://127.0.0.1:5432/app"
+                data-mcp-target
+              />
+            </label>
+
+            <div class="mcp-actions">
+              <button type="submit" class="btn btn-primary btn-sm" data-mcp-test>
+                Test Connection
+              </button>
+              <span class="mono-num mcp-status" aria-live="polite" data-mcp-status>
+                Ready to probe transport
+              </span>
+            </div>
+          </form>
+        </div>
+      </div>
     </div>
   </div>
 </section>
 
 <script>
-  function initCapabilityGroups() {
-    document.querySelectorAll<HTMLElement>("[data-cap-group]").forEach((group) => {
-      const tabs = Array.from(group.querySelectorAll<HTMLButtonElement>("[data-cap-tab]"));
-      const panels = Array.from(group.querySelectorAll<HTMLElement>("[data-cap-panel]"));
+  function initPlayground() {
+    const root = document.querySelector<HTMLElement>("[data-pg-root]");
+    if (!root) return;
 
-      const select = (key: string, moveFocus = false) => {
-        tabs.forEach((tab) => {
-          const active = tab.dataset.capTab === key;
-          tab.setAttribute("aria-selected", String(active));
-          tab.tabIndex = active ? 0 : -1;
-          if (active && moveFocus) tab.focus();
-        });
-        panels.forEach((panel) => {
-          panel.hidden = panel.dataset.capPanel !== key;
-        });
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    const tabs = Array.from(root.querySelectorAll<HTMLButtonElement>("[data-pg-tab]"));
+    const panels = Array.from(root.querySelectorAll<HTMLElement>("[data-pg-panel]"));
+
+    const selectTab = (key: string, moveFocus = false) => {
+      tabs.forEach((tab) => {
+        const active = tab.dataset.pgTab === key;
+        tab.setAttribute("aria-selected", String(active));
+        tab.tabIndex = active ? 0 : -1;
+        if (active && moveFocus) tab.focus();
+      });
+      panels.forEach((panel) => {
+        panel.hidden = panel.dataset.pgPanel !== key;
+      });
+    };
+
+    tabs.forEach((tab, idx) => {
+      tab.addEventListener("click", () => {
+        if (tab.dataset.pgTab) selectTab(tab.dataset.pgTab, false);
+      });
+      tab.addEventListener("keydown", (event) => {
+        if (
+          event.key !== "ArrowRight" &&
+          event.key !== "ArrowLeft" &&
+          event.key !== "Home" &&
+          event.key !== "End"
+        ) {
+          return;
+        }
+        event.preventDefault();
+        let nextIdx = idx;
+        if (event.key === "ArrowRight") nextIdx = (idx + 1) % tabs.length;
+        else if (event.key === "ArrowLeft") nextIdx = (idx - 1 + tabs.length) % tabs.length;
+        else if (event.key === "Home") nextIdx = 0;
+        else if (event.key === "End") nextIdx = tabs.length - 1;
+        const next = tabs[nextIdx];
+        if (next?.dataset.pgTab) selectTab(next.dataset.pgTab, true);
+      });
+    });
+
+    const laneLists = {
+      input: root.querySelector<HTMLElement>('[data-lane-list="input"]'),
+      running: root.querySelector<HTMLElement>('[data-lane-list="running"]'),
+      verified: root.querySelector<HTMLElement>('[data-lane-list="verified"]'),
+    };
+    const laneCounts = {
+      input: root.querySelector<HTMLElement>('[data-lane-count="input"]'),
+      running: root.querySelector<HTMLElement>('[data-lane-count="running"]'),
+      verified: root.querySelector<HTMLElement>('[data-lane-count="verified"]'),
+    };
+    const authCard = root.querySelector<HTMLElement>('[data-mission-card="card-auth"]');
+    const authStatus = authCard?.querySelector<HTMLElement>("[data-mc-status]");
+    const authActions = authCard?.querySelector<HTMLElement>(".mc-actions");
+    const replyForm = root.querySelector<HTMLFormElement>('[data-mission-reply-form="card-auth"]');
+    const replyInput = root.querySelector<HTMLInputElement>('[data-mission-reply-input="card-auth"]');
+
+    const syncLaneCounts = () => {
+      (["input", "running", "verified"] as const).forEach((lane) => {
+        const list = laneLists[lane];
+        const badge = laneCounts[lane];
+        if (list && badge) {
+          badge.textContent = String(list.querySelectorAll("[data-mission-card]").length);
+        }
+      });
+    };
+
+    const moveAuthCard = (targetLane: "input" | "running" | "verified", statusMessage: string) => {
+      const targetList = laneLists[targetLane];
+      if (!authCard || !targetList) return;
+      targetList.prepend(authCard);
+      authCard.dataset.cardLane = targetLane;
+      if (authStatus) authStatus.textContent = statusMessage;
+      if (authActions) authActions.hidden = targetLane !== "input";
+      if (replyForm) replyForm.hidden = true;
+      syncLaneCounts();
+    };
+
+    root.querySelector<HTMLButtonElement>('[data-mission-approve="card-auth"]')?.addEventListener("click", () => {
+      moveAuthCard("verified", "Approved: vitest (14/14) and schema check verified.");
+    });
+
+    root
+      .querySelector<HTMLButtonElement>('[data-mission-reply-toggle="card-auth"]')
+      ?.addEventListener("click", () => {
+        if (!replyForm) return;
+        replyForm.hidden = !replyForm.hidden;
+        if (!replyForm.hidden) replyInput?.focus();
+      });
+
+    replyForm?.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const text = replyInput?.value.trim() || "Continue with strict 422 guard";
+      if (replyInput) replyInput.value = "";
+      moveAuthCard("running", `Steered: "${text}"`);
+    });
+
+    root.querySelector<HTMLButtonElement>("[data-mission-reset]")?.addEventListener("click", () => {
+      moveAuthCard("input", "Awaiting approval: run vitest + update order schema");
+    });
+
+    // Model Race
+    const raceRunBtn = root.querySelector<HTMLButtonElement>("[data-race-run]");
+    const raceBanner = root.querySelector<HTMLElement>("[data-race-banner]");
+    const contenders = ["claude", "codex"] as const;
+    let raceTimers: number[] = [];
+
+    const clearRaceTimers = () => {
+      raceTimers.forEach((id) => window.clearTimeout(id));
+      raceTimers = [];
+    };
+
+    const setRaceContender = (
+      id: "claude" | "codex",
+      pct: number,
+      stateLabel: string,
+      statsLabel: string,
+      showPromote: boolean,
+    ) => {
+      const bar = root.querySelector<HTMLElement>(`[data-race-bar="${id}"]`);
+      const state = root.querySelector<HTMLElement>(`[data-race-state="${id}"]`);
+      const stats = root.querySelector<HTMLElement>(`[data-race-stats="${id}"]`);
+      const promote = root.querySelector<HTMLButtonElement>(`[data-race-promote="${id}"]`);
+      if (bar) bar.style.width = `${pct}%`;
+      if (state) state.textContent = stateLabel;
+      if (stats) stats.textContent = statsLabel;
+      if (promote) {
+        promote.hidden = !showPromote;
+        promote.disabled = false;
+        promote.textContent = "Promote Winner";
+      }
+    };
+
+    raceRunBtn?.addEventListener("click", () => {
+      clearRaceTimers();
+      if (raceBanner) {
+        raceBanner.hidden = true;
+        raceBanner.textContent = "";
+      }
+
+      const finishRace = () => {
+        setRaceContender(
+          "claude",
+          100,
+          "Passed (1.4s)",
+          "+38 / -12 · 3 files · typecheck + vitest 14/14 pass",
+          true,
+        );
+        setRaceContender(
+          "codex",
+          100,
+          "Passed (1.8s)",
+          "+54 / -19 · 4 files · typecheck pass · vitest 14/14 pass",
+          true,
+        );
+        if (raceRunBtn) raceRunBtn.textContent = "Re-run Model Race";
       };
 
-      tabs.forEach((tab, idx) => {
-        tab.addEventListener("click", () => {
-          if (tab.dataset.capTab) select(tab.dataset.capTab, false);
-        });
-        tab.addEventListener("keydown", (event) => {
-          if (event.key !== "ArrowRight" && event.key !== "ArrowLeft" && event.key !== "Home" && event.key !== "End") {
-            return;
+      if (reducedMotion) {
+        finishRace();
+        return;
+      }
+
+      setRaceContender("claude", 28, "Editing...", "Writing contract guard...", false);
+      setRaceContender("codex", 20, "Editing...", "Scanning checkout.ts...", false);
+
+      raceTimers.push(
+        window.setTimeout(() => {
+          setRaceContender("claude", 72, "Verifying...", "Running typecheck + vitest...", false);
+          setRaceContender("codex", 60, "Verifying...", "Running typecheck...", false);
+        }, 380),
+        window.setTimeout(() => {
+          finishRace();
+        }, 820),
+      );
+    });
+
+    contenders.forEach((id) => {
+      root
+        .querySelector<HTMLButtonElement>(`[data-race-promote="${id}"]`)
+        ?.addEventListener("click", (event) => {
+          const btn = event.currentTarget as HTMLButtonElement;
+          const label = id === "claude" ? "Claude Sonnet (Worktree A)" : "Codex (Worktree B)";
+          contenders.forEach((other) => {
+            const otherBtn = root.querySelector<HTMLButtonElement>(`[data-race-promote="${other}"]`);
+            if (otherBtn) {
+              otherBtn.disabled = other === id;
+              otherBtn.textContent = other === id ? "Promoted" : "Promote Winner";
+            }
+          });
+          btn.disabled = true;
+          if (raceBanner) {
+            raceBanner.textContent = `Promoted ${label} diff to main worktree and discarded competing branch.`;
+            raceBanner.hidden = false;
           }
-          event.preventDefault();
-          let nextIdx = idx;
-          if (event.key === "ArrowRight") nextIdx = (idx + 1) % tabs.length;
-          else if (event.key === "ArrowLeft") nextIdx = (idx - 1 + tabs.length) % tabs.length;
-          else if (event.key === "Home") nextIdx = 0;
-          else if (event.key === "End") nextIdx = tabs.length - 1;
-          const next = tabs[nextIdx];
-          if (next?.dataset.capTab) select(next.dataset.capTab, true);
+        });
+    });
+
+    const diffList = root.querySelector<HTMLElement>("[data-diff-list]");
+    const diffModeBtns = Array.from(root.querySelectorAll<HTMLButtonElement>("[data-diff-mode]"));
+    const diffSummary = root.querySelector<HTMLElement>("[data-diff-summary]");
+    const diffSendBtn = root.querySelector<HTMLButtonElement>("[data-diff-send]");
+    const diffBanner = root.querySelector<HTMLElement>("[data-diff-banner]");
+    const queuedComments = new Map<string, string>();
+
+    const renderDiffQueue = () => {
+      const count = queuedComments.size;
+      const noun = count === 1 ? "comment" : "comments";
+      if (diffSummary) {
+        diffSummary.textContent =
+          count === 0
+            ? "0 queued comments (click any diff line to draft)"
+            : `${count} queued ${noun} ready to batch`;
+      }
+      if (diffSendBtn) {
+        diffSendBtn.disabled = count === 0;
+        diffSendBtn.textContent = `Send ${count} ${noun} to agent`;
+      }
+    };
+
+    diffModeBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const mode = btn.dataset.diffMode === "flat" ? "flat" : "role";
+        diffModeBtns.forEach((other) => {
+          other.setAttribute("aria-pressed", String(other === btn));
+        });
+        if (!diffList) return;
+        diffList.dataset.mode = mode;
+
+        const cards = Array.from(diffList.querySelectorAll<HTMLElement>("[data-diff-file]"));
+        const order =
+          mode === "role" ? ["contracts", "impl", "tests"] : ["impl", "tests", "contracts"];
+        order.forEach((fileId) => {
+          const card = cards.find((c) => c.dataset.diffFile === fileId);
+          if (card) diffList.appendChild(card);
         });
       });
     });
+
+    root.querySelectorAll<HTMLButtonElement>("[data-diff-line]").forEach((lineBtn) => {
+      lineBtn.addEventListener("click", () => {
+        const key = lineBtn.dataset.diffLine;
+        if (!key) return;
+        const box = root.querySelector<HTMLElement>(`[data-diff-draft-box="${key}"]`);
+        const input = root.querySelector<HTMLInputElement>(`[data-diff-draft-input="${key}"]`);
+        if (!box) return;
+        box.hidden = false;
+        if (input) {
+          input.value = queuedComments.get(key) ?? input.value;
+          input.focus();
+        }
+      });
+    });
+
+    root.querySelectorAll<HTMLButtonElement>("[data-diff-draft-save]").forEach((saveBtn) => {
+      saveBtn.addEventListener("click", () => {
+        const key = saveBtn.dataset.diffDraftSave;
+        if (!key) return;
+        const box = root.querySelector<HTMLElement>(`[data-diff-draft-box="${key}"]`);
+        const input = root.querySelector<HTMLInputElement>(`[data-diff-draft-input="${key}"]`);
+        const note = root.querySelector<HTMLElement>(`[data-diff-queued-note="${key}"]`);
+        const text = input?.value.trim() || "Check edge case handling here.";
+        queuedComments.set(key, text);
+        if (box) box.hidden = true;
+        if (note) {
+          note.textContent = `Draft (${key}): ${text}`;
+          note.hidden = false;
+        }
+        if (diffBanner) diffBanner.hidden = true;
+        renderDiffQueue();
+      });
+    });
+
+    root.querySelectorAll<HTMLButtonElement>("[data-diff-draft-cancel]").forEach((cancelBtn) => {
+      cancelBtn.addEventListener("click", () => {
+        const key = cancelBtn.dataset.diffDraftCancel;
+        if (!key) return;
+        const box = root.querySelector<HTMLElement>(`[data-diff-draft-box="${key}"]`);
+        if (box) box.hidden = true;
+      });
+    });
+
+    diffSendBtn?.addEventListener("click", () => {
+      const count = queuedComments.size;
+      if (count === 0) return;
+      const noun = count === 1 ? "comment" : "comments";
+      queuedComments.clear();
+      root.querySelectorAll<HTMLElement>("[data-diff-queued-note]").forEach((note) => {
+        note.hidden = true;
+        note.textContent = "";
+      });
+      root.querySelectorAll<HTMLInputElement>("[data-diff-draft-input]").forEach((input) => {
+        input.value = "";
+      });
+      renderDiffQueue();
+      if (diffBanner) {
+        diffBanner.textContent = `Dispatched ${count} batched ${noun} to active agent turn.`;
+        diffBanner.hidden = false;
+      }
+    });
+
+    const contractList = root.querySelector<HTMLElement>("[data-contract-list]");
+    const contractCounts = root.querySelector<HTMLElement>("[data-contract-counts]");
+    const passBar = root.querySelector<HTMLElement>("[data-contract-bar-pass]");
+    const failBar = root.querySelector<HTMLElement>("[data-contract-bar-fail]");
+    const addForm = root.querySelector<HTMLFormElement>("[data-contract-add-form]");
+    const addInput = root.querySelector<HTMLInputElement>("[data-contract-add-input]");
+
+    const syncContractProgress = () => {
+      if (!contractList) return;
+      const items = Array.from(contractList.querySelectorAll<HTMLElement>("[data-criterion-state]"));
+      const total = items.length;
+      let passed = 0;
+      let failed = 0;
+      let pending = 0;
+      items.forEach((item) => {
+        const s = item.dataset.criterionState;
+        if (s === "passed") passed += 1;
+        else if (s === "failed") failed += 1;
+        else pending += 1;
+      });
+      if (contractCounts) {
+        contractCounts.textContent = `${passed}/${total} passed · ${failed} failed · ${pending} pending`;
+      }
+      if (passBar) passBar.style.width = total > 0 ? `${(passed / total) * 100}%` : "0%";
+      if (failBar) failBar.style.width = total > 0 ? `${(failed / total) * 100}%` : "0%";
+    };
+
+    const nextCriterionState = (state: string | undefined) => {
+      if (state === "pending") return "passed";
+      if (state === "passed") return "failed";
+      return "pending";
+    };
+
+    const bindCriterionToggle = (item: HTMLElement) => {
+      const btn = item.querySelector<HTMLButtonElement>("[data-criterion-toggle]");
+      const pill = item.querySelector<HTMLElement>("[data-criterion-pill]");
+      btn?.addEventListener("click", () => {
+        const next = nextCriterionState(item.dataset.criterionState);
+        item.dataset.criterionState = next;
+        if (pill) pill.textContent = next;
+        syncContractProgress();
+      });
+    };
+
+    contractList?.querySelectorAll<HTMLElement>("[data-criterion-id]").forEach(bindCriterionToggle);
+
+    let customCriterionCounter = 5;
+    addForm?.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const text = addInput?.value.trim();
+      if (!text || !contractList) return;
+
+      const id = `c${customCriterionCounter++}`;
+      const li = document.createElement("li");
+      li.className = "contract-item";
+      li.dataset.criterionId = id;
+      li.dataset.criterionState = "pending";
+
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "contract-toggle";
+      btn.dataset.criterionToggle = id;
+      btn.setAttribute("aria-label", `Toggle status for ${text}`);
+
+      const pill = document.createElement("span");
+      pill.className = "mono-num contract-pill";
+      pill.dataset.criterionPill = "";
+      pill.textContent = "pending";
+
+      const spanText = document.createElement("span");
+      spanText.className = "contract-text";
+      spanText.textContent = text;
+
+      const hint = document.createElement("span");
+      hint.className = "contract-hint mono-num";
+      hint.textContent = "Click to cycle";
+
+      btn.append(pill, spanText, hint);
+      li.appendChild(btn);
+      contractList.appendChild(li);
+      bindCriterionToggle(li);
+
+      if (addInput) addInput.value = "";
+      syncContractProgress();
+    });
+
+    const fixBtn = root.querySelector<HTMLButtonElement>("[data-fix-run]");
+    const fixResetBtn = root.querySelector<HTMLButtonElement>("[data-fix-reset]");
+    const fixStatus = root.querySelector<HTMLElement>("[data-fix-status]");
+    const traceEl = root.querySelector<HTMLElement>("[data-terminal-trace]");
+    const failingTrace = traceEl?.textContent ?? "";
+
+    fixBtn?.addEventListener("click", () => {
+      if (traceEl) {
+        traceEl.textContent = `PATCH src/services/checkout.ts (+3/-0)
+PASS  src/services/checkout.test.ts (14/14 tests passed, 0 skipped)`;
+      }
+      if (fixStatus) {
+        fixStatus.textContent = "Agent patch applied in isolated worktree · TaskContract c3 updated to passed.";
+        fixStatus.hidden = false;
+      }
+      const c3 = contractList?.querySelector<HTMLElement>('[data-criterion-id="c3"]');
+      if (c3) {
+        c3.dataset.criterionState = "passed";
+        const pill = c3.querySelector<HTMLElement>("[data-criterion-pill]");
+        if (pill) pill.textContent = "passed";
+        syncContractProgress();
+      }
+      if (fixBtn) fixBtn.disabled = true;
+      if (fixResetBtn) fixResetBtn.hidden = false;
+    });
+
+    fixResetBtn?.addEventListener("click", () => {
+      if (traceEl) traceEl.textContent = failingTrace;
+      if (fixStatus) {
+        fixStatus.hidden = true;
+        fixStatus.textContent = "";
+      }
+      if (fixBtn) fixBtn.disabled = false;
+      fixResetBtn.hidden = true;
+    });
+
+    const providerBtns = Array.from(root.querySelectorAll<HTMLButtonElement>("[data-provider-mode]"));
+    const providerPanels = Array.from(root.querySelectorAll<HTMLElement>("[data-provider-panel]"));
+
+    providerBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const mode = btn.dataset.providerMode === "cloud" ? "cloud" : "ollama";
+        providerBtns.forEach((other) => {
+          other.setAttribute("aria-pressed", String(other === btn));
+        });
+        providerPanels.forEach((panel) => {
+          panel.hidden = panel.dataset.providerPanel !== mode;
+        });
+      });
+    });
+
+    const mcpForm = root.querySelector<HTMLFormElement>("[data-mcp-form]");
+    const mcpTransportBtns = Array.from(
+      root.querySelectorAll<HTMLButtonElement>("[data-mcp-transport]"),
+    );
+    const mcpNameInput = root.querySelector<HTMLInputElement>("[data-mcp-name]");
+    const mcpTargetLabel = root.querySelector<HTMLElement>("[data-mcp-target-label]");
+    const mcpTargetInput = root.querySelector<HTMLInputElement>("[data-mcp-target]");
+    const mcpStatus = root.querySelector<HTMLElement>("[data-mcp-status]");
+
+    let mcpTransport: "stdio" | "http" = "stdio";
+    const defaultTargets = {
+      stdio: "npx -y @modelcontextprotocol/server-postgres postgresql://127.0.0.1:5432/app",
+      http: "https://mcp.internal.dev/sse",
+    } as const;
+
+    mcpTransportBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        mcpTransport = btn.dataset.mcpTransport === "http" ? "http" : "stdio";
+        mcpTransportBtns.forEach((other) => {
+          other.setAttribute("aria-pressed", String(other === btn));
+        });
+        if (mcpTargetLabel) {
+          mcpTargetLabel.textContent =
+            mcpTransport === "http" ? "Endpoint URL" : "Command & arguments";
+        }
+        if (mcpTargetInput) {
+          mcpTargetInput.value = defaultTargets[mcpTransport];
+        }
+        if (mcpStatus) {
+          delete mcpStatus.dataset.tone;
+          mcpStatus.textContent = "Ready to probe transport";
+        }
+      });
+    });
+
+    mcpForm?.addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (!mcpStatus) return;
+
+      const name = mcpNameInput?.value.trim() ?? "";
+      const target = mcpTargetInput?.value.trim() ?? "";
+
+      if (!name || !/^[a-zA-Z0-9._-]+$/.test(name)) {
+        mcpStatus.dataset.tone = "error";
+        mcpStatus.textContent = "Invalid server name: use letters, numbers, dots, or hyphens.";
+        return;
+      }
+
+      if (mcpTransport === "http") {
+        try {
+          const parsed = new URL(target);
+          if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+            throw new Error("bad protocol");
+          }
+          mcpStatus.dataset.tone = "ok";
+          mcpStatus.textContent = `Connected (http) to ${parsed.host} · 6 tools discovered`;
+        } catch {
+          mcpStatus.dataset.tone = "error";
+          mcpStatus.textContent = "Invalid URL: expected http:// or https:// MCP endpoint.";
+        }
+        return;
+      }
+
+      const parts = target.split(/\s+/).filter(Boolean);
+      if (parts.length === 0 || /[;&|`$]/.test(target)) {
+        mcpStatus.dataset.tone = "error";
+        mcpStatus.textContent = "Invalid stdio command: specify an executable without shell chaining.";
+        return;
+      }
+      mcpStatus.dataset.tone = "ok";
+      mcpStatus.textContent = `Connected (stdio: ${parts[0]}) · 4 tools discovered`;
+    });
   }
 
-  initCapabilityGroups();
+  initPlayground();
 </script>
 
 <style>
@@ -324,58 +1105,551 @@ const diffHunks = [
     border-bottom: 1px solid var(--border);
   }
 
-  .cap-stack {
+  .cap-header {
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: clamp(28px, 4vw, 44px);
+  }
+
+  .cap-heading {
+    text-wrap: balance;
+  }
+
+  .cap-lead {
+    max-width: 56ch;
+    text-wrap: balance;
+  }
+
+  .pg-shell {
+    padding: clamp(18px, 2.8vw, 28px);
     display: flex;
     flex-direction: column;
     gap: 20px;
   }
 
-  .cap-beat {
-    display: grid;
-    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
-    gap: clamp(24px, 4vw, 48px);
-    align-items: center;
-    padding: clamp(24px, 3.4vw, 38px);
-  }
-
-  .cap-copy {
+  .pg-tablist-wrap {
     display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 12px;
+    justify-content: center;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding-bottom: 2px;
   }
 
-  .cap-title {
-    text-wrap: balance;
-  }
-
-  .cap-body {
-    color: var(--fg-muted);
-    font-size: 15.5px;
-    line-height: 1.52;
-    max-width: 46ch;
-    margin-bottom: 4px;
-  }
-
-  .cap-visual {
-    min-width: 0;
-  }
-
-  .cap-panel {
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border);
-    background: var(--bg-soft);
-    padding: 16px;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
-
-  .cap-panel[hidden] {
+  .pg-tablist-wrap::-webkit-scrollbar {
     display: none;
   }
 
-  .cap-panel-head {
+  .pg-panel[hidden] {
+    display: none;
+  }
+
+  .pg-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .pg-panel-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .pg-panel-title {
+    font-size: 16px;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    color: var(--fg);
+    margin-top: 4px;
+  }
+
+  .pg-input {
+    width: 100%;
+    height: 32px;
+    padding: 0 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-elev);
+    color: var(--fg);
+    font-family: inherit;
+    font-size: 12.5px;
+  }
+
+  .pg-input::placeholder {
+    color: var(--fg-subtle);
+  }
+
+  /* Tab 1: Mission Control & Model Race */
+  .mission-lanes {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .mission-lane {
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--bg-soft);
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .lane-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .lane-title {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--fg);
+  }
+
+  .lane-pill {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--bg-elev);
+  }
+
+  .lane-pill.is-warn {
+    color: var(--warn);
+  }
+
+  .lane-pill.is-accent {
+    color: var(--accent);
+  }
+
+  .lane-pill.is-ok {
+    color: var(--ok);
+  }
+
+  .lane-cards {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .mission-card {
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--bg-elev);
+    padding: 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .mc-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .mc-branch {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--fg);
+  }
+
+  .mc-agent {
+    font-size: 11px;
+    color: var(--fg-muted);
+  }
+
+  .mc-status {
+    font-size: 12.5px;
+    line-height: 1.4;
+    color: var(--fg-muted);
+  }
+
+  .mc-meta {
+    font-size: 11px;
+    color: var(--fg-subtle);
+  }
+
+  .mc-actions,
+  .mc-reply-form {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 4px;
+  }
+
+  .mc-reply-form[hidden] {
+    display: none;
+  }
+
+  .race-box {
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--bg-soft);
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .race-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .race-sub {
+    font-size: 13px;
+    color: var(--fg-muted);
+    margin-top: 2px;
+  }
+
+  .race-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .race-card {
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--bg-elev);
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .race-card-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .race-model {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--fg);
+  }
+
+  .race-badge {
+    font-size: 11.5px;
+    color: var(--accent);
+  }
+
+  .race-bar-track {
+    height: 6px;
+    border-radius: 999px;
+    background: var(--bg-soft);
+    border: 1px solid var(--border);
+    overflow: hidden;
+  }
+
+  .race-bar-fill {
+    height: 100%;
+    background: var(--accent);
+    transition: width 0.35s ease;
+  }
+
+  .race-stats {
+    font-size: 11.5px;
+    color: var(--fg-muted);
+  }
+
+  .race-banner {
+    font-size: 12px;
+    color: var(--ok);
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--bg-elev);
+  }
+
+  /* Tab 2: Diff Review 2.0 */
+  .diff-confirm {
+    font-size: 12px;
+    color: var(--ok);
+    padding: 9px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--ok);
+    background: var(--bg-soft);
+  }
+
+  .diff-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .diff-list[data-mode="flat"] .diff-role-bar {
+    display: none;
+  }
+
+  .diff-file-card {
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--bg-soft);
+    overflow: hidden;
+  }
+
+  .diff-role-bar {
+    padding: 6px 12px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-elev);
+  }
+
+  .diff-file-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .diff-file-path {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--fg);
+  }
+
+  .diff-risk {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--bg-elev);
+  }
+
+  .diff-risk.is-warn {
+    color: var(--warn);
+  }
+
+  .diff-risk.is-accent {
+    color: var(--accent);
+  }
+
+  .diff-risk.is-ok {
+    color: var(--ok);
+  }
+
+  .diff-lines {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .diff-line {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 32px 16px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 12px;
+    text-align: left;
+    font-size: 12px;
+    border-bottom: 1px solid var(--border);
+    transition: background-color 0.14s ease;
+  }
+
+  .diff-line:hover {
+    background: var(--accent-soft);
+  }
+
+  .diff-line.is-add {
+    background: color-mix(in srgb, var(--ok) 9%, transparent);
+  }
+
+  .diff-line.is-del {
+    background: color-mix(in srgb, var(--danger) 9%, transparent);
+  }
+
+  .diff-lnum,
+  .diff-sigil {
+    color: var(--fg-subtle);
+  }
+
+  .diff-code {
+    overflow-x: auto;
+    white-space: pre;
+    color: var(--fg);
+  }
+
+  .diff-line-cta {
+    font-size: 11px;
+    color: var(--accent);
+    opacity: 0;
+    transition: opacity 0.14s ease;
+  }
+
+  .diff-line:hover .diff-line-cta,
+  .diff-line:focus-visible .diff-line-cta {
+    opacity: 1;
+  }
+
+  .diff-comment-draft {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    background: var(--bg-elev);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .diff-comment-draft[hidden] {
+    display: none;
+  }
+
+  .diff-queued-note {
+    padding: 6px 12px;
+    font-size: 11.5px;
+    color: var(--accent);
+    background: var(--bg-elev);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .diff-sticky-bar {
+    position: sticky;
+    bottom: 8px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 14px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-strong);
+    background: var(--bg-elev);
+    box-shadow: var(--shadow-sm);
+  }
+
+  .diff-queue-summary {
+    font-size: 12px;
+    color: var(--fg-muted);
+  }
+
+  .diff-sticky-bar button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  /* Tab 3: TaskContract & Terminal Fix */
+  .contract-counts {
+    font-size: 12px;
+    color: var(--fg-muted);
+  }
+
+  .contract-progress-track {
+    height: 8px;
+    border-radius: 999px;
+    background: var(--bg-soft);
+    border: 1px solid var(--border);
+    display: flex;
+    overflow: hidden;
+  }
+
+  .contract-bar-pass {
+    background: var(--ok);
+    transition: width 0.25s ease;
+  }
+
+  .contract-bar-fail {
+    background: var(--danger);
+    transition: width 0.25s ease;
+  }
+
+  .contract-list {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .contract-toggle {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--bg-soft);
+    text-align: left;
+    transition: border-color 0.14s ease;
+  }
+
+  .contract-toggle:hover {
+    border-color: var(--border-strong);
+  }
+
+  .contract-pill {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--bg-elev);
+    min-width: 68px;
+    text-align: center;
+  }
+
+  .contract-item[data-criterion-state="passed"] .contract-pill {
+    color: var(--ok);
+  }
+
+  .contract-item[data-criterion-state="failed"] .contract-pill {
+    color: var(--danger);
+  }
+
+  .contract-item[data-criterion-state="pending"] .contract-pill {
+    color: var(--warn);
+  }
+
+  .contract-text {
+    flex: 1;
+    font-size: 13.5px;
+    color: var(--fg);
+  }
+
+  .contract-hint {
+    font-size: 11px;
+    color: var(--fg-subtle);
+  }
+
+  .contract-add-form {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .terminal-box {
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--stage-border);
+    background: var(--stage-bg);
+    color: var(--stage-fg);
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .terminal-head {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -383,124 +1657,162 @@ const diffHunks = [
     gap: 8px;
   }
 
-  .cap-panel-title {
+  .terminal-title {
     font-size: 12px;
-    font-weight: 600;
-    color: var(--fg);
+    color: var(--stage-muted);
   }
 
-  .cap-status {
-    font-size: 11.5px;
-    font-weight: 500;
-    color: var(--fg-muted);
+  .terminal-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
   }
 
-  .cap-status--ok {
+  .terminal-pre {
+    font-size: 12px;
+    line-height: 1.5;
+    overflow-x: auto;
+    color: var(--stage-fg);
+  }
+
+  .terminal-fix-status {
+    font-size: 12px;
     color: var(--ok);
+    padding-top: 6px;
+    border-top: 1px solid var(--stage-border);
   }
 
-  .lane-grid {
+  /* Tab 4: Local Ollama & Custom MCP */
+  .ollama-mcp-grid {
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .provider-card,
+  .mcp-form {
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--bg-soft);
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .provider-card[hidden] {
+    display: none;
+  }
+
+  .provider-card-head,
+  .mcp-form-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
     gap: 8px;
   }
 
-  .lane-col {
-    padding: 10px 8px;
-    border-radius: 8px;
-    background: var(--bg-elev);
-    border: 1px solid var(--border);
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 4px;
-    text-align: center;
-  }
-
-  .lane-name {
-    font-size: 11px;
-    font-weight: 500;
-    color: var(--fg-muted);
-    white-space: nowrap;
-  }
-
-  .lane-count {
-    font-size: 16px;
+  .provider-name {
+    font-size: 14px;
     font-weight: 600;
     color: var(--fg);
   }
 
-  .lane-count.is-accent {
-    color: var(--accent);
+  .provider-cost {
+    font-size: 12px;
+    font-weight: 600;
   }
 
-  .lane-count.is-warn {
-    color: var(--warn);
-  }
-
-  .lane-count.is-ok {
+  .provider-cost.is-ok {
     color: var(--ok);
   }
 
-  .cap-foot {
-    font-size: 11.5px;
-    color: var(--fg-muted);
-    line-height: 1.45;
+  .provider-cost.is-accent {
+    color: var(--accent);
   }
 
-  .cap-rows {
+  .provider-specs {
     list-style: none;
     display: flex;
     flex-direction: column;
     gap: 8px;
   }
 
-  .cap-rows li {
+  .provider-specs li {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 9px 12px;
+    flex-direction: column;
+    gap: 2px;
+    padding: 8px 10px;
     border-radius: 8px;
-    background: var(--bg-elev);
     border: 1px solid var(--border);
+    background: var(--bg-elev);
+  }
+
+  .spec-key {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--fg-subtle);
+  }
+
+  .spec-val {
     font-size: 12.5px;
-  }
-
-  .cap-key {
-    color: var(--fg-muted);
-    font-weight: 500;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .cap-val {
     color: var(--fg);
-    text-align: right;
-    white-space: nowrap;
+    line-height: 1.4;
   }
 
-  @media (max-width: 860px) {
-    .cap-beat {
+  .mcp-field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .mcp-label {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--fg-muted);
+  }
+
+  .mcp-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin-top: auto;
+  }
+
+  .mcp-status {
+    font-size: 12px;
+    color: var(--fg-muted);
+  }
+
+  .mcp-status[data-tone="ok"] {
+    color: var(--ok);
+  }
+
+  .mcp-status[data-tone="error"] {
+    color: var(--danger);
+  }
+
+  @media (max-width: 900px) {
+    .mission-lanes,
+    .race-grid,
+    .ollama-mcp-grid {
       grid-template-columns: 1fr;
     }
   }
 
-  @media (max-width: 560px) {
-    .lane-grid {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
+  @media (max-width: 600px) {
+    .diff-line-cta,
+    .contract-hint {
+      display: none;
     }
 
-    .cap-rows li {
+    .contract-add-form {
       flex-direction: column;
-      align-items: flex-start;
-      gap: 3px;
-    }
-
-    .cap-val {
-      text-align: left;
-      white-space: normal;
+      align-items: stretch;
     }
   }
 </style>

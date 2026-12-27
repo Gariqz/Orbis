@@ -12,17 +12,23 @@ import {
 import {
   INITIAL_TERMINAL_OUTPUT_CURSOR,
   readTerminalOutputUpdate,
+  terminalOutputText,
   type TerminalOutputCursor,
   type TerminalOutputUpdate,
   type TerminalSessionState,
 } from "@t3tools/client-runtime/state/terminal";
 import {
+  ChevronDown,
+  ChevronUp,
   Plus,
+  Search,
   Square,
   SquareSplitHorizontal,
   SquareSplitVertical,
   TerminalSquare,
   Trash2,
+  Wrench,
+  X,
 } from "lucide-react";
 import {
   AuthPreviewOperateScope,
@@ -52,10 +58,12 @@ import {
 } from "react";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { Button } from "~/components/ui/button";
+import { Input } from "~/components/ui/input";
 import { PanelTabCloseButton } from "~/components/ui/panel-tab-close-button";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { readTextFromClipboard, writeTextToClipboard } from "~/hooks/useCopyToClipboard";
-import { cn } from "~/lib/utils";
+import { useComposerDraftStore } from "~/composerDraftStore";
+import { cn, isMacPlatform, randomUUID } from "~/lib/utils";
 import { type TerminalContextSelection } from "~/lib/terminalContext";
 import {
   GhosttyTerminalSurface,
@@ -489,6 +497,111 @@ export function shouldHandleTerminalExit(
   );
 }
 
+const MAX_FIX_OUTPUT_LINES = 40;
+const MAX_FIND_RENDERED_MATCHES = 100;
+const OSC_SEQUENCE_PATTERN = /\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g;
+const CSI_SEQUENCE_PATTERN = /\u001b\[[0-?]*[ -/]*[@-~]/g;
+const ESC_TWO_CHAR_PATTERN = /\u001b[@-_]/g;
+const OSC_133_PATTERN = /\u001b\]133;([CD])(?:;(\d+))?(?:\u0007|\u001b\\)/g;
+const SHELL_PROMPT_COMMAND_PATTERN = /^(?:[\w.-]+@[\w.-]+[^$%❯>#\n]*)?[$%❯>]\s+(.+)$/;
+
+function stripTerminalAnsi(raw: string): string {
+  return raw
+    .replace(OSC_SEQUENCE_PATTERN, "")
+    .replace(CSI_SEQUENCE_PATTERN, "")
+    .replace(ESC_TWO_CHAR_PATTERN, "")
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "");
+}
+
+function extractTrimmedScrollbackLines(
+  rawText: string,
+  maxLines = MAX_FIX_OUTPUT_LINES,
+): {
+  readonly allLines: ReadonlyArray<string>;
+  readonly lines: ReadonlyArray<string>;
+  readonly totalLines: number;
+} {
+  const cleaned = stripTerminalAnsi(rawText);
+  const allLines = cleaned.split("\n");
+  while (allLines.length > 0 && (allLines.at(-1)?.trim() ?? "") === "") {
+    allLines.pop();
+  }
+  const totalLines = allLines.length;
+  const tail = allLines.slice(-maxLines);
+  let start = 0;
+  while (start < tail.length && (tail[start]?.trim() ?? "") === "") {
+    start += 1;
+  }
+  return {
+    allLines,
+    lines: tail.slice(start).map((line) => line.trimEnd()),
+    totalLines,
+  };
+}
+
+function inferFailedCommandFromLines(
+  lines: ReadonlyArray<string>,
+  fallbackCommand: string | null,
+): string | null {
+  if (fallbackCommand && fallbackCommand.trim().length > 0) {
+    return fallbackCommand.trim();
+  }
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const line = (lines[index] ?? "").trim();
+    if (line.length === 0) continue;
+    const match = SHELL_PROMPT_COMMAND_PATTERN.exec(line);
+    if (match?.[1]) {
+      const candidate = match[1].trim();
+      if (candidate.length > 0) return candidate;
+    }
+  }
+  return null;
+}
+
+function detectLatestOsc133Status(
+  chunk: string,
+): { readonly kind: "start" } | { readonly kind: "exit"; readonly exitCode: number } | null {
+  let latest:
+    | { readonly kind: "start" }
+    | { readonly kind: "exit"; readonly exitCode: number }
+    | null = null;
+  OSC_133_PATTERN.lastIndex = 0;
+  let match: RegExpExecArray | null = OSC_133_PATTERN.exec(chunk);
+  while (match !== null) {
+    if (match[1] === "C") {
+      latest = { kind: "start" };
+    } else if (match[1] === "D") {
+      const parsed = match[2] !== undefined ? Number.parseInt(match[2], 10) : 0;
+      latest = { kind: "exit", exitCode: Number.isFinite(parsed) ? parsed : 0 };
+    }
+    match = OSC_133_PATTERN.exec(chunk);
+  }
+  return latest;
+}
+
+function isTerminalFindShortcut(event: KeyboardEvent): boolean {
+  const mac = isMacPlatform(typeof navigator === "undefined" ? "" : navigator.platform);
+  const primaryModifier = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+  return primaryModifier && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "f";
+}
+
+interface TerminalExitFailureState {
+  readonly exitCode: number | null;
+  readonly command: string | null;
+}
+
+interface TerminalViewportReader {
+  readonly getSelection: () => {
+    readonly text: string;
+    readonly lineStart: number;
+    readonly lineEnd: number;
+  } | null;
+  readonly getScrollbackText: () => string;
+  readonly getLastCommand: () => string | null;
+  readonly focus: () => void;
+}
+
 interface TerminalViewportProps {
   advancedTypography: boolean;
   threadRef: ScopedThreadRef;
@@ -501,6 +614,14 @@ interface TerminalViewportProps {
   providerInstanceId?: ProviderInstanceId;
   onSessionExited: () => void;
   onAddTerminalContext?: (selection: TerminalContextSelection) => void;
+  onSelectionChange?: ((terminalId: string, hasSelection: boolean) => void) | undefined;
+  onExitStatusChange?:
+    | ((terminalId: string, exit: TerminalExitFailureState | null) => void)
+    | undefined;
+  onOpenFind?: (() => void) | undefined;
+  registerReader?:
+    | ((terminalId: string, reader: TerminalViewportReader | null) => void)
+    | undefined;
   /** Focuses the viewport when it mounts; otherwise focus arrives through `focusTerminal`. */
   autoFocus?: boolean;
   visible: boolean;
@@ -537,6 +658,10 @@ function TerminalSessionViewport({
   providerInstanceId,
   onSessionExited,
   onAddTerminalContext,
+  onSelectionChange,
+  onExitStatusChange,
+  onOpenFind,
+  registerReader,
   autoFocus = false,
   visible,
   keybindings,
@@ -545,11 +670,26 @@ function TerminalSessionViewport({
   const autoFocusedRef = useRef(false);
   const terminalRef = useRef<GhosttyTerminalSurface | null>(null);
   const visibleRef = useRef(visible);
+  const lastSelectionStateRef = useRef(false);
+  const typedLineBufferRef = useRef("");
+  const lastCommandRef = useRef<string | null>(null);
   const environmentId = threadRef.environmentId;
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const hasTerminalWriteAccess = useEffectEvent(() =>
     readEnvironmentScope(environmentId, AuthTerminalOperateScope),
   );
+  const notifySelectionChange = useEffectEvent((hasSelection: boolean) => {
+    onSelectionChange?.(terminalId, hasSelection);
+  });
+  const notifyExitStatusChange = useEffectEvent((exit: TerminalExitFailureState | null) => {
+    onExitStatusChange?.(terminalId, exit);
+  });
+  const notifyOpenFind = useEffectEvent(() => {
+    onOpenFind?.();
+  });
+  const registerViewportReader = useEffectEvent((reader: TerminalViewportReader | null) => {
+    registerReader?.(terminalId, reader);
+  });
   const canOpenHostEditor = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canReadFilesystem = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const [hoveredLink, setHoveredLink] = useState<{ text: string; fallback?: string } | null>(null);
@@ -768,7 +908,13 @@ function TerminalSessionViewport({
         onBinary: (data) => void sendTerminalInput(data, m(msg("Terminal write failed")), "binary"),
         onReply: (data) => void sendTerminalInput(data, m(msg("Terminal write failed")), "reply"),
         onResize: (cols, rows) => void resizeTerminal(cols, rows),
-        onSelectionChange: () => {},
+        onSelectionChange: () => {
+          const nextHasSelection = Boolean(terminalRef.current?.hasSelection());
+          if (nextHasSelection !== lastSelectionStateRef.current) {
+            lastSelectionStateRef.current = nextHasSelection;
+            notifySelectionChange(nextHasSelection);
+          }
+        },
         beforeKey: (event) => handleBeforeKey(event),
         onLinkActivate: (text, event) => handleLinkActivate(text, event),
         canActivateLink: (text) => canActivateTerminalLink(text),
@@ -817,6 +963,17 @@ function TerminalSessionViewport({
       // Read and subscribe in one synchronous step so no output lands between them.
       let previousSession = latestSession;
       let resizeGeneration = writableSessionGeneration(latestSession, hasTerminalWriteAccess());
+      let oscCursorOffset = latestSession.output.nextOffset;
+      if (
+        latestSession.summary?.exitCode !== null &&
+        latestSession.summary?.exitCode !== undefined &&
+        latestSession.summary.exitCode !== 0
+      ) {
+        notifyExitStatusChange({
+          exitCode: latestSession.summary.exitCode,
+          command: lastCommandRef.current,
+        });
+      }
       setupCleanups.push(
         subscribeTerminalSession((session) => {
           const nextResizeGeneration = writableSessionGeneration(session, hasTerminalWriteAccess());
@@ -830,6 +987,35 @@ function TerminalSessionViewport({
           previousSession = session;
           terminal.setSharedGrid(session.grid);
           synchronizeTerminalStatus(terminal, session.status, session.version);
+          if (session.output.nextOffset > oscCursorOffset) {
+            const appendedText = session.output.chunks
+              .filter((chunk) => chunk.startOffset + chunk.data.length > oscCursorOffset)
+              .map((chunk) => chunk.data.slice(Math.max(0, oscCursorOffset - chunk.startOffset)))
+              .join("");
+            oscCursorOffset = session.output.nextOffset;
+            const oscEvent = detectLatestOsc133Status(appendedText);
+            if (oscEvent?.kind === "start") {
+              notifyExitStatusChange(null);
+            } else if (oscEvent?.kind === "exit") {
+              notifyExitStatusChange(
+                oscEvent.exitCode !== 0
+                  ? { exitCode: oscEvent.exitCode, command: lastCommandRef.current }
+                  : null,
+              );
+            }
+          } else if (session.output.nextOffset < oscCursorOffset) {
+            oscCursorOffset = session.output.nextOffset;
+          }
+          if (
+            session.summary?.exitCode !== undefined &&
+            session.summary.exitCode !== previous.summary?.exitCode
+          ) {
+            notifyExitStatusChange(
+              session.summary.exitCode !== null && session.summary.exitCode !== 0
+                ? { exitCode: session.summary.exitCode, command: lastCommandRef.current }
+                : null,
+            );
+          }
           outputCursorRef.current = synchronizeTerminalSession(
             terminal,
             previous,
@@ -838,6 +1024,27 @@ function TerminalSessionViewport({
           );
         }),
       );
+      registerViewportReader({
+        getSelection: () => {
+          const current = readSelectionAction();
+          if (!current) return null;
+          return {
+            text: current.selection.text,
+            lineStart: current.selection.lineStart,
+            lineEnd: current.selection.lineEnd,
+          };
+        },
+        getScrollbackText: () => terminalOutputText(readTerminalSession().output),
+        getLastCommand: () => lastCommandRef.current,
+        focus: () => terminalRef.current?.focus(),
+      });
+      setupCleanups.push(() => {
+        registerViewportReader(null);
+        if (lastSelectionStateRef.current) {
+          lastSelectionStateRef.current = false;
+          notifySelectionChange(false);
+        }
+      });
       if (
         hasTerminalWriteAccess() &&
         visibleRef.current &&
@@ -1109,6 +1316,12 @@ function TerminalSessionViewport({
       };
 
       function handleBeforeKey(event: KeyboardEvent): boolean {
+        if (isTerminalFindShortcut(event)) {
+          event.preventDefault();
+          event.stopPropagation();
+          notifyOpenFind();
+          return false;
+        }
         const currentKeybindings = readKeybindings();
         const options = { context: { terminalFocus: true, terminalOpen: true } };
         if (preventTerminalCloseShortcut(event, currentKeybindings)) {
@@ -1211,6 +1424,23 @@ function TerminalSessionViewport({
       }
 
       function handleData(data: string): void {
+        if (!terminalRef.current?.isAlternateScreen()) {
+          for (const char of data) {
+            if (char === "\r" || char === "\n") {
+              const committed = typedLineBufferRef.current.trim();
+              if (committed.length > 0) {
+                lastCommandRef.current = committed;
+              }
+              typedLineBufferRef.current = "";
+            } else if (char === "\u0003" || char === "\u0015") {
+              typedLineBufferRef.current = "";
+            } else if (char === "\u007f" || char === "\b") {
+              typedLineBufferRef.current = typedLineBufferRef.current.slice(0, -1);
+            } else if (char >= " " && typedLineBufferRef.current.length < 512) {
+              typedLineBufferRef.current += char;
+            }
+          }
+        }
         void sendTerminalInput(data, m(msg("Terminal write failed")));
       }
 
@@ -1387,6 +1617,189 @@ function TerminalActionButton({
   );
 }
 
+interface TerminalFindMatch {
+  readonly lineNumber: number;
+  readonly text: string;
+  readonly matchStart: number;
+  readonly matchLength: number;
+}
+
+function TerminalFindBar({
+  threadRef,
+  threadId,
+  terminalId,
+  launchLocation,
+  query,
+  activeMatchIndex,
+  onQueryChange,
+  onActiveMatchIndexChange,
+  onClose,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly threadId: ThreadId;
+  readonly terminalId: string;
+  readonly launchLocation: TerminalLaunchLocation;
+  readonly query: string;
+  readonly activeMatchIndex: number;
+  readonly onQueryChange: (nextQuery: string) => void;
+  readonly onActiveMatchIndexChange: (nextIndex: number) => void;
+  readonly onClose: () => void;
+}) {
+  const gt = useGT();
+  const sessionAtom = attachedTerminalSessionAtom(threadRef.environmentId, {
+    threadId,
+    terminalId,
+    cwd: launchLocation.cwd,
+    ...(launchLocation.worktreePath !== undefined
+      ? { worktreePath: launchLocation.worktreePath }
+      : {}),
+    ...(launchLocation.runtimeEnv ? { env: launchLocation.runtimeEnv } : {}),
+  });
+  const session = useAtomValue(sessionAtom);
+  const trimmedQuery = query.trim().toLowerCase();
+  const matches: TerminalFindMatch[] = (() => {
+    if (trimmedQuery.length === 0) return [];
+    const lines = stripTerminalAnsi(terminalOutputText(session.output)).split("\n");
+    const found: TerminalFindMatch[] = [];
+    for (let index = 0; index < lines.length; index += 1) {
+      const line = lines[index] ?? "";
+      const matchStart = line.toLowerCase().indexOf(trimmedQuery);
+      if (matchStart >= 0) {
+        found.push({
+          lineNumber: index + 1,
+          text: line,
+          matchStart,
+          matchLength: trimmedQuery.length,
+        });
+      }
+    }
+    return found;
+  })();
+
+  const resolvedIndex = matches.length === 0 ? 0 : Math.min(activeMatchIndex, matches.length - 1);
+  const visibleMatches =
+    matches.length <= MAX_FIND_RENDERED_MATCHES
+      ? matches
+      : matches.slice(
+          Math.max(0, resolvedIndex - Math.floor(MAX_FIND_RENDERED_MATCHES / 2)),
+          Math.max(
+            MAX_FIND_RENDERED_MATCHES,
+            resolvedIndex + Math.ceil(MAX_FIND_RENDERED_MATCHES / 2),
+          ),
+        );
+
+  const stepMatch = (delta: 1 | -1) => {
+    if (matches.length === 0) return;
+    const next = (resolvedIndex + delta + matches.length) % matches.length;
+    onActiveMatchIndexChange(next);
+  };
+
+  return (
+    <div
+      data-slot="terminal-find-bar"
+      className="flex flex-col border-b border-border/80 bg-background/95 text-xs"
+    >
+      <div className="flex items-center gap-1.5 px-2 py-1">
+        <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <Input
+          size="compact"
+          autoFocus
+          aria-label={gt`Find in terminal scrollback`}
+          placeholder={gt`Find in terminal…`}
+          value={query}
+          onChange={(event) => {
+            onQueryChange(event.target.value);
+            onActiveMatchIndexChange(0);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.preventDefault();
+              event.stopPropagation();
+              onClose();
+            } else if (event.key === "Enter") {
+              event.preventDefault();
+              stepMatch(event.shiftKey ? -1 : 1);
+            }
+          }}
+          className="min-w-0 flex-1"
+        />
+        <span className="shrink-0 px-1 text-2xs text-muted-foreground tabular-nums">
+          {trimmedQuery.length === 0
+            ? gt`Type to filter`
+            : matches.length === 0
+              ? gt`0 matches`
+              : `${resolvedIndex + 1}/${matches.length}`}
+        </span>
+        <Button
+          type="button"
+          size="icon-xs"
+          variant="ghost"
+          disabled={matches.length === 0}
+          aria-label={gt`Previous match`}
+          onClick={() => stepMatch(-1)}
+        >
+          <ChevronUp className="size-3.5" aria-hidden="true" />
+        </Button>
+        <Button
+          type="button"
+          size="icon-xs"
+          variant="ghost"
+          disabled={matches.length === 0}
+          aria-label={gt`Next match`}
+          onClick={() => stepMatch(1)}
+        >
+          <ChevronDown className="size-3.5" aria-hidden="true" />
+        </Button>
+        <Button
+          type="button"
+          size="icon-xs"
+          variant="ghost"
+          aria-label={gt`Close find`}
+          onClick={onClose}
+        >
+          <X className="size-3.5" aria-hidden="true" />
+        </Button>
+      </div>
+      {trimmedQuery.length > 0 && visibleMatches.length > 0 ? (
+        <div
+          data-slot="terminal-find-results"
+          className="max-h-28 overflow-y-auto border-t border-border/60 bg-muted/20 px-2 py-1 font-mono text-2xs"
+        >
+          {visibleMatches.map((match) => {
+            const isCurrent = matches[resolvedIndex]?.lineNumber === match.lineNumber;
+            const before = match.text.slice(0, match.matchStart);
+            const hit = match.text.slice(match.matchStart, match.matchStart + match.matchLength);
+            const after = match.text.slice(match.matchStart + match.matchLength);
+            return (
+              <button
+                key={match.lineNumber}
+                type="button"
+                onClick={() => {
+                  const index = matches.findIndex((entry) => entry.lineNumber === match.lineNumber);
+                  if (index >= 0) onActiveMatchIndexChange(index);
+                }}
+                className={cn(
+                  "flex w-full cursor-pointer items-baseline gap-2 rounded px-1.5 py-0.5 text-left hover:bg-accent/50",
+                  isCurrent && "bg-accent text-foreground",
+                )}
+              >
+                <span className="shrink-0 text-3xs text-muted-foreground tabular-nums">
+                  {match.lineNumber}
+                </span>
+                <span className="min-w-0 truncate whitespace-pre">
+                  {before}
+                  <mark className="rounded-xs bg-warning/35 px-0.5 text-foreground">{hit}</mark>
+                  {after}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function TerminalSplitPanes({
   terminalIds,
   splitDirection,
@@ -1399,6 +1812,10 @@ function TerminalSplitPanes({
   threadRef,
   threadId,
   onAddTerminalContext,
+  onSelectionChange,
+  onExitStatusChange,
+  onOpenFind,
+  registerReader,
   visible,
   keybindings,
 }: {
@@ -1413,6 +1830,14 @@ function TerminalSplitPanes({
   threadRef: ScopedThreadRef;
   threadId: ThreadId;
   onAddTerminalContext: (selection: TerminalContextSelection) => void;
+  onSelectionChange?: ((terminalId: string, hasSelection: boolean) => void) | undefined;
+  onExitStatusChange?:
+    | ((terminalId: string, exit: TerminalExitFailureState | null) => void)
+    | undefined;
+  onOpenFind?: (() => void) | undefined;
+  registerReader?:
+    | ((terminalId: string, reader: TerminalViewportReader | null) => void)
+    | undefined;
   visible: boolean;
   keybindings: ResolvedKeybindingsConfig;
 }) {
@@ -1462,6 +1887,10 @@ function TerminalSplitPanes({
                   : {})}
                 onSessionExited={() => onCloseTerminal(terminalId, threadRef)}
                 onAddTerminalContext={onAddTerminalContext}
+                onSelectionChange={onSelectionChange}
+                onExitStatusChange={onExitStatusChange}
+                onOpenFind={onOpenFind}
+                registerReader={registerReader}
                 visible={visible}
                 keybindings={keybindings}
               />
@@ -1615,6 +2044,16 @@ export default function ThreadTerminalDrawer({
     Schema.Boolean,
   );
   const drawerRef = useRef<HTMLElement | null>(null);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
+  const [activeMatchIndex, setActiveMatchIndex] = useState(0);
+  const [selectedTerminalIds, setSelectedTerminalIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const [failedExitByTerminalId, setFailedExitByTerminalId] = useState<
+    ReadonlyMap<string, TerminalExitFailureState>
+  >(() => new Map());
+  const readersByTerminalIdRef = useRef(new Map<string, TerminalViewportReader>());
   const [drawerLayout, setDrawerLayout] = useState(() => readDrawerLayout(null));
   const maxDrawerHeight = resolveTerminalDrawerMaxHeight({ ...drawerLayout, composerHeight });
   const drawerHeight = clampDrawerHeight(height, maxDrawerHeight);
@@ -1933,12 +2372,164 @@ export default function ThreadTerminalDrawer({
     );
   }
 
+  const handleSelectionChange = (targetTerminalId: string, hasSelection: boolean) => {
+    setSelectedTerminalIds((current) => {
+      if (current.has(targetTerminalId) === hasSelection) return current;
+      const next = new Set(current);
+      if (hasSelection) {
+        next.add(targetTerminalId);
+      } else {
+        next.delete(targetTerminalId);
+      }
+      return next;
+    });
+  };
+
+  const handleExitStatusChange = (
+    targetTerminalId: string,
+    exit: TerminalExitFailureState | null,
+  ) => {
+    setFailedExitByTerminalId((current) => {
+      const existing = current.get(targetTerminalId);
+      if (exit === null) {
+        if (existing === undefined) return current;
+        const next = new Map(current);
+        next.delete(targetTerminalId);
+        return next;
+      }
+      if (existing?.exitCode === exit.exitCode && existing?.command === exit.command) {
+        return current;
+      }
+      const next = new Map(current);
+      next.set(targetTerminalId, exit);
+      return next;
+    });
+  };
+
+  const registerReader = (targetTerminalId: string, reader: TerminalViewportReader | null) => {
+    if (reader === null) {
+      readersByTerminalIdRef.current.delete(targetTerminalId);
+    } else {
+      readersByTerminalIdRef.current.set(targetTerminalId, reader);
+    }
+  };
+
+  const openTerminalFind = () => {
+    setFindOpen(true);
+  };
+
+  const closeTerminalFind = () => {
+    setFindOpen(false);
+    readersByTerminalIdRef.current.get(resolvedActiveTerminalId)?.focus();
+  };
+
+  const activeFailedExit = failedExitByTerminalId.get(resolvedActiveTerminalId) ?? null;
+  const hasActiveSelection = selectedTerminalIds.has(resolvedActiveTerminalId);
+  const canAskAgentToFix = hasActiveSelection || activeFailedExit !== null;
+
+  const handleAskAgentToFix = () => {
+    if (!resolvedActiveTerminalId) return;
+    const reader = readersByTerminalIdRef.current.get(resolvedActiveTerminalId);
+    const selected = reader?.getSelection() ?? null;
+    const launchLocation = resolveTerminalLaunchLocation(resolvedActiveTerminalId);
+    const fallbackSessionAtom = attachedTerminalSessionAtom(threadRef.environmentId, {
+      threadId,
+      terminalId: resolvedActiveTerminalId,
+      cwd: launchLocation.cwd,
+      ...(launchLocation.worktreePath !== undefined
+        ? { worktreePath: launchLocation.worktreePath }
+        : {}),
+      ...(launchLocation.runtimeEnv ? { env: launchLocation.runtimeEnv } : {}),
+    });
+    const rawScrollback =
+      reader?.getScrollbackText() ??
+      terminalOutputText(appAtomRegistry.get(fallbackSessionAtom).output);
+    const parsedScrollback = extractTrimmedScrollbackLines(rawScrollback, MAX_FIX_OUTPUT_LINES);
+    const parsedSelection = selected
+      ? extractTrimmedScrollbackLines(selected.text, MAX_FIX_OUTPUT_LINES)
+      : null;
+    const activeLines =
+      parsedSelection && parsedSelection.lines.length > 0
+        ? parsedSelection.lines
+        : parsedScrollback.lines;
+    const excerpt = activeLines.join("\n").trim();
+    if (excerpt.length === 0) return;
+
+    const lineEnd =
+      selected && parsedSelection && parsedSelection.lines.length > 0
+        ? selected.lineEnd
+        : Math.max(1, parsedScrollback.totalLines);
+    const lineStart =
+      selected && parsedSelection && parsedSelection.lines.length > 0
+        ? selected.lineStart
+        : Math.max(1, lineEnd - activeLines.length + 1);
+    const failedCommand = inferFailedCommandFromLines(
+      parsedScrollback.allLines,
+      activeFailedExit?.command ?? reader?.getLastCommand() ?? null,
+    );
+
+    const terminalLabel = terminalLabelById.get(resolvedActiveTerminalId) ?? gt`Terminal`;
+    const selection: TerminalContextSelection = {
+      terminalId: resolvedActiveTerminalId,
+      terminalLabel,
+      lineStart,
+      lineEnd,
+      text: excerpt,
+    };
+
+    const draftStore = useComposerDraftStore.getState();
+    const beforeDraft = draftStore.getComposerDraft(threadRef);
+    const beforePrompt = beforeDraft?.prompt ?? "";
+    const beforeCount = beforeDraft?.terminalContexts.length ?? 0;
+
+    onAddTerminalContext(selection);
+
+    let afterDraft = useComposerDraftStore.getState().getComposerDraft(threadRef);
+    if ((afterDraft?.terminalContexts.length ?? 0) <= beforeCount) {
+      useComposerDraftStore.getState().addTerminalContexts(threadRef, [
+        {
+          id: randomUUID(),
+          threadId,
+          createdAt: new Date().toISOString(),
+          ...selection,
+        },
+      ]);
+      afterDraft = useComposerDraftStore.getState().getComposerDraft(threadRef);
+    }
+
+    const afterPrompt = afterDraft?.prompt ?? "";
+    const exitDetail =
+      activeFailedExit?.exitCode !== null && activeFailedExit?.exitCode !== undefined
+        ? gt` (exit code ${{ code: activeFailedExit.exitCode }})`
+        : "";
+    const fixInstruction = failedCommand
+      ? gt`Fix the failed command "${{ command: failedCommand }}"${{ exitDetail }}:`
+      : gt`Fix this terminal error${{ exitDetail }}:`;
+
+    if (beforePrompt.trim().length === 0) {
+      useComposerDraftStore
+        .getState()
+        .setPrompt(threadRef, `${fixInstruction} ${afterPrompt.trimStart()}`.trimEnd());
+    } else if (!afterPrompt.includes(fixInstruction)) {
+      useComposerDraftStore
+        .getState()
+        .setPrompt(threadRef, `${afterPrompt.trimEnd()}\n\n${fixInstruction}`);
+    }
+  };
+
   return (
     <aside
       ref={drawerRef}
       {...(!isPanel && visible ? terminalArea : {})}
       data-thread-terminal-drawer
       data-terminal-owner={isPanel ? "right-panel" : "drawer"}
+      onKeyDown={(event) => {
+        if (isTerminalFindShortcut(event.nativeEvent)) {
+          event.preventDefault();
+          event.stopPropagation();
+          openTerminalFind();
+        }
+      }}
       className={cn(
         "relative flex min-w-0 flex-col overflow-hidden bg-background",
         isPanel ? "h-full flex-1" : "z-45 shrink-0 border-t border-border/80",
@@ -1947,9 +2538,44 @@ export default function ThreadTerminalDrawer({
     >
       {resizeHandle}
 
+      {findOpen && resolvedActiveTerminalId.length > 0 ? (
+        <TerminalFindBar
+          threadRef={threadRef}
+          threadId={threadId}
+          terminalId={resolvedActiveTerminalId}
+          launchLocation={resolveTerminalLaunchLocation(resolvedActiveTerminalId)}
+          query={findQuery}
+          activeMatchIndex={activeMatchIndex}
+          onQueryChange={setFindQuery}
+          onActiveMatchIndexChange={setActiveMatchIndex}
+          onClose={closeTerminalFind}
+        />
+      ) : null}
+
       {!hasTerminalSidebar && (
-        <div className="pointer-events-none absolute right-2 top-2 z-20">
+        <div className="pointer-events-none absolute right-2 top-2 z-20 flex items-center gap-1.5">
+          {canAskAgentToFix ? (
+            <div className="pointer-events-auto">
+              <Button
+                type="button"
+                size="xs"
+                variant="warning-outline"
+                onClick={handleAskAgentToFix}
+              >
+                <Wrench className="size-3" aria-hidden="true" />
+                <T>Ask Agent to Fix</T>
+              </Button>
+            </div>
+          ) : null}
           <div className="pointer-events-auto inline-flex items-center overflow-hidden rounded-md border border-border/80 bg-background shadow-xs">
+            <TerminalActionButton
+              className="p-1 text-foreground/90 transition-colors hover:bg-accent"
+              onClick={openTerminalFind}
+              label={gt`Find in terminal`}
+            >
+              <Search className="size-3.25" />
+            </TerminalActionButton>
+            <div className="h-4 w-px bg-border/80" />
             <TerminalActionButton
               disabled={!canOperateTerminal}
               className={`p-1 text-foreground/90 transition-colors ${
@@ -2017,6 +2643,10 @@ export default function ThreadTerminalDrawer({
               threadRef={threadRef}
               threadId={threadId}
               onAddTerminalContext={onAddTerminalContext}
+              onSelectionChange={handleSelectionChange}
+              onExitStatusChange={handleExitStatusChange}
+              onOpenFind={openTerminalFind}
+              registerReader={registerReader}
               visible={visible}
               keybindings={keybindings}
             />
@@ -2028,8 +2658,15 @@ export default function ThreadTerminalDrawer({
                 {/* Sits above the taller touch resize handle so its buttons keep their taps. */}
                 <div className="inline-flex h-full items-stretch any-pointer-coarse:relative any-pointer-coarse:z-30">
                   <TerminalActionButton
+                    className="inline-flex h-full items-center px-1 text-foreground/90 transition-colors hover:bg-accent/70"
+                    onClick={openTerminalFind}
+                    label={gt`Find in terminal`}
+                  >
+                    <Search className="size-3.25" />
+                  </TerminalActionButton>
+                  <TerminalActionButton
                     disabled={!canOperateTerminal}
-                    className={`inline-flex h-full items-center px-1 text-foreground/90 transition-colors ${
+                    className={`inline-flex h-full items-center border-l border-border/70 px-1 text-foreground/90 transition-colors ${
                       hasReachedSplitLimit
                         ? "cursor-not-allowed opacity-64 hover:bg-transparent"
                         : "hover:bg-accent/70"
@@ -2071,6 +2708,18 @@ export default function ThreadTerminalDrawer({
               </div>
 
               <div className="min-h-0 flex-1 overflow-y-auto px-1 py-1">
+                {canAskAgentToFix ? (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="warning-outline"
+                    className="mb-1.5 w-full"
+                    onClick={handleAskAgentToFix}
+                  >
+                    <Wrench className="size-3" aria-hidden="true" />
+                    <T>Ask Agent to Fix</T>
+                  </Button>
+                ) : null}
                 {resolvedTerminalGroups.map((terminalGroup) => (
                   <TerminalSidebarGroup
                     key={terminalGroup.id}

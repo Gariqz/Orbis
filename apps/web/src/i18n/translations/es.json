@@ -5767,6 +5767,7 @@
   ],
   "43b5e7f50eda6595": "Esta conexión no puede abrir un editor en este entorno.",
   "0e573160f73e19bc": "El archivo no está disponible.",
+  "8e999a3e77c6d9cc": "New file",
   "6d55f7af5d5b5d2c": "Abrir",
   "6bf73d8f769e6ec7": "Abrir con",
   "f3ccff9ed3620d1d": ["No se pudo abrir en ", ["editor"]],
@@ -6827,12 +6828,15 @@
     ]
   ],
   "f6cda4f7a8ff1ba6": "Ocultar archivos de prueba",
+  "534bffd3f2d4b18f": "Show files in default order",
+  "fb76d0594db49f57": "Group files by role (Contracts, Implementation, Tests, Other)",
   "a815cf9061406c28": "Expandir todos los archivos",
   "b0d9a093a0157f79": "Contraer todos los archivos",
   "af9108e599eef9ba": "Ocultar árbol de archivos",
   "58087f17fa326f0f": "Mostrar árbol de archivos",
   "d64c0657fcce691c": [["count"], " pendientes"],
   "df4f00347ae44654": "Archivo no visto anterior",
+  "7fa5dcdda1095f8d": "Group by role",
   "71c7cc2de0dc65c1": [
     [
       "count",
@@ -6877,9 +6881,33 @@
   "311f529785cd0043": "Mostrar archivos de prueba",
   "5b7b7366f302e12a": "Cambiar el tamaño de los archivos de Cambios",
   "9223c987b1aa4fd1": ["Archivos de ", ["section"]],
+  "f6c5077e45dddc52": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " queued review comment"],
+        "other": [["count"], " queued review comments"]
+      }
+    ]
+  ],
+  "73e40d04b8adac25": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Send ", ["count"], " review comment to agent"],
+        "other": ["Send ", ["count"], " review comments to agent"]
+      }
+    ]
+  ],
   "906e0bf39444357d": "Alto",
   "24e5c19aa1963ba7": "Med",
   "bb0ce73012eb5d0e": "Bajo",
+  "a0e3f177ae748b37": "Contracts / Types",
+  "b5b0c0625ed6f7a6": "Implementation",
+  "3aa7b2a250837ca8": "Tests",
+  "6bb358ef7a0158b1": "Other",
   "19d2c04019b24807": "Visto",
   "1ed2142bb90453ef": "Marcar como visto",
   "3e9ddb26c2c59bcc": "Cambios",
@@ -6908,6 +6936,7 @@
   "c6f9bb1c747cc0f0": "Ajustar líneas",
   "d557695fd71042a8": "Hide whitespace",
   "17c95978a968c151": "Hide test files",
+  "bf25ec1e687d1ce8": "Group by role",
   "b0124aad73ba648f": "Expand all files",
   "a6c3949f3155240a": "Collapse all files",
   "6dcf585837a9d861": "Contraídos",
@@ -6939,6 +6968,7 @@
   "857719f8d3873bdc": "Después: eliminado",
   "afefc6f0bef5e2ec": "Después: árbol de trabajo",
   "2c7dd1701c1e4878": "El proveedor registró el contenido del archivo sin un diff.",
+  "4f113bb0bc732b3d": "Clear",
   "7af7238975f15a8f": "Cargando código...",
   "0b9f7b7a24d4faf3": ["Máquina, ", ["label"]],
   "b01f231e74811140": "Orbis environment",
@@ -7447,6 +7477,9 @@
   "f90f0350d232b28f": "Filtrar hilos",
   "f262f270d424ba7b": "Filtrar hilos, proyectos, máquinas...",
   "d8e68577548383d7": "Agrupar tablero por",
+  "e5b2a0b39354f7b6": "Could not send quick reply",
+  "68af64232822f39c": "Failed to send reply to thread.",
+  "44bb3fd2005f9a8a": "Reply sent",
   "69b8eb588dd461a8": "Could not commit and open PR",
   "b8c0338553254594": "Could not open PR",
   "352b2d6ebab50809": "Failed to complete source control action.",
@@ -7456,6 +7489,20 @@
   "f697c9a2e4862265": "No se pudo aprobar la solicitud",
   "a78c8455ab1af621": "No se pudo enviar la decisión de aprobación.",
   "87bf5fac913854c3": "Aprobando…",
+  "abb7ce8bf59c0620": ["Quick reply to ", ["title"]],
+  "1bafefe7248cdf6c": "thread",
+  "54b322c578dd4b99": "Quick reply…",
+  "7d16d86511606219": "Could not start model race",
+  "f1fc795f6a874943": "Failed to launch model race.",
+  "d0abc423e971072f": "Model race completed",
+  "78b03a0c670cb60b": [["count"], " contenders evaluated on ", ["ref"], "."],
+  "5b4635eb8691438e": "Race prompt",
+  "c676f3e6c6608fe0": "Describe the task for the competing models…",
+  "d744fda429c576d4": "Base ref",
+  "670abf0542f4ecc9": "HEAD",
+  "1883aa04d13526e0": ["Contender ", ["number"]],
+  "1bf7d76fc612c748": "Select model…",
+  "ae013353165a8c14": ["Remove contender ", ["number"]],
   "fdfb7966ab932a7c": "Se necesita una respuesta",
   "8e87a705b94895b2": "En curso",
   "8455fc924871e173": "Verifying",
@@ -7493,6 +7540,7 @@
   "69aeb6bfed793db4": "Carril",
   "80d58a3fd4e4212a": "Proyecto",
   "80bbda74ee500b82": "Máquina",
+  "05e0359df0215f79": "Model Race",
   "82d19e72f239570e": "Sin hilos coincidentes",
   "2b9bc0c6a51dc3e9": "Sin hilos activos",
   "a4b41f7355d6d5aa": "Prueba a limpiar el filtro o cambiar el modo de agrupación.",
@@ -7506,6 +7554,16 @@
   "3114fd603719750b": "Review Diff",
   "c19132173a305a8e": "Abrir revisión",
   "6b7d91e89aafa124": "Abrir hilo",
+  "8dd1af28f77c440a": "Reply",
+  "03ca78d22ac1f59b": "Launch Model Race",
+  "836e59ca363d0ce9": "Run the same prompt across 2 or more models in isolated worktrees and compare results.",
+  "17b021bd9d3a0a3f": "Race prompt",
+  "4bc51820e6112e7f": "Base ref (optional)",
+  "8acd7f22dee54b76": "Contenders (2+)",
+  "a7d79846021d4521": "Add contender",
+  "19f87d7bb47972b6": "No enabled models found for this environment.",
+  "778affb444204346": "Running race…",
+  "4f0b2deb1e65a462": "Start Model Race",
   "b9e49ec03efc8383": "No hay ningún hilo activo",
   "fc7b51a6f2a86236": "Elige un hilo para continuar",
   "7543807a82fa9ccd": "Selecciona un hilo existente o crea uno nuevo para empezar.",
@@ -8470,6 +8528,13 @@
   "0f1b6a056664b5d9": "No se puede abrir la ruta",
   "6a3e1703658aff72": "No se puede inicializar libghostty-vt",
   "8b9207fb5f694c45": [["message"], ". Cierra y vuelve a abrir la terminal para reintentarlo."],
+  "66753e118eefb7b7": "Find in terminal scrollback",
+  "b0676a6acbe21d5a": "Find in terminal…",
+  "41d05e8e0c159a43": "Type to filter",
+  "03763b3d6d355445": "0 matches",
+  "de15a761c845d969": "Coincidencia anterior",
+  "0a64b8e3c2f85eed": "Coincidencia siguiente",
+  "a5c773ea160bd33a": "Cerrar búsqueda",
   "7ddf4a6c388df5f9": "Individual",
   "8439849a7c713585": "Apiladas",
   "bceed73aed25e9b6": "En paralelo",
@@ -8485,7 +8550,12 @@
   "455a49ba1fb24aef": "Nueva terminal",
   "cbbd08753f9cc234": ["Cerrar terminal (", ["shortcut"], ")"],
   "c058cbab7f260701": "Cerrar terminal",
+  "e3da9fcff4090879": [" (exit code ", ["code"], ")"],
+  "caba3f94e3864c2d": ["Fix the failed command \"", ["command"], "\"", ["exitDetail"], ":"],
+  "70743f252ede50a1": ["Fix this terminal error", ["exitDetail"], ":"],
+  "75564189a4660dd1": "Find in terminal",
   "9b1326a11cfe3308": "Aún no hay sesiones de terminal en este hilo.",
+  "17816a10dd5f0b7c": "Ask Agent to Fix",
   "f49a87f1d9610d58": "Se ejecuta cuando empieza un hilo en un worktree y cuando se restaura su carpeta",
   "98afc858aabb8604": "Se ejecuta cuando se elimina el worktree de un hilo",
   "7e8476e7306acabe": "¿Permitir que este proyecto ejecute sus comandos de worktree?",
@@ -10154,11 +10224,21 @@
   "cd358c393d027b01": "No se encontraron skills. Prueba con / para explorar los comandos del proveedor.",
   "9b58ae686ab3c847": "No hay archivos ni carpetas que coincidan.",
   "c073826b4a985c97": "Ningún comando coincide.",
+  "25728cf0df87a3d0": ["Monthly spend: ", ["spent"], " of ", ["limit"]],
+  "cd62df45f600bc2a": ["Monthly spend: ", ["spent"]],
   "0e41d5b23fff4d46": "Instrucciones",
   "1cef9cac3afdc8e1": "Memoria y skills",
   "d214ea6f26024cf5": "Traspaso",
   "fb66cc58552f8b35": "Salidas de herramientas",
   "e3bac3a65105c1e0": ["Context budget: ", ["percent"], "% used"],
+  "33511e9a02746687": "Monthly spend",
+  "01771f2351733902": "Hard cap reached",
+  "36b8673451b3731b": "Approaching budget cap",
+  "585a692a59d87c43": "Within budget",
+  "e03444df95040c7f": "Spent this month",
+  "8242ce2d60b5b5bb": "Soft limit",
+  "1a6afb60c1e80a50": "Hard cap",
+  "d5c6776c16db083b": "Warning threshold",
   "40adfc70cce91c81": "Context budget",
   "e888395725d21116": [
     {
@@ -10828,12 +10908,16 @@
   "02f5fe4d8cdfdfae": "Keep Plan mode active and refine the plan",
   "c5aed311e24af6b9": "Switch to Build mode and implement the plan in a new worktree",
   "2793d981a179272c": "Switch to Build mode and start implementing the plan",
-  "f5db63a587192bb3": "Nivel de lint rápido",
-  "9c8b4c76ea82676c": "Nivel de pruebas dirigidas",
-  "8120064120e24375": "Nivel de compilación completa",
+  "f158b6c5b4f852ef": ["Toggle criterion \"", ["text"], "\" (", ["status"], ")"],
+  "d6e3f4bf7d51df67": ["Cycle status for \"", ["text"], "\""],
+  "30134b0bdd1b83f1": "New acceptance criterion",
+  "13a08b904975e2d9": "Describe acceptance criterion…",
   "901b78128f4a2bb0": "Aprobado",
   "6715d73c8c0ce47e": "Fallido",
   "417865fd341e21db": "Pendiente",
+  "f5db63a587192bb3": "Nivel de lint rápido",
+  "9c8b4c76ea82676c": "Nivel de pruebas dirigidas",
+  "8120064120e24375": "Nivel de compilación completa",
   "07d225dd405d3055": "Plan ready",
   "287e92d8e5522f59": [
     "Build: ",
@@ -10854,6 +10938,7 @@
     },
     " criterios"
   ],
+  "960d620c5f215c99": "Add criterion",
   "a6301eb71c64f113": "Revise",
   "78adad23aa745e14": "Build in Worktree",
   "91bf2a8a1551619a": "Approve & Build",
@@ -10865,6 +10950,7 @@
     },
     " falló"
   ],
+  "2c5c798252f91fdc": "Añadir",
   "6235ffd3f9e6e53e": "La API del portapapeles no está disponible al copiar el plan.",
   "b2087513c8c98673": "No se pudo copiar el plan al portapapeles.",
   "4ec45d8f95fdcfe2": "No se pudo copiar el plan",
@@ -11378,9 +11464,6 @@
   "847d9f569fae7112": "Copiar solicitud para el administrador",
   "02158996aa76f7f1": "Buscando…",
   "4fb8f22ba6bb3b31": "Falló la búsqueda",
-  "de15a761c845d969": "Coincidencia anterior",
-  "0a64b8e3c2f85eed": "Coincidencia siguiente",
-  "a5c773ea160bd33a": "Cerrar búsqueda",
   "4a4f474fd09e90fd": ["Moviendo a ", ["machine"]],
   "735861fe5a3126ac": ["Continúa en ", ["machine"]],
   "54636ba8f7b5d514": "Este hilo se movió aquí a través de un vínculo limitado",
@@ -13114,6 +13197,12 @@
   "95acc5776c80a51d": "Abre un chat para este proyecto y vuelve a intentarlo.",
   "b5c3bd0f05b3cde3": "El chat no está listo para aceptar entradas ahora mismo.",
   "da538f16f19de0d3": "Cargando…",
+  "900902ee87452711": "Enter a file path.",
+  "2b6cfcae825855f7": "Use a path relative to the workspace.",
+  "9119e9e294d5d8f5": "Enter a file name, not a folder path.",
+  "ca3dbb9aae6c15ea": "Path cannot contain \".\", \"..\", or empty segments.",
+  "118ceecccc251154": ["An entry already exists at \"", ["path"], "\"."],
+  "b0233589eb4b3cdb": "Could not create file.",
   "8e13bd78750b3f9b": "No se pudieron subir los archivos",
   "c28c76f15935e4dc": "Esta conexión no puede subir archivos al proyecto.",
   "b115abc37af3a4c1": "Abre un directorio de proyecto para subir archivos",
@@ -13136,15 +13225,27 @@
   "4a60f865b23293c1": ["Buscar archivos de ", ["projectName"]],
   "2a318dcf1e4415f9": [["error"], " Haz clic para reintentarlo."],
   "2610f6db57c5e312": ["Archivos de ", ["projectName"]],
+  "478e06525f08b013": "New file path",
+  "de1af1fe0c7905b3": "src/example.ts",
   "bb60a3700a8053c6": "Hay más coincidencias. Afina la búsqueda.",
   "ffe1f2305d0a274d": "Cargando archivos…",
   "723d88a5fa7e2fdd": "No hay archivos que coincidan.",
   "f0cb43ec71b87881": "Suelta archivos para subirlos",
+  "0c165251a06f10f1": "Nuevo archivo",
+  "b65f6b395f7a8bf4": "Create a workspace file. Missing parent folders are created automatically.",
+  "7f962cf7765ab5d5": "Create file",
   "4f35510f82831e79": "Explorador de archivos",
   "6e121d73fc197357": "Cambiar el tamaño del explorador de archivos",
   "d4f11bddd5433567": "Contraseña del archivo",
   "51cbb1c3dc221ce0": "Desbloquear",
   "7cf00bd57f039338": "Archivo",
+  "00599d4c3d46849e": "Find in file",
+  "2fd8f7b2b667030c": "No matches",
+  "af52301cc40d02ae": [["current"], " of ", ["total"]],
+  "e729b2382e02f124": "Close find bar",
+  "b38103085f631c4c": "Go to line",
+  "f8f077e2abaa74d1": ["1-", ["count"]],
+  "eff6a6dff38afe69": "Close go to line",
   "d78cfeb7477ba03b": "Esta conexión no puede leer archivos del host.",
   "9fff0b93f46f5dc7": "Abrir el archivo en el navegador de vista previa",
   "66d2a0e6e11d4d16": "Ocultar explorador de archivos",
@@ -13164,7 +13265,11 @@
   "ef170ae189520528": "No se puede cargar la vista previa del archivo.",
   "bc03e11dd5872fd5": "No se puede cargar la imagen del espacio de trabajo.",
   "078f2b8cc66de67c": "No se puede cargar la vista previa del archivo.",
+  "f449ca3c7f4fbcc5": "Go to line",
+  "cb1b46ff6a9c8651": "Go",
   "fa1583b41113bf2e": "Comprobando el acceso a los archivos...",
+  "e09a36ef3ffd9115": "Unsaved",
+  "1e850b13fa5eae43": "Saved",
   "94e68b57b9d38925": "Conexión de solo lectura. Las ediciones sin guardar se conservan hasta que vuelva el acceso de escritura.",
   "4e6e18388a5ac6da": [
     "Ruta intentada",
@@ -14003,7 +14108,10 @@
   "ee4d104c54e60bd3": "Agentes",
   "179565d65b7426ab": "Añadir más agentes",
   "df94c015517e1027": "Configurar un agente",
-  "74c6be60da5f8dab": "Ollama (Local, Free)",
+  "48a543bacbdac76a": "Ollama (Local)",
+  "b15abd976eea93b2": "Could not connect Ollama",
+  "bdd4f321d5e8a584": "Falló la actualización de los ajustes.",
+  "8dfbbb907b8625f2": "Default Ollama model",
   "ae1bf426351f18de": ["Could not save ", ["agent"]],
   "f152bf8183abf0ed": ["Configure ", ["agent"], " in your environment, then click Recheck."],
   "3c75b1971a4b2982": "This connection cannot open folders as projects.",
@@ -14211,7 +14319,7 @@
     },
     ") and retry."
   ],
-  "c4cfae726a325042": [
+  "cfbf87bfc79fa763": [
     "Detected ",
     {
       "i": 1,
@@ -14227,32 +14335,61 @@
     {
       "t": "code",
       "i": 3,
-      "c": "127.0.0.1:11434"
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
     },
     "."
   ],
-  "d36195310ca78285": [
-    "Running at ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": "127.0.0.1:11434"
-    },
-    ". Pull a model with",
+  "6bf4c7f16d8846a2": [
+    "Running at",
     " ",
     {
       "t": "code",
-      "i": 2,
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    ". Pull a model with ",
+    {
+      "t": "code",
+      "i": 3,
       "c": "ollama pull"
     },
     "."
   ],
-  "e8a26487faa8e371": [
-    "Configured at ",
+  "5da383992991cdf0": [
+    "Configured at",
+    " ",
     {
       "t": "code",
       "i": 1,
-      "c": "127.0.0.1:11434"
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "(",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    ")."
+  ],
+  "cf6087f7b97ae27e": [
+    "Configured at",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
     },
     "."
   ],
@@ -16837,13 +16974,17 @@
   "6d514bae93eaa6c6": "Selecciona un ACP o configura uno manualmente.",
   "41f5ded3b43327ed": "Comando ACP local",
   "f2c54a3cbb70d886": "ACP local",
+  "aae4bed72302076b": "Could not add Ollama provider",
   "7271f7257afc387f": "Ollama added",
-  "ffd1577560498ccb": ["Connected Ollama (Local, Free) at ", ["url"], "."],
+  "b293478ebf5f8b07": ["Connected Ollama (", ["model"], ") at ", ["url"], "."],
+  "374ea2e44c44205b": ["Connected Ollama (Local) at ", ["url"], "."],
   "4d4bae0235d33bf5": "No se pudo añadir la instancia del proveedor",
-  "bdd4f321d5e8a584": "Falló la actualización de los ajustes.",
   "6b2748dff14da0f2": "Instancia del proveedor añadida",
   "2d287723ff1c491a": ["Se añadió la instancia '", ["instanceId"], "' de ", ["provider"], "."],
   "df0b1926f0b24578": "Añadir proveedor",
+  "c5ebd0a41855c058": "Select a model",
+  "e2d963d46aef8915": "e.g. qwen2.5-coder",
+  "e050afe717346866": "Optional bearer token for remote Ollama",
   "c269e209043238c5": "Mostrar más",
   "f26ff5861e819ae9": "Más proveedores",
   "b52d5696e3dd83ca": "Introducir manualmente",
@@ -16869,9 +17010,62 @@
   ],
   "2bc3819674e31891": "Configured",
   "2740210d1c347bfc": "No API key",
+  "58f5d8154902f2a9": "Detecting…",
+  "5b53dc9ed3469c8a": "Detect models",
+  "c86cbdf8889a91b9": "Configurar",
   "844d0b58acce190d": "Adding…",
   "593cbb89ac3fd522": "Add another",
-  "de5fd1dfabdda31d": "Add preset",
+  "4111043f2868fb20": "Connect Ollama",
+  "427d1810ee516104": [
+    "Detected ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " local model(s) at",
+    " ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": {
+        "i": 3,
+        "v": "v"
+      }
+    },
+    "."
+  ],
+  "05842ea260a137e1": [
+    "Ollama is running, but no models are pulled yet. Run",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "ollama pull"
+    },
+    " or enter a model name below."
+  ],
+  "474b8c0466c33311": [
+    "Ollama not reachable at",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    ". Start ",
+    {
+      "t": "code",
+      "i": 3,
+      "c": "ollama serve"
+    },
+    " or connect anyway."
+  ],
+  "c732b08a5fa8c3d7": "URL base",
+  "50c5f751095dd276": "Default model",
+  "a5d2e8fbe9bac047": "API key (optional)",
   "87885e38700e366f": "O elige del ACP Registry",
   "2b69552f9e747c4e": "Buscar en el registro",
   "9588289bb956e0d6": "Documentación",
@@ -17186,7 +17380,6 @@
   "fc043983dd854375": "Block file mutations outside the active project workspace or worktree directory.",
   "f9b890f7bef57d9d": "Block private-network HTTP",
   "101bccbb57151558": "Prevent autonomous HTTP requests to loopback, link-local, or private RFC1918 addresses.",
-  "2c5c798252f91fdc": "Añadir",
   "7bd8f673d1ab928a": "Sandbox del espacio de trabajo (Recomendado)",
   "11921b9f137c44f8": "Sin restricciones",
   "61918b75e76d6335": "Equilibrado",
@@ -18240,7 +18433,6 @@
   "c34ad01d54f124d4": "Puerto SMTP",
   "ea30148091e79234": "Usuario de correo",
   "bd942a7910d060ca": "Contraseña de aplicación",
-  "4f113bb0bc732b3d": "Clear",
   "76794da30548a51e": "Buzón",
   "137b3b93bbb9507b": "Máx. correos en resumen",
   "d2ca8d23bf0fdab6": "Error de pasarela de correo",
@@ -18806,7 +18998,6 @@
   "391b037ff210bf18": "Harness pack JSON",
   "af4ba18404688290": "Paste harness pack JSON here...",
   "3a36ac94e6247e61": "Import mode",
-  "1a6afb60c1e80a50": "Hard cap",
   "248d73316981f598": [
     {
       "i": 1,
@@ -19433,6 +19624,10 @@
   "f8a22b8dbec9caf6": "Orbis will restart and start running a server on this computer again.",
   "ad4c0dc7cb149010": "Reiniciar y desactivar",
   "6cf55bab5d92fa90": "Reiniciar y activar",
+  "d1e29ea1e3489e48": "Invalid configuration",
+  "307a128a5c6ceb95": "Config valid · Live probe unavailable",
+  "bd8a2527975becfe": ["Check: ", ["ms"], " ms · Probe: N/A"],
+  "92ffdacc525b2464": "Dismiss diagnostics",
   "2fea9af56db0f193": "Catálogo de servidores MCP",
   "bfc0d4d10c7da05a": "Catálogo MCP no disponible",
   "548eb9905892b61a": "Conecta un entorno para instalar y gestionar servidores MCP verificados.",
@@ -19442,7 +19637,7 @@
   "cd35fb82e53804cc": "Servidores MCP configurados",
   "2d5ab12c1abba813": [["count"], " instalados"],
   "6774022e3c950b31": "No hay servidores MCP instalados",
-  "cddcff1b5fd8a8c2": "Añade cualquier servidor verificado con un clic para exponer sus herramientas a los agentes.",
+  "228fdde2cd07ddb3": "Add a custom MCP server above or install any curated server below to make its tools available across agents.",
   "93efe2d31392f93f": "En pausa",
   "b5c3dc9f564948e4": "Registro MCP verificado",
   "cc34433ab4032bfd": [["count"], " servidores verificados"],
@@ -19450,6 +19645,46 @@
   "4f31bc2ee41aeed9": "Buscar en registro MCP",
   "034dd4e420f0060f": "Filtrar servidores MCP por categoría",
   "693ea2b78c273b2a": "Instalado",
+  "e3a6d2bd52905f1a": "Enable custom MCP server",
+  "7c1984d4fdc6305e": "e.g. my_custom_mcp",
+  "f5d7156e0940f442": "MCP transport type",
+  "cb8c4284795bd44f": "e.g. npx",
+  "1a30dcb0d9b8560b": ["Argument ", ["index"]],
+  "b971b5e821c79615": "e.g. -y",
+  "d1c1be829790217b": ["Remove argument ", ["index"]],
+  "dc769ebabc8fb416": "https://mcp.example.com/mcp",
+  "3abf52ec5afafc16": ["Environment variable name ", ["index"]],
+  "01e0bf2ac3ccc4dd": ["Header name ", ["index"]],
+  "629fdbcdd8578f40": "KEY",
+  "a5426e4daad693b9": "Authorization",
+  "bfec5da9f7f05cf5": ["Environment variable value ", ["index"]],
+  "6c7e697a947c4be5": ["Header value ", ["index"]],
+  "5df3ff22d75d2d30": "Secret value",
+  "3bcdb4aa83c99ebf": "Value",
+  "ab6f752017411d22": ["Unmark secret for ", ["key"]],
+  "5a1b3c87b80ff105": ["Mark secret for ", ["key"]],
+  "b9a68ba66d4ca70a": ["Remove environment variable ", ["index"]],
+  "14e44339d20bb2a5": ["Remove header ", ["index"]],
+  "414dd477f5dd8f9b": "Configuration does not match the McpServerConfig schema.",
+  "7ab1db60b8bca311": "HTTP endpoint URL must use http:// or https://.",
+  "6114922c8662900f": "HTTP endpoint URL is malformed.",
+  "e73e666742eec70b": "stdio command cannot be empty.",
+  "47c2a43c0ce3ec3f": "Configuration failed validation. Fix the errors below before launching sessions with this MCP server.",
+  "b473826a635d95c8": "Saved & enabled in environment settings.",
+  "9021c495d4280873": "Saved in environment settings (currently paused).",
+  "fa2a098ca35dad1d": "Draft validated (not yet saved).",
+  "5ace34af6e0a3e21": "No live server MCP probe RPC is available to spawn stdio processes from the browser. Tools will be discovered when a provider session starts.",
+  "0f3b140776790b1a": "No live server MCP probe RPC is available to perform a remote HTTP handshake with host-stored secrets. Tools will be discovered when a provider session starts.",
+  "f29cdfb3bb5e4559": [["count"], " secret value(s) are stored encrypted on the host."],
+  "d11e417ad47d5f03": ["An MCP server named \"", ["name"], "\" already exists."],
+  "0a7721fbf455f349": "Command is required for stdio MCP servers.",
+  "4adde6912920eaac": "environment variable",
+  "979557bf35c46ce8": "Invalid stdio MCP server configuration.",
+  "da510817e0ce62ea": "Endpoint URL is required for HTTP MCP servers.",
+  "0c5b50f69c00a36b": "Enter a valid HTTP or HTTPS endpoint URL.",
+  "638205405e59757f": "Endpoint URL must start with http:// or https://.",
+  "b067f3657e32fa48": "HTTP header",
+  "80ed581e5d295f81": "Invalid HTTP MCP server configuration.",
   "cc61c0e08d01bcfe": "Todos",
   "6eefc4a4a2fea182": "Código",
   "77c0f975e83753fb": "Issues",
@@ -19459,9 +19694,27 @@
   "eabbcbffe1823d7f": "Comunicación",
   "32f47ed89434ad8f": "Diseño",
   "8597c8b58e181f84": "Núcleo",
+  "8c9cba8153e2fc5a": "Server name is required.",
+  "6cce7dcdc4d70756": "Server name must be 48 characters or fewer.",
+  "6641cdbd580af84b": ["\"", ["name"], "\" is reserved for T3 Code."],
+  "6e8de724ffcb66de": "Server name must start with a lowercase letter and use only lowercase letters, digits, '-', or '_'.",
+  "7b4f308aa564b9be": "Enter a valid MCP server name.",
+  "16f77c55e1b376d6": ["Each ", ["kind"], " entry requires a key name."],
+  "3168f68202121c4e": ["Duplicate ", ["kind"], " key \"", ["key"], "\"."],
+  "78c15ea51f034675": "Re-test",
+  "600764c35100ebf3": [
+    "Discovered tools (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "8acb529a87f82108": "No tools discovered yet: live tool discovery requires a server MCP probe RPC or an active provider session.",
+  "ea9b4eca177666dc": "Add Custom MCP Server",
   "70798f4b7cbcafda": "Ajuste por entorno. Selecciona un entorno para añadir o editar servidores MCP.",
   "1b0d34b624f04cc7": "Esta conexión no tiene permiso para modificar la configuración MCP.",
-  "c86cbdf8889a91b9": "Configurar",
+  "704cb89d983dfa23": "Test Connection",
   "27e7fa6e9a7c6bdd": "Sin servidores MCP coincidentes",
   "a612778419ed6f2d": "Prueba a limpiar la búsqueda o cambiar de categoría.",
   "7358fc2ee42ad44b": "Configurar y añadir",
@@ -19483,6 +19736,28 @@
   "dac8c967b824f27f": "Inyectar este servidor MCP en nuevas sesiones de proveedor.",
   "e4c938ffecbcc0f9": "Transporte",
   "27b44316eab62b46": "Añadir servidor",
+  "0c859cdd2e93e13f": [
+    "Edit custom MCP server ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "1db549b6414dbfab": "Add custom MCP server",
+  "38c4217ed0300676": "Configure a local stdio process or remote HTTP MCP server to inject into provider sessions.",
+  "52105deef609b50b": "Server name",
+  "06e3e5c974aa1081": "Lowercase letters, digits, hyphens, or underscores starting with a letter.",
+  "7025eb89e01e9be4": "Transport type",
+  "2b2740d3b22291e7": "stdio (local command)",
+  "4325c5253168d010": "http (remote URL)",
+  "5772a96c29d1b1e0": "Arguments",
+  "deb8ed2903a131cd": "Añadir argumento",
+  "e31eab5283f6fdac": "No arguments configured.",
+  "9cdd790f59a62a8e": "Environment variables",
+  "a225adfc62e8c571": "HTTP headers",
+  "68a76cecbc1e0b6d": "Añadir variable",
+  "ed5b493be8b83f3a": "No environment variables configured.",
+  "1f5329ec8d398c7e": "No HTTP headers configured.",
   "3a49ca2963867adb": "Silencioso (solo indicador de escritura)",
   "972334b269bdd611": "Compacto",
   "07f605237ef917dd": "Reflejar notas de voz",
@@ -20374,7 +20649,6 @@
   "35ec87449559ba42": "Configuración",
   "7785b9c923092c58": "Entorno de ejecución",
   "245c4473a9c5c88f": "Modelos",
-  "68a76cecbc1e0b6d": "Añadir variable",
   "e141c49816ed7a1f": "Anulado para este proyecto",
   "efdd729d1ffcfa07": [
     "Autenticado como",
@@ -20507,7 +20781,6 @@
   "ae7447aa55b1f564": "Un argumento literal por fila, en orden de ejecución.",
   "a5da2235db62fa30": ["Argumento ", ["number"]],
   "69e76525c4ea77a0": ["Quitar argumento ", ["number"]],
-  "deb8ed2903a131cd": "Añadir argumento",
   "3b21cf1c0ea2f677": "Introduce un valor válido. No se guardó.",
   "9d724d24906767b7": "Se quitarán sus ajustes guardados, incluida cualquier ruta de binario personalizada.",
   "b43d4173a5e01eb9": "Dispositivo principal",
@@ -22690,7 +22963,6 @@
     ". Todo lo configurado para usar este generador vuelve al modelo de generación de texto."
   ],
   "2e487089c231536b": "Servicio",
-  "c732b08a5fa8c3d7": "URL base",
   "3953d1cccd71ab7e": "Nombre (opcional)",
   "9d9bb2b3999c408b": [
     {
@@ -25017,7 +25289,6 @@
     " ",
     "define flujos de trabajo. Los cambios se aplican sin reiniciar."
   ],
-  "0c165251a06f10f1": "Nuevo archivo",
   "8e97cf734b4463e7": "Crear",
   "2ec0d5108fd6cebe": "Aún no hay flujos de trabajo. Crea aquí el primer archivo o pide a un agente que escriba uno en esa carpeta.",
   "5601350626e8cfe9": "No se carga",

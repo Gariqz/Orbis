@@ -1,4 +1,5 @@
 import {
+  AuthFilesystemWriteScope,
   AuthOrchestrationOperateScope,
   buildRemoteOpenUrl,
   EDITORS,
@@ -33,11 +34,24 @@ import { msg, useMessages } from "gt-react";
 import type { MessageResolver } from "./i18n/messages";
 
 export type FileContextMenuAction =
+  | "new-file"
   | "reveal-in-folder"
   | "open"
   /** Submenu parent; never the activated id. */
   | "open-with"
   | `editor:${EditorId}`;
+
+export interface UseFileContextMenuOptions {
+  /** Provided by workspace explorers when `projects.writeFile` is available. */
+  readonly onNewFile?: ((parentRelativeDir: string) => void) | undefined;
+}
+
+function parentRelativeDirOfTarget(target: FileContextMenuTarget): string {
+  const normalized = target.filePath.replace(/\\/g, "/").replace(/\/+$/, "");
+  if (target.isDirectory) return normalized;
+  const slashIndex = normalized.lastIndexOf("/");
+  return slashIndex >= 0 ? normalized.slice(0, slashIndex) : "";
+}
 
 export interface FileContextMenuTarget {
   readonly environmentId: EnvironmentId | null;
@@ -69,6 +83,7 @@ export interface FileContextMenuCapabilities {
   readonly revealLabel: string | undefined;
   readonly canOpenDefault: boolean;
   readonly editorIds: ReadonlyArray<EditorId>;
+  readonly canCreateFile?: boolean;
 }
 
 function buildFileContextMenuItems(input: {
@@ -79,6 +94,13 @@ function buildFileContextMenuItems(input: {
 }): readonly ContextMenuItem<FileContextMenuAction>[] {
   if (!input.hasAbsolutePath) return [];
   const items: ContextMenuItem<FileContextMenuAction>[] = [];
+  if (input.capabilities.canCreateFile) {
+    items.push({
+      id: "new-file",
+      label: input.resolve(msg("New file")),
+      icon: "file-plus",
+    });
+  }
   if (input.capabilities.canOpenDefault) {
     items.push({
       id: "open",
@@ -111,7 +133,10 @@ function buildFileContextMenuItems(input: {
   return items;
 }
 
-export function useFileContextMenu(environmentId: EnvironmentId | null) {
+export function useFileContextMenu(
+  environmentId: EnvironmentId | null,
+  options?: UseFileContextMenuOptions,
+) {
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const resolve = useMessages();
@@ -121,8 +146,10 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
   const mode = environmentId !== null && remoteOpen.isResolved ? remoteOpen.state.mode : null;
   // Shell actions run on the server host, which is the viewer's machine only in local-exec.
   const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canWriteFiles = useEnvironmentScope(environmentId, AuthFilesystemWriteScope);
   const isLocalExec = mode === "local-exec" && canOperateHost;
   const remoteHost = remoteOpen.state.mode === "remote-links" ? remoteOpen.state.host : null;
+  const canCreateFile = options?.onNewFile !== undefined && environmentId !== null && canWriteFiles;
 
   const availableEditors = isLocalExec
     ? (serverConfig?.availableEditors ?? [])
@@ -141,6 +168,7 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
         : undefined,
     canOpenDefault: isLocalExec && availableEditors.includes("file-manager"),
     editorIds: availableEditors,
+    ...(canCreateFile ? { canCreateFile: true } : {}),
   };
   const editorIcons = useEditorMenuIcons(availableEditors);
 
@@ -151,6 +179,11 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
     action: FileContextMenuAction,
     target: FileContextMenuTarget,
   ): Promise<void> => {
+    if (action === "new-file") {
+      if (!canCreateFile || target.workspaceRoot === undefined) return;
+      options?.onNewFile?.(parentRelativeDirOfTarget(target));
+      return;
+    }
     const absolutePath = resolveFileContextMenuAbsolutePath(target);
     if (absolutePath === null || environmentId === null) return;
 

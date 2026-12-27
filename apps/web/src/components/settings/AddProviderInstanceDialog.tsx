@@ -16,22 +16,18 @@ import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
 import {
   type AcpRegistrySearchAgent,
   AuthProvidersManageScope,
-  AuthSettingsWriteScope,
   ProviderInstanceId,
   ProviderDriverKind,
   type EnvironmentId,
   type ProviderInstanceConfig,
   type ProviderInstanceEnvironmentVariable,
-  type TextGeneratorConfig,
   isManagedDriverAllowed,
 } from "@t3tools/contracts";
 
 import {
   useEnvironmentSettings,
   usePersistEnvironmentProviderInstanceMutation,
-  useUpdateEnvironmentSettings,
 } from "../../hooks/useSettings";
-import { nextTextGeneratorId, rereadTextGeneratorModels } from "../../textGenerators";
 
 import { cn } from "../../lib/utils";
 import { normalizeProviderAccentColor } from "../../providerInstances";
@@ -43,7 +39,9 @@ import { Dialog } from "../ui/dialog";
 import { Badge } from "../ui/badge";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Input } from "../ui/input";
+import { Label } from "../ui/label";
 import { RadioGroup } from "../ui/radio-group";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { toastManager } from "../ui/toast";
 import { providerClients } from "./providerDriverMeta";
 import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
@@ -80,7 +78,50 @@ const DRIVER_OPTIONS = providerClients.definitions.filter(
 const FEATURED_DRIVER_OPTIONS = DRIVER_OPTIONS.filter((option) => option.featured !== false);
 const MORE_DRIVER_OPTIONS = DRIVER_OPTIONS.filter((option) => option.featured === false);
 const EMPTY_CONFIG_DRAFT: Record<string, unknown> = {};
-const OLLAMA_PRESET_BASE_URL = "http://127.0.0.1:11434/v1";
+const OLLAMA_DRIVER_KIND = ProviderDriverKind.make("ollama");
+const DEFAULT_OLLAMA_BASE_URL = "http://127.0.0.1:11434";
+const OLLAMA_PROBE_TIMEOUT_MS = 2_000;
+
+function normalizeOllamaBaseUrl(rawBaseUrl: string): string {
+  const trimmed = rawBaseUrl.trim() || DEFAULT_OLLAMA_BASE_URL;
+  return trimmed.replace(/\/+$/, "").replace(/\/v1$/i, "");
+}
+
+async function fetchOllamaModels(
+  baseUrl: string,
+  apiKey: string,
+): Promise<{ readonly ok: boolean; readonly models: ReadonlyArray<string> }> {
+  const normalized = normalizeOllamaBaseUrl(baseUrl);
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), OLLAMA_PROBE_TIMEOUT_MS);
+  try {
+    const trimmedKey = apiKey.trim();
+    const response = await fetch(`${normalized}/api/tags`, {
+      method: "GET",
+      ...(trimmedKey.length > 0 ? { headers: { Authorization: `Bearer ${trimmedKey}` } } : {}),
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      return { ok: false, models: [] };
+    }
+    const payload = (await response.json()) as {
+      readonly models?: ReadonlyArray<{ readonly name?: unknown; readonly model?: unknown }>;
+    };
+    const models = Array.isArray(payload?.models)
+      ? payload.models
+          .map((entry) => {
+            const raw = typeof entry?.name === "string" ? entry.name : entry?.model;
+            return typeof raw === "string" ? raw.trim() : "";
+          })
+          .filter((name) => name.length > 0)
+      : [];
+    return { ok: true, models };
+  } catch {
+    return { ok: false, models: [] };
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
 function validateInstanceId(
   id: string,
   existing: ReadonlySet<string>,
@@ -173,9 +214,7 @@ export function AddProviderInstanceDialog({
   const settings = useEnvironmentSettings(environmentId);
   const secretSources = useSecretSources(environmentId);
   const persistProviderInstance = usePersistEnvironmentProviderInstanceMutation(environmentId);
-  const updateSettings = useUpdateEnvironmentSettings(environmentId);
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
-  const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
 
   const [wizardStep, setWizardStep] = useState(0);
   const [addingChatGptAccount, setAddingChatGptAccount] = useState(false);
@@ -206,12 +245,19 @@ export function AddProviderInstanceDialog({
   const [hasAttemptedSubmit, setHasAttemptedSubmit] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isSavingOllama, setIsSavingOllama] = useState(false);
+  const [ollamaExpanded, setOllamaExpanded] = useState(false);
+  const [ollamaBaseUrl, setOllamaBaseUrl] = useState(DEFAULT_OLLAMA_BASE_URL);
+  const [ollamaApiKey, setOllamaApiKey] = useState("");
+  const [ollamaDefaultModel, setOllamaDefaultModel] = useState("");
+  const [ollamaDetectedModels, setOllamaDetectedModels] = useState<ReadonlyArray<string>>([]);
+  const [ollamaProbeStatus, setOllamaProbeStatus] = useState<
+    "idle" | "checking" | "detected" | "offline"
+  >("idle");
   const [createdInstanceId, setCreatedInstanceId] = useState<ProviderInstanceId | null>(null);
 
-  const isOllamaConfigured = Object.values(settings.textGenerators ?? {}).some(
-    (entry) =>
-      entry.enabled &&
-      (entry.baseUrl === OLLAMA_PRESET_BASE_URL || entry.baseUrl.includes("11434")),
+  const ollamaAllowed = isManagedDriverAllowed(managedPolicy, OLLAMA_DRIVER_KIND);
+  const isOllamaConfigured = Object.values(settings.providerInstances ?? {}).some(
+    (entry) => entry.driver === OLLAMA_DRIVER_KIND && entry.enabled !== false,
   );
 
   // Reserve Codex/Claude default ids because they run before configuration; other unconfigured slots are
@@ -395,42 +441,108 @@ export function AddProviderInstanceDialog({
   // A policy that owns this driver's launch settings also rules out ChatGPT's own runtime.
   const driverLocks = managedInstanceLocks(managedPolicy, driver, m);
 
-  const handleAddOllamaPreset = () => {
-    if (isSaving || isSavingOllama || isPreparingRegistryAgent || !canWriteSettings) return;
-    const id = nextTextGeneratorId(
-      "ollama",
-      {
-        providerInstances: settings.providerInstances ?? {},
-        textGenerators: settings.textGenerators ?? {},
-      },
-      [],
-    );
-    const nextConfig: TextGeneratorConfig = {
-      kind: "openaiCompatible",
-      label: gt`Ollama (Local, Free)`,
-      baseUrl: OLLAMA_PRESET_BASE_URL,
-      apiKey: "",
-      enabled: true,
-    };
+  const handleDetectOllama = async () => {
+    if (ollamaProbeStatus === "checking" || isSavingOllama) return;
+    setOllamaProbeStatus("checking");
+    const result = await fetchOllamaModels(ollamaBaseUrl, ollamaApiKey);
+    if (!result.ok) {
+      setOllamaProbeStatus("offline");
+      setOllamaDetectedModels([]);
+      setOllamaExpanded(true);
+      return;
+    }
+    setOllamaProbeStatus("detected");
+    setOllamaDetectedModels(result.models);
+    if (ollamaDefaultModel.trim().length === 0 && result.models.length > 0) {
+      setOllamaDefaultModel(result.models[0]!);
+    }
+    setOllamaExpanded(true);
+  };
+
+  const handleAddOllamaInstance = async () => {
+    if (
+      !readEnvironmentScope(environmentId, AuthProvidersManageScope) ||
+      !ollamaAllowed ||
+      isSaving ||
+      isSavingOllama ||
+      isPreparingRegistryAgent
+    ) {
+      return;
+    }
+
     setIsSavingOllama(true);
-    updateSettings(
-      { textGenerators: { [id]: nextConfig } },
-      {
-        onSaved: () => {
-          rereadTextGeneratorModels(environmentId, id);
-          setIsSavingOllama(false);
-          toastManager.add({
-            type: "success",
-            title: gt`Ollama added`,
-            description: gt`Connected Ollama (Local, Free) at ${{ url: OLLAMA_PRESET_BASE_URL }}.`,
-          });
-          onOpenChange(false);
+    const normalizedBaseUrl = normalizeOllamaBaseUrl(ollamaBaseUrl);
+    let chosenModel = ollamaDefaultModel.trim();
+    if (ollamaProbeStatus === "idle" && chosenModel.length === 0) {
+      const probe = await fetchOllamaModels(normalizedBaseUrl, ollamaApiKey);
+      if (probe.ok) {
+        setOllamaProbeStatus("detected");
+        setOllamaDetectedModels(probe.models);
+        if (probe.models.length > 0) {
+          chosenModel = probe.models[0]!;
+          setOllamaDefaultModel(chosenModel);
+        }
+      } else {
+        setOllamaProbeStatus("offline");
+      }
+    }
+
+    const ollamaInstanceId = ProviderInstanceId.make(
+      deriveAvailableInstanceId(
+        (candidateLabel) => {
+          if (candidateLabel === "Ollama (Local)") return OLLAMA_DRIVER_KIND;
+          return deriveInstanceId(OLLAMA_DRIVER_KIND, candidateLabel) || OLLAMA_DRIVER_KIND;
         },
-        onFailed: () => {
-          setIsSavingOllama(false);
-        },
-      },
+        gt`Ollama (Local)`,
+        existingIds,
+      ),
     );
+    const trimmedApiKey = ollamaApiKey.trim();
+    const ollamaConfig: {
+      readonly baseUrl: string;
+      readonly apiKey?: string;
+      readonly defaultModel?: string;
+    } = {
+      baseUrl: normalizedBaseUrl,
+      ...(trimmedApiKey.length > 0 ? { apiKey: trimmedApiKey } : {}),
+      ...(chosenModel.length > 0 ? { defaultModel: chosenModel } : {}),
+    };
+    const nextInstance: ProviderInstanceConfig = {
+      driver: OLLAMA_DRIVER_KIND,
+      enabled: true,
+      displayName: gt`Ollama (Local)`,
+      config: ollamaConfig,
+    };
+
+    const result = await persistProviderInstance({
+      operation: "create",
+      instanceId: ollamaInstanceId,
+      instance: nextInstance,
+    });
+    setIsSavingOllama(false);
+
+    if (result._tag === "Failure") {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add({
+        type: "error",
+        title: gt`Could not add Ollama provider`,
+        description:
+          error instanceof Error
+            ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
+            : gt`The settings update failed.`,
+      });
+      return;
+    }
+
+    onCreated?.(ollamaInstanceId, OLLAMA_DRIVER_KIND);
+    toastManager.add({
+      type: "success",
+      title: gt`Ollama added`,
+      description: chosenModel
+        ? gt`Connected Ollama (${{ model: chosenModel }}) at ${{ url: normalizedBaseUrl }}.`
+        : gt`Connected Ollama (Local) at ${{ url: normalizedBaseUrl }}.`,
+    });
+    onOpenChange(false);
   };
 
   const handleSave = async () => {
@@ -561,55 +673,203 @@ export function AddProviderInstanceDialog({
                   aria-labelledby="add-instance-driver-label"
                 />
                 <MultipleAccountsNote environmentId={environmentId} driver={driver} />
-                <div className="mt-2 rounded-lg border border-border/70 bg-card/50 px-3 py-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex min-w-0 items-center gap-3">
-                      <ProviderInstanceIcon
-                        driverKind={ProviderDriverKind.make("ollama")}
-                        displayName="Ollama"
-                        badgeContent="none"
-                        iconClassName="size-4"
-                      />
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-sm font-medium text-foreground">
-                            <T>Ollama (Local, Free)</T>
-                          </span>
-                          {isOllamaConfigured ? (
-                            <Badge variant="success" size="sm">
-                              <CheckIcon aria-hidden />
-                              <T>Configured</T>
-                            </Badge>
-                          ) : (
-                            <Badge variant="secondary" size="sm">
-                              <T>No API key</T>
-                            </Badge>
-                          )}
+                {ollamaAllowed ? (
+                  <div className="mt-2 rounded-lg border border-border/70 bg-card/50 px-3 py-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <ProviderInstanceIcon
+                          driverKind={OLLAMA_DRIVER_KIND}
+                          displayName="Ollama"
+                          badgeContent="none"
+                          iconClassName="size-4"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-sm font-medium text-foreground">
+                              <T>Ollama (Local, Free)</T>
+                            </span>
+                            {isOllamaConfigured ? (
+                              <Badge variant="success" size="sm">
+                                <CheckIcon aria-hidden />
+                                <T>Configured</T>
+                              </Badge>
+                            ) : (
+                              <Badge variant="secondary" size="sm">
+                                <T>No API key</T>
+                              </Badge>
+                            )}
+                          </div>
+                          <p className="mt-0.5 truncate font-mono text-2xs text-muted-foreground">
+                            {normalizeOllamaBaseUrl(ollamaBaseUrl)}
+                            {ollamaDefaultModel.trim().length > 0
+                              ? ` · ${ollamaDefaultModel.trim()}`
+                              : ""}
+                          </p>
                         </div>
-                        <p className="mt-0.5 truncate font-mono text-2xs text-muted-foreground">
-                          {OLLAMA_PRESET_BASE_URL}
-                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          disabled={
+                            isSaving ||
+                            isSavingOllama ||
+                            isPreparingRegistryAgent ||
+                            ollamaProbeStatus === "checking"
+                          }
+                          onClick={() => void handleDetectOllama()}
+                        >
+                          {ollamaProbeStatus === "checking" ? (
+                            <T>Detecting…</T>
+                          ) : (
+                            <T>Detect models</T>
+                          )}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          onClick={() => setOllamaExpanded((openState) => !openState)}
+                        >
+                          {ollamaExpanded ? <T>Hide</T> : <T>Configure</T>}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          disabled={
+                            isSaving ||
+                            isSavingOllama ||
+                            isPreparingRegistryAgent ||
+                            !canManageProviders
+                          }
+                          onClick={() => void handleAddOllamaInstance()}
+                        >
+                          {isSavingOllama ? (
+                            <T>Adding…</T>
+                          ) : isOllamaConfigured ? (
+                            <T>Add another</T>
+                          ) : (
+                            <T>Connect Ollama</T>
+                          )}
+                        </Button>
                       </div>
                     </div>
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="outline"
-                      disabled={
-                        isSaving || isSavingOllama || isPreparingRegistryAgent || !canWriteSettings
-                      }
-                      onClick={handleAddOllamaPreset}
-                    >
-                      {isSavingOllama ? (
-                        <T>Adding…</T>
-                      ) : isOllamaConfigured ? (
-                        <T>Add another</T>
-                      ) : (
-                        <T>Add preset</T>
-                      )}
-                    </Button>
+
+                    {ollamaExpanded ? (
+                      <div className="mt-3 space-y-2.5 border-t border-border/60 pt-3">
+                        {ollamaProbeStatus === "detected" ? (
+                          <p className="text-xs text-muted-foreground">
+                            {ollamaDetectedModels.length > 0 ? (
+                              <T>
+                                Detected <Var>{ollamaDetectedModels.length}</Var> local model(s) at{" "}
+                                <code className="font-mono">
+                                  <Var>{normalizeOllamaBaseUrl(ollamaBaseUrl)}</Var>
+                                </code>
+                                .
+                              </T>
+                            ) : (
+                              <T>
+                                Ollama is running, but no models are pulled yet. Run{" "}
+                                <code className="font-mono">ollama pull</code> or enter a model name
+                                below.
+                              </T>
+                            )}
+                          </p>
+                        ) : ollamaProbeStatus === "offline" ? (
+                          <p className="text-xs text-muted-foreground">
+                            <T>
+                              Ollama not reachable at{" "}
+                              <code className="font-mono">
+                                <Var>{normalizeOllamaBaseUrl(ollamaBaseUrl)}</Var>
+                              </code>
+                              . Start <code className="font-mono">ollama serve</code> or connect
+                              anyway.
+                            </T>
+                          </p>
+                        ) : null}
+
+                        <div className="grid gap-2.5 sm:grid-cols-2">
+                          <div className="space-y-1">
+                            <Label htmlFor="add-ollama-base-url">
+                              <T>Base URL</T>
+                            </Label>
+                            <Input
+                              id="add-ollama-base-url"
+                              size="sm"
+                              value={ollamaBaseUrl}
+                              placeholder={DEFAULT_OLLAMA_BASE_URL}
+                              autoCapitalize="none"
+                              spellCheck={false}
+                              onChange={(event) => {
+                                setOllamaBaseUrl(event.target.value);
+                                setOllamaProbeStatus("idle");
+                              }}
+                            />
+                          </div>
+
+                          <div className="space-y-1">
+                            <Label htmlFor="add-ollama-default-model">
+                              <T>Default model</T>
+                            </Label>
+                            {ollamaDetectedModels.length > 0 ? (
+                              <Select
+                                value={ollamaDefaultModel}
+                                onValueChange={(value) => {
+                                  if (value) setOllamaDefaultModel(value);
+                                }}
+                              >
+                                <SelectTrigger
+                                  id="add-ollama-default-model"
+                                  size="sm"
+                                  aria-label={gt`Default Ollama model`}
+                                >
+                                  <SelectValue placeholder={gt`Select a model`}>
+                                    {ollamaDefaultModel || gt`Select a model`}
+                                  </SelectValue>
+                                </SelectTrigger>
+                                <SelectPopup>
+                                  {ollamaDetectedModels.map((modelName) => (
+                                    <SelectItem key={modelName} value={modelName}>
+                                      {modelName}
+                                    </SelectItem>
+                                  ))}
+                                </SelectPopup>
+                              </Select>
+                            ) : (
+                              <Input
+                                id="add-ollama-default-model"
+                                size="sm"
+                                value={ollamaDefaultModel}
+                                placeholder={gt`e.g. qwen2.5-coder`}
+                                autoCapitalize="none"
+                                spellCheck={false}
+                                onChange={(event) => setOllamaDefaultModel(event.target.value)}
+                              />
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="space-y-1">
+                          <Label htmlFor="add-ollama-api-key">
+                            <T>API key (optional)</T>
+                          </Label>
+                          <Input
+                            id="add-ollama-api-key"
+                            type="password"
+                            size="sm"
+                            value={ollamaApiKey}
+                            placeholder={gt`Optional bearer token for remote Ollama`}
+                            autoComplete="off"
+                            spellCheck={false}
+                            onChange={(event) => setOllamaApiKey(event.target.value)}
+                          />
+                        </div>
+                      </div>
+                    ) : null}
                   </div>
-                </div>
+                ) : null}
               </div>
 
               {wizardStep === 0 && (moreDriverOptions.length > 0 || acpRegistryAllowed) ? (

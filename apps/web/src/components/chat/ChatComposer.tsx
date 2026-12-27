@@ -350,6 +350,8 @@ import {
   interactionModeSurfaceClassName,
   useInteractionModeBannerItem,
 } from "./interactionModeUi";
+import { isCommandPaletteOpen, openCommandPalette } from "../../commandPaletteBus";
+import { ComposerContextMeter } from "./ComposerContextMeter";
 import { ComposerControlsBar } from "./ComposerControlsBar";
 import { applySelectedRoleToSubmission } from "./composerRoleMentions";
 import { PlanHandoffBar } from "./PlanHandoffBar";
@@ -1314,6 +1316,38 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       window.removeEventListener("blur", onBlur);
     };
   }, [backgroundThread]);
+
+  const handleQuickCommandEvent = useEffectEvent((event: Event) => {
+    if (backgroundThread || hiddenThread) return;
+    const detail =
+      event instanceof CustomEvent && event.detail && typeof event.detail === "object"
+        ? (event.detail as { readonly action?: unknown })
+        : null;
+    if (detail?.action === "palette") {
+      openCommandPalette();
+      return;
+    }
+    if (detail?.action === "focus") {
+      focusComposer();
+      return;
+    }
+    const activeElement = document.activeElement;
+    const composerHasFocus =
+      activeElement instanceof Node && (composerFormRef.current?.contains(activeElement) ?? false);
+    if (composerHasFocus && !isCommandPaletteOpen()) {
+      openCommandPalette();
+      return;
+    }
+    focusComposer();
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to Tauri's global quick-command shortcut event
+  useEffect(() => {
+    window.addEventListener("orbis:quick-command", handleQuickCommandEvent);
+    return () => {
+      window.removeEventListener("orbis:quick-command", handleQuickCommandEvent);
+    };
+  }, []);
 
   const composerSendState = deriveComposerSendState({
     prompt,
@@ -4335,6 +4369,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             <PlanHandoffBar
               pairConfig={settings.planBuildModelPair}
               providers={providerStatuses}
+              environmentId={environmentId}
+              threadId={activeThreadId}
+              threadTitle={props.threadTitle}
               planMarkdown={props.planMarkdown}
               shortcutLabel={togglePlanModeShortcutLabel}
               disabled={isSendBusy || environmentUnavailable !== null}
@@ -4797,6 +4834,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     )}
                   >
                     {composerControls}
+                    {!(hasHighContextUtilization && props.contextWindow) &&
+                    settings.costBudget?.enabled &&
+                    (settings.costBudget.monthlySoftLimitUsd !== null ||
+                      settings.costBudget.monthlyHardLimitUsd !== null) ? (
+                      <ComposerContextMeter contextWindow={null} costBudget={settings.costBudget} />
+                    ) : null}
                     {harnessMoreControl}
                   </div>
                   <ComposerFooterPrimaryActions
@@ -4904,6 +4947,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     )}
                   >
                     {composerControls}
+                    {!(hasHighContextUtilization && props.contextWindow) &&
+                    settings.costBudget?.enabled &&
+                    (settings.costBudget.monthlySoftLimitUsd !== null ||
+                      settings.costBudget.monthlyHardLimitUsd !== null) ? (
+                      <ComposerContextMeter contextWindow={null} costBudget={settings.costBudget} />
+                    ) : null}
                     {harnessMoreControl}
                   </div>
                 </div>

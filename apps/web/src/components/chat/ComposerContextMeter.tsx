@@ -3,12 +3,19 @@ import type {
   ContextSourceBreakdown,
   ContextWindowSnapshot,
 } from "@t3tools/client-runtime/state/context-window";
+import { UsageDay, type UsageSummaryInput } from "@t3tools/contracts";
+import { DEFAULT_COST_BUDGET, type CostBudgetConfig } from "@t3tools/contracts/settings";
+import { evaluateCostBudget, type CostBudgetEvaluation } from "@t3tools/shared/costBudgets";
 import { formatContextBudgetSummary, type ContextBudgetTone } from "@t3tools/shared/quotaFailover";
-import { T, useGT, Var } from "gt-react";
+import { formatUsd } from "@t3tools/shared/usageFormat";
+import { T, useGT, useLocale, Var } from "gt-react";
+import { AlertTriangleIcon } from "lucide-react";
 import { useState } from "react";
 
+import { usePrimarySettings } from "../../hooks/useSettings";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { cn } from "../../lib/utils";
+import { useUsage } from "../../state/usage";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { ComposerControl } from "./ComposerControl";
@@ -46,11 +53,203 @@ const SOURCE_SEGMENTS: ReadonlyArray<{
   { key: "conversation", barClass: "bg-muted-foreground/70" },
 ];
 
+function resolveCurrentMonthUsageInput(): UsageSummaryInput {
+  let timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  let format: Intl.DateTimeFormat;
+  try {
+    format = new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    });
+  } catch {
+    timeZone = "UTC";
+    format = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "UTC",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    });
+  }
+  const untilDay = format.format(new Date());
+  const monthKey = untilDay.slice(0, 7);
+  return {
+    sinceDay: UsageDay.make(`${monthKey}-01`),
+    untilDay: UsageDay.make(untilDay),
+    timeZone,
+    resolution: "day",
+  };
+}
+
 export interface ComposerContextMeterProps {
   readonly contextWindow: ContextWindowSnapshot | null;
   readonly onCompact?: (() => void) | undefined;
   readonly onCleanHandoff?: (() => void) | undefined;
   readonly compactDisabled?: boolean | undefined;
+  readonly monthlySpendUsd?: number | null | undefined;
+  readonly costBudget?: CostBudgetConfig | null | undefined;
+}
+
+function MonthlySpendPill({
+  evaluation,
+  standalone = false,
+}: {
+  readonly evaluation: CostBudgetEvaluation;
+  readonly standalone?: boolean;
+}) {
+  const gt = useGT();
+  const locale = useLocale();
+  const [budgetOpen, setBudgetOpen] = useState(false);
+  const composerFloatingLayerProps = useComposerMenuProps();
+  const isWarning = evaluation.status === "warning";
+  const isExceeded = evaluation.status === "exceeded";
+  const activeLimitUsd = evaluation.hardLimitUsd ?? evaluation.softLimitUsd;
+  const spentLabel = formatUsd(evaluation.spentUsd, locale);
+  const limitLabel = activeLimitUsd !== null ? formatUsd(activeLimitUsd, locale) : null;
+  const cappedPercent =
+    evaluation.utilizationPercent === null
+      ? 0
+      : Math.min(100, Math.max(0, Math.round(evaluation.utilizationPercent)));
+  const pillToneClass = isExceeded
+    ? "border-destructive/45 bg-destructive/10 text-destructive"
+    : isWarning
+      ? "border-warning/45 bg-warning/10 text-warning"
+      : "border-border/60 bg-muted/60 text-muted-foreground";
+  const barToneClass = isExceeded ? "bg-destructive" : isWarning ? "bg-warning" : "bg-primary";
+
+  return (
+    <Popover open={budgetOpen} onOpenChange={setBudgetOpen}>
+      <PopoverTrigger
+        render={
+          <ComposerControl
+            size="xs"
+            data-composer-monthly-spend-pill
+            data-budget-status={evaluation.status}
+            aria-label={
+              limitLabel !== null
+                ? gt`Monthly spend: ${{ spent: spentLabel }} of ${{ limit: limitLabel }}`
+                : gt`Monthly spend: ${{ spent: spentLabel }}`
+            }
+            className={cn(
+              "gap-1 rounded-full border px-2 font-medium tabular-nums data-popup-open:bg-accent",
+              pillToneClass,
+            )}
+          />
+        }
+      >
+        {isWarning || isExceeded ? (
+          <AlertTriangleIcon className="size-3 shrink-0" aria-hidden="true" />
+        ) : null}
+        <span data-composer-control-label className="tabular-nums">
+          {limitLabel !== null ? `${spentLabel} / ${limitLabel}` : spentLabel}
+        </span>
+        {standalone && evaluation.utilizationPercent !== null ? (
+          <span className="text-3xs opacity-80 tabular-nums">({cappedPercent}%)</span>
+        ) : null}
+      </PopoverTrigger>
+      <PopoverPopup
+        side="top"
+        align="end"
+        width="sm"
+        padding="compact"
+        {...composerFloatingLayerProps}
+      >
+        <div className="space-y-2.5 py-1">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="font-medium text-foreground">
+              <T>Monthly spend</T>
+            </span>
+            <span
+              className={cn(
+                "font-medium tabular-nums",
+                isExceeded ? "text-destructive" : isWarning ? "text-warning" : "text-foreground",
+              )}
+            >
+              {isExceeded ? (
+                <T>Hard cap reached</T>
+              ) : isWarning ? (
+                <T>Approaching budget cap</T>
+              ) : (
+                <T>Within budget</T>
+              )}
+            </span>
+          </div>
+
+          {evaluation.utilizationPercent !== null ? (
+            <div aria-hidden="true" className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+              <div
+                className={cn("h-full rounded-full", barToneClass)}
+                style={{ width: `${cappedPercent}%` }}
+              />
+            </div>
+          ) : null}
+
+          <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 text-xs">
+            <dt className="text-muted-foreground">
+              <T>Spent this month</T>
+            </dt>
+            <dd className="text-end font-medium text-foreground tabular-nums">{spentLabel}</dd>
+            {evaluation.softLimitUsd !== null ? (
+              <>
+                <dt className="text-muted-foreground">
+                  <T>Soft limit</T>
+                </dt>
+                <dd className="text-end font-medium text-foreground tabular-nums">
+                  {formatUsd(evaluation.softLimitUsd, locale)}
+                </dd>
+              </>
+            ) : null}
+            {evaluation.hardLimitUsd !== null ? (
+              <>
+                <dt className="text-muted-foreground">
+                  <T>Hard cap</T>
+                </dt>
+                <dd className="text-end font-medium text-foreground tabular-nums">
+                  {formatUsd(evaluation.hardLimitUsd, locale)}
+                </dd>
+              </>
+            ) : null}
+            <dt className="text-muted-foreground">
+              <T>Warning threshold</T>
+            </dt>
+            <dd className="text-end font-medium text-foreground tabular-nums">
+              {evaluation.warningThresholdPercent}%
+            </dd>
+          </dl>
+        </div>
+      </PopoverPopup>
+    </Popover>
+  );
+}
+
+function MonthlySpendBudgetObserver(props: {
+  readonly contextWindow: ContextWindowSnapshot | null;
+  readonly onCompact?: (() => void) | undefined;
+  readonly onCleanHandoff?: (() => void) | undefined;
+  readonly compactDisabled?: boolean | undefined;
+  readonly costBudget: CostBudgetConfig;
+}) {
+  const [monthWindow] = useState(resolveCurrentMonthUsageInput);
+  const { merged, shown, isPending } = useUsage(monthWindow);
+  const activeMerged = shown?.merged ?? merged;
+  const hasAnsweredSpend = !isPending || shown !== null;
+  const evaluation = hasAnsweredSpend
+    ? evaluateCostBudget({
+        spentUsd: activeMerged.costUsd,
+        config: props.costBudget,
+      })
+    : null;
+
+  return (
+    <ComposerContextMeterContent
+      contextWindow={props.contextWindow}
+      onCompact={props.onCompact}
+      onCleanHandoff={props.onCleanHandoff}
+      compactDisabled={props.compactDisabled}
+      budgetEvaluation={evaluation}
+    />
+  );
 }
 
 export function ComposerContextMeter({
@@ -58,7 +257,60 @@ export function ComposerContextMeter({
   onCompact,
   onCleanHandoff,
   compactDisabled = false,
+  monthlySpendUsd,
+  costBudget,
 }: ComposerContextMeterProps) {
+  const primaryCostBudget = usePrimarySettings((settings) => settings.costBudget);
+  const resolvedCostBudget = costBudget ?? primaryCostBudget ?? DEFAULT_COST_BUDGET;
+  const hasActiveCostBudget =
+    resolvedCostBudget.enabled &&
+    (resolvedCostBudget.monthlySoftLimitUsd !== null ||
+      resolvedCostBudget.monthlyHardLimitUsd !== null);
+
+  if (monthlySpendUsd === undefined && hasActiveCostBudget) {
+    return (
+      <MonthlySpendBudgetObserver
+        contextWindow={contextWindow}
+        onCompact={onCompact}
+        onCleanHandoff={onCleanHandoff}
+        compactDisabled={compactDisabled}
+        costBudget={resolvedCostBudget}
+      />
+    );
+  }
+
+  const budgetEvaluation =
+    hasActiveCostBudget && monthlySpendUsd !== undefined && monthlySpendUsd !== null
+      ? evaluateCostBudget({
+          spentUsd: monthlySpendUsd,
+          config: resolvedCostBudget,
+        })
+      : null;
+
+  return (
+    <ComposerContextMeterContent
+      contextWindow={contextWindow}
+      onCompact={onCompact}
+      onCleanHandoff={onCleanHandoff}
+      compactDisabled={compactDisabled}
+      budgetEvaluation={budgetEvaluation}
+    />
+  );
+}
+
+function ComposerContextMeterContent({
+  contextWindow,
+  onCompact,
+  onCleanHandoff,
+  compactDisabled = false,
+  budgetEvaluation,
+}: {
+  readonly contextWindow: ContextWindowSnapshot | null;
+  readonly onCompact?: (() => void) | undefined;
+  readonly onCleanHandoff?: (() => void) | undefined;
+  readonly compactDisabled?: boolean | undefined;
+  readonly budgetEvaluation: CostBudgetEvaluation | null;
+}) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
   const composerFloatingLayerProps = useComposerMenuProps();
@@ -68,8 +320,19 @@ export function ComposerContextMeter({
     maxTokens: contextWindow?.maxTokens ?? null,
   });
 
+  const showProactiveSpendPill =
+    budgetEvaluation !== null &&
+    (budgetEvaluation.status === "warning" || budgetEvaluation.status === "exceeded");
+
   if (summary === null || contextWindow === null) {
-    return null;
+    if (!showProactiveSpendPill || budgetEvaluation === null) {
+      return null;
+    }
+    return (
+      <div className="inline-flex items-center gap-1">
+        <MonthlySpendPill evaluation={budgetEvaluation} standalone />
+      </div>
+    );
   }
 
   const remainingTokens =
@@ -301,6 +564,8 @@ export function ComposerContextMeter({
           </div>
         </PopoverPopup>
       </Popover>
+
+      {budgetEvaluation !== null ? <MonthlySpendPill evaluation={budgetEvaluation} /> : null}
 
       {contextWindow.rotRisk !== "low" && handleCleanHandoff ? (
         <Button

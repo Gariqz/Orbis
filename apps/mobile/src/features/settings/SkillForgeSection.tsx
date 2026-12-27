@@ -16,11 +16,11 @@ import {
 import * as Haptics from "expo-haptics";
 import { part, plural, T, useGT, useMessages } from "gt-react-native";
 import { useCallback, useEffect, useState } from "react";
-import { View } from "react-native";
+import { Alert, View } from "react-native";
 
 import { StatusPill, type StatusTone } from "../../components/StatusPill";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
-import { AppText as Text } from "../../components/ui/AppText";
+import { AppTextInput, AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";
 import { ErrorBanner } from "../../components/ui/ErrorBanner";
@@ -48,9 +48,36 @@ const skillsSetEnabledCommand = createEnvironmentRpcCommand(connectionAtomRuntim
   },
 });
 
+const skillsUpsertCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:server:skills-upsert",
+  tag: WS_METHODS.serverSkillsUpsert,
+  concurrency: {
+    mode: "singleFlight",
+    key: ({ environmentId, input }) => `${environmentId}:${input.slug ?? input.name}`,
+  },
+});
+
+const skillsDeleteCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:server:skills-delete",
+  tag: WS_METHODS.serverSkillsDelete,
+  concurrency: {
+    mode: "singleFlight",
+    key: ({ environmentId, input }) => `${environmentId}:${input.slug}`,
+  },
+});
+
 const userStyleProfileGetCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-data:server:user-style-profile-get",
   tag: WS_METHODS.serverUserStyleProfileGet,
+  concurrency: {
+    mode: "singleFlight",
+    key: ({ environmentId }) => environmentId,
+  },
+});
+
+const userStyleProfileUpdateCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:server:user-style-profile-update",
+  tag: WS_METHODS.serverUserStyleProfileUpdate,
   concurrency: {
     mode: "singleFlight",
     key: ({ environmentId }) => environmentId,
@@ -65,6 +92,71 @@ const userStyleProfileClearCommand = createEnvironmentRpcCommand(connectionAtomR
     key: ({ environmentId }) => environmentId,
   },
 });
+
+const MAX_SKILL_NAME_LENGTH = 120;
+const MAX_SKILL_DESCRIPTION_LENGTH = 1000;
+const MAX_SKILL_TRIGGERS = 32;
+const MAX_SKILL_TRIGGER_LENGTH = 120;
+const MAX_SKILL_BODY_LENGTH = 50_000;
+const MAX_STYLE_LANGUAGE_LENGTH = 40;
+const MAX_STYLE_TONE_LENGTH = 40;
+const MAX_STYLE_PREFERENCES = 50;
+const MAX_STYLE_PREFERENCE_LENGTH = 200;
+const MAX_STYLE_WORK_HOURS_LENGTH = 500;
+
+interface SkillEditorDraft {
+  readonly slug?: string;
+  readonly name: string;
+  readonly description: string;
+  readonly triggersText: string;
+  readonly bodyMarkdown: string;
+  readonly enabled: boolean;
+  readonly scope: SkillForgeScope;
+  readonly projectKey: string | null;
+  readonly source: SkillForgeSource;
+}
+
+function createBlankSkillDraft(): SkillEditorDraft {
+  return {
+    name: "",
+    description: "",
+    triggersText: "",
+    bodyMarkdown: "",
+    enabled: true,
+    scope: "global",
+    projectKey: null,
+    source: "manual",
+  };
+}
+
+function draftFromSkill(skill: SkillForgeEntry): SkillEditorDraft {
+  return {
+    slug: skill.slug,
+    name: skill.name,
+    description: skill.description,
+    triggersText: skill.triggers.join(", "),
+    bodyMarkdown: skill.bodyMarkdown,
+    enabled: skill.enabled,
+    scope: skill.scope,
+    projectKey: skill.projectKey,
+    source: skill.source,
+  };
+}
+
+function parseCommaList(raw: string, maxItems: number, maxLength: number): string[] {
+  const seen = new Set<string>();
+  const items: string[] = [];
+  for (const segment of raw.split(",")) {
+    const trimmed = segment.trim().slice(0, maxLength);
+    if (trimmed.length === 0) continue;
+    const dedupeKey = trimmed.toLowerCase();
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+    items.push(trimmed);
+    if (items.length >= maxItems) break;
+  }
+  return items;
+}
 
 export interface SkillForgeSectionProps {
   readonly environmentId: EnvironmentId;
@@ -126,12 +218,20 @@ export function SkillForgeSection({ environmentId, refreshNonce = 0 }: SkillForg
 
   const canListSkills = useAtomValue(skillsListCommand.permissionAtom(environmentId));
   const canSetSkillEnabled = useAtomValue(skillsSetEnabledCommand.permissionAtom(environmentId));
+  const canUpsertSkill = useAtomValue(skillsUpsertCommand.permissionAtom(environmentId));
+  const canDeleteSkill = useAtomValue(skillsDeleteCommand.permissionAtom(environmentId));
   const canGetProfile = useAtomValue(userStyleProfileGetCommand.permissionAtom(environmentId));
+  const canUpdateProfile = useAtomValue(
+    userStyleProfileUpdateCommand.permissionAtom(environmentId),
+  );
   const canClearProfile = useAtomValue(userStyleProfileClearCommand.permissionAtom(environmentId));
 
   const runSkillsList = useAtomCommand(skillsListCommand, { reportFailure: false });
   const runSkillsSetEnabled = useAtomCommand(skillsSetEnabledCommand, { reportFailure: false });
+  const runSkillsUpsert = useAtomCommand(skillsUpsertCommand, { reportFailure: false });
+  const runSkillsDelete = useAtomCommand(skillsDeleteCommand, { reportFailure: false });
   const runProfileGet = useAtomCommand(userStyleProfileGetCommand, { reportFailure: false });
+  const runProfileUpdate = useAtomCommand(userStyleProfileUpdateCommand, { reportFailure: false });
   const runProfileClear = useAtomCommand(userStyleProfileClearCommand, { reportFailure: false });
 
   const [skills, setSkills] = useState<ReadonlyArray<SkillForgeEntry>>([]);
@@ -140,6 +240,19 @@ export function SkillForgeSection({ environmentId, refreshNonce = 0 }: SkillForg
   const [profileLoaded, setProfileLoaded] = useState(false);
   const [loading, setLoading] = useState(false);
   const [togglingSlug, setTogglingSlug] = useState<string | null>(null);
+  const [deletingSlug, setDeletingSlug] = useState<string | null>(null);
+  const [skillDraft, setSkillDraft] = useState<SkillEditorDraft | null>(null);
+  const [savingSkill, setSavingSkill] = useState(false);
+  const [editingProfile, setEditingProfile] = useState(false);
+  const [preferredLanguageDraft, setPreferredLanguageDraft] = useState(
+    DEFAULT_USER_STYLE_PROFILE.preferredLanguage,
+  );
+  const [replyToneDraft, setReplyToneDraft] = useState(DEFAULT_USER_STYLE_PROFILE.replyTone);
+  const [codingPreferencesDraft, setCodingPreferencesDraft] = useState("");
+  const [workHoursNoteDraft, setWorkHoursNoteDraft] = useState(
+    DEFAULT_USER_STYLE_PROFILE.workHoursNote,
+  );
+  const [savingProfile, setSavingProfile] = useState(false);
   const [clearingProfile, setClearingProfile] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -283,6 +396,150 @@ export function SkillForgeSection({ environmentId, refreshNonce = 0 }: SkillForg
     );
   };
 
+  const handleSaveSkill = async () => {
+    if (!canUpsertSkill || savingSkill || skillDraft === null) return;
+    const trimmedName = skillDraft.name.trim().slice(0, MAX_SKILL_NAME_LENGTH);
+    if (trimmedName.length === 0) {
+      setError(gt`Skill name is required.`);
+      return;
+    }
+
+    setSavingSkill(true);
+    setError(null);
+    setFeedback(null);
+
+    const triggers = parseCommaList(
+      skillDraft.triggersText,
+      MAX_SKILL_TRIGGERS,
+      MAX_SKILL_TRIGGER_LENGTH,
+    );
+    const result = await runSkillsUpsert({
+      environmentId,
+      input: {
+        ...(skillDraft.slug ? { slug: skillDraft.slug } : {}),
+        name: trimmedName,
+        description: skillDraft.description.trim().slice(0, MAX_SKILL_DESCRIPTION_LENGTH),
+        triggers,
+        bodyMarkdown: skillDraft.bodyMarkdown.slice(0, MAX_SKILL_BODY_LENGTH),
+        scope: skillDraft.scope,
+        projectKey: skillDraft.scope === "project" ? skillDraft.projectKey : null,
+        enabled: skillDraft.enabled,
+        source: skillDraft.source,
+      },
+    });
+    setSavingSkill(false);
+
+    if (result._tag === "Success") {
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      const saved = result.value.skill;
+      setSkills((prev) => {
+        const exists = prev.some((candidate) => candidate.slug === saved.slug);
+        return exists
+          ? prev.map((candidate) => (candidate.slug === saved.slug ? saved : candidate))
+          : [saved, ...prev];
+      });
+      setSkillDraft(null);
+      setFeedback(gt`Saved skill ${{ skill: saved.name }}.`);
+      return;
+    }
+
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+    setError(formatCommandError(squashAtomCommandFailure(result), m, gt`Failed to save skill.`));
+  };
+
+  const handleDeleteSkill = async (skill: SkillForgeEntry) => {
+    if (!canDeleteSkill || deletingSlug !== null) return;
+    setDeletingSlug(skill.slug);
+    setError(null);
+    setFeedback(null);
+
+    const result = await runSkillsDelete({
+      environmentId,
+      input: { slug: skill.slug },
+    });
+    setDeletingSlug(null);
+
+    if (result._tag === "Success") {
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      setSkills((prev) => prev.filter((candidate) => candidate.slug !== skill.slug));
+      if (skillDraft?.slug === skill.slug) {
+        setSkillDraft(null);
+      }
+      setFeedback(gt`Deleted skill ${{ skill: skill.name }}.`);
+      return;
+    }
+
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+    setError(formatCommandError(squashAtomCommandFailure(result), m, gt`Failed to delete skill.`));
+  };
+
+  const confirmDeleteSkill = (skill: SkillForgeEntry) => {
+    if (!canDeleteSkill || deletingSlug !== null) return;
+    Alert.alert(
+      gt`Delete skill?`,
+      gt`“${{ skill: skill.name }}” will be permanently removed from this environment.`,
+      [
+        { text: gt`Cancel`, style: "cancel" },
+        {
+          text: gt`Delete`,
+          style: "destructive",
+          onPress: () => {
+            void handleDeleteSkill(skill);
+          },
+        },
+      ],
+    );
+  };
+
+  const openProfileEditor = () => {
+    setPreferredLanguageDraft(profile.preferredLanguage);
+    setReplyToneDraft(profile.replyTone);
+    setCodingPreferencesDraft(profile.codingPreferences.join(", "));
+    setWorkHoursNoteDraft(profile.workHoursNote);
+    setEditingProfile(true);
+    setError(null);
+    setFeedback(null);
+  };
+
+  const handleSaveProfile = async () => {
+    if (!canUpdateProfile || savingProfile) return;
+    setSavingProfile(true);
+    setError(null);
+    setFeedback(null);
+
+    const result = await runProfileUpdate({
+      environmentId,
+      input: {
+        preferredLanguage: preferredLanguageDraft.trim().slice(0, MAX_STYLE_LANGUAGE_LENGTH),
+        replyTone: replyToneDraft.trim().slice(0, MAX_STYLE_TONE_LENGTH),
+        codingPreferences: parseCommaList(
+          codingPreferencesDraft,
+          MAX_STYLE_PREFERENCES,
+          MAX_STYLE_PREFERENCE_LENGTH,
+        ),
+        workHoursNote: workHoursNoteDraft.slice(0, MAX_STYLE_WORK_HOURS_LENGTH),
+      },
+    });
+    setSavingProfile(false);
+
+    if (result._tag === "Success") {
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      setProfile(result.value.profile);
+      setEditingProfile(false);
+      setFeedback(gt`User style profile updated.`);
+      return;
+    }
+
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+    setError(
+      formatCommandError(
+        squashAtomCommandFailure(result),
+        m,
+        gt`Failed to update user style profile.`,
+      ),
+    );
+  };
+
   const handleClearProfile = async () => {
     if (!canClearProfile || clearingProfile) return;
     setClearingProfile(true);
@@ -298,6 +555,7 @@ export function SkillForgeSection({ environmentId, refreshNonce = 0 }: SkillForg
     if (result._tag === "Success") {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       setProfile(result.value.profile);
+      setEditingProfile(false);
       setFeedback(gt`User style profile reset.`);
       return;
     }
@@ -334,15 +592,27 @@ export function SkillForgeSection({ environmentId, refreshNonce = 0 }: SkillForg
               <T>Learned language, tone, and coding preferences.</T>
             </Text>
           </View>
-          <Button
-            size="compact"
-            tone="secondary"
-            icon="arrow.uturn.backward"
-            label={gt`Reset`}
-            loading={clearingProfile}
-            disabled={!canClearProfile || clearingProfile}
-            onPress={() => void handleClearProfile()}
-          />
+          <View className="flex-row items-center gap-2">
+            {canUpdateProfile && !editingProfile ? (
+              <Button
+                size="compact"
+                tone="secondary"
+                icon="pencil"
+                label={gt`Edit`}
+                disabled={!profileLoaded || clearingProfile}
+                onPress={openProfileEditor}
+              />
+            ) : null}
+            <Button
+              size="compact"
+              tone="secondary"
+              icon="arrow.uturn.backward"
+              label={gt`Reset`}
+              loading={clearingProfile}
+              disabled={!canClearProfile || clearingProfile || savingProfile}
+              onPress={() => void handleClearProfile()}
+            />
+          </View>
         </View>
 
         {!canGetProfile ? (
@@ -352,6 +622,76 @@ export function SkillForgeSection({ environmentId, refreshNonce = 0 }: SkillForg
         ) : !profileLoaded && loading ? (
           <View className="py-4">
             <AppActivityIndicator />
+          </View>
+        ) : editingProfile ? (
+          <View className="gap-3">
+            <View className="gap-1.5">
+              <Text textRole="caption" className="font-t3-medium text-foreground-secondary">
+                <T>Preferred language</T>
+              </Text>
+              <AppTextInput
+                value={preferredLanguageDraft}
+                onChangeText={setPreferredLanguageDraft}
+                placeholder={gt`auto`}
+                maxLength={MAX_STYLE_LANGUAGE_LENGTH}
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+            </View>
+            <View className="gap-1.5">
+              <Text textRole="caption" className="font-t3-medium text-foreground-secondary">
+                <T>Reply tone</T>
+              </Text>
+              <AppTextInput
+                value={replyToneDraft}
+                onChangeText={setReplyToneDraft}
+                placeholder={gt`concise`}
+                maxLength={MAX_STYLE_TONE_LENGTH}
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+            </View>
+            <View className="gap-1.5">
+              <Text textRole="caption" className="font-t3-medium text-foreground-secondary">
+                <T>Coding preferences</T>
+              </Text>
+              <AppTextInput
+                value={codingPreferencesDraft}
+                onChangeText={setCodingPreferencesDraft}
+                placeholder={gt`Comma-separated (e.g. concise diffs, strict types)`}
+                multiline
+              />
+            </View>
+            <View className="gap-1.5">
+              <Text textRole="caption" className="font-t3-medium text-foreground-secondary">
+                <T>Work hours note</T>
+              </Text>
+              <AppTextInput
+                value={workHoursNoteDraft}
+                onChangeText={setWorkHoursNoteDraft}
+                placeholder={gt`Optional schedule or availability note`}
+                maxLength={MAX_STYLE_WORK_HOURS_LENGTH}
+                multiline
+              />
+            </View>
+            <View className="flex-row flex-wrap items-center justify-end gap-2 pt-1">
+              <Button
+                size="compact"
+                tone="secondary"
+                label={gt`Cancel`}
+                disabled={savingProfile}
+                onPress={() => setEditingProfile(false)}
+              />
+              <Button
+                size="compact"
+                tone="primary"
+                icon="checkmark"
+                label={gt`Save`}
+                loading={savingProfile}
+                disabled={!canUpdateProfile || savingProfile}
+                onPress={() => void handleSaveProfile()}
+              />
+            </View>
           </View>
         ) : (
           <View className="gap-2.5">
@@ -432,7 +772,7 @@ export function SkillForgeSection({ environmentId, refreshNonce = 0 }: SkillForg
               <T>Toggle reusable Orbis skills for this environment.</T>
             </Text>
           </View>
-          <View className="flex-row items-center gap-2">
+          <View className="flex-row flex-wrap items-center justify-end gap-2">
             <StatusPill
               size="compact"
               pillClassName={enabledCount > 0 ? "bg-adaptive-emerald-500-a12-a16" : "bg-subtle"}
@@ -447,6 +787,20 @@ export function SkillForgeSection({ environmentId, refreshNonce = 0 }: SkillForg
                 },
               )}`}
             />
+            {canUpsertSkill ? (
+              <Button
+                size="compact"
+                tone="primary"
+                icon="plus"
+                label={gt`New`}
+                disabled={savingSkill}
+                onPress={() => {
+                  setError(null);
+                  setFeedback(null);
+                  setSkillDraft(createBlankSkillDraft());
+                }}
+              />
+            ) : null}
             <Button
               size="compact"
               tone="secondary"
@@ -458,6 +812,113 @@ export function SkillForgeSection({ environmentId, refreshNonce = 0 }: SkillForg
             />
           </View>
         </View>
+
+        {skillDraft !== null ? (
+          <View className="gap-3 rounded-xl border border-border bg-subtle p-3.5">
+            <View className="flex-row items-center justify-between gap-2">
+              <Text className="text-sm font-t3-bold text-foreground">
+                {skillDraft.slug ? <T>Edit skill</T> : <T>Create skill</T>}
+              </Text>
+              <Button
+                size="compact"
+                tone="text"
+                label={gt`Cancel`}
+                disabled={savingSkill}
+                onPress={() => setSkillDraft(null)}
+              />
+            </View>
+
+            <View className="gap-1.5">
+              <Text textRole="caption" className="font-t3-medium text-foreground-secondary">
+                <T>Name</T>
+              </Text>
+              <AppTextInput
+                value={skillDraft.name}
+                onChangeText={(name) => setSkillDraft((prev) => (prev ? { ...prev, name } : prev))}
+                placeholder={gt`Skill name`}
+                maxLength={MAX_SKILL_NAME_LENGTH}
+              />
+            </View>
+
+            <View className="gap-1.5">
+              <Text textRole="caption" className="font-t3-medium text-foreground-secondary">
+                <T>Description</T>
+              </Text>
+              <AppTextInput
+                value={skillDraft.description}
+                onChangeText={(description) =>
+                  setSkillDraft((prev) => (prev ? { ...prev, description } : prev))
+                }
+                placeholder={gt`Short summary of when this skill applies`}
+                maxLength={MAX_SKILL_DESCRIPTION_LENGTH}
+                multiline
+              />
+            </View>
+
+            <View className="gap-1.5">
+              <Text textRole="caption" className="font-t3-medium text-foreground-secondary">
+                <T>Triggers</T>
+              </Text>
+              <AppTextInput
+                value={skillDraft.triggersText}
+                onChangeText={(triggersText) =>
+                  setSkillDraft((prev) => (prev ? { ...prev, triggersText } : prev))
+                }
+                placeholder={gt`Comma-separated keywords or phrases`}
+                autoCapitalize="none"
+              />
+            </View>
+
+            <View className="gap-1.5">
+              <Text textRole="caption" className="font-t3-medium text-foreground-secondary">
+                <T>Instructions (Markdown)</T>
+              </Text>
+              <AppTextInput
+                className="min-h-28 font-mono text-sm"
+                value={skillDraft.bodyMarkdown}
+                onChangeText={(bodyMarkdown) =>
+                  setSkillDraft((prev) => (prev ? { ...prev, bodyMarkdown } : prev))
+                }
+                placeholder={gt`# Skill instructions`}
+                maxLength={MAX_SKILL_BODY_LENGTH}
+                multiline
+                textAlignVertical="top"
+              />
+            </View>
+
+            <View className="flex-row items-center justify-between gap-3 py-1">
+              <Text textRole="footnote" className="font-t3-medium text-foreground">
+                <T>Enabled</T>
+              </Text>
+              <ThemedSwitch
+                accessibilityLabel={gt`Enable skill`}
+                value={skillDraft.enabled}
+                onValueChange={(enabled) =>
+                  setSkillDraft((prev) => (prev ? { ...prev, enabled } : prev))
+                }
+              />
+            </View>
+
+            <View className="flex-row flex-wrap items-center justify-end gap-2">
+              <Button
+                size="compact"
+                tone="secondary"
+                label={gt`Cancel`}
+                disabled={savingSkill}
+                onPress={() => setSkillDraft(null)}
+              />
+              <Button
+                size="compact"
+                tone="primary"
+                icon="checkmark"
+                label={skillDraft.slug ? gt`Save changes` : gt`Create skill`}
+                loading={savingSkill}
+                disabled={!canUpsertSkill || savingSkill || skillDraft.name.trim().length === 0}
+                onPress={() => void handleSaveSkill()}
+              />
+            </View>
+          </View>
+        ) : null}
 
         {!canListSkills ? (
           <Text textRole="caption" className="text-foreground-muted">
@@ -477,41 +938,75 @@ export function SkillForgeSection({ environmentId, refreshNonce = 0 }: SkillForg
           <View className="overflow-hidden rounded-xl border border-border bg-subtle">
             {skills.map((skill, index) => {
               const description = skill.description.trim();
-              const isBusy = togglingSlug === skill.slug;
+              const isBusy = togglingSlug === skill.slug || deletingSlug === skill.slug;
 
               return (
                 <View
                   key={skill.slug}
                   className={
-                    index > 0
-                      ? "flex-row items-center justify-between gap-3 border-t border-border px-3 py-2.5"
-                      : "flex-row items-center justify-between gap-3 px-3 py-2.5"
+                    index > 0 ? "gap-2.5 border-t border-border px-3 py-2.5" : "gap-2.5 px-3 py-2.5"
                   }
                 >
-                  <View className="min-w-0 flex-1 gap-1">
-                    <Text
-                      numberOfLines={1}
-                      textRole="footnote"
-                      className="font-t3-bold text-foreground"
-                    >
-                      {skill.name}
-                    </Text>
-                    {description.length > 0 ? (
-                      <Text numberOfLines={1} textRole="caption" className="text-foreground-muted">
-                        {description}
+                  <View className="flex-row items-center justify-between gap-3">
+                    <View className="min-w-0 flex-1 gap-1">
+                      <Text
+                        numberOfLines={1}
+                        textRole="footnote"
+                        className="font-t3-bold text-foreground"
+                      >
+                        {skill.name}
                       </Text>
-                    ) : null}
-                    <View className="flex-row flex-wrap items-center gap-1.5 pt-0.5">
-                      <StatusPill {...scopeTone(skill.scope, gt)} size="compact" />
-                      <StatusPill {...sourceTone(skill.source, gt)} size="compact" />
+                      {description.length > 0 ? (
+                        <Text
+                          numberOfLines={2}
+                          textRole="caption"
+                          className="text-foreground-muted"
+                        >
+                          {description}
+                        </Text>
+                      ) : null}
+                      <View className="flex-row flex-wrap items-center gap-1.5 pt-0.5">
+                        <StatusPill {...scopeTone(skill.scope, gt)} size="compact" />
+                        <StatusPill {...sourceTone(skill.source, gt)} size="compact" />
+                      </View>
                     </View>
+                    <ThemedSwitch
+                      accessibilityLabel={gt`Enable ${{ skill: skill.name }}`}
+                      disabled={!canSetSkillEnabled || togglingSlug !== null || isBusy}
+                      value={skill.enabled}
+                      onValueChange={(nextEnabled) => void handleToggleSkill(skill, nextEnabled)}
+                    />
                   </View>
-                  <ThemedSwitch
-                    accessibilityLabel={gt`Enable ${{ skill: skill.name }}`}
-                    disabled={!canSetSkillEnabled || togglingSlug !== null || isBusy}
-                    value={skill.enabled}
-                    onValueChange={(nextEnabled) => void handleToggleSkill(skill, nextEnabled)}
-                  />
+
+                  {canUpsertSkill || canDeleteSkill ? (
+                    <View className="flex-row flex-wrap items-center gap-2">
+                      {canUpsertSkill ? (
+                        <Button
+                          size="compact"
+                          tone="secondary"
+                          icon="pencil"
+                          label={gt`Edit`}
+                          disabled={savingSkill || isBusy}
+                          onPress={() => {
+                            setError(null);
+                            setFeedback(null);
+                            setSkillDraft(draftFromSkill(skill));
+                          }}
+                        />
+                      ) : null}
+                      {canDeleteSkill ? (
+                        <Button
+                          size="compact"
+                          tone="danger"
+                          icon="trash"
+                          label={gt`Delete`}
+                          loading={deletingSlug === skill.slug}
+                          disabled={deletingSlug !== null || isBusy}
+                          onPress={() => confirmDeleteSkill(skill)}
+                        />
+                      ) : null}
+                    </View>
+                  ) : null}
                 </View>
               );
             })}

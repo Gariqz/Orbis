@@ -4,7 +4,6 @@ import type {
   AgentSessionProjectCandidate,
   EnvironmentId,
   ProjectId,
-  ProviderInstanceId,
   ScopedProjectRef,
   ServerConfig,
   ServerProvider,
@@ -24,12 +23,15 @@ import {
   AuthTerminalOperateScope,
   CommandId,
   AuthOrchestrationOperateScope,
+  defaultInstanceIdForDriver,
   isManagedDriverAllowed,
   ProviderDriverKind,
-  type TextGeneratorConfig,
+  ProviderInstanceId,
   ThreadId,
   withProviderUsageAccess,
 } from "@t3tools/contracts";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { deriveAvailableInstanceId } from "@t3tools/client-runtime/provider-instance-ids";
 import {
   MAX_VERIFICATION_GATE_COMMANDS,
   type VerificationGateCommand,
@@ -61,8 +63,8 @@ import {
   useUpdateEnvironmentSettings,
 } from "../../hooks/useSettings";
 import { readLocalApi } from "../../localApi";
+import { m as resolveMessage } from "../../i18n/messages";
 import { workspaceSuggestChecks } from "../../rpc/commands";
-import { nextTextGeneratorId, rereadTextGeneratorModels } from "../../textGenerators";
 import { useCloudLinkState } from "../../cloud/cloudLinkState";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig";
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
@@ -137,6 +139,7 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collaps
 import { Input } from "../ui/input";
 import { QRCodeSvg } from "../ui/qr-code";
 import { ScrollArea } from "../ui/scroll-area";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SidebarInset } from "../ui/sidebar";
 import { toastManager } from "../ui/toast";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
@@ -801,15 +804,19 @@ const isImportSource = Schema.is(AgentSessionSource);
 const revealOnMount = (node: HTMLElement | null) => node?.scrollIntoView({ block: "nearest" });
 
 const ACP_REGISTRY_DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
-
-const OLLAMA_TAGS_URL = "http://127.0.0.1:11434/api/tags";
-const OLLAMA_OPENAI_BASE_URL = "http://127.0.0.1:11434/v1";
+const OLLAMA_DRIVER_KIND = ProviderDriverKind.make("ollama");
+const OLLAMA_BASE_URL = "http://127.0.0.1:11434";
+const OLLAMA_TAGS_URL = `${OLLAMA_BASE_URL}/api/tags`;
 const OLLAMA_PROBE_TIMEOUT_MS = 2_000;
 
 type OllamaProbeState =
   | { readonly status: "idle" }
   | { readonly status: "checking" }
-  | { readonly status: "detected"; readonly modelNames: ReadonlyArray<string> }
+  | {
+      readonly status: "detected";
+      readonly modelNames: ReadonlyArray<string>;
+      readonly selectedModel: string | null;
+    }
   | { readonly status: "offline" };
 
 function normalizeWorkspacePath(path: string): string {
@@ -1081,8 +1088,15 @@ function AgentsSection({
           {note}
         </p>
       ))}
-      {showLocalOllama ? (
-        <LocalOllamaRow environmentId={environmentId} providers={providers} />
+      {showLocalOllama &&
+      isManagedDriverAllowed(serverConfig?.managedPolicy, OLLAMA_DRIVER_KIND) ? (
+        <LocalOllamaRow
+          environmentId={environmentId}
+          providers={providers}
+          onRefreshProvider={(instanceId) =>
+            void refreshProviders({ environmentId, input: { instanceId } })
+          }
+        />
       ) : null}
       <Collapsible open={showMore} onOpenChange={setMoreOpen}>
         <CollapsibleTrigger className="group flex min-h-10 w-full items-center gap-3 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
@@ -1197,46 +1211,132 @@ function AgentsSection({
   );
 }
 
+function readOllamaStringField(
+  config: unknown,
+  key: "baseUrl" | "defaultModel",
+): string | undefined {
+  if (config === null || typeof config !== "object" || Array.isArray(config)) return undefined;
+  const value = (config as Readonly<Record<string, unknown>>)[key];
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+}
+
 function LocalOllamaRow({
   environmentId,
   providers,
+  onRefreshProvider,
 }: {
   readonly environmentId: EnvironmentId;
   readonly providers: ReadonlyArray<ServerProvider> | null | undefined;
+  readonly onRefreshProvider: (instanceId: ProviderInstanceId) => void;
 }) {
   const gt = useGT();
   const settings = useEnvironmentSettings(environmentId);
-  const updateSettings = useUpdateEnvironmentSettings(environmentId);
-  const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const persistProviderInstance = usePersistEnvironmentProviderInstanceMutation(environmentId);
+  const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const [probe, setProbe] = useState<OllamaProbeState>({ status: "idle" });
+  const [isSaving, setIsSaving] = useState(false);
 
-  const isOllamaConfigured = Object.values(settings.textGenerators ?? {}).some(
-    (entry) =>
-      entry.enabled &&
-      (entry.baseUrl === OLLAMA_OPENAI_BASE_URL || entry.baseUrl.includes("11434")),
+  const existingOllamaEntry = Object.entries(settings.providerInstances ?? {}).find(
+    ([, instance]) => instance.driver === OLLAMA_DRIVER_KIND,
   );
+  const existingOllamaProvider = (providers ?? []).find(
+    (provider) => provider.driver === OLLAMA_DRIVER_KIND,
+  );
+  const existingConfig = existingOllamaEntry?.[1].config;
+  const configuredBaseUrl = readOllamaStringField(existingConfig, "baseUrl") ?? OLLAMA_BASE_URL;
+  const configuredDefaultModel = readOllamaStringField(existingConfig, "defaultModel");
+  const isOllamaConfigured =
+    (existingOllamaEntry !== undefined && existingOllamaEntry[1].enabled !== false) ||
+    (existingOllamaProvider !== undefined && existingOllamaProvider.enabled);
+
+  const persistOllamaInstance = async (defaultModel: string | undefined): Promise<boolean> => {
+    if (!readEnvironmentScope(environmentId, AuthProvidersManageScope)) return false;
+
+    const targetInstanceId = existingOllamaEntry
+      ? ProviderInstanceId.make(existingOllamaEntry[0])
+      : existingOllamaProvider
+        ? existingOllamaProvider.instanceId
+        : ProviderInstanceId.make(
+            deriveAvailableInstanceId(
+              () => defaultInstanceIdForDriver(OLLAMA_DRIVER_KIND),
+              "ollama",
+              new Set(Object.keys(settings.providerInstances ?? {})),
+            ),
+          );
+
+    const existingConfigRecord =
+      existingConfig !== null &&
+      typeof existingConfig === "object" &&
+      !Array.isArray(existingConfig)
+        ? (existingConfig as Readonly<Record<string, unknown>>)
+        : {};
+    const trimmedModel = defaultModel?.trim();
+    const nextConfig: Record<string, unknown> = {
+      ...existingConfigRecord,
+      baseUrl: configuredBaseUrl,
+      ...(trimmedModel ? { defaultModel: trimmedModel } : {}),
+    };
+
+    setIsSaving(true);
+    const result = await persistProviderInstance({
+      operation: existingOllamaEntry ? "upsert" : "create",
+      instanceId: targetInstanceId,
+      instance: {
+        ...existingOllamaEntry?.[1],
+        driver: OLLAMA_DRIVER_KIND,
+        displayName: existingOllamaEntry?.[1]?.displayName ?? gt`Ollama (Local)`,
+        enabled: true,
+        config: nextConfig,
+      },
+    });
+    setIsSaving(false);
+
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) {
+        const cause = squashAtomCommandFailure(result);
+        toastManager.add({
+          type: "error",
+          title: gt`Could not connect Ollama`,
+          description:
+            cause instanceof Error
+              ? (thrownErrorMessage(cause, resolveMessage) ?? cause.message)
+              : gt`The settings update failed.`,
+        });
+      }
+      return false;
+    }
+
+    onRefreshProvider(targetInstanceId);
+    return true;
+  };
 
   const detectAndConnect = async () => {
-    if (probe.status === "checking") return;
+    if (probe.status === "checking" || isSaving) return;
     setProbe({ status: "checking" });
 
+    const normalizedBase = configuredBaseUrl.replace(/\/+$/, "");
+    const tagsUrl =
+      normalizedBase === OLLAMA_BASE_URL ? OLLAMA_TAGS_URL : `${normalizedBase}/api/tags`;
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), OLLAMA_PROBE_TIMEOUT_MS);
     let ok = false;
     let modelNames: string[] = [];
     try {
-      const response = await fetch(OLLAMA_TAGS_URL, {
+      const response = await fetch(tagsUrl, {
         method: "GET",
         signal: controller.signal,
       });
       if (response.ok) {
         const payload = (await response.json()) as {
-          readonly models?: ReadonlyArray<{ readonly name?: unknown }>;
+          readonly models?: ReadonlyArray<{ readonly name?: unknown; readonly model?: unknown }>;
         };
         ok = true;
         modelNames = Array.isArray(payload?.models)
           ? payload.models
-              .map((entry) => (typeof entry?.name === "string" ? entry.name.trim() : ""))
+              .map((entry) => {
+                const raw = typeof entry?.name === "string" ? entry.name : entry?.model;
+                return typeof raw === "string" ? raw.trim() : "";
+              })
               .filter((name) => name.length > 0)
           : [];
       }
@@ -1250,34 +1350,35 @@ function LocalOllamaRow({
       return;
     }
 
-    if (!isOllamaConfigured && readEnvironmentScope(environmentId, AuthSettingsWriteScope)) {
-      const id = nextTextGeneratorId("ollama", settings, providers ?? []);
-      const nextConfig: TextGeneratorConfig = {
-        kind: "openaiCompatible",
-        label: gt`Ollama (Local, Free)`,
-        baseUrl: OLLAMA_OPENAI_BASE_URL,
-        apiKey: "",
-        enabled: true,
-      };
-      updateSettings(
-        { textGenerators: { [id]: nextConfig } },
-        {
-          onSaved: () => rereadTextGeneratorModels(environmentId, id),
-        },
-      );
-    }
+    const chosenModel =
+      (configuredDefaultModel && modelNames.includes(configuredDefaultModel)
+        ? configuredDefaultModel
+        : modelNames[0]) ?? configuredDefaultModel;
+    await persistOllamaInstance(chosenModel);
 
-    setProbe({ status: "detected", modelNames });
+    setProbe({
+      status: "detected",
+      modelNames,
+      selectedModel: chosenModel ?? null,
+    });
+  };
+
+  const handleSelectModel = async (nextModel: string) => {
+    if (isSaving) return;
+    setProbe((prev) => (prev.status === "detected" ? { ...prev, selectedModel: nextModel } : prev));
+    await persistOllamaInstance(nextModel);
   };
 
   const detectedCount = probe.status === "detected" ? probe.modelNames.length : 0;
   const previewModels = probe.status === "detected" ? probe.modelNames.slice(0, 2).join(", ") : "";
+  const activeSelectedModel =
+    probe.status === "detected" ? probe.selectedModel : (configuredDefaultModel ?? null);
 
   return (
     <div className="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-1.5 py-1.5">
       <RowIcon>
         <ProviderInstanceIcon
-          driverKind={ProviderDriverKind.make("ollama")}
+          driverKind={OLLAMA_DRIVER_KIND}
           displayName="Ollama"
           badgeContent="none"
           iconClassName="size-[18px]"
@@ -1302,18 +1403,38 @@ function LocalOllamaRow({
             detectedCount > 0 ? (
               <T>
                 Detected <Var>{detectedCount}</Var> local models (<Var>{previewModels}</Var>) at{" "}
-                <code className="font-mono">127.0.0.1:11434</code>.
+                <code className="font-mono">
+                  <Var>{configuredBaseUrl}</Var>
+                </code>
+                .
               </T>
             ) : (
               <T>
-                Running at <code className="font-mono">127.0.0.1:11434</code>. Pull a model with{" "}
-                <code className="font-mono">ollama pull</code>.
+                Running at{" "}
+                <code className="font-mono">
+                  <Var>{configuredBaseUrl}</Var>
+                </code>
+                . Pull a model with <code className="font-mono">ollama pull</code>.
               </T>
             )
           ) : isOllamaConfigured ? (
-            <T>
-              Configured at <code className="font-mono">127.0.0.1:11434</code>.
-            </T>
+            activeSelectedModel ? (
+              <T>
+                Configured at{" "}
+                <code className="font-mono">
+                  <Var>{configuredBaseUrl}</Var>
+                </code>{" "}
+                (<Var>{activeSelectedModel}</Var>).
+              </T>
+            ) : (
+              <T>
+                Configured at{" "}
+                <code className="font-mono">
+                  <Var>{configuredBaseUrl}</Var>
+                </code>
+                .
+              </T>
+            )
           ) : (
             <T>
               Run local models at <code className="font-mono">127.0.0.1:11434</code> with no cloud
@@ -1322,7 +1443,27 @@ function LocalOllamaRow({
           )}
         </p>
       </div>
-      <div className="shrink-0">
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
+        {probe.status === "detected" && probe.modelNames.length > 0 ? (
+          <Select
+            value={activeSelectedModel ?? probe.modelNames[0]!}
+            disabled={isSaving || !canManageProviders}
+            onValueChange={(value) => {
+              if (value) void handleSelectModel(value);
+            }}
+          >
+            <SelectTrigger size="xs" className="w-40" aria-label={gt`Default Ollama model`}>
+              <SelectValue>{activeSelectedModel ?? probe.modelNames[0]}</SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="end">
+              {probe.modelNames.map((modelName) => (
+                <SelectItem key={modelName} value={modelName}>
+                  {modelName}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        ) : null}
         {probe.status === "detected" || (isOllamaConfigured && probe.status === "idle") ? (
           <span className="inline-flex items-center gap-1.5 text-xs font-medium text-success-foreground">
             <CheckIcon className="size-3.5" aria-hidden />
@@ -1333,10 +1474,10 @@ function LocalOllamaRow({
             type="button"
             size="xs"
             variant="outline"
-            disabled={probe.status === "checking" || !canWriteSettings}
+            disabled={probe.status === "checking" || isSaving || !canManageProviders}
             onClick={() => void detectAndConnect()}
           >
-            {probe.status === "checking" ? (
+            {probe.status === "checking" || isSaving ? (
               <T>Checking…</T>
             ) : probe.status === "offline" ? (
               <T>Retry</T>

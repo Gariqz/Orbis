@@ -16,7 +16,12 @@ import {
   type ProjectId,
 } from "@t3tools/contracts";
 import { FileTree, useFileTree, useFileTreeSearch, useFileTreeSelector } from "@pierre/trees/react";
-import { settlePromise } from "@t3tools/client-runtime/state/runtime";
+import { useAtomValue } from "@effect/atom-react";
+import {
+  isAtomCommandInterrupted,
+  settlePromise,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { AtomRegistry } from "effect/reactivity";
@@ -24,11 +29,23 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { msg, part, plural, T, useGT, useMessages } from "gt-react";
-import { ChevronsDownUpIcon, ChevronsUpDownIcon, UploadIcon } from "lucide-react";
+import { ChevronsDownUpIcon, ChevronsUpDownIcon, FilePlusIcon, UploadIcon } from "lucide-react";
 import { type DragEvent, type Ref, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { resolveAssetUrl } from "~/assets/assetUrls";
 import { Button } from "~/components/ui/button";
+import {
+  Dialog,
+  DialogAction,
+  DialogClose,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "~/components/ui/dialog";
+import { Input } from "~/components/ui/input";
 import { InputGroup, InputGroupInput } from "~/components/ui/input-group";
 import { toastManager } from "~/components/ui/toast";
 import { useComposerHandleContext } from "~/composerHandleContext";
@@ -55,7 +72,9 @@ import {
 } from "~/pierre-tree-theme";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { readProjects, readThreadShells } from "~/state/entities";
+import { projectEnvironment } from "~/state/projects";
 import { readEnvironmentScope, readPreparedConnection } from "~/state/session";
+import { useAtomCommand } from "~/state/use-atom-command";
 
 import { splitTransferredFiles } from "../chat/workspaceFileDrop";
 import { joinHostPath } from "./filePath";
@@ -379,6 +398,32 @@ function treePath(entry: ProjectEntry): string {
   return entry.kind === "directory" ? `${entry.path}/` : entry.path;
 }
 
+function validateNewFileRelativePath(
+  rawPath: string,
+):
+  | { readonly ok: true; readonly path: string }
+  | { readonly ok: false; readonly reason: "empty" | "absolute" | "trailing_slash" | "traversal" } {
+  const trimmed = rawPath.trim().replaceAll("\\", "/");
+  if (trimmed.length === 0) return { ok: false, reason: "empty" };
+  if (trimmed.startsWith("/") || /^[A-Za-z]:/.test(trimmed)) {
+    return { ok: false, reason: "absolute" };
+  }
+  if (trimmed.endsWith("/")) return { ok: false, reason: "trailing_slash" };
+  const segments = trimmed.split("/");
+  if (segments.some((segment) => segment.length === 0 || segment === "." || segment === "..")) {
+    return { ok: false, reason: "traversal" };
+  }
+  return { ok: true, path: trimmed };
+}
+
+function parentRelativeDirOf(path: string | null, kind: ProjectEntry["kind"] | undefined): string {
+  if (!path) return "";
+  const normalized = path.replaceAll("\\", "/").replace(/\/+$/, "");
+  if (kind === "directory") return normalized;
+  const slashIndex = normalized.lastIndexOf("/");
+  return slashIndex >= 0 ? normalized.slice(0, slashIndex) : "";
+}
+
 function RefreshFilesButton(props: { isPending: boolean; onRefresh: () => void }) {
   const gt = useGT();
   return (
@@ -496,7 +541,24 @@ export default function FileBrowserPanel({
   const messages = useMessages();
   const { resolvedTheme } = useTheme();
   const composerRef = useComposerHandleContext();
-  const fileContextMenu = useFileContextMenu(environmentId);
+  const canWriteFiles = useAtomValue(
+    projectEnvironment.writeFile.permissionAtom(hostFolder ? null : environmentId),
+  );
+  const runWriteFile = useAtomCommand(projectEnvironment.writeFile, { reportFailure: false });
+  const [newFileOpen, setNewFileOpen] = useState(false);
+  const [newFilePath, setNewFilePath] = useState("");
+  const [newFileError, setNewFileError] = useState<string | null>(null);
+  const [creatingFile, setCreatingFile] = useState(false);
+  const openNewFileDialog = useStableCallback((parentDir: string = "") => {
+    const cleanDir = parentDir.replace(/^\/+|\/+$/g, "");
+    setNewFilePath(cleanDir.length > 0 ? `${cleanDir}/` : "");
+    setNewFileError(null);
+    setNewFileOpen(true);
+  });
+  const fileContextMenu = useFileContextMenu(
+    environmentId,
+    !hostFolder && canWriteFiles ? { onNewFile: openNewFileDialog } : undefined,
+  );
   const downloadFile = useFileDownload(environmentId);
   const {
     entries: directoryEntries,
@@ -827,6 +889,45 @@ export default function FileBrowserPanel({
     refresh();
     // Renders the rows again, so each one on screen revalidates the folders it comes from.
     model.setComposition(model.getComposition());
+  };
+  const handleCreateNewFile = async () => {
+    if (hostFolder || !canWriteFiles || creatingFile) return;
+    const validation = validateNewFileRelativePath(newFilePath);
+    if (!validation.ok) {
+      setNewFileError(
+        validation.reason === "empty"
+          ? gt`Enter a file path.`
+          : validation.reason === "absolute"
+            ? gt`Use a path relative to the workspace.`
+            : validation.reason === "trailing_slash"
+              ? gt`Enter a file name, not a folder path.`
+              : gt`Path cannot contain ".", "..", or empty segments.`,
+      );
+      return;
+    }
+    if (entryKinds.has(validation.path)) {
+      setNewFileError(gt`An entry already exists at "${{ path: validation.path }}".`);
+      return;
+    }
+    setCreatingFile(true);
+    setNewFileError(null);
+    const result = await runWriteFile({
+      environmentId,
+      input: { cwd, relativePath: validation.path, contents: "" },
+    });
+    setCreatingFile(false);
+    if (result._tag === "Success") {
+      const createdPath = result.value.relativePath;
+      setNewFileOpen(false);
+      setNewFilePath("");
+      refreshDirectories();
+      if (query.trim()) pathSearch.refresh();
+      void loadFileAncestors(createdPath, load, { signal: new AbortController().signal });
+      onOpenFile(panelPath(createdPath));
+    } else if (!isAtomCommandInterrupted(result)) {
+      const failure = squashAtomCommandFailure(result);
+      setNewFileError(thrownErrorMessage(failure, m) ?? gt`Could not create file.`);
+    }
   };
   const handleRefresh = () => {
     refreshDirectories();
@@ -1203,6 +1304,29 @@ export default function FileBrowserPanel({
           onValueChange={handleSearchValueChange}
           onClose={closeSearch}
         />
+        {!hostFolder && canWriteFiles ? (
+          <SharedTooltipTrigger
+            render={
+              <Button
+                type="button"
+                size="icon-xs"
+                variant="ghost"
+                aria-label={gt`New file`}
+                onClick={() =>
+                  openNewFileDialog(
+                    parentRelativeDirOf(
+                      selectedPath,
+                      selectedPath ? entryKinds.get(selectedPath) : undefined,
+                    ),
+                  )
+                }
+              />
+            }
+            label={gt`New file`}
+          >
+            <FilePlusIcon className="size-3.5" />
+          </SharedTooltipTrigger>
+        ) : null}
         {directoryPaths.length > 0 && !hostFolder ? (
           <SharedTooltipTrigger
             render={
@@ -1311,6 +1435,66 @@ export default function FileBrowserPanel({
           </span>
         </div>
       ) : null}
+      <Dialog
+        open={newFileOpen}
+        onOpenChange={(open) => {
+          if (!creatingFile) {
+            setNewFileOpen(open);
+            if (!open) setNewFileError(null);
+          }
+        }}
+      >
+        <DialogPopup className="max-w-md">
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              void handleCreateNewFile();
+            }}
+          >
+            <DialogHeader>
+              <DialogTitle>
+                <T>New file</T>
+              </DialogTitle>
+              <DialogDescription>
+                <T>Create a workspace file. Missing parent folders are created automatically.</T>
+              </DialogDescription>
+            </DialogHeader>
+            <DialogPanel>
+              <Input
+                autoFocus
+                size="sm"
+                font="mono"
+                value={newFilePath}
+                aria-label={gt`New file path`}
+                placeholder={gt`src/example.ts`}
+                disabled={creatingFile}
+                onChange={(event) => {
+                  setNewFilePath(event.target.value);
+                  if (newFileError !== null) setNewFileError(null);
+                }}
+              />
+              {newFileError !== null ? (
+                <p role="alert" className="text-xs text-destructive">
+                  {newFileError}
+                </p>
+              ) : null}
+            </DialogPanel>
+            <DialogFooter>
+              <DialogClose
+                render={<Button type="button" variant="outline" disabled={creatingFile} />}
+              >
+                <T>Cancel</T>
+              </DialogClose>
+              <DialogAction
+                type="submit"
+                disabled={creatingFile || newFilePath.trim().length === 0}
+              >
+                {creatingFile ? <T>Creating…</T> : <T>Create file</T>}
+              </DialogAction>
+            </DialogFooter>
+          </form>
+        </DialogPopup>
+      </Dialog>
     </div>
   );
 }

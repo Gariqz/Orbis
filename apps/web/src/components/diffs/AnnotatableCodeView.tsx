@@ -274,6 +274,15 @@ interface AnnotatableCodeViewProps {
   onSendPrompt?: ((prompt: string) => void) | undefined;
 }
 
+interface DiffCommentDraft {
+  readonly id: string;
+  readonly fileKey: string;
+  readonly filePath: string;
+  readonly previousFilePath: string;
+  readonly annotation: DiffCommentLineAnnotation;
+  readonly text: string;
+}
+
 interface DiffSelectionContext {
   item: CodeViewItem<DiffCommentAnnotationGroup>;
 }
@@ -319,28 +328,24 @@ export function AnnotatableCodeView({
     id: string;
     range: SelectedLineRange;
   } | null>(null);
-  const [draft, setDraft] = useState<{
-    fileKey: string;
-    filePath: string;
-    previousFilePath: string;
-    annotation: DiffCommentLineAnnotation;
-  } | null>(null);
-  const [draftText, setDraftText] = useState("");
+  const [drafts, setDrafts] = useState<ReadonlyArray<DiffCommentDraft>>([]);
 
   const filesByKey = new Map(files.map((file) => [file.fileKey, file]));
-  if (
-    draft !== null &&
-    !filesByKey.has(draft.fileKey) &&
-    // Lazy placeholders have provisional change types, so match both paths instead.
-    !pendingFiles.some(
-      (file) =>
-        resolveFileDiffPath(file) === draft.filePath &&
-        resolveFileDiffPreviousPath(file) === draft.previousFilePath,
-    )
-  ) {
-    setDraft(null);
-    setDraftText("");
-    setSelectedLines(null);
+  const retainedDrafts = drafts.filter(
+    (draft) =>
+      filesByKey.has(draft.fileKey) ||
+      // Lazy placeholders have provisional change types, so match both paths instead.
+      pendingFiles.some(
+        (file) =>
+          resolveFileDiffPath(file) === draft.filePath &&
+          resolveFileDiffPreviousPath(file) === draft.previousFilePath,
+      ),
+  );
+  if (retainedDrafts.length !== drafts.length) {
+    setDrafts(retainedDrafts);
+    if (retainedDrafts.length === 0) {
+      setSelectedLines(null);
+    }
   }
   const items: CodeViewDiffItem<DiffCommentAnnotationGroup>[] = files.map(
     ({ fileDiff, filePath, fileKey, fileVersion, collapsed }) => {
@@ -366,19 +371,17 @@ export function AnnotatableCodeView({
         }, []);
 
       let annotations: DiffCommentLineAnnotation[] = [...persisted];
-      if (draft?.fileKey === fileKey) {
-        annotations = [
-          ...annotations,
-          {
-            ...draft.annotation,
-            metadata: {
-              ...draft.annotation.metadata,
-              entries: draft.annotation.metadata.entries.map((entry) => ({
-                ...entry,
-              })),
-            },
+      for (const draft of retainedDrafts) {
+        if (draft.fileKey !== fileKey) continue;
+        annotations.push({
+          ...draft.annotation,
+          metadata: {
+            ...draft.annotation.metadata,
+            entries: draft.annotation.metadata.entries.map((entry) => ({
+              ...entry,
+            })),
           },
-        ];
+        });
       }
 
       if (hunkApplyCwd !== undefined) {
@@ -443,17 +446,35 @@ export function AnnotatableCodeView({
     },
   );
 
+  const removeDraft = (entryId: string) => {
+    setDrafts((current) => {
+      const next = current.filter(
+        (candidate) => !candidate.annotation.metadata.entries.some((entry) => entry.id === entryId),
+      );
+      if (next.length === 0) {
+        setSelectedLines(null);
+      }
+      return next;
+    });
+  };
+
   const removeEntry = (entryId: string) => {
-    setSelectedLines(null);
-    if (draft?.annotation.metadata.entries.some((entry) => entry.id === entryId)) {
-      setDraft(null);
-      setDraftText("");
+    if (
+      retainedDrafts.some((candidate) =>
+        candidate.annotation.metadata.entries.some((entry) => entry.id === entryId),
+      )
+    ) {
+      removeDraft(entryId);
     } else {
+      setSelectedLines(null);
       removeReviewComment(composerDraftTarget, entryId);
     }
   };
 
   const submitEntry = (entryId: string, text: string) => {
+    const draft = retainedDrafts.find((candidate) =>
+      candidate.annotation.metadata.entries.some((entry) => entry.id === entryId),
+    );
     const entry = draft?.annotation.metadata.entries.find((candidate) => candidate.id === entryId);
     const file = draft ? filesByKey.get(draft.fileKey) : undefined;
     if (!entry || !file) return;
@@ -467,9 +488,7 @@ export function AnnotatableCodeView({
       text,
     });
     if (comment) addReviewComment(composerDraftTarget, comment);
-    setSelectedLines(null);
-    setDraft(null);
-    setDraftText("");
+    removeDraft(entryId);
   };
 
   const steerDraftEntry = (entryId: string, text: string) => {
@@ -477,6 +496,9 @@ export function AnnotatableCodeView({
       submitEntry(entryId, text);
       return;
     }
+    const draft = retainedDrafts.find((candidate) =>
+      candidate.annotation.metadata.entries.some((entry) => entry.id === entryId),
+    );
     const entry = draft?.annotation.metadata.entries.find((candidate) => candidate.id === entryId);
     const file = draft ? filesByKey.get(draft.fileKey) : undefined;
     if (!entry || !file) return;
@@ -500,9 +522,7 @@ export function AnnotatableCodeView({
         ),
       );
     }
-    setSelectedLines(null);
-    setDraft(null);
-    setDraftText("");
+    removeDraft(entryId);
   };
 
   const steerSavedComment = (filePath: string, entry: DiffCommentAnnotationEntry, text: string) => {
@@ -560,20 +580,35 @@ export function AnnotatableCodeView({
     });
     if (!comment) return;
     const selection = comment.selection ?? range;
-    setDraftText("");
-    setDraft({
-      fileKey: item.id,
-      filePath,
-      previousFilePath: resolveFileDiffPreviousPath(item.fileDiff),
-      annotation: {
-        side: annotationSide(selection),
-        lineNumber: selection.end,
-        metadata: {
-          entries: [
-            { id, kind: "draft", range: selection, rangeLabel: comment.rangeLabel, text: "" },
-          ],
+    const side = annotationSide(selection);
+    const lineNumber = selection.end;
+    setDrafts((current) => {
+      const existing = current.some(
+        (candidate) =>
+          candidate.fileKey === item.id &&
+          candidate.annotation.side === side &&
+          candidate.annotation.lineNumber === lineNumber,
+      );
+      if (existing) return current;
+      return [
+        ...current,
+        {
+          id,
+          fileKey: item.id,
+          filePath,
+          previousFilePath: resolveFileDiffPreviousPath(item.fileDiff),
+          text: "",
+          annotation: {
+            side,
+            lineNumber,
+            metadata: {
+              entries: [
+                { id, kind: "draft", range: selection, rangeLabel: comment.rangeLabel, text: "" },
+              ],
+            },
+          },
         },
-      },
+      ];
     });
   };
 
@@ -596,8 +631,8 @@ export function AnnotatableCodeView({
       onSelectedLinesChange={setSelectedLines}
       options={{
         ...options,
-        enableGutterUtility: draft === null,
-        enableLineSelection: draft === null,
+        enableGutterUtility: true,
+        enableLineSelection: true,
         onGutterUtilityClick: beginComment,
         onItemCollapsedChange: (_item, nextItem) =>
           onFileCollapsedChange(nextItem.id, nextItem.collapsed === true),
@@ -694,8 +729,19 @@ export function AnnotatableCodeView({
                     ])}
                     kind={entry.kind}
                     rangeLabel={entry.rangeLabel}
-                    text={entry.kind === "draft" ? draftText : entry.text}
-                    onTextChange={setDraftText}
+                    text={
+                      entry.kind === "draft"
+                        ? (retainedDrafts.find((candidate) => candidate.id === entry.id)?.text ??
+                          "")
+                        : entry.text
+                    }
+                    onTextChange={(nextText) =>
+                      setDrafts((current) =>
+                        current.map((candidate) =>
+                          candidate.id === entry.id ? { ...candidate, text: nextText } : candidate,
+                        ),
+                      )
+                    }
                     onCancel={() => removeEntry(entry.id)}
                     onComment={(text) => submitEntry(entry.id, text)}
                     {...(onSendPrompt

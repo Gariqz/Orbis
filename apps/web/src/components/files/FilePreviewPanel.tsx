@@ -1,5 +1,16 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { DownloadIcon, CopyIcon, CheckIcon, Code2Icon, EyeIcon, Table2Icon } from "lucide-react";
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
+  Code2Icon,
+  CopyIcon,
+  DownloadIcon,
+  EyeIcon,
+  SearchIcon,
+  Table2Icon,
+  XIcon,
+} from "lucide-react";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
@@ -56,6 +67,7 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useRef,
   useState,
   type ComponentProps,
@@ -75,11 +87,14 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { getLocalStorageItem, setLocalStorageItem, useLocalStorage } from "~/hooks/useLocalStorage";
 import { useDiffThemeName } from "~/lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
-import { cn } from "~/lib/utils";
+import { cn, isMacPlatform } from "~/lib/utils";
 import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
 import type { ChatFileAttachment } from "~/types";
 import { isHostPath } from "@t3tools/shared/path";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
+import { Input } from "~/components/ui/input";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
@@ -140,17 +155,21 @@ import {
   workspaceAssetResource,
 } from "./filePreviewMode";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
+import type { OptimisticProjectFile } from "@t3tools/client-runtime/state/projects";
+import { subscribePreviewAction, type PreviewAction } from "../preview/previewActionBus";
 import { changeFileSaveSession, useFileSaveSession } from "./fileSaveSessions";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 import {
   getOptimisticProjectFileQueryData,
   getProjectFileContents,
   getProjectFileQueryAtom,
+  optimisticFileAtom,
   setProjectFileQueryData,
   useProjectFileQuery,
 } from "./projectFilesQueryState";
 
 const NO_FILE_REVISION_ATOM = Atom.make(null);
+const NO_OPTIMISTIC_FILE_ATOM = Atom.make<OptimisticProjectFile | null>(null);
 
 interface FilePreviewPanelProps {
   environmentId: EnvironmentId;
@@ -899,6 +918,48 @@ function editableFileContents(
   };
 }
 
+interface TextSearchMatch {
+  readonly line: number;
+  readonly column: number;
+  readonly length: number;
+}
+
+function findEditableTextMatches(
+  contents: string,
+  rawQuery: string,
+): ReadonlyArray<TextSearchMatch> {
+  if (rawQuery.length === 0) return [];
+  const needle = rawQuery.toLowerCase();
+  const lines = contents.split("\n");
+  const matches: TextSearchMatch[] = [];
+  for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
+    const lineText = lines[lineIndex]!.toLowerCase();
+    let offset = 0;
+    while (offset <= lineText.length - needle.length) {
+      const found = lineText.indexOf(needle, offset);
+      if (found < 0) break;
+      matches.push({
+        line: lineIndex + 1,
+        column: found,
+        length: rawQuery.length,
+      });
+      offset = found + Math.max(1, needle.length);
+    }
+  }
+  return matches;
+}
+
+function countEditableTextLines(contents: string): number {
+  if (contents.length === 0) return 1;
+  let count = 1;
+  for (let index = 0; index < contents.length; index += 1) {
+    if (contents.charCodeAt(index) === 10) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
 interface EditableFileSurfaceProps {
   environmentId: EnvironmentId;
   projectId?: ProjectId | undefined;
@@ -911,6 +972,7 @@ interface EditableFileSurfaceProps {
   wordWrap: boolean;
   onPostRender: FilePostRender;
   onPendingChange: (relativePath: string, pending: boolean) => void;
+  onImmediateSave?: () => void;
   onEditorChange: (editor: FileEditor | null) => void;
 }
 
@@ -931,8 +993,10 @@ function EditableFileSurface({
   wordWrap,
   onPostRender,
   onPendingChange,
+  onImmediateSave,
   onEditorChange,
 }: EditableFileSurfaceProps) {
+  const gt = useGT();
   const diffThemeName = useDiffThemeName(resolvedTheme);
   const messages = useMessages();
   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
@@ -952,8 +1016,22 @@ function EditableFileSurface({
   };
   const surfaceRef = useRef<HTMLDivElement>(null);
   const selectionFrameRef = useRef<number | null>(null);
+  const virtualizedFileRef = useRef<VirtualizedFile<unknown, undefined> | null>(null);
+  const findInputRef = useRef<HTMLInputElement>(null);
+  const gotoInputRef = useRef<HTMLInputElement>(null);
+  const [flushNonce, setFlushNonce] = useState(0);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
+  const [findMatchIndex, setFindMatchIndex] = useState(0);
+  const [gotoOpen, setGotoOpen] = useState(false);
+  const [gotoLineInput, setGotoLineInput] = useState("");
   const saveTarget = { environmentId, cwd, relativePath };
-  useFileSaveSession(saveTarget, onPendingChange);
+  // Reading flushNonce changes this closure's memo key on Cmd/Ctrl+S so useFileSaveSession flushes immediately.
+  const saveSessionListener = (path: string, pending: boolean) => {
+    if (flushNonce < 0) return;
+    onPendingChange(path, pending);
+  };
+  useFileSaveSession(saveTarget, saveSessionListener);
   // Retain file identity for echoed editor changes; only external changes replace the editor's draft.
   const [externalFile, setExternalFile] = useState(() =>
     editableFileContents(environmentId, cwd, relativePath, contents),
@@ -963,10 +1041,18 @@ function EditableFileSurface({
     setExternalFile(editableFileContents(environmentId, cwd, relativePath, contents));
     setEditedContents(null);
   }
+  const currentContents = editedContents ?? externalFile.contents;
+  const totalLines = countEditableTextLines(currentContents);
+  const findMatches = findOpen ? findEditableTextMatches(currentContents, findQuery) : [];
+  const activeFindIndex =
+    findMatches.length === 0
+      ? -1
+      : ((findMatchIndex % findMatches.length) + findMatches.length) % findMatches.length;
   const { ready: editable, onPostRender: onEditablePostRender } =
     useEditableAfterHighlight(externalFile);
   const editorRef = useRef<FileEditor | null>(null);
   const editorOptions: EditorOptions<"file", FileCommentAnnotationGroup, undefined> = {
+    searchPanel: "host",
     onAttach: (editor) => {
       editorRef.current = editor;
       onEditorChange(editor);
@@ -976,6 +1062,72 @@ function EditableFileSurface({
       onEditorChange(null);
     },
   };
+
+  const revealTextPosition = (
+    line: number,
+    startColumn: number,
+    endColumn: number,
+    focusEditor: boolean,
+  ) => {
+    const clampedLine = Math.max(1, Math.min(totalLines, line));
+    try {
+      editorRef.current?.setSelections([
+        {
+          start: { line: clampedLine - 1, character: startColumn },
+          end: { line: clampedLine - 1, character: endColumn },
+          direction: endColumn > startColumn ? "forward" : "none",
+        },
+      ]);
+    } catch {
+      // Ignore selection updates before the editor document is attached.
+    }
+    const instance = virtualizedFileRef.current;
+    if (instance) {
+      instance.scrollToLine(clampedLine, "center", () => {});
+    }
+    if (focusEditor) {
+      editorRef.current?.focus({ lineNumber: clampedLine, character: startColumn });
+    }
+  };
+
+  const openFindBar = useEffectEvent(() => {
+    setFindOpen(true);
+    requestAnimationFrame(() => {
+      findInputRef.current?.focus();
+      findInputRef.current?.select();
+    });
+  });
+
+  const openGotoBar = useEffectEvent(() => {
+    setGotoOpen(true);
+    requestAnimationFrame(() => {
+      gotoInputRef.current?.focus();
+      gotoInputRef.current?.select();
+    });
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the find input on mount when the bar opens
+  useLayoutEffect(() => {
+    if (!findOpen) return;
+    findInputRef.current?.focus();
+    findInputRef.current?.select();
+  }, [findOpen]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the go-to-line input on mount when the bar opens
+  useLayoutEffect(() => {
+    if (!gotoOpen) return;
+    gotoInputRef.current?.focus();
+    gotoInputRef.current?.select();
+  }, [gotoOpen]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- responds to panel-wide Find commands when this editable file is visible
+  useEffect(() => {
+    return subscribePreviewAction((action: PreviewAction) => {
+      if (action === "find" && surfaceRef.current?.getClientRects().length) {
+        openFindBar();
+      }
+    });
+  }, []);
 
   const handleEditChange = ({
     file,
@@ -1110,6 +1262,10 @@ function EditableFileSurface({
   };
 
   const handlePostRender: FilePostRender = (fileContainer, instance, phase) => {
+    virtualizedFileRef.current =
+      phase !== "unmount" && instance instanceof VirtualizedFile
+        ? (instance as VirtualizedFile<unknown, undefined>)
+        : null;
     onPostRender(fileContainer, instance, phase);
     onEditablePostRender(instance.file, phase);
 
@@ -1126,9 +1282,196 @@ function EditableFileSurface({
     });
   };
 
+  const stepFindMatch = (delta: number) => {
+    if (findMatches.length === 0) return;
+    const baseIndex = activeFindIndex < 0 ? 0 : activeFindIndex;
+    const nextIndex = (baseIndex + delta + findMatches.length) % findMatches.length;
+    setFindMatchIndex(nextIndex);
+    const match = findMatches[nextIndex]!;
+    revealTextPosition(match.line, match.column, match.column + match.length, false);
+  };
+
+  const submitGotoLine = () => {
+    const parsed = Number.parseInt(gotoLineInput.trim(), 10);
+    if (!Number.isFinite(parsed)) return;
+    const targetLine = Math.max(1, Math.min(totalLines, parsed));
+    setGotoOpen(false);
+    revealTextPosition(targetLine, 0, 0, true);
+  };
+
   return (
     <EditProvider createEditor={createFileEditor}>
-      <div ref={surfaceRef} className="flex min-h-0 flex-1">
+      <div
+        ref={surfaceRef}
+        className="flex min-h-0 flex-1 flex-col"
+        onKeyDownCapture={(event) => {
+          const isModPressed = isMacPlatform(navigator.platform) ? event.metaKey : event.ctrlKey;
+          if (!isModPressed || event.altKey || event.shiftKey) return;
+          const key = event.key.toLowerCase();
+          if (key === "s") {
+            event.preventDefault();
+            event.stopPropagation();
+            onImmediateSave?.();
+            setFlushNonce((value) => value + 1);
+            return;
+          }
+          if (key === "f") {
+            event.preventDefault();
+            event.stopPropagation();
+            openFindBar();
+            return;
+          }
+          if (key === "g") {
+            event.preventDefault();
+            event.stopPropagation();
+            openGotoBar();
+          }
+        }}
+      >
+        {findOpen ? (
+          <div
+            data-file-find-bar
+            className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border/60 bg-muted/30 px-3 py-1.5 text-xs"
+          >
+            <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+            <Input
+              ref={findInputRef}
+              type="text"
+              size="compact"
+              className="w-48 max-w-full flex-1 sm:flex-none"
+              value={findQuery}
+              aria-label={gt`Find in file`}
+              placeholder={gt`Find in file`}
+              spellCheck={false}
+              onChange={(event) => {
+                const nextQuery = event.target.value;
+                setFindQuery(nextQuery);
+                setFindMatchIndex(0);
+                const nextMatches = findEditableTextMatches(currentContents, nextQuery);
+                const first = nextMatches[0];
+                if (first) {
+                  revealTextPosition(first.line, first.column, first.column + first.length, false);
+                }
+              }}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setFindOpen(false);
+                  editorRef.current?.focus({ preventScroll: true });
+                  return;
+                }
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  stepFindMatch(event.shiftKey ? -1 : 1);
+                }
+              }}
+            />
+            <span
+              data-file-find-count
+              className="min-w-16 text-2xs text-muted-foreground tabular-nums"
+            >
+              {findQuery.length === 0
+                ? ""
+                : findMatches.length === 0
+                  ? gt`No matches`
+                  : gt`${{ current: activeFindIndex + 1 }} of ${{ total: findMatches.length }}`}
+            </span>
+            <Button
+              type="button"
+              size="icon-xs"
+              variant="ghost"
+              disabled={findMatches.length === 0}
+              aria-label={gt`Previous match`}
+              onClick={() => stepFindMatch(-1)}
+            >
+              <ChevronUpIcon className="size-3.5" />
+            </Button>
+            <Button
+              type="button"
+              size="icon-xs"
+              variant="ghost"
+              disabled={findMatches.length === 0}
+              aria-label={gt`Next match`}
+              onClick={() => stepFindMatch(1)}
+            >
+              <ChevronDownIcon className="size-3.5" />
+            </Button>
+            <Button
+              type="button"
+              size="icon-xs"
+              variant="ghost"
+              aria-label={gt`Close find bar`}
+              onClick={() => {
+                setFindOpen(false);
+                editorRef.current?.focus({ preventScroll: true });
+              }}
+            >
+              <XIcon className="size-3.5" />
+            </Button>
+          </div>
+        ) : null}
+        {gotoOpen ? (
+          <div
+            data-file-goto-line-bar
+            className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border/60 bg-muted/30 px-3 py-1.5 text-xs"
+          >
+            <span className="text-2xs font-medium text-muted-foreground">
+              <T>Go to line</T>
+            </span>
+            <Input
+              ref={gotoInputRef}
+              type="number"
+              size="compact"
+              font="mono"
+              className="w-28"
+              min={1}
+              max={totalLines}
+              value={gotoLineInput}
+              aria-label={gt`Go to line`}
+              placeholder={gt`1-${{ count: totalLines }}`}
+              onChange={(event) => setGotoLineInput(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setGotoOpen(false);
+                  editorRef.current?.focus({ preventScroll: true });
+                  return;
+                }
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  submitGotoLine();
+                }
+              }}
+            />
+            <Button
+              type="button"
+              size="xs"
+              variant="secondary"
+              disabled={gotoLineInput.trim().length === 0}
+              onClick={submitGotoLine}
+            >
+              <T>Go</T>
+            </Button>
+            <Button
+              type="button"
+              size="icon-xs"
+              variant="ghost"
+              aria-label={gt`Close go to line`}
+              onClick={() => {
+                setGotoOpen(false);
+                editorRef.current?.focus({ preventScroll: true });
+              }}
+            >
+              <XIcon className="size-3.5" />
+            </Button>
+          </div>
+        ) : null}
         <Virtualizer
           className="file-preview-virtualizer min-h-0 flex-1 overflow-auto"
           config={{
@@ -1346,6 +1689,37 @@ function FilePreviewPanelContent({
   const fileAccess = useFilesystemReadAccess(environmentId, m);
   const { canReadFiles } = fileAccess;
   const canWriteFiles = useEnvironmentScope(environmentId, AuthFilesystemWriteScope);
+  const optimisticFile = useAtomValue(
+    relativePath !== null
+      ? optimisticFileAtom(environmentId, cwd, relativePath)
+      : NO_OPTIMISTIC_FILE_ATOM,
+  );
+  const hasPendingSave = selectedFilePending || optimisticFile?.saved === false;
+  const [saveFlushing, setSaveFlushing] = useState(false);
+  const [debounceElapsed, setDebounceElapsed] = useState(false);
+  const [lastPendingContents, setLastPendingContents] = useState<string | undefined>(undefined);
+  if (!hasPendingSave && (saveFlushing || debounceElapsed || lastPendingContents !== undefined)) {
+    setSaveFlushing(false);
+    setDebounceElapsed(false);
+    setLastPendingContents(undefined);
+  } else if (
+    optimisticFile?.saved === false &&
+    optimisticFile.data.contents !== lastPendingContents
+  ) {
+    setLastPendingContents(optimisticFile.data.contents);
+    setDebounceElapsed(false);
+  }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks the 500ms autosave debounce window to distinguish Unsaved from Saving
+  useEffect(() => {
+    if (!hasPendingSave || !canWriteFiles || saveFlushing || debounceElapsed) return;
+    const timer = setTimeout(() => setDebounceElapsed(true), 500);
+    return () => clearTimeout(timer);
+  }, [hasPendingSave, canWriteFiles, saveFlushing, debounceElapsed]);
+  const saveStatus: "unsaved" | "saving" | "saved" = !hasPendingSave
+    ? "saved"
+    : !canWriteFiles || (!saveFlushing && !debounceElapsed)
+      ? "unsaved"
+      : "saving";
   const file = useProjectFileQuery(
     environmentId,
     cwd,
@@ -1670,6 +2044,28 @@ function FilePreviewPanelContent({
               />
             </div>
           </ScrollArea>
+          {mayOpenEditor ? (
+            <Badge
+              size="sm"
+              variant={
+                saveStatus === "unsaved"
+                  ? "warning"
+                  : saveStatus === "saving"
+                    ? "info"
+                    : "secondary"
+              }
+              data-file-save-status={saveStatus}
+              className="shrink-0"
+            >
+              {saveStatus === "unsaved" ? (
+                <T>Unsaved</T>
+              ) : saveStatus === "saving" ? (
+                <T>Saving…</T>
+              ) : (
+                <T>Saved</T>
+              )}
+            </Badge>
+          ) : null}
           {absolutePath &&
           (environmentId === primaryEnvironmentId ||
             environmentId === hostEnvironmentId ||
@@ -1979,6 +2375,7 @@ function FilePreviewPanelContent({
                   wordWrap={wordWrap}
                   onPostRender={fileLineReveal("virtualizer")}
                   onPendingChange={onPendingChange}
+                  onImmediateSave={() => setSaveFlushing(true)}
                   onEditorChange={handleEditorChangeStable}
                 />
               </DiffWorkerPoolProvider>

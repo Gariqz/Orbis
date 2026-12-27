@@ -15,6 +15,7 @@ import {
   type EnvironmentProject,
 } from "@t3tools/client-runtime/state/models";
 import {
+  createEnvironmentRpcCommand,
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
@@ -25,7 +26,9 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   resolveEnvironmentMachineKind,
+  WS_METHODS,
   type EnvironmentId,
+  type ProviderInstanceId,
   type RuntimeRequestId,
 } from "@t3tools/contracts";
 import { formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
@@ -36,18 +39,24 @@ import {
   Columns3Icon,
   ExternalLinkIcon,
   FileDiffIcon,
+  FlagIcon,
   FolderGit2Icon,
   GitBranchIcon,
   GitCommitIcon,
   KanbanIcon,
+  PlusIcon,
   SearchIcon,
+  SendIcon,
+  Trash2Icon,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { useOpenLink } from "../browser/useOpenLink";
+import { isCommandPaletteOpen } from "../commandPaletteBus";
+import { connectionAtomRuntime } from "../connection/runtime";
 import { isElectron } from "../env";
 import { useNowMinute } from "../hooks/useNowMinute";
-import { cn, randomUUID } from "../lib/utils";
+import { cn, newMessageId, randomUUID } from "../lib/utils";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { useRightPanelStore } from "../rightPanelStore";
 import {
@@ -59,9 +68,11 @@ import {
 import { useEnvironmentMachines, useEnvironments } from "../state/environments";
 import { useLinkedThreadPullRequestSummary } from "../state/pullRequests";
 import { useEnvironmentQuery } from "../state/query";
+import { providersIgnoringCheckedAtAtom } from "../state/server";
 import { useEnvironmentScope } from "../state/session";
 import { useGitStackedAction } from "../state/sourceControlActions";
 import { threadEnvironment } from "../state/threads";
+import { useAtomCommand } from "../state/use-atom-command";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { vcsEnvironment } from "../state/vcs";
 import { buildThreadRouteParams } from "../threadRoutes";
@@ -70,11 +81,24 @@ import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { PullRequestGlyph } from "./pullRequest/pullRequestIcons";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
+import {
+  Dialog,
+  DialogAction,
+  DialogClose,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "./ui/dialog";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "./ui/empty";
 import { Input } from "./ui/input";
 import { ScrollArea } from "./ui/scroll-area";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
 import { SidebarInset } from "./ui/sidebar";
 import { Spinner } from "./ui/spinner";
+import { Textarea } from "./ui/textarea";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "./ui/toggle-group";
 import {
@@ -83,6 +107,24 @@ import {
   WorkspaceBreadcrumbText,
 } from "./WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
+
+const MAX_LIVE_CARD_QUERIES = 16;
+const MIN_RACE_CANDIDATES = 2;
+const MAX_RACE_CANDIDATES = 8;
+
+const harnessRunModelRaceCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:harness:run-model-race",
+  tag: WS_METHODS.harnessRunModelRace,
+});
+
+function isEditableKeyboardTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  return (
+    target.closest(
+      'input, textarea, select, [contenteditable="true"], [contenteditable="plaintext-only"], [role="textbox"]',
+    ) !== null
+  );
+}
 
 const LANE_DOT_CLASS: Readonly<Record<MissionControlLane, string>> = {
   input_needed: "bg-warning",
@@ -242,12 +284,16 @@ function formatUsageLabel(
 
 export function MissionControlBoard() {
   const gt = useGT();
+  const navigate = useNavigate();
   const [grouping, setGrouping] = useState<MissionControlGrouping>("lane");
   const [searchQuery, setSearchQuery] = useState("");
+  const [focusedCardKey, setFocusedCardKey] = useState<string | null>(null);
+  const [modelRaceOpen, setModelRaceOpen] = useState(false);
   const [mountNowMs] = useState(() => Date.now());
   const nowMinute = useNowMinute();
   const parsedNowMs = Date.parse(`${nowMinute}:00Z`);
   const nowMs = Number.isFinite(parsedNowMs) ? parsedNowMs : mountNowMs;
+  const cardElementByKeyRef = useRef(new Map<string, HTMLElement>());
 
   const threads = useVisibleThreadShells();
   const projects = useProjects();
@@ -282,6 +328,91 @@ export function MissionControlBoard() {
     searchQuery,
     nowMs: Number.isFinite(nowMs) ? nowMs : undefined,
   });
+
+  const orderedCards = board.columns.flatMap((column) => column.cards);
+  const orderedCardKeys = orderedCards.map((card) => card.key);
+  const resolvedFocusedCardKey =
+    focusedCardKey !== null && orderedCardKeys.includes(focusedCardKey) ? focusedCardKey : null;
+  const liveEligibleCardKeys = new Set(
+    board.cards.slice(0, MAX_LIVE_CARD_QUERIES).map((card) => card.key),
+  );
+
+  const registerCardElement = (cardKey: string, element: HTMLElement | null) => {
+    if (element === null) {
+      cardElementByKeyRef.current.delete(cardKey);
+    } else {
+      cardElementByKeyRef.current.set(cardKey, element);
+    }
+  };
+
+  const handleBoardKeyDown = useEffectEvent((event: KeyboardEvent) => {
+    if (
+      event.defaultPrevented ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.isComposing ||
+      isCommandPaletteOpen() ||
+      modelRaceOpen
+    ) {
+      return;
+    }
+    if (
+      isEditableKeyboardTarget(event.target) ||
+      isEditableKeyboardTarget(document.activeElement)
+    ) {
+      return;
+    }
+    if (orderedCards.length === 0) return;
+
+    const lowerKey = event.key.toLowerCase();
+    if (lowerKey === "j" || lowerKey === "k") {
+      event.preventDefault();
+      const currentIndex =
+        resolvedFocusedCardKey === null ? -1 : orderedCardKeys.indexOf(resolvedFocusedCardKey);
+      const nextIndex =
+        lowerKey === "j"
+          ? currentIndex < 0
+            ? 0
+            : Math.min(orderedCards.length - 1, currentIndex + 1)
+          : currentIndex < 0
+            ? orderedCards.length - 1
+            : Math.max(0, currentIndex - 1);
+      const nextCard = orderedCards[nextIndex];
+      if (!nextCard) return;
+      setFocusedCardKey(nextCard.key);
+      cardElementByKeyRef.current.get(nextCard.key)?.scrollIntoView({
+        block: "nearest",
+        inline: "nearest",
+      });
+      return;
+    }
+
+    if (event.key === "Enter" && resolvedFocusedCardKey !== null) {
+      const activeElement = document.activeElement;
+      if (
+        activeElement instanceof Element &&
+        activeElement.closest('button, a[href], [role="button"], [role="menuitem"]') !== null
+      ) {
+        return;
+      }
+      const focusedCard = orderedCards.find((card) => card.key === resolvedFocusedCardKey);
+      if (!focusedCard) return;
+      event.preventDefault();
+      void navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams(focusedCard.threadRef),
+      });
+    }
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- handles J/K/Enter keyboard triage across Mission Control cards
+  useEffect(() => {
+    window.addEventListener("keydown", handleBoardKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleBoardKeyDown);
+    };
+  }, []);
 
   const mainArea = workspaceAreaProps("main", 0, gt`Mission Control Board`);
 
@@ -376,6 +507,16 @@ export function MissionControlBoard() {
               <T>Machine</T>
             </ToggleGroupItem>
           </ToggleGroup>
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            disabled={projects.length === 0}
+            onClick={() => setModelRaceOpen(true)}
+          >
+            <FlagIcon className="size-3.5" aria-hidden="true" />
+            <T>Model Race</T>
+          </Button>
         </div>
       </WorkspacePageHeader>
 
@@ -418,11 +559,16 @@ export function MissionControlBoard() {
                 nowMs={nowMs}
                 projectByKey={projectByKey}
                 environmentById={environmentById}
+                focusedCardKey={resolvedFocusedCardKey}
+                liveEligibleCardKeys={liveEligibleCardKeys}
+                onFocusCard={setFocusedCardKey}
+                registerCardElement={registerCardElement}
               />
             ))}
           </div>
         </ScrollArea>
       )}
+      <ModelRaceDialog open={modelRaceOpen} onOpenChange={setModelRaceOpen} projects={projects} />
     </SidebarInset>
   );
 }
@@ -433,6 +579,10 @@ function MissionControlColumnView({
   nowMs,
   projectByKey,
   environmentById,
+  focusedCardKey,
+  liveEligibleCardKeys,
+  onFocusCard,
+  registerCardElement,
 }: {
   readonly column: MissionControlColumn;
   readonly grouping: MissionControlGrouping;
@@ -449,6 +599,10 @@ function MissionControlColumnView({
         : MissionControlCard["connectionPhase"];
     }
   >;
+  readonly focusedCardKey: string | null;
+  readonly liveEligibleCardKeys: ReadonlySet<string>;
+  readonly onFocusCard: (cardKey: string) => void;
+  readonly registerCardElement: (cardKey: string, element: HTMLElement | null) => void;
 }) {
   const gt = useGT();
   const title = column.kind === "lane" && column.lane ? laneTitle(column.lane, gt) : column.title;
@@ -503,6 +657,10 @@ function MissionControlColumnView({
               nowMs={nowMs}
               project={projectByKey.get(`${card.environmentId}:${card.projectId}`)}
               environment={environmentById.get(card.environmentId)}
+              isFocused={focusedCardKey === card.key}
+              isWithinLiveCap={liveEligibleCardKeys.has(card.key)}
+              onFocus={() => onFocusCard(card.key)}
+              registerElement={registerCardElement}
             />
           ))}
         </div>
@@ -516,6 +674,10 @@ function MissionControlCardItem({
   nowMs,
   project,
   environment,
+  isFocused,
+  isWithinLiveCap,
+  onFocus,
+  registerElement,
 }: {
   readonly baseCard: MissionControlCard;
   readonly nowMs: number;
@@ -528,15 +690,47 @@ function MissionControlCardItem({
         readonly connectionPhase: MissionControlCard["connectionPhase"];
       }
     | undefined;
+  readonly isFocused: boolean;
+  readonly isWithinLiveCap: boolean;
+  readonly onFocus: () => void;
+  readonly registerElement: (cardKey: string, element: HTMLElement | null) => void;
 }) {
   const gt = useGT();
   const locale = useLocale();
   const messages = useMessages();
   const navigate = useNavigate();
+  const cardRef = useRef<HTMLElement | null>(null);
+  const [isCardVisible, setIsCardVisible] = useState(
+    () => typeof IntersectionObserver === "undefined",
+  );
   const [respondingRequestId, setRespondingRequestId] = useState<RuntimeRequestId | null>(null);
   const [pendingPrAction, setPendingPrAction] = useState<"commit_push_pr" | "create_pr" | null>(
     null,
   );
+  const [quickReplyText, setQuickReplyText] = useState("");
+  const [isSendingQuickReply, setIsSendingQuickReply] = useState(false);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks viewport intersection to defer off-screen card RPC polling
+  useEffect(() => {
+    const element = cardRef.current;
+    if (!element || typeof IntersectionObserver === "undefined") {
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        setIsCardVisible(entry.isIntersecting);
+      },
+      { rootMargin: "120px" },
+    );
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+    };
+  }, []);
+
+  const enableLiveQueries = isWithinLiveCap && (isCardVisible || isFocused);
 
   const canOperate = useEnvironmentScope(baseCard.environmentId, AuthOrchestrationOperateScope);
   const canReadOrchestration = useEnvironmentScope(
@@ -549,6 +743,12 @@ function MissionControlCardItem({
   const respondToApproval = useOrchestrationCommand(threadEnvironment.respondToApproval, {
     reportFailure: false,
   });
+  const respondToUserInput = useOrchestrationCommand(threadEnvironment.respondToUserInput, {
+    reportFailure: false,
+  });
+  const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
+    reportFailure: false,
+  });
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
   });
@@ -558,16 +758,18 @@ function MissionControlCardItem({
   const pullRequestSummary = useLinkedThreadPullRequestSummary(
     baseCard.environmentId,
     baseCard.projectId,
-    currentPrLink,
+    enableLiveQueries ? currentPrLink : null,
   );
 
   const gitCwd = baseCard.worktreePath ?? project?.workspaceRoot ?? null;
   const gitStackedAction = useGitStackedAction({
     environmentId: baseCard.environmentId,
-    cwd: gitCwd,
+    cwd: enableLiveQueries ? gitCwd : null,
   });
   const gitStatusQuery = useEnvironmentQuery(
-    gitCwd !== null && (baseCard.branch !== null || baseCard.worktreePath !== null)
+    enableLiveQueries &&
+      gitCwd !== null &&
+      (baseCard.branch !== null || baseCard.worktreePath !== null)
       ? vcsEnvironment.status({
           environmentId: baseCard.environmentId,
           input: { cwd: gitCwd, includeRemote: false },
@@ -576,9 +778,11 @@ function MissionControlCardItem({
   );
 
   const shouldSubscribeProjection =
-    baseCard.thread.hasPendingApprovals || isThreadWorking(baseCard.thread);
+    baseCard.thread.hasPendingApprovals ||
+    baseCard.thread.hasPendingUserInput ||
+    isThreadWorking(baseCard.thread);
   const quietThread = useQuietThreadProjection(
-    shouldSubscribeProjection ? baseCard.threadRef : null,
+    enableLiveQueries && shouldSubscribeProjection ? baseCard.threadRef : null,
   );
 
   const card = deriveMissionControlCard({
@@ -601,12 +805,83 @@ function MissionControlCardItem({
     nowMs,
   });
 
-  const liveApproval = quietThread?.projection
-    ? derivePendingThreadRequests(quietThread.projection).approvals[0]
+  const liveRequests = quietThread?.projection
+    ? derivePendingThreadRequests(quietThread.projection)
     : undefined;
+  const liveApproval = liveRequests?.approvals[0];
+  const liveUserInput = liveRequests?.userInputs[0];
   const approvalRequestId = liveApproval?.requestId ?? card.pendingApproval?.requestId ?? null;
   const canApproveLive = liveApproval ? liveApproval.responseCapability === "live" : true;
   const isApproving = approvalRequestId !== null && respondingRequestId === approvalRequestId;
+
+  const handleQuickReply = async () => {
+    const trimmed = quickReplyText.trim();
+    if (trimmed.length === 0 || !canOperate || isSendingQuickReply) {
+      return;
+    }
+    setIsSendingQuickReply(true);
+    const liveSingleQuestion =
+      liveUserInput?.responseCapability === "live" && liveUserInput.questions.length === 1
+        ? liveUserInput.questions[0]
+        : undefined;
+    const result =
+      liveUserInput && liveSingleQuestion
+        ? await respondToUserInput({
+            environmentId: card.environmentId,
+            input: {
+              threadId: card.threadRef.threadId,
+              requestId: liveUserInput.requestId,
+              answers: {
+                [liveSingleQuestion.id]: trimmed,
+              },
+            },
+          })
+        : await startThreadTurn({
+            environmentId: card.environmentId,
+            input: {
+              threadId: card.threadRef.threadId,
+              message: {
+                messageId: newMessageId(),
+                role: "user",
+                text: trimmed,
+                attachments: [],
+              },
+              runtimeMode: card.thread.runtimeMode ?? "full-access",
+              interactionMode:
+                card.statusReason === "plan_ready"
+                  ? "default"
+                  : (card.thread.interactionMode ?? "default"),
+              dispatchMode: "queue",
+            },
+          });
+    setIsSendingQuickReply(false);
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt`Could not send quick reply`,
+            description:
+              error instanceof Error
+                ? (thrownErrorMessage(error, messages) ?? error.message)
+                : gt`Failed to send reply to thread.`,
+            data: { threadRef: card.threadRef },
+          }),
+        );
+      }
+      return;
+    }
+    setQuickReplyText("");
+    toastManager.add(
+      stackedThreadToast({
+        type: "success",
+        title: gt`Reply sent`,
+        description: card.title || gt`Untitled thread`,
+        data: { threadRef: card.threadRef },
+      }),
+    );
+  };
 
   const openThread = () => {
     void navigate({
@@ -777,11 +1052,22 @@ function MissionControlCardItem({
     showReviewDiff ||
     showOpenReviewFallback;
 
+  const attachCardRef = (element: HTMLElement | null) => {
+    cardRef.current = element;
+    registerElement(baseCard.key, element);
+  };
+
   return (
     <article
+      ref={attachCardRef}
+      tabIndex={-1}
+      data-mission-control-card={baseCard.key}
+      data-focused-card={isFocused ? "true" : undefined}
+      onFocus={onFocus}
       className={cn(
-        "flex flex-col gap-2 rounded-lg border bg-card p-3 shadow-xs/5 transition-colors hover:border-border",
+        "flex flex-col gap-2 rounded-lg border bg-card p-3 shadow-xs/5 transition-colors outline-none hover:border-border",
         card.lane === "input_needed" ? "border-warning/45" : "border-border/80",
+        isFocused && "border-primary/60 ring-2 ring-ring ring-offset-1 ring-offset-background",
       )}
     >
       <div className="flex items-start justify-between gap-2">
@@ -936,6 +1222,366 @@ function MissionControlCardItem({
           </span>
         </Button>
       </div>
+
+      {card.lane === "input_needed" ? (
+        <form
+          className="flex items-center gap-1.5 border-t border-border/50 pt-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void handleQuickReply();
+          }}
+        >
+          <Input
+            size="compact"
+            aria-label={gt`Quick reply to ${{ title: card.title || gt`thread` }}`}
+            placeholder={gt`Quick reply…`}
+            disabled={!canOperate || isSendingQuickReply}
+            value={quickReplyText}
+            onChange={(event) => setQuickReplyText(event.target.value)}
+            className="min-w-0 flex-1"
+          />
+          <Button
+            type="submit"
+            size="xs"
+            variant="secondary"
+            disabled={!canOperate || isSendingQuickReply || quickReplyText.trim().length === 0}
+          >
+            {isSendingQuickReply ? (
+              <Spinner size="sm" aria-hidden />
+            ) : (
+              <SendIcon className="size-3" aria-hidden />
+            )}
+            <T>Reply</T>
+          </Button>
+        </form>
+      ) : null}
     </article>
+  );
+}
+
+interface RaceModelOption {
+  readonly key: string;
+  readonly providerInstanceId: ProviderInstanceId;
+  readonly model: string;
+  readonly label: string;
+}
+
+function ModelRaceDialog({
+  open,
+  onOpenChange,
+  projects,
+}: {
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+  readonly projects: ReadonlyArray<EnvironmentProject>;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogPopup className="max-w-xl">
+        {open && projects.length > 0 ? (
+          <ModelRaceDialogContent projects={projects} onOpenChange={onOpenChange} />
+        ) : null}
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
+function ModelRaceDialogContent({
+  projects,
+  onOpenChange,
+}: {
+  readonly projects: ReadonlyArray<EnvironmentProject>;
+  readonly onOpenChange: (open: boolean) => void;
+}) {
+  const [selectedProjectKey, setSelectedProjectKey] = useState(() => {
+    const first = projects[0];
+    return first ? `${first.environmentId}:${first.id}` : "";
+  });
+  const selectedProject =
+    projects.find((project) => `${project.environmentId}:${project.id}` === selectedProjectKey) ??
+    projects[0];
+
+  if (!selectedProject) {
+    return null;
+  }
+
+  return (
+    <ModelRaceDialogForm
+      key={`${selectedProject.environmentId}:${selectedProject.id}`}
+      projects={projects}
+      selectedProject={selectedProject}
+      onSelectProjectKey={setSelectedProjectKey}
+      onOpenChange={onOpenChange}
+    />
+  );
+}
+
+function ModelRaceDialogForm({
+  projects,
+  selectedProject,
+  onSelectProjectKey,
+  onOpenChange,
+}: {
+  readonly projects: ReadonlyArray<EnvironmentProject>;
+  readonly selectedProject: EnvironmentProject;
+  readonly onSelectProjectKey: (key: string) => void;
+  readonly onOpenChange: (open: boolean) => void;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const providers = useAtomValue(providersIgnoringCheckedAtAtom(selectedProject.environmentId));
+  const canRunRace = useAtomValue(
+    harnessRunModelRaceCommand.permissionAtom(selectedProject.environmentId),
+  );
+  const runModelRace = useAtomCommand(harnessRunModelRaceCommand, { reportFailure: false });
+
+  const modelOptions: RaceModelOption[] = providers
+    .filter((provider) => provider.enabled)
+    .flatMap((provider) => {
+      const providerLabel = provider.displayName ?? provider.driver;
+      return provider.models.map((model) => ({
+        key: `${provider.instanceId}::${model.slug}`,
+        providerInstanceId: provider.instanceId,
+        model: model.slug,
+        label: `${providerLabel} · ${model.name}`,
+      }));
+    });
+
+  const [prompt, setPrompt] = useState("");
+  const [baseRef, setBaseRef] = useState("");
+  const [candidates, setCandidates] = useState<
+    ReadonlyArray<{ readonly id: string; readonly key: string }>
+  >(() => [
+    { id: randomUUID(), key: modelOptions[0]?.key ?? "" },
+    { id: randomUUID(), key: modelOptions[1]?.key ?? modelOptions[0]?.key ?? "" },
+  ]);
+  const [isLaunching, setIsLaunching] = useState(false);
+
+  const selectedCandidates = candidates
+    .map((candidate) => modelOptions.find((option) => option.key === candidate.key))
+    .filter((option): option is RaceModelOption => option !== undefined);
+  const hasMinCandidates = selectedCandidates.length >= MIN_RACE_CANDIDATES;
+  const canSubmit =
+    canRunRace &&
+    !isLaunching &&
+    prompt.trim().length > 0 &&
+    hasMinCandidates &&
+    modelOptions.length > 0;
+
+  const handleLaunchRace = async () => {
+    const trimmedPrompt = prompt.trim();
+    if (!canSubmit || trimmedPrompt.length === 0) {
+      return;
+    }
+    const trimmedBaseRef = baseRef.trim();
+    setIsLaunching(true);
+    const result = await runModelRace({
+      environmentId: selectedProject.environmentId,
+      input: {
+        projectId: selectedProject.id,
+        prompt: trimmedPrompt,
+        ...(trimmedBaseRef.length > 0 ? { baseRef: trimmedBaseRef } : {}),
+        candidates: selectedCandidates.map((candidate, index) => ({
+          candidateId: `race-${index + 1}`,
+          providerInstanceId: candidate.providerInstanceId,
+          model: candidate.model,
+        })),
+      },
+    });
+    setIsLaunching(false);
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        toastManager.add({
+          type: "error",
+          title: gt`Could not start model race`,
+          description:
+            error instanceof Error
+              ? (thrownErrorMessage(error, messages) ?? error.message)
+              : gt`Failed to launch model race.`,
+        });
+      }
+      return;
+    }
+    onOpenChange(false);
+    toastManager.add({
+      type: "success",
+      title: gt`Model race completed`,
+      description: gt`${{ count: result.value.candidates.length }} contenders evaluated on ${{ ref: result.value.baseRef }}.`,
+    });
+  };
+
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        void handleLaunchRace();
+      }}
+    >
+      <DialogHeader>
+        <DialogTitle>
+          <T>Launch Model Race</T>
+        </DialogTitle>
+        <DialogDescription>
+          <T>
+            Run the same prompt across 2 or more models in isolated worktrees and compare results.
+          </T>
+        </DialogDescription>
+      </DialogHeader>
+
+      <DialogPanel>
+        <div className="space-y-4">
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-foreground">
+              <T>Project</T>
+            </label>
+            <Select
+              value={`${selectedProject.environmentId}:${selectedProject.id}`}
+              onValueChange={(value) => {
+                if (value) onSelectProjectKey(value);
+              }}
+            >
+              <SelectTrigger aria-label={gt`Project`} size="sm">
+                <SelectValue>{selectedProject.title}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                {projects.map((project) => {
+                  const key = `${project.environmentId}:${project.id}`;
+                  return (
+                    <SelectItem key={key} value={key}>
+                      {project.title}
+                    </SelectItem>
+                  );
+                })}
+              </SelectPopup>
+            </Select>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-foreground">
+              <T>Race prompt</T>
+            </label>
+            <Textarea
+              rows={4}
+              aria-label={gt`Race prompt`}
+              placeholder={gt`Describe the task for the competing models…`}
+              value={prompt}
+              onChange={(event) => setPrompt(event.target.value)}
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-foreground">
+              <T>Base ref (optional)</T>
+            </label>
+            <Input
+              size="compact"
+              aria-label={gt`Base ref`}
+              placeholder={gt`HEAD`}
+              value={baseRef}
+              onChange={(event) => setBaseRef(event.target.value)}
+            />
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-foreground">
+                <T>Contenders (2+)</T>
+              </span>
+              {candidates.length < MAX_RACE_CANDIDATES && modelOptions.length > 0 ? (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  onClick={() =>
+                    setCandidates((current) => [
+                      ...current,
+                      {
+                        id: randomUUID(),
+                        key: modelOptions[current.length % modelOptions.length]?.key ?? "",
+                      },
+                    ])
+                  }
+                >
+                  <PlusIcon className="size-3.5" aria-hidden="true" />
+                  <T>Add contender</T>
+                </Button>
+              ) : null}
+            </div>
+
+            {modelOptions.length === 0 ? (
+              <p className="text-xs text-muted-foreground">
+                <T>No enabled models found for this environment.</T>
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {candidates.map((candidate, index) => {
+                  const selectedOption = modelOptions.find(
+                    (option) => option.key === candidate.key,
+                  );
+                  return (
+                    <div key={candidate.id} className="flex items-center gap-2">
+                      <Select
+                        value={candidate.key}
+                        onValueChange={(value) => {
+                          if (!value) return;
+                          setCandidates((current) =>
+                            current.map((entry) =>
+                              entry.id === candidate.id ? { ...entry, key: value } : entry,
+                            ),
+                          );
+                        }}
+                      >
+                        <SelectTrigger
+                          aria-label={gt`Contender ${{ number: index + 1 }}`}
+                          size="compact"
+                          className="min-w-0 flex-1"
+                        >
+                          <SelectValue>
+                            {selectedOption ? selectedOption.label : gt`Select model…`}
+                          </SelectValue>
+                        </SelectTrigger>
+                        <SelectPopup>
+                          {modelOptions.map((option) => (
+                            <SelectItem key={option.key} value={option.key}>
+                              {option.label}
+                            </SelectItem>
+                          ))}
+                        </SelectPopup>
+                      </Select>
+                      {candidates.length > MIN_RACE_CANDIDATES ? (
+                        <Button
+                          type="button"
+                          size="icon-xs"
+                          variant="ghost"
+                          aria-label={gt`Remove contender ${{ number: index + 1 }}`}
+                          onClick={() =>
+                            setCandidates((current) =>
+                              current.filter((entry) => entry.id !== candidate.id),
+                            )
+                          }
+                        >
+                          <Trash2Icon className="size-3.5" aria-hidden="true" />
+                        </Button>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      </DialogPanel>
+
+      <DialogFooter>
+        <DialogClose render={<Button type="button" variant="outline" />}>
+          <T>Cancel</T>
+        </DialogClose>
+        <DialogAction type="submit" disabled={!canSubmit}>
+          {isLaunching ? <Spinner size="sm" aria-hidden="true" /> : <FlagIcon aria-hidden="true" />}
+          <span>{isLaunching ? <T>Running race…</T> : <T>Start Model Race</T>}</span>
+        </DialogAction>
+      </DialogFooter>
+    </form>
   );
 }

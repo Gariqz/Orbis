@@ -27,10 +27,13 @@ import {
   FolderGit2Icon,
   FolderTreeIcon,
   ImageIcon,
+  LayersIcon,
   PilcrowIcon,
   Rows3Icon,
+  SendHorizontalIcon,
   SlidersHorizontalIcon,
   TextWrapIcon,
+  Trash2Icon,
   ChevronRightIcon,
   ChevronsDownUpIcon,
   ChevronsUpDownIcon,
@@ -69,6 +72,7 @@ import {
   prevUnviewedFile,
   type DiffFileRisk,
 } from "@t3tools/shared/diffReviewTriage";
+import { formatReviewCommentFence, type ReviewCommentContext } from "../reviewCommentContext";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { isEditableFocused } from "../lib/editableFocus";
 import { workspaceRelativeFilePath } from "@t3tools/shared/path";
@@ -183,6 +187,81 @@ const DIFF_FILE_TREE_STORAGE_KEY = "t3code.diffFileTreeOpen";
 const EMPTY_COLLAPSED_DIFF_FILE_KEYS: ReadonlySet<string> = new Set();
 const EMPTY_SCOPED_PROJECT_REFS: ReadonlyArray<ScopedProjectRef> = [];
 const EMPTY_AUDIT_MESSAGES: ReadonlyArray<AuditConversationMessage> = [];
+const EMPTY_REVIEW_COMMENTS: ReadonlyArray<ReviewCommentContext> = [];
+
+type DiffFileRole = "contracts" | "implementation" | "tests" | "other";
+
+const DIFF_FILE_ROLE_ORDER: ReadonlyArray<DiffFileRole> = [
+  "contracts",
+  "implementation",
+  "tests",
+  "other",
+];
+
+const CONTRACTS_TYPES_PATH_PATTERN =
+  /(^|\/)(contracts?|schemas?|types?|interfaces?|proto|graphql|openapi)(\/|$)/i;
+const CONTRACTS_TYPES_FILE_PATTERN =
+  /(\.d\.[cm]?ts$|^(?:types?|schemas?|contracts?|interfaces?|models?)\.[cm]?[jt]sx?$|\.(?:proto|graphql|gql|avsc)$)/i;
+const CONFIG_FILENAME_PATTERN =
+  /(?:^|\/)(?:vite|vitest|playwright|tailwind|postcss|eslint|prettier|oxlint|oxfmt|tsup|rollup|webpack|babel|jest|drizzle|prisma)\.config\.[^/]+$/i;
+const IMPLEMENTATION_EXT_PATTERN =
+  /\.(?:[cm]?[jt]sx?|py|rb|go|rs|java|kt|kts|swift|c|cc|cpp|cxx|h|hpp|cs|php|scala|clj|ex|exs|erl|hs|lua|pl|r|sh|bash|zsh|fish|ps1|sql|vue|svelte|astro|css|scss|sass|less|html)$/i;
+
+function classifyDiffFileRole(filePath: string): DiffFileRole {
+  const normalized = filePath.trim().replaceAll("\\", "/");
+  const basename = normalized.split("/").at(-1) ?? normalized;
+  if (isTestChangedFile(normalized)) {
+    return "tests";
+  }
+  if (
+    CONTRACTS_TYPES_PATH_PATTERN.test(normalized) ||
+    CONTRACTS_TYPES_FILE_PATTERN.test(basename)
+  ) {
+    return "contracts";
+  }
+  if (IMPLEMENTATION_EXT_PATTERN.test(basename) && !CONFIG_FILENAME_PATTERN.test(normalized)) {
+    return "implementation";
+  }
+  return "other";
+}
+
+function diffFileRoleLabel(role: DiffFileRole, gt: ReturnType<typeof useGT>): string {
+  switch (role) {
+    case "contracts":
+      return gt({ context: "diff file role group" })`Contracts / Types`;
+    case "implementation":
+      return gt({ context: "diff file role group" })`Implementation`;
+    case "tests":
+      return gt({ context: "diff file role group" })`Tests`;
+    case "other":
+      return gt({ context: "diff file role group" })`Other`;
+  }
+}
+
+function sortEntriesByRole<T>(
+  entries: ReadonlyArray<T>,
+  getPath: (entry: T) => string,
+): ReadonlyArray<T> {
+  const buckets = new Map<DiffFileRole, T[]>(DIFF_FILE_ROLE_ORDER.map((role) => [role, []]));
+  for (const entry of entries) {
+    const role = classifyDiffFileRole(getPath(entry));
+    buckets.get(role)?.push(entry);
+  }
+  return DIFF_FILE_ROLE_ORDER.flatMap((role) => buckets.get(role) ?? []);
+}
+
+function formatCombinedReviewCommentsPrompt(comments: ReadonlyArray<ReviewCommentContext>): string {
+  return comments
+    .map((comment, index) => {
+      const header = `${index + 1}. \`${comment.filePath}\` (${comment.rangeLabel}):`;
+      const trimmedDiff = comment.diff.trim();
+      if (trimmedDiff.length === 0) {
+        return `${header}\n${comment.text}`;
+      }
+      return `${header}\n${comment.text}\n\n${formatReviewCommentFence(comment.fenceLanguage ?? "diff", trimmedDiff)}`;
+    })
+    .join("\n\n---\n\n");
+}
 
 function riskBadgeVariant(risk: DiffFileRisk): "error" | "warning" | "secondary" {
   switch (risk) {
@@ -267,6 +346,7 @@ function DiffFileHeaderSuffix({
   truncated,
   onRetry,
   risk,
+  roleLabel,
   viewed,
   onToggleViewed,
 }: {
@@ -277,12 +357,18 @@ function DiffFileHeaderSuffix({
   truncated: boolean;
   onRetry: (path: string) => void;
   risk?: DiffFileRisk | undefined;
+  roleLabel?: string | undefined;
   viewed?: boolean | undefined;
   onToggleViewed?: ((path: string) => void) | undefined;
 }) {
   const gt = useGT();
   return (
     <>
+      {roleLabel !== undefined ? (
+        <Badge size="sm" variant="outline">
+          {roleLabel}
+        </Badge>
+      ) : null}
       {risk !== undefined ? (
         <Badge size="sm" variant={riskBadgeVariant(risk)}>
           {riskBadgeLabel(risk, gt)}
@@ -360,11 +446,22 @@ export default function DiffPanel({
     Schema.Boolean,
   );
   const [hideTestFiles, setHideTestFiles] = useHideTestFiles();
+  const [groupByRole, setGroupByRole] = useState(false);
   const [baseRefQuery, setBaseRefQuery] = useState("");
   // The open commit menu keeps the list it opened with, so rows do not move under the pointer.
   const [openCommitMenu, setOpenCommitMenu] = useState<ReviewBranchCommitsResult | null>(null);
   const [activeReviewFilePath, setActiveReviewFilePath] = useState<string | null>(null);
   const [visualProofOpen, setVisualProofOpen] = useState(true);
+  const reviewComments = useComposerDraftStore(
+    (store) => store.getComposerDraft(composerDraftTarget)?.reviewComments ?? EMPTY_REVIEW_COMMENTS,
+  );
+  const setReviewComments = useComposerDraftStore((store) => store.setReviewComments);
+  const queuedDiffComments = reviewComments.filter(
+    (comment) =>
+      (comment.fenceLanguage ?? "diff") === "diff" &&
+      !comment.sectionId.startsWith("file:") &&
+      comment.pullRequest === undefined,
+  );
 
   const routeThreadRef = useThreadRouteRef();
   const navigate = useNavigate();
@@ -923,7 +1020,29 @@ export default function DiffPanel({
     const path = resolveFileDiffPath(file);
     return !hideTestFiles || path === selectedFilePath || !isTestChangedFile(path);
   };
-  const shownFileEntries = renderableFileEntries.filter(({ fileDiff }) => isFileShown(fileDiff));
+  const baseShownFileEntries = renderableFileEntries.filter(({ fileDiff }) =>
+    isFileShown(fileDiff),
+  );
+  const shownFileEntries = groupByRole
+    ? sortEntriesByRole(baseShownFileEntries, ({ fileDiff }) => resolveFileDiffPath(fileDiff))
+    : baseShownFileEntries;
+  const roleGroups = groupByRole
+    ? DIFF_FILE_ROLE_ORDER.flatMap((role) => {
+        const matches = shownFileEntries.filter(
+          ({ fileDiff }) => classifyDiffFileRole(resolveFileDiffPath(fileDiff)) === role,
+        );
+        const first = matches[0];
+        return first
+          ? [
+              {
+                role,
+                count: matches.length,
+                firstPath: resolveFileDiffPath(first.fileDiff),
+              },
+            ]
+          : [];
+      })
+    : [];
   const shownFileKeys = shownFileEntries.map((file) => file.fileKey);
   const auditFilePaths = Array.from(
     new Set(
@@ -1343,6 +1462,7 @@ export default function DiffPanel({
     (wordWrap ? 1 : 0) +
     (diffIgnoreWhitespace ? 1 : 0) +
     (testFileCount > 0 && hideTestFiles ? 1 : 0) +
+    (groupByRole ? 1 : 0) +
     (diffFileKeys.length > 0 && allDiffFilesCollapsed ? 1 : 0);
   const headerRow = (
     <>
@@ -1966,6 +2086,23 @@ export default function DiffPanel({
                 </span>
               </DropdownMenuCheckboxItem>
             )}
+            <DropdownMenuCheckboxItem
+              variant="switch"
+              checked={groupByRole}
+              title={
+                groupByRole
+                  ? gt`Show files in default order`
+                  : gt`Group files by role (Contracts, Implementation, Tests, Other)`
+              }
+              onCheckedChange={(checked) => setGroupByRole(Boolean(checked))}
+            >
+              <span className="inline-flex items-center gap-2">
+                <LayersIcon className="size-3.5 text-muted-foreground" aria-hidden />
+                <span>
+                  <T>Group by role</T>
+                </span>
+              </span>
+            </DropdownMenuCheckboxItem>
             {diffFileKeys.length > 0 && (
               <>
                 <DropdownMenuSeparator />
@@ -2092,6 +2229,18 @@ export default function DiffPanel({
                     <span className="hidden text-3xs text-muted-foreground/70 sm:inline">
                       J/K · V
                     </span>
+                    <Toggle
+                      size="xs"
+                      variant="outline"
+                      pressed={groupByRole}
+                      onPressedChange={(pressed) => setGroupByRole(Boolean(pressed))}
+                      aria-label={gt`Group by role`}
+                    >
+                      <LayersIcon className="size-3" />
+                      <span>
+                        <T>Group by role</T>
+                      </span>
+                    </Toggle>
                   </>
                 ) : null}
                 {siblingQueueThreads.length > 0 ? (
@@ -2125,6 +2274,27 @@ export default function DiffPanel({
                     </Button>
                   </div>
                 ) : null}
+              </div>
+            )}
+            {groupByRole && roleGroups.length > 0 && (
+              <div
+                data-diff-role-groups
+                className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border/60 bg-muted/15 px-3 py-1 text-xs"
+              >
+                {roleGroups.map((group) => (
+                  <Button
+                    key={group.role}
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => revealDiffFile(group.firstPath)}
+                  >
+                    <span>{diffFileRoleLabel(group.role, gt)}</span>
+                    <Badge size="sm" variant="secondary">
+                      {group.count}
+                    </Badge>
+                  </Button>
+                ))}
               </div>
             )}
             {imageArtifactEntries.length > 0 && activeThread && activeCwd ? (
@@ -2373,6 +2543,11 @@ export default function DiffPanel({
                           truncated={state?.truncated ?? false}
                           onRetry={retry}
                           risk={triage?.risk}
+                          roleLabel={
+                            groupByRole
+                              ? diffFileRoleLabel(classifyDiffFileRole(path), gt)
+                              : undefined
+                          }
                           viewed={viewedFileSet.has(path)}
                           onToggleViewed={toggleFileViewed}
                         />
@@ -2461,6 +2636,79 @@ export default function DiffPanel({
                   >
                     {renderablePatch?.kind === "raw" ? renderablePatch.text : null}
                   </pre>
+                </div>
+              </div>
+            )}
+            {queuedDiffComments.length > 0 && (
+              <div
+                data-diff-review-send-bar
+                className="sticky bottom-0 z-10 flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border/70 bg-background/95 px-3 py-2 text-xs backdrop-blur-xs"
+              >
+                <div className="flex items-center gap-2 text-muted-foreground">
+                  <Badge size="sm" variant="info">
+                    {queuedDiffComments.length}
+                  </Badge>
+                  <span>
+                    {gt`${plural(
+                      { count: queuedDiffComments.length },
+                      {
+                        one: part`${{ count: queuedDiffComments.length }} queued review comment`,
+                        other: part`${{ count: queuedDiffComments.length }} queued review comments`,
+                      },
+                    )}`}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost-muted"
+                    onClick={() => {
+                      const queuedIds = new Set(queuedDiffComments.map((comment) => comment.id));
+                      setReviewComments(
+                        composerDraftTarget,
+                        reviewComments.filter((comment) => !queuedIds.has(comment.id)),
+                      );
+                    }}
+                  >
+                    <Trash2Icon className="size-3" />
+                    <T>Clear</T>
+                  </Button>
+                  <Button
+                    type="button"
+                    size="xs"
+                    onClick={() => {
+                      const combinedPrompt = formatCombinedReviewCommentsPrompt(queuedDiffComments);
+                      const queuedIds = new Set(queuedDiffComments.map((comment) => comment.id));
+                      const remainingComments = reviewComments.filter(
+                        (comment) => !queuedIds.has(comment.id),
+                      );
+                      if (onSendPrompt) {
+                        onSendPrompt(combinedPrompt);
+                      } else {
+                        const existingPrompt =
+                          useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)
+                            ?.prompt ?? "";
+                        const nextPrompt =
+                          existingPrompt.trim().length > 0
+                            ? `${existingPrompt.trimEnd()}\n\n${combinedPrompt}`
+                            : combinedPrompt;
+                        useComposerDraftStore.getState().setPrompt(composerDraftTarget, nextPrompt);
+                      }
+                      setReviewComments(composerDraftTarget, remainingComments);
+                    }}
+                  >
+                    <SendHorizontalIcon className="size-3" />
+                    <span>
+                      {gt`${plural(
+                        { count: queuedDiffComments.length },
+                        {
+                          one: part`Send ${{ count: queuedDiffComments.length }} review comment to agent`,
+                          other: part`Send ${{ count: queuedDiffComments.length }} review comments to agent`,
+                        },
+                      )}`}
+                    </span>
+                  </Button>
                 </div>
               </div>
             )}

@@ -66,6 +66,8 @@ import {
   flowStatusBadgeVariant,
 } from "./AutomationFlowRunInspector";
 
+const ACTIVE_RUN_POLL_INTERVAL_MS = 3_000;
+
 function extractFailureMessage(failure: unknown, fallback: string): string {
   if (failure instanceof Error) {
     return thrownErrorMessage(failure, standaloneMessages) ?? failure.message;
@@ -281,6 +283,44 @@ function AutomationFlowStudioContent({ environmentId }: { readonly environmentId
       cancelled = true;
     };
   }, [canListFlows, canListRuns, environmentId, fetchFlows, fetchRuns, gt]);
+
+  const hasRunningRun = canListRuns && runs.some((run) => run.status === "running");
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Polls active automation runs every 3 s via an external interval timer only while at least one run is in the running state.
+  useEffect(() => {
+    if (!hasRunningRun) return;
+    let cancelled = false;
+    let inFlight = false;
+
+    const pollActiveRuns = async () => {
+      if (cancelled || inFlight) return;
+      inFlight = true;
+      const runsResult = await fetchRuns({ environmentId, input: { limit: 40 } });
+      if (cancelled) return;
+      if (runsResult._tag === "Success") {
+        setRuns(runsResult.value.runs);
+        setStepRunsByRunId(runsResult.value.stepRunsByRunId);
+      }
+      if (canListFlows) {
+        const flowsResult = await fetchFlows({ environmentId, input: {} });
+        if (cancelled) return;
+        if (flowsResult._tag === "Success") {
+          setFlows(flowsResult.value.flows);
+        }
+      }
+    };
+
+    const intervalId = window.setInterval(() => {
+      void pollActiveRuns().finally(() => {
+        inFlight = false;
+      });
+    }, ACTIVE_RUN_POLL_INTERVAL_MS);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+    };
+  }, [canListFlows, environmentId, fetchFlows, fetchRuns, hasRunningRun]);
 
   const openEditorWithDraft = (draft: AutomationFlowEditorDraft) => {
     setEditorError(null);

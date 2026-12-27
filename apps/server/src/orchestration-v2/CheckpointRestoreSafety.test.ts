@@ -17,7 +17,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
-import { isCheckpointRestoreIsolated } from "./CheckpointRestoreSafety.ts";
+import { canRestoreScopedFiles, isCheckpointRestoreIsolated } from "./CheckpointRestoreSafety.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { CheckpointServiceV2 } from "./CheckpointService.ts";
 import { EventSinkV2 } from "./EventSink.ts";
@@ -454,3 +454,61 @@ it.effect.each([
     assert.equal(result, isolated);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it("allows scoped file restore when target files are disjoint from other active thread files", () => {
+  const result = canRestoreScopedFiles(
+    ["./src/a.ts", "src\\nested\\b.ts", "  ./src/a.ts  "],
+    ["src/other.ts", "./docs/readme.md"],
+  );
+  assert.deepEqual(result, {
+    allowed: true,
+    overlappingFiles: [],
+  });
+});
+
+it("allows scoped file restore when otherActiveThreadFiles is empty", () => {
+  const result = canRestoreScopedFiles(["src/index.ts"], []);
+  assert.deepEqual(result, {
+    allowed: true,
+    overlappingFiles: [],
+  });
+});
+
+it("rejects scoped file restore when targetFiles is empty", () => {
+  const result = canRestoreScopedFiles([], ["src/a.ts"]);
+  assert.equal(result.allowed, false);
+  if (!result.allowed) {
+    assert.include(result.reason, "No target files");
+    assert.deepEqual(result.overlappingFiles, []);
+  }
+});
+
+it.each([
+  "/etc/passwd",
+  "././../secret.ts",
+  "src/../../secret.ts",
+  "C:\\repo\\file.ts",
+  "   ",
+  ".",
+  "./",
+])("rejects invalid or unsafe scoped restore path %s", (unsafePath) => {
+  const result = canRestoreScopedFiles(["src/ok.ts", unsafePath], []);
+  assert.equal(result.allowed, false);
+  if (!result.allowed) {
+    assert.isAbove(result.reason.length, 0);
+    assert.deepEqual(result.overlappingFiles, []);
+  }
+});
+
+it("rejects scoped file restore when normalized paths overlap other active thread files", () => {
+  const result = canRestoreScopedFiles(
+    ["./src/shared.ts", "src\\only-ours.ts", "src/./shared.ts", "packages/core/index.ts"],
+    ["src\\shared.ts", "./packages//core/index.ts", "unrelated.ts"],
+  );
+  assert.equal(result.allowed, false);
+  if (!result.allowed) {
+    assert.include(result.reason, "src/shared.ts");
+    assert.include(result.reason, "packages/core/index.ts");
+    assert.deepEqual(result.overlappingFiles, ["src/shared.ts", "packages/core/index.ts"]);
+  }
+});

@@ -1272,62 +1272,56 @@ const make = Effect.fn("SelfImprovingMemoryService.make")(function* (
     );
 
     const vaultRoot = yield* checkVaultDirectory(settings.projectMemory.obsidianVaultPath);
-    if (vaultRoot === null) {
-      return {
-        vaultAvailable: false,
-        snippets: [],
-        formattedContext: "",
-      };
-    }
-
-    const nowMs = yield* Clock.currentTimeMillis;
     const maxChars =
       decoded.maxChars ??
       settings.projectMemory.maxRetrievedChars ??
       DEFAULT_PROJECT_MEMORY_MAX_RETRIEVED_CHARS;
 
     let snippets: ReadonlyArray<MemorySnippet> = [];
-    let usedSqlite = false;
+    if (vaultRoot !== null) {
+      const nowMs = yield* Clock.currentTimeMillis;
+      let usedSqlite = false;
 
-    if (Option.isSome(maybeSql)) {
-      const tables = yield* inspectSqliteMemoryTables(maybeSql.value);
-      if (tables.hasChunks) {
-        usedSqlite = true;
-        snippets = yield* retrieveViaSqlite(maybeSql.value, {
-          vaultRoot,
+      if (Option.isSome(maybeSql)) {
+        const tables = yield* inspectSqliteMemoryTables(maybeSql.value);
+        if (tables.hasChunks) {
+          usedSqlite = true;
+          snippets = yield* retrieveViaSqlite(maybeSql.value, {
+            vaultRoot,
+            query: decoded.query,
+            projectName: decoded.projectName,
+            maxChars,
+            nowMs,
+            hasFts: tables.hasFts,
+          }).pipe(
+            Effect.mapError((error) =>
+              toMemoryServiceError("Failed to query indexed Obsidian memory.", error),
+            ),
+          );
+        }
+      }
+
+      if (!usedSqlite) {
+        const chunks = yield* scanVaultChunksInMemory(vaultRoot);
+        snippets = scoreAndSelectMemorySnippets(chunks, {
           query: decoded.query,
           projectName: decoded.projectName,
           maxChars,
           nowMs,
-          hasFts: tables.hasFts,
-        }).pipe(
-          Effect.mapError((error) =>
-            toMemoryServiceError("Failed to query indexed Obsidian memory.", error),
-          ),
-        );
-      }
-    }
-
-    if (!usedSqlite) {
-      const chunks = yield* scanVaultChunksInMemory(vaultRoot);
-      snippets = scoreAndSelectMemorySnippets(chunks, {
-        query: decoded.query,
-        projectName: decoded.projectName,
-        maxChars,
-        nowMs,
-      });
-      const recalledAtIso = DateTime.formatIso(DateTime.makeUnsafe(nowMs));
-      for (const snippet of snippets) {
-        const key = `${vaultRoot}\0${snippet.relativePath}\0${snippet.sectionTitle}`;
-        const prev = fallbackRecallStats.get(key);
-        fallbackRecallStats.set(key, {
-          recallCount: (prev?.recallCount ?? 0) + 1,
-          lastRecalledAt: recalledAtIso,
         });
+        const recalledAtIso = DateTime.formatIso(DateTime.makeUnsafe(nowMs));
+        for (const snippet of snippets) {
+          const key = `${vaultRoot}\0${snippet.relativePath}\0${snippet.sectionTitle}`;
+          const prev = fallbackRecallStats.get(key);
+          fallbackRecallStats.set(key, {
+            recallCount: (prev?.recallCount ?? 0) + 1,
+            lastRecalledAt: recalledAtIso,
+          });
+        }
       }
     }
 
-    let formattedContext = formatRetrievedMemoryContext(snippets);
+    let formattedContext = vaultRoot === null ? "" : formatRetrievedMemoryContext(snippets);
 
     if (Option.isSome(maybeSkillForge) && maxChars > formattedContext.length) {
       const [skillsBlock, styleHint] = yield* Effect.all([
@@ -1354,7 +1348,7 @@ const make = Effect.fn("SelfImprovingMemoryService.make")(function* (
     }
 
     return {
-      vaultAvailable: true,
+      vaultAvailable: vaultRoot !== null,
       snippets: [...snippets],
       formattedContext,
     };
@@ -1362,7 +1356,14 @@ const make = Effect.fn("SelfImprovingMemoryService.make")(function* (
 
   const augmentPromptForThread: SelfImprovingMemoryService["Service"]["augmentPromptForThread"] =
     Effect.fn("SelfImprovingMemoryService.augmentPromptForThread")(function* (input) {
-      if (input.text.trim().length === 0 || input.text.includes("<recalled_obsidian_memory>")) {
+      if (
+        input.text.trim().length === 0 ||
+        input.text.includes("<recalled_obsidian_memory>") ||
+        input.text.includes(
+          "Relevant Orbis skills (request full skill body only when applying one):",
+        ) ||
+        input.text.startsWith("User style profile:")
+      ) {
         return input.text;
       }
 
@@ -1372,11 +1373,7 @@ const make = Effect.fn("SelfImprovingMemoryService.make")(function* (
       }
 
       const pm = settings.projectMemory;
-      if (
-        !pm.enabled ||
-        pm.autoRetrieveContext === false ||
-        pm.obsidianVaultPath.trim().length === 0
-      ) {
+      if (!pm.enabled || pm.autoRetrieveContext === false) {
         return input.text;
       }
 
@@ -1390,11 +1387,7 @@ const make = Effect.fn("SelfImprovingMemoryService.make")(function* (
         Effect.orElseSucceed(() => Option.none<MemoryRetrieveResult>()),
       );
 
-      if (
-        Option.isNone(maybeResult) ||
-        !maybeResult.value.vaultAvailable ||
-        maybeResult.value.formattedContext.length === 0
-      ) {
+      if (Option.isNone(maybeResult) || maybeResult.value.formattedContext.trim().length === 0) {
         return input.text;
       }
 

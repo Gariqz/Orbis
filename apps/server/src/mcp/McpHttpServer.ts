@@ -106,6 +106,8 @@ import { WorktreeToolkit } from "./toolkits/worktree/tools.ts";
 import * as WorktreeMcpService from "./WorktreeMcpService.ts";
 import * as MemoryHandlers from "./toolkits/memory/handlers.ts";
 import { MemoryToolkit } from "./toolkits/memory/tools.ts";
+import * as OrbisHandlers from "./toolkits/orbis/handlers.ts";
+import { OrbisToolkit } from "./toolkits/orbis/tools.ts";
 import * as BacklogHandlers from "./toolkits/backlog/handlers.ts";
 import { BacklogToolkit } from "./toolkits/backlog/tools.ts";
 import * as RepoMapHandlers from "./toolkits/repoMap/handlers.ts";
@@ -1584,6 +1586,8 @@ export const layerProjectRegistration = toolkitRegistration(ProjectToolkit, Proj
 
 const layerMemoryToolkit = toolkitRegistration(MemoryToolkit, MemoryHandlers.layer);
 
+export const layerOrbisToolkit = toolkitRegistration(OrbisToolkit, OrbisHandlers.layer);
+
 const layerBacklogToolkit = toolkitRegistration(BacklogToolkit, BacklogHandlers.layer);
 
 const layerRepoMapToolkit = toolkitRegistration(RepoMapToolkit, RepoMapHandlers.layer);
@@ -1684,6 +1688,7 @@ export const layerTools = Layer.mergeAll(
   layerHtmlToolkit,
   layerMessageToolkit,
   layerMemoryToolkit,
+  layerOrbisToolkit,
   layerBacklogToolkit,
   layerRepoMapToolkit,
   layerMediaToolkit,

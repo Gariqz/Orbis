@@ -1,5 +1,14 @@
 import { buildProjectMemoryInjectionPrefix } from "@t3tools/shared/projectMemory";
-import { selectTurnModelPolicy } from "@t3tools/shared/modelPolicyRouter";
+import {
+  selectTurnModelPolicy,
+  type TurnModelPolicyDecision,
+} from "@t3tools/shared/modelPolicyRouter";
+import {
+  findConfiguredAgentRole,
+  normalizeAgentRoleId,
+  parseSubagentRoleBadge,
+} from "@t3tools/shared/agentRoles";
+import { evaluateCostBudget } from "@t3tools/shared/costBudgets";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { buildBuildAutoVerifySuffix } from "@t3tools/shared/verificationGates";
 import { WORKSPACE_MISSING_ERROR_CODE } from "@t3tools/contracts";
@@ -30,9 +39,11 @@ import {
   RunAttemptId,
   NodeId,
   ThreadId,
+  UsageDay,
 } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -66,6 +77,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as UsageService from "../usage/UsageService.ts";
 import * as SelfImprovingMemoryService from "../workspace/SelfImprovingMemoryService.ts";
 import {
   makeRestoreMissingWorktree,
@@ -439,6 +451,85 @@ function effortOptionIdForDriver(driver: string): string {
   }
 }
 
+const BUDGET_USAGE_CACHE_TTL_MS = 30_000;
+const ASSIGNED_ROLE_PATTERN = /\[Assigned Role:[^\]\n]*@([a-z0-9_-]+)\]/iu;
+
+function extractEffortOption(
+  modelSelection: ModelSelection | undefined,
+): "low" | "medium" | "high" | "xhigh" | undefined {
+  for (const option of modelSelection?.options ?? []) {
+    if (!EFFORT_OPTION_IDS.has(option.id) || typeof option.value !== "string") {
+      continue;
+    }
+    const normalized = option.value.trim().toLowerCase();
+    if (
+      normalized === "low" ||
+      normalized === "medium" ||
+      normalized === "high" ||
+      normalized === "xhigh"
+    ) {
+      return normalized;
+    }
+  }
+  return undefined;
+}
+
+function resolveThreadRoleId(input: {
+  readonly title: string | undefined;
+  readonly text: string | undefined;
+  readonly settings: ServerSettingsValue | null;
+}): string | undefined {
+  const promptMatch = input.text ? ASSIGNED_ROLE_PATTERN.exec(input.text) : null;
+  if (promptMatch?.[1]) {
+    return promptMatch[1].toLowerCase();
+  }
+  const roles = input.settings?.agentRoles ?? [];
+  const parsed = parseSubagentRoleBadge(input.title, roles);
+  if (parsed.badge === null) {
+    return undefined;
+  }
+  const configured = findConfiguredAgentRole(roles, parsed.badge.roleName);
+  if (configured !== undefined) {
+    return configured.id;
+  }
+  const normalized = normalizeAgentRoleId(parsed.badge.roleName);
+  return normalized.length > 0 ? normalized : undefined;
+}
+
+function resolveLocalMonthWindow(nowMs: number): {
+  readonly timeZone: string;
+  readonly monthKey: string;
+  readonly sinceDay: UsageDay;
+  readonly untilDay: UsageDay;
+} {
+  let timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  let format: Intl.DateTimeFormat;
+  try {
+    format = new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    });
+  } catch {
+    timeZone = "UTC";
+    format = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "UTC",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    });
+  }
+  const untilDay = format.format(nowMs);
+  const monthKey = untilDay.slice(0, 7);
+  return {
+    timeZone,
+    monthKey,
+    sinceDay: UsageDay.make(`${monthKey}-01`),
+    untilDay: UsageDay.make(untilDay),
+  };
+}
+
 function resolveTurnModelSelection(input: {
   readonly driver: string;
   readonly modelSelection: ModelSelection;
@@ -450,9 +541,15 @@ function resolveTurnModelSelection(input: {
   >;
   readonly settings: ServerSettingsValue | null;
   readonly isDelegatedSubtask: boolean;
-}): ModelSelection {
+  readonly budgetUsagePercent?: number | null | undefined;
+  readonly currentEffort?: "low" | "medium" | "high" | "xhigh" | undefined;
+  readonly roleId?: string | undefined;
+}): {
+  readonly modelSelection: ModelSelection;
+  readonly decision: TurnModelPolicyDecision | null;
+} {
   if (hasExplicitEffortOverride(input.modelSelection)) {
-    return input.modelSelection;
+    return { modelSelection: input.modelSelection, decision: null };
   }
   const isVerificationFollowUp = input.message.id.startsWith("verification-loop:");
   const retryMatch = /:retry-(\d+)$/u.exec(input.message.id);
@@ -466,9 +563,14 @@ function resolveTurnModelSelection(input: {
     attachmentCount: input.message.attachments.length,
     hasStackTrace: STACK_TRACE_PATTERN.test(input.message.text),
     impactedFileCount: (input.message.context?.records ?? []).length,
+    ...(input.budgetUsagePercent === undefined
+      ? {}
+      : { budgetUsagePercent: input.budgetUsagePercent }),
     ...(input.settings === null
       ? {}
       : { warningThresholdPercent: input.settings.costBudget.warningThresholdPercent }),
+    ...(input.currentEffort === undefined ? {} : { currentEffort: input.currentEffort }),
+    ...(input.roleId === undefined ? {} : { roleId: input.roleId }),
     isDelegatedSubtask: input.isDelegatedSubtask,
   });
   const effortId = effortOptionIdForDriver(input.driver);
@@ -476,8 +578,11 @@ function resolveTurnModelSelection(input: {
     (option) => !(option.id === effortId && option.value === "t3:default"),
   );
   return {
-    ...input.modelSelection,
-    options: [...preservedOptions, { id: effortId, value: decision.effort }],
+    modelSelection: {
+      ...input.modelSelection,
+      options: [...preservedOptions, { id: effortId, value: decision.effort }],
+    },
+    decision,
   };
 }
 
@@ -740,6 +845,52 @@ export const makeLayer = (options?: {
         CredentialProxyService.CredentialProxyService,
       );
       const maybeSecretResolver = yield* Effect.serviceOption(SecretResolver.SecretResolver);
+      const maybeUsageService = yield* Effect.serviceOption(UsageService.UsageService);
+      let cachedMonthlySpend: {
+        readonly monthKey: string;
+        readonly spentUsd: number;
+        readonly cachedAtMs: number;
+      } | null = null;
+
+      const resolveLiveBudgetUsagePercent = Effect.fnUntraced(function* (
+        settings: ServerSettingsValue | null,
+      ): Effect.fn.Return<number | null> {
+        if (
+          Option.isNone(maybeUsageService) ||
+          settings === null ||
+          !settings.costBudget.enabled ||
+          (settings.costBudget.monthlyHardLimitUsd === null &&
+            settings.costBudget.monthlySoftLimitUsd === null)
+        ) {
+          return null;
+        }
+        const nowMs = yield* Clock.currentTimeMillis;
+        const { timeZone, monthKey, sinceDay, untilDay } = resolveLocalMonthWindow(nowMs);
+        let spentUsd: number;
+        if (
+          cachedMonthlySpend !== null &&
+          cachedMonthlySpend.monthKey === monthKey &&
+          nowMs - cachedMonthlySpend.cachedAtMs >= 0 &&
+          nowMs - cachedMonthlySpend.cachedAtMs < BUDGET_USAGE_CACHE_TTL_MS
+        ) {
+          spentUsd = cachedMonthlySpend.spentUsd;
+        } else {
+          const summary = yield* maybeUsageService.value
+            .readSummary({
+              timeZone,
+              sinceDay,
+              untilDay,
+              provisional: true,
+            })
+            .pipe(Effect.orElseSucceed(() => null));
+          if (summary === null) {
+            return null;
+          }
+          spentUsd = summary.buckets.reduce((sum, bucket) => sum + bucket.costUsd, 0);
+          cachedMonthlySpend = { monthKey, spentUsd, cachedAtMs: nowMs };
+        }
+        return evaluateCostBudget({ spentUsd, config: settings.costBudget }).utilizationPercent;
+      });
 
       // Build draining callbacks outside startup scope so they cannot retain full thread history.
       const makeRunControls = (input: {
@@ -1769,20 +1920,48 @@ export const makeLayer = (options?: {
         const turnPromptText = slashCommand
           ? userText
           : appendTurnContextToTail(userText, ephemeralTurnContext);
-        const effectiveModelSelection =
-          !autoModelPolicy || slashCommand || isProviderCommand(providerMessage)
-            ? run.modelSelection
-            : resolveTurnModelSelection({
-                driver: session.driver,
-                modelSelection: run.modelSelection,
-                isWarmThread: providerThread.nativeThreadRef !== null || projection.hasConversation,
-                interactionMode: projection.thread.interactionMode,
-                message: providerMessage,
-                settings,
-                isDelegatedSubtask:
-                  projection.thread.lineage.relationshipToParent === "subagent" ||
-                  projection.thread.delegatedFrom !== undefined,
-              });
+        let effectiveModelSelection: ModelSelection = run.modelSelection;
+        if (autoModelPolicy && !slashCommand && !isProviderCommand(providerMessage)) {
+          const budgetUsagePercent = yield* resolveLiveBudgetUsagePercent(settings);
+          const currentEffort =
+            extractEffortOption(run.modelSelection) ??
+            extractEffortOption(projection.thread.modelSelection);
+          const roleId = resolveThreadRoleId({
+            title: projection.thread.title,
+            text: providerMessage.text,
+            settings,
+          });
+          const policyResolution = resolveTurnModelSelection({
+            driver: session.driver,
+            modelSelection: run.modelSelection,
+            isWarmThread: providerThread.nativeThreadRef !== null || projection.hasConversation,
+            interactionMode: projection.thread.interactionMode,
+            message: providerMessage,
+            settings,
+            isDelegatedSubtask:
+              projection.thread.lineage.relationshipToParent === "subagent" ||
+              projection.thread.delegatedFrom !== undefined,
+            budgetUsagePercent,
+            currentEffort,
+            roleId,
+          });
+          effectiveModelSelection = policyResolution.modelSelection;
+          if (policyResolution.decision !== null) {
+            const logFields = {
+              threadId: projection.thread.id,
+              runId: run.id,
+              effort: policyResolution.decision.effort,
+              modelTier: policyResolution.decision.modelTier,
+              softThrottled: policyResolution.decision.softThrottled,
+              reason: policyResolution.decision.reason,
+            };
+            if (policyResolution.decision.softThrottled) {
+              yield* Effect.logInfo("Turn model policy soft-throttled", logFields);
+            } else if (policyResolution.decision.effort !== currentEffort) {
+              yield* Effect.logDebug("Turn model policy adjusted effort", logFields);
+            }
+          }
+        }
         // The provider turn marks cancellation work delivered; restart continuations use their own text or resume natively.
         const noteContinuation = isRestartNoteContinuation(
           run,

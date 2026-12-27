@@ -16,6 +16,110 @@ import type * as ProjectStore from "./ProjectStore.ts";
 
 const UNFINISHED_RUN_STATUSES = new Set(["queued", "preparing", "starting", "running", "waiting"]);
 
+export type ScopedFileRestoreCheckResult =
+  | {
+      readonly allowed: true;
+      readonly overlappingFiles: ReadonlyArray<string>;
+    }
+  | {
+      readonly allowed: false;
+      readonly reason: string;
+      readonly overlappingFiles: ReadonlyArray<string>;
+    };
+
+function normalizeScopedRelativePath(
+  rawPath: string,
+): { readonly ok: true; readonly path: string } | { readonly ok: false; readonly reason: string } {
+  const trimmed = rawPath.trim();
+  if (trimmed.length === 0) {
+    return { ok: false, reason: "Scoped file restore path must not be empty." };
+  }
+  const forward = trimmed.replaceAll("\\", "/");
+  if (forward.startsWith("/") || /^[A-Za-z]:(?:\/|$)/u.test(forward)) {
+    return {
+      ok: false,
+      reason: `Scoped file restore does not allow absolute paths: ${rawPath}`,
+    };
+  }
+  let stripped = forward;
+  while (stripped.startsWith("./")) {
+    stripped = stripped.slice(2);
+  }
+  if (stripped.startsWith("/")) {
+    return {
+      ok: false,
+      reason: `Scoped file restore does not allow absolute paths: ${rawPath}`,
+    };
+  }
+  const rawSegments = stripped.split("/");
+  if (rawSegments.some((segment) => segment === "..")) {
+    return {
+      ok: false,
+      reason: `Scoped file restore does not allow parent traversal (".."): ${rawPath}`,
+    };
+  }
+  const clean = rawSegments.filter((segment) => segment.length > 0 && segment !== ".").join("/");
+  if (clean.length === 0) {
+    return { ok: false, reason: `Scoped file restore path resolves to empty: ${rawPath}` };
+  }
+  return { ok: true, path: clean };
+}
+
+/**
+ * Verify that restoring `targetFiles` will not overwrite files modified by other active threads.
+ */
+export function canRestoreScopedFiles(
+  targetFiles: ReadonlyArray<string>,
+  otherActiveThreadFiles: ReadonlyArray<string>,
+): ScopedFileRestoreCheckResult {
+  if (targetFiles.length === 0) {
+    return {
+      allowed: false,
+      reason: "No target files specified for scoped restore.",
+      overlappingFiles: [],
+    };
+  }
+
+  const normalizedTargets: Array<string> = [];
+  const seenTargets = new Set<string>();
+  for (const rawTarget of targetFiles) {
+    const parsed = normalizeScopedRelativePath(rawTarget);
+    if (!parsed.ok) {
+      return {
+        allowed: false,
+        reason: parsed.reason,
+        overlappingFiles: [],
+      };
+    }
+    if (!seenTargets.has(parsed.path)) {
+      seenTargets.add(parsed.path);
+      normalizedTargets.push(parsed.path);
+    }
+  }
+
+  const activeSet = new Set<string>();
+  for (const rawActive of otherActiveThreadFiles) {
+    const parsed = normalizeScopedRelativePath(rawActive);
+    if (parsed.ok) {
+      activeSet.add(parsed.path);
+    }
+  }
+
+  const overlappingFiles = normalizedTargets.filter((file) => activeSet.has(file));
+  if (overlappingFiles.length > 0) {
+    return {
+      allowed: false,
+      reason: `Scoped file restore overlaps ${overlappingFiles.length} active thread ${overlappingFiles.length === 1 ? "file" : "files"}: ${overlappingFiles.join(", ")}`,
+      overlappingFiles,
+    };
+  }
+
+  return {
+    allowed: true,
+    overlappingFiles: [],
+  };
+}
+
 export const SHARED_WORKSPACE_RESTORE_MESSAGE =
   "File restore requires an isolated worktree. This workspace may contain changes from another thread or a side chat. Rewind the conversation without restoring files instead, or delete side chats you no longer need.";
 

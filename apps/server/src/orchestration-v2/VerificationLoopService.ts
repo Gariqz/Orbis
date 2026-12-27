@@ -35,6 +35,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as RepoMapService from "../workspace/RepoMapService.ts";
 import * as VerificationRunner from "../workspace/VerificationRunner.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
+import * as HarnessPipelineService from "./HarnessPipelineService.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -48,6 +49,7 @@ const MAX_FOLLOW_UP_PROMPT_CHARS = 12_000;
 export interface VerificationPolicyHint {
   readonly enabled: boolean;
   readonly maxAutoFixRetries?: number | undefined;
+  readonly enableCrossModelReview?: boolean | undefined;
 }
 
 export interface VerificationCheckpointRefInfo {
@@ -116,6 +118,7 @@ export type VerificationLoopOutcome =
       readonly status: "passed";
       readonly missingRegressionTest?: boolean | undefined;
       readonly warning?: string | undefined;
+      readonly crossModelReview?: HarnessPipelineService.CrossModelReviewResult | undefined;
     }
   | {
       readonly status: "dispatched_fix";
@@ -168,6 +171,7 @@ export interface VerificationLoopTestOptions {
   readonly onExhausted?: VerificationLoopOnExhausted | undefined;
   readonly onRegressionTestWarning?: VerificationLoopOnRegressionTestWarning | undefined;
   readonly domainEvents?: Stream.Stream<OrchestrationV2DomainEvent> | undefined;
+  readonly enableCrossModelReview?: boolean | undefined;
 }
 
 export class VerificationLoopService extends Context.Service<
@@ -178,6 +182,7 @@ export class VerificationLoopService extends Context.Service<
       readonly threadId: ThreadId;
       readonly runId: RunId;
       readonly outcome?: "completed" | "failed" | "interrupted" | "cancelled";
+      readonly enableCrossModelReview?: boolean | undefined;
     }) => Effect.Effect<VerificationLoopOutcome>;
   }
 >()("t3/orchestration-v2/VerificationLoopService") {}
@@ -361,6 +366,10 @@ interface VerificationLoopDeps {
     input: VerificationRunner.TieredVerificationRunInput,
   ) => Effect.Effect<VerificationGateRunResult, VerificationRunnerError>;
   readonly repoMapOpt?: Option.Option<RepoMapService.RepoMapService["Service"]> | undefined;
+  readonly harnessPipelineOpt?:
+    | Option.Option<HarnessPipelineService.HarnessPipelineService["Service"]>
+    | undefined;
+  readonly enableCrossModelReview?: boolean | undefined;
   readonly dispatch: (
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
   ) => Effect.Effect<unknown, ThreadDispatchError>;
@@ -399,6 +408,7 @@ function createVerificationLoopService(
       readonly threadId: ThreadId;
       readonly runId: RunId;
       readonly outcome?: "completed" | "failed" | "interrupted" | "cancelled";
+      readonly enableCrossModelReview?: boolean | undefined;
     }): Effect.fn.Return<VerificationLoopOutcome> {
       if (processedRunIds.has(input.runId)) {
         return { status: "skipped", reason: "already_processed" };
@@ -485,21 +495,82 @@ function createVerificationLoopService(
       }
 
       const priorState = healingStateByThread.get(input.threadId);
+      const initialPassCheckpoint = ctx.checkpoint ?? null;
+      const crossModelReviewEnabled =
+        input.enableCrossModelReview ??
+        policy?.enableCrossModelReview ??
+        deps.enableCrossModelReview ??
+        false;
 
       if (gateOutcome.result.passed) {
         healingStateByThread.delete(input.threadId);
 
-        if (priorState?.initialGateFailed === true && deps.readChangedFiles !== undefined) {
-          const changedFiles = yield* deps
-            .readChangedFiles({
-              cwd,
-              ...(priorState.initialCheckpointRef === undefined
-                ? {}
-                : { baseRef: priorState.initialCheckpointRef }),
-            })
-            .pipe(Effect.catchCause(() => Effect.succeed(null)));
+        const changedFilesForPass =
+          deps.readChangedFiles !== undefined &&
+          (priorState?.initialGateFailed === true || crossModelReviewEnabled)
+            ? yield* deps
+                .readChangedFiles({
+                  cwd,
+                  ...(priorState?.initialCheckpointRef !== undefined
+                    ? { baseRef: priorState.initialCheckpointRef }
+                    : initialPassCheckpoint?.ref !== undefined
+                      ? { baseRef: initialPassCheckpoint.ref }
+                      : {}),
+                })
+                .pipe(Effect.catchCause(() => Effect.succeed(null)))
+            : null;
 
-          if (changedFiles !== null && !changedFiles.some(isTestFilePath)) {
+        let crossModelReview: HarnessPipelineService.CrossModelReviewResult | undefined;
+        if (
+          crossModelReviewEnabled &&
+          (changedFilesForPass === null || changedFilesForPass.length > 0)
+        ) {
+          const runtimeHarnessOpt = yield* Effect.serviceOption(
+            HarnessPipelineService.HarnessPipelineService,
+          );
+          const activeHarnessOpt = Option.isSome(runtimeHarnessOpt)
+            ? runtimeHarnessOpt
+            : (deps.harnessPipelineOpt ?? Option.none());
+          if (Option.isSome(activeHarnessOpt)) {
+            const baseRef = priorState?.initialCheckpointRef ?? initialPassCheckpoint?.ref;
+            const reviewOutcome = yield* activeHarnessOpt.value
+              .runCrossModelReview({
+                projectId: ctx.thread.projectId,
+                parentThreadId: input.threadId,
+                cwd,
+                ...(baseRef === undefined ? {} : { baseRef }),
+              })
+              .pipe(
+                Effect.map((result) => result),
+                Effect.catchCause((cause) =>
+                  Effect.logWarning(
+                    "orchestration-v2.verification-loop.cross-model-review-failed",
+                    {
+                      threadId: input.threadId,
+                      runId: input.runId,
+                      cause,
+                    },
+                  ).pipe(Effect.as(undefined)),
+                ),
+              );
+            if (reviewOutcome !== undefined) {
+              crossModelReview = reviewOutcome;
+              if (reviewOutcome.verdict === "reject") {
+                yield* Effect.logWarning(
+                  "orchestration-v2.verification-loop.cross-model-review-rejected",
+                  {
+                    threadId: input.threadId,
+                    runId: input.runId,
+                    findingsCount: reviewOutcome.findings.length,
+                  },
+                );
+              }
+            }
+          }
+        }
+
+        if (priorState?.initialGateFailed === true && changedFilesForPass !== null) {
+          if (!changedFilesForPass.some(isTestFilePath)) {
             const warning =
               "Bugfix verification recovered and passed, but no modified test file (*.test.* / *.spec.* / *_test.*) was detected in git diff.";
             yield* Effect.logWarning(
@@ -508,7 +579,7 @@ function createVerificationLoopService(
                 threadId: input.threadId,
                 projectId: ctx.thread.projectId,
                 runId: input.runId,
-                changedFiles,
+                changedFiles: changedFilesForPass,
               },
             );
             if (deps.onRegressionTestWarning !== undefined) {
@@ -517,7 +588,7 @@ function createVerificationLoopService(
                   threadId: input.threadId,
                   projectId: ctx.thread.projectId,
                   runId: input.runId,
-                  changedFiles,
+                  changedFiles: changedFilesForPass,
                   warning,
                 })
                 .pipe(
@@ -533,11 +604,15 @@ function createVerificationLoopService(
               status: "passed",
               missingRegressionTest: true,
               warning,
+              ...(crossModelReview === undefined ? {} : { crossModelReview }),
             };
           }
         }
 
-        return { status: "passed" };
+        return {
+          status: "passed",
+          ...(crossModelReview === undefined ? {} : { crossModelReview }),
+        };
       }
 
       const latestCtx = yield* deps.getThreadContext(input.threadId, input.runId);
@@ -870,6 +945,9 @@ function makeLayer(options?: { readonly onExhausted?: VerificationLoopOnExhauste
       );
       const spawnerOpt = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
       const repoMapOpt = yield* Effect.serviceOption(RepoMapService.RepoMapService);
+      const harnessPipelineOpt = yield* Effect.serviceOption(
+        HarnessPipelineService.HarnessPipelineService,
+      );
 
       const getThreadContext = Effect.fnUntraced(function* (threadId: ThreadId, runId: RunId) {
         const records = yield* projections
@@ -1016,6 +1094,7 @@ function makeLayer(options?: { readonly onExhausted?: VerificationLoopOnExhauste
         getThreadContext,
         runTieredVerification: (input) => verificationRunner.runTieredVerification(input),
         repoMapOpt,
+        harnessPipelineOpt,
         dispatch: (command) => threads.dispatch(command),
         rollbackToCheckpoint,
         readChangedFiles,
@@ -1036,9 +1115,13 @@ export function makeLayerForTest(options: VerificationLoopTestOptions) {
     Effect.gen(function* () {
       const milestoneHub = yield* MilestoneHub.MilestoneHub;
       const repoMapOpt = yield* Effect.serviceOption(RepoMapService.RepoMapService);
+      const harnessPipelineOpt = yield* Effect.serviceOption(
+        HarnessPipelineService.HarnessPipelineService,
+      );
       return createVerificationLoopService({
         milestoneHub,
         repoMapOpt,
+        harnessPipelineOpt,
         ...options,
       });
     }),

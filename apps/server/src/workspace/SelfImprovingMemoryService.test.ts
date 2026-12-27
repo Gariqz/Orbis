@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { MilestoneId, ProjectId, RunId, ThreadId, type MemoryProposal } from "@t3tools/contracts";
 import type { ProjectMemoryConfig } from "@t3tools/contracts/settings";
@@ -12,8 +13,10 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import Migration10001MemoryChunksFts from "../persistence/Migrations/10001_MemoryChunksFts.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SelfImprovingMemoryService from "./SelfImprovingMemoryService.ts";
+import * as SkillForgeService from "./SkillForgeService.ts";
 
 const makeTempVaultDir = Effect.fn("makeTempVaultDir")(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -1012,6 +1015,108 @@ describe("SelfImprovingMemoryService", () => {
           ).pipe(Effect.provide(layer));
 
           expect(res).toContain("vp test run");
+        }).pipe(Effect.provide(NodeServices.layer)),
+      ),
+  );
+
+  it.effect(
+    "retrieveContext and augmentPromptForThread still inject SkillForge skills and UserStyleProfile when obsidianVaultPath is empty",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const skillsDir = yield* fs.makeTempDirectoryScoped({ prefix: "orbis-no-vault-skills-" });
+
+          const makeSkillMemoryLayer = (projectMemory?: Partial<ProjectMemoryConfig>) => {
+            const baseLayer = Layer.mergeAll(
+              SqlitePersistence.layerMemory,
+              makeSettingsLayer({
+                obsidianVaultPath: "",
+                enabled: true,
+                autoRetrieveContext: true,
+                maxRetrievedChars: 2400,
+                ...projectMemory,
+              }),
+              MilestoneHub.layer,
+              NodeServices.layer,
+              NodeCrypto.layer,
+            );
+            const skillLayer = SkillForgeService.makeLayerForTest({ skillsDir }).pipe(
+              Layer.provideMerge(baseLayer),
+            );
+            return SelfImprovingMemoryService.makeLayerWithTranscriptReader(() =>
+              Effect.succeed({
+                projectName: "t3code",
+                messages: [],
+              }),
+            ).pipe(Layer.provideMerge(skillLayer));
+          };
+
+          const enabledLayer = makeSkillMemoryLayer();
+          const threadId = ThreadId.make("thread-skillforge-no-vault");
+
+          const outcome = yield* Effect.gen(function* () {
+            const skills = yield* SkillForgeService.SkillForgeService;
+            const memory = yield* SelfImprovingMemoryService.SelfImprovingMemoryService;
+
+            yield* skills.upsertSkill({
+              name: "SQLite WAL Check",
+              description: "Always verify SQLite WAL mode and Effect migrations.",
+              triggers: ["sqlite", "wal", "migration"],
+              bodyMarkdown: "1. Check WAL pragma.\n2. Run migration tests.",
+              scope: "global",
+            });
+            yield* skills.updateUserStyleProfile({
+              preferredLanguage: "Indonesian",
+              replyTone: "concise",
+              codingPreferences: ["Use Effect services"],
+            });
+
+            const retrieved = yield* memory.retrieveContext({
+              projectName: "t3code",
+              query: "How should we verify sqlite migration?",
+            });
+            const augmentedFirst = yield* memory.augmentPromptForThread({
+              threadId,
+              text: "How should we verify sqlite migration?",
+            });
+            const augmentedSecond = yield* memory.augmentPromptForThread({
+              threadId,
+              text: augmentedFirst,
+            });
+
+            return { retrieved, augmentedFirst, augmentedSecond };
+          }).pipe(Effect.provide(enabledLayer));
+
+          expect(outcome.retrieved.vaultAvailable).toBe(false);
+          expect(outcome.retrieved.snippets).toEqual([]);
+          expect(outcome.retrieved.formattedContext).toContain("sqlite-wal-check");
+          expect(outcome.retrieved.formattedContext).toContain("User style profile:");
+          expect(outcome.retrieved.formattedContext).toContain("language=Indonesian");
+
+          expect(outcome.augmentedFirst).toContain("sqlite-wal-check");
+          expect(outcome.augmentedFirst).toContain("User style profile:");
+          expect(outcome.augmentedFirst).toContain("How should we verify sqlite migration?");
+          expect(outcome.augmentedSecond).toBe(outcome.augmentedFirst);
+
+          // Disabled projectMemory / autoRetrieveContext still gates prompt augmentation.
+          const disabledLayer = makeSkillMemoryLayer({ autoRetrieveContext: false });
+          const disabledPrompt = yield* Effect.gen(function* () {
+            const skills = yield* SkillForgeService.SkillForgeService;
+            const memory = yield* SelfImprovingMemoryService.SelfImprovingMemoryService;
+            yield* skills.upsertSkill({
+              name: "SQLite WAL Check",
+              description: "Always verify SQLite WAL mode and Effect migrations.",
+              triggers: ["sqlite"],
+              bodyMarkdown: "1. Check WAL pragma.",
+            });
+            return yield* memory.augmentPromptForThread({
+              threadId,
+              text: "Check sqlite",
+            });
+          }).pipe(Effect.provide(disabledLayer));
+
+          expect(disabledPrompt).toBe("Check sqlite");
         }).pipe(Effect.provide(NodeServices.layer)),
       ),
   );

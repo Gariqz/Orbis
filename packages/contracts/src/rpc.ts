@@ -51,11 +51,16 @@ import {
   EnvironmentId,
   IsoDateTime,
   NonNegativeInt,
+  PositiveInt,
   ProjectId,
   ThreadId,
   TrimmedNonEmptyString,
   TurnItemId,
 } from "./baseSchemas.ts";
+import { HarnessRaceSummary, HarnessRunKind } from "./harnessExecution.ts";
+import { ModelSelection } from "./modelSelection.ts";
+import { RuntimeMode } from "./providerPolicy.ts";
+import { AcceptanceCriterionStatus, TaskContract, VerificationTier } from "./taskContract.ts";
 import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
 import { SecretReference } from "./secretReference.ts";
 import {
@@ -596,6 +601,7 @@ import {
   UsageTokenTotals,
 } from "./usage.ts";
 import {
+  AgentRoleConfig,
   StorageCleanupReport,
   DatabaseReclaimError,
   DatabaseStorageStatus,
@@ -1004,6 +1010,14 @@ export const WS_METHODS = {
   subscribeServerLifecycle: "subscribeServerLifecycle",
   subscribeAuthAccess: "subscribeAuthAccess",
   subscribeResourceTelemetry: "subscribeResourceTelemetry",
+
+  harnessRunPipeline: "harness.runPipeline",
+  harnessRunModelRace: "harness.runModelRace",
+  harnessPromoteWinner: "harness.promoteWinner",
+  harnessRunCrossModelReview: "harness.runCrossModelReview",
+  taskContractGet: "taskContract.get",
+  taskContractUpdateCriterion: "taskContract.updateCriterion",
+  repoMapImpactRadius: "repoMap.impactRadius",
 } as const;
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
@@ -3315,6 +3329,295 @@ const WsSubscribeResourceTelemetryRpc = Rpc.make(WS_METHODS.subscribeResourceTel
   stream: true,
 });
 
+export class HarnessRpcError extends Schema.TaggedError<HarnessRpcError>()("HarnessRpcError", {
+  message: Schema.String,
+}) {}
+
+export class TaskContractRpcError extends Schema.TaggedError<TaskContractRpcError>()(
+  "TaskContractRpcError",
+  {
+    message: Schema.String,
+  },
+) {}
+
+export class RepoMapRpcError extends Schema.TaggedError<RepoMapRpcError>()("RepoMapRpcError", {
+  message: Schema.String,
+}) {}
+
+export const HarnessAgentRolePipelineStage = Schema.Struct({
+  roles: Schema.Array(TrimmedNonEmptyString),
+  interactionMode: Schema.Literals(["plan", "default"]),
+  summary: Schema.String,
+});
+export type HarnessAgentRolePipelineStage = typeof HarnessAgentRolePipelineStage.Type;
+
+export const HarnessAgentRolePipeline = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  name: Schema.String,
+  description: Schema.String,
+  stages: Schema.Array(HarnessAgentRolePipelineStage),
+});
+export type HarnessAgentRolePipeline = typeof HarnessAgentRolePipeline.Type;
+
+export const HarnessDiffStatsSchema = Schema.Struct({
+  filesChanged: NonNegativeInt,
+  insertions: NonNegativeInt,
+  deletions: NonNegativeInt,
+});
+export type HarnessDiffStatsSchema = typeof HarnessDiffStatsSchema.Type;
+
+export const HarnessPipelineRoleDispatchResultSchema = Schema.Struct({
+  threadId: ThreadId,
+  roleId: Schema.String,
+  summary: Schema.String,
+  ok: Schema.Boolean,
+  error: Schema.optional(Schema.NullOr(Schema.String)),
+  branch: Schema.optional(Schema.NullOr(Schema.String)),
+  worktreePath: Schema.optional(Schema.NullOr(Schema.String)),
+  diffStats: Schema.optional(HarnessDiffStatsSchema),
+});
+export type HarnessPipelineRoleDispatchResultSchema =
+  typeof HarnessPipelineRoleDispatchResultSchema.Type;
+
+export const HarnessPipelineStageResultSchema = Schema.Struct({
+  stageIndex: NonNegativeInt,
+  interactionMode: Schema.Literals(["plan", "default"]),
+  roles: Schema.Array(Schema.String),
+  dispatches: Schema.Array(HarnessPipelineRoleDispatchResultSchema),
+  stageSummary: Schema.String,
+  verificationAfterStage: Schema.NullOr(VerificationGateRunResult),
+});
+export type HarnessPipelineStageResultSchema = typeof HarnessPipelineStageResultSchema.Type;
+
+export const HarnessRunPipelineInput = Schema.Struct({
+  projectId: ProjectId,
+  pipelineId: TrimmedNonEmptyString,
+  prompt: TrimmedNonEmptyString,
+  parentThreadId: Schema.optional(Schema.NullOr(ThreadId)),
+  cwd: Schema.optional(TrimmedNonEmptyString),
+  baseRef: Schema.optional(TrimmedNonEmptyString),
+  timeoutMs: Schema.optional(PositiveInt),
+  verificationGates: Schema.optional(Schema.Array(VerificationGateCommand)),
+  runVerificationBetweenBuildAndReview: Schema.optional(Schema.Boolean),
+  pipelines: Schema.optional(Schema.Array(HarnessAgentRolePipeline)),
+  roles: Schema.optional(Schema.Array(AgentRoleConfig)),
+});
+export type HarnessRunPipelineInput = typeof HarnessRunPipelineInput.Type;
+
+export const HarnessRunPipelineResult = Schema.Struct({
+  kind: HarnessRunKind,
+  pipelineId: Schema.String,
+  projectId: ProjectId,
+  parentThreadId: Schema.NullOr(ThreadId),
+  stages: Schema.Array(HarnessPipelineStageResultSchema),
+  verificationResult: Schema.NullOr(VerificationGateRunResult),
+  passed: Schema.Boolean,
+  finalSummary: Schema.String,
+});
+export type HarnessRunPipelineResult = typeof HarnessRunPipelineResult.Type;
+
+export const HarnessRaceCandidateInputSchema = Schema.Struct({
+  candidateId: Schema.optional(TrimmedNonEmptyString),
+  providerInstanceId: TrimmedNonEmptyString,
+  model: TrimmedNonEmptyString,
+  runtimeMode: Schema.optional(RuntimeMode),
+});
+export type HarnessRaceCandidateInputSchema = typeof HarnessRaceCandidateInputSchema.Type;
+
+export const HarnessRunModelRaceInput = Schema.Struct({
+  raceId: Schema.optional(TrimmedNonEmptyString),
+  projectId: ProjectId,
+  prompt: TrimmedNonEmptyString,
+  baseRef: Schema.optional(TrimmedNonEmptyString),
+  candidates: Schema.Array(HarnessRaceCandidateInputSchema).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(8),
+  ),
+  verificationGates: Schema.optional(Schema.Array(VerificationGateCommand)),
+  timeoutMs: Schema.optional(PositiveInt),
+});
+export type HarnessRunModelRaceInput = typeof HarnessRunModelRaceInput.Type;
+
+export const HarnessPromoteWinnerInput = Schema.Struct({
+  raceId: TrimmedNonEmptyString,
+  winnerThreadId: ThreadId,
+});
+export type HarnessPromoteWinnerInput = typeof HarnessPromoteWinnerInput.Type;
+
+export const HarnessPromoteWinnerResult = Schema.Struct({
+  raceId: Schema.String,
+  winnerThreadId: ThreadId,
+  branch: Schema.NullOr(Schema.String),
+  worktreePath: Schema.NullOr(Schema.String),
+  promoted: Schema.Boolean,
+});
+export type HarnessPromoteWinnerResult = typeof HarnessPromoteWinnerResult.Type;
+
+export const HarnessCrossModelReviewVerdict = Schema.Literals(["approve", "reject"]);
+export type HarnessCrossModelReviewVerdict = typeof HarnessCrossModelReviewVerdict.Type;
+
+export const HarnessCrossModelReviewSeverity = Schema.Literals([
+  "low",
+  "medium",
+  "high",
+  "critical",
+]);
+export type HarnessCrossModelReviewSeverity = typeof HarnessCrossModelReviewSeverity.Type;
+
+export const HarnessCrossModelReviewFinding = Schema.Struct({
+  file: Schema.String,
+  line: Schema.optional(PositiveInt),
+  severity: HarnessCrossModelReviewSeverity,
+  evidence: Schema.String,
+});
+export type HarnessCrossModelReviewFinding = typeof HarnessCrossModelReviewFinding.Type;
+
+export const HarnessRunCrossModelReviewInput = Schema.Struct({
+  projectId: ProjectId,
+  parentThreadId: Schema.optional(Schema.NullOr(ThreadId)),
+  worktreePath: Schema.optional(TrimmedNonEmptyString),
+  cwd: Schema.optional(TrimmedNonEmptyString),
+  baseRef: Schema.optional(TrimmedNonEmptyString),
+  diff: Schema.optional(Schema.String),
+  taskCriteria: Schema.optional(Schema.String),
+  authorModelSelection: Schema.optional(ModelSelection),
+  reviewerModelSelection: Schema.optional(ModelSelection),
+  availableModels: Schema.optional(Schema.Array(ModelSelection)),
+  timeoutMs: Schema.optional(PositiveInt),
+});
+export type HarnessRunCrossModelReviewInput = typeof HarnessRunCrossModelReviewInput.Type;
+
+export const HarnessCrossModelReviewResult = Schema.Struct({
+  verdict: HarnessCrossModelReviewVerdict,
+  findings: Schema.Array(HarnessCrossModelReviewFinding),
+  reviewerModelSelection: ModelSelection,
+  reviewerProviderFamily: Schema.String,
+  authorProviderFamily: Schema.NullOr(Schema.String),
+  differentFamilySelected: Schema.Boolean,
+  threadId: ThreadId,
+  rawOutput: Schema.String,
+  parseFallback: Schema.Boolean,
+});
+export type HarnessCrossModelReviewResult = typeof HarnessCrossModelReviewResult.Type;
+
+export const TaskContractGetInput = Schema.Struct({
+  threadId: ThreadId,
+  planMarkdown: Schema.optional(Schema.String),
+  title: Schema.optional(Schema.String),
+});
+export type TaskContractGetInput = typeof TaskContractGetInput.Type;
+
+export const TaskContractGetResult = Schema.Struct({
+  threadId: ThreadId,
+  contract: Schema.NullOr(TaskContract),
+});
+export type TaskContractGetResult = typeof TaskContractGetResult.Type;
+
+export const TaskContractUpdateCriterionInput = Schema.Struct({
+  threadId: ThreadId,
+  criterionId: TrimmedNonEmptyString,
+  status: AcceptanceCriterionStatus,
+  text: Schema.optional(TrimmedNonEmptyString),
+  tier: Schema.optional(VerificationTier),
+  evidence: Schema.optional(Schema.String),
+});
+export type TaskContractUpdateCriterionInput = typeof TaskContractUpdateCriterionInput.Type;
+
+export const TaskContractUpdateCriterionResult = Schema.Struct({
+  threadId: ThreadId,
+  contract: TaskContract,
+});
+export type TaskContractUpdateCriterionResult = typeof TaskContractUpdateCriterionResult.Type;
+
+export const RepoMapImpactRadiusInput = Schema.Struct({
+  workspaceRoot: TrimmedNonEmptyString,
+  changedFiles: Schema.Array(TrimmedNonEmptyString).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(200),
+  ),
+  changedSymbols: Schema.optional(
+    Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(100)),
+  ),
+  maxDepth: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 6 }))),
+  maxFiles: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 200 }))),
+});
+export type RepoMapImpactRadiusInput = typeof RepoMapImpactRadiusInput.Type;
+
+export const RepoMapAffectedFileSchema = Schema.Struct({
+  filePath: Schema.String,
+  distance: NonNegativeInt,
+  edgeKinds: Schema.Array(Schema.String),
+  matchedSymbols: Schema.Array(Schema.String),
+  via: Schema.String,
+});
+export type RepoMapAffectedFileSchema = typeof RepoMapAffectedFileSchema.Type;
+
+export const RepoMapSuggestedTestFileReason = Schema.Literals([
+  "direct_dependent",
+  "transitive_dependent",
+  "naming_match",
+]);
+export type RepoMapSuggestedTestFileReason = typeof RepoMapSuggestedTestFileReason.Type;
+
+export const RepoMapSuggestedTestFileSchema = Schema.Struct({
+  filePath: Schema.String,
+  reason: RepoMapSuggestedTestFileReason,
+  distance: NonNegativeInt,
+});
+export type RepoMapSuggestedTestFileSchema = typeof RepoMapSuggestedTestFileSchema.Type;
+
+export const RepoMapImpactRadiusResult = Schema.Struct({
+  workspaceRoot: Schema.String,
+  seedFiles: Schema.Array(Schema.String),
+  affectedFiles: Schema.Array(RepoMapAffectedFileSchema),
+  suggestedTestFiles: Schema.Array(RepoMapSuggestedTestFileSchema),
+  totalAffected: NonNegativeInt,
+  truncated: Schema.Boolean,
+});
+export type RepoMapImpactRadiusResult = typeof RepoMapImpactRadiusResult.Type;
+
+const WsHarnessRunPipelineRpc = Rpc.make(WS_METHODS.harnessRunPipeline, {
+  payload: HarnessRunPipelineInput,
+  success: HarnessRunPipelineResult,
+  error: Schema.Union([HarnessRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsHarnessRunModelRaceRpc = Rpc.make(WS_METHODS.harnessRunModelRace, {
+  payload: HarnessRunModelRaceInput,
+  success: HarnessRaceSummary,
+  error: Schema.Union([HarnessRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsHarnessPromoteWinnerRpc = Rpc.make(WS_METHODS.harnessPromoteWinner, {
+  payload: HarnessPromoteWinnerInput,
+  success: HarnessPromoteWinnerResult,
+  error: Schema.Union([HarnessRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsHarnessRunCrossModelReviewRpc = Rpc.make(WS_METHODS.harnessRunCrossModelReview, {
+  payload: HarnessRunCrossModelReviewInput,
+  success: HarnessCrossModelReviewResult,
+  error: Schema.Union([HarnessRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsTaskContractGetRpc = Rpc.make(WS_METHODS.taskContractGet, {
+  payload: TaskContractGetInput,
+  success: TaskContractGetResult,
+  error: Schema.Union([TaskContractRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsTaskContractUpdateCriterionRpc = Rpc.make(WS_METHODS.taskContractUpdateCriterion, {
+  payload: TaskContractUpdateCriterionInput,
+  success: TaskContractUpdateCriterionResult,
+  error: Schema.Union([TaskContractRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsRepoMapImpactRadiusRpc = Rpc.make(WS_METHODS.repoMapImpactRadius, {
+  payload: RepoMapImpactRadiusInput,
+  success: RepoMapImpactRadiusResult,
+  error: Schema.Union([RepoMapRpcError, EnvironmentAuthorizationError]),
+});
+
 export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthorization>()(
   "t3/contracts/RpcScopeAuthorization",
   { error: EnvironmentAuthorizationError },
@@ -3656,4 +3959,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeThreadRpc,
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
+  WsHarnessRunPipelineRpc,
+  WsHarnessRunModelRaceRpc,
+  WsHarnessPromoteWinnerRpc,
+  WsHarnessRunCrossModelReviewRpc,
+  WsTaskContractGetRpc,
+  WsTaskContractUpdateCriterionRpc,
+  WsRepoMapImpactRadiusRpc,
 ).middleware(RpcScopeAuthorization);

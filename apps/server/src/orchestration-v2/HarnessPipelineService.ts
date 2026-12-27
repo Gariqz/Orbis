@@ -284,6 +284,9 @@ export interface HarnessPipelineDependencies {
   readonly getVerificationGatesConfig?: () => Effect.Effect<ReadonlyArray<VerificationGateCommand>>;
   readonly getAgentRoles?: () => Effect.Effect<ReadonlyArray<AgentRoleConfig>>;
   readonly getAvailableModels?: () => Effect.Effect<ReadonlyArray<ModelSelection>>;
+  readonly resolveProjectCwd?: (
+    projectId: ProjectId,
+  ) => Effect.Effect<string, HarnessPipelineError>;
 }
 
 export interface HarnessPipelineServiceShape {
@@ -1059,7 +1062,10 @@ function createService(deps: HarnessPipelineDependencies): HarnessPipelineServic
     });
 
     const baseRef = input.baseRef?.trim() || "HEAD";
-    const diffTargetCwd = input.worktreePath ?? input.cwd;
+    let diffTargetCwd = input.worktreePath ?? input.cwd;
+    if (diffTargetCwd === undefined && input.diff === undefined && deps.resolveProjectCwd) {
+      diffTargetCwd = yield* deps.resolveProjectCwd(input.projectId);
+    }
     const diffText =
       input.diff !== undefined
         ? input.diff
@@ -1857,6 +1863,7 @@ export const layer: Layer.Layer<HarnessPipelineService> = Layer.effect(
               Effect.orElseSucceed(() => []),
             )
           : Effect.succeed([]),
+      resolveProjectCwd,
     };
 
     return createService(deps);

@@ -347,6 +347,13 @@ const RPC_AGGREGATES = {
   [WS_METHODS.serverEmailGatewayDraftDismiss]: "server",
   [WS_METHODS.usageFleetAggregate]: "server",
   [WS_METHODS.workspaceSuggestChecks]: "workspace",
+  [WS_METHODS.harnessRunPipeline]: "orchestration",
+  [WS_METHODS.harnessRunModelRace]: "orchestration",
+  [WS_METHODS.harnessPromoteWinner]: "orchestration",
+  [WS_METHODS.harnessRunCrossModelReview]: "orchestration",
+  [WS_METHODS.taskContractGet]: "orchestration",
+  [WS_METHODS.taskContractUpdateCriterion]: "orchestration",
+  [WS_METHODS.repoMapImpactRadius]: "workspace",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 const RPC_SPAN_PREFIX = "ws.rpc";

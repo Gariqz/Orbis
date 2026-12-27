@@ -114,6 +114,7 @@ import {
   createAttachmentId,
   createPendingAttachmentId,
 } from "../attachmentStore.ts";
+import * as AutomationFlowService from "../automations/AutomationFlowService.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
@@ -1916,6 +1917,9 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
   );
   const sqlOpt = yield* Effect.serviceOption(SqlClient.SqlClient);
   const envIdentityOpt = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironmentIdentity);
+  const automationFlowsOpt = yield* Effect.serviceOption(
+    AutomationFlowService.AutomationFlowService,
+  );
 
   const bridge =
     options.bridge ??
@@ -4981,6 +4985,30 @@ const makeWithOptions = Effect.fnUntraced(function* (options: ChannelGatewayTest
       }
 
       yield* setChannelState(input.channel, { lastInboundAt: yield* nowIso() });
+      if (Option.isSome(automationFlowsOpt) && input.text.trim().length > 0) {
+        const senderIdentifier =
+          input.sender.userId ??
+          input.sender.senderPhone ??
+          input.sender.chatId ??
+          input.sender.channelId ??
+          input.conversationId;
+        yield* automationFlowsOpt.value
+          .dispatchMessagingEvent({
+            channel: input.channel,
+            sender: senderIdentifier,
+            text: input.text,
+            ...(input.senderName !== undefined ? { senderName: input.senderName } : {}),
+            isGroup:
+              Boolean(input.groupName) ||
+              (input.channel === "whatsapp" && isWhatsAppGroupJid(input.conversationId)),
+          })
+          .pipe(
+            Effect.catchCause((cause) =>
+              Effect.logDebug("Automation flow messaging trigger dispatch failed", { cause }),
+            ),
+            Effect.forkIn(serviceScope),
+          );
+      }
       yield* loadBindings();
       const key = bindingMapKey(input.channel, input.conversationId);
       const existingBinding = bindings.get(key);

@@ -6,9 +6,11 @@ import {
   EmailGatewayError,
   EnvironmentId,
   GitCommandError,
+  HarnessRpcError,
   OrchestrationDispatchCommandError,
   PrivacyFirewallError,
   ProactivePredictionError,
+  RepoMapRpcError,
   SkillForgeError,
   USAGE_CONTRACT_VERSION,
   WhatsAppBotError,
@@ -129,6 +131,7 @@ import {
   ThreadId,
   type TerminalMetadataStreamEvent,
   type PullRequestRef,
+  type TaskContract,
   WS_METHODS,
   WsRpcGroup,
 } from "@t3tools/contracts";
@@ -141,6 +144,7 @@ import {
 import { RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
 
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
+import * as HarnessPipelineService from "./orchestration-v2/HarnessPipelineService.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
@@ -342,12 +346,41 @@ import {
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { mergeUsage, type EnvironmentUsage } from "@t3tools/shared/usageMerge";
 import { suggestVerificationGatesFromFiles } from "@t3tools/shared/verificationGates";
+import {
+  parseTaskContractFromPlan,
+  updateAcceptanceCriterionStatus,
+} from "@t3tools/shared/taskContract";
+import * as RepoMapService from "./workspace/RepoMapService.ts";
 import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
 import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import { requestUrl } from "./requestUrl.ts";
 
 const CONFIG_DISCOVERY_TIMEOUT = Duration.seconds(5);
+const MAX_TASK_CONTRACTS = 500;
+const taskContractsByThread = new Map<ThreadId, TaskContract>();
+
+function getStoredTaskContract(threadId: ThreadId): TaskContract | undefined {
+  const existing = taskContractsByThread.get(threadId);
+  if (existing !== undefined) {
+    taskContractsByThread.delete(threadId);
+    taskContractsByThread.set(threadId, existing);
+  }
+  return existing;
+}
+
+function storeTaskContract(threadId: ThreadId, contract: TaskContract): TaskContract {
+  if (taskContractsByThread.has(threadId)) {
+    taskContractsByThread.delete(threadId);
+  } else if (taskContractsByThread.size >= MAX_TASK_CONTRACTS) {
+    const oldestKey = taskContractsByThread.keys().next().value;
+    if (oldestKey !== undefined) {
+      taskContractsByThread.delete(oldestKey);
+    }
+  }
+  taskContractsByThread.set(threadId, contract);
+  return contract;
+}
 const isProviderUploadFeedbackError = Schema.is(ProviderUploadFeedbackError);
 const decodePackageJsonScripts = Schema.decodeEffect(
   Schema.fromJsonString(
@@ -1703,6 +1736,10 @@ export const layerWsRpc = (
       );
       const peerFilesOpt = yield* Effect.serviceOption(PeerFileService.PeerFileService);
       const costBudgetGuard = yield* Effect.serviceOption(CostBudgetGuard.CostBudgetGuard);
+      const harnessPipelineOpt = yield* Effect.serviceOption(
+        HarnessPipelineService.HarnessPipelineService,
+      );
+      const repoMapOpt = yield* Effect.serviceOption(RepoMapService.RepoMapService);
       const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       const hostEnvironment = yield* HostProcess.Environment;
@@ -4740,6 +4777,121 @@ export const layerWsRpc = (
           Stream.unwrap(
             Effect.map(resourceTelemetry.subscribe, ({ latest, changes }) =>
               Stream.concat(Stream.make(latest), changes),
+            ),
+          ),
+        [WS_METHODS.harnessRunPipeline]: (input) =>
+          Effect.fromOption(harnessPipelineOpt).pipe(
+            Effect.mapError(
+              () => new HarnessRpcError({ message: "HarnessPipelineService is unavailable." }),
+            ),
+            Effect.flatMap((service) =>
+              service
+                .runPipeline(input)
+                .pipe(Effect.mapError((error) => new HarnessRpcError({ message: error.message }))),
+            ),
+          ),
+        [WS_METHODS.harnessRunModelRace]: (input) =>
+          Effect.fromOption(harnessPipelineOpt).pipe(
+            Effect.mapError(
+              () => new HarnessRpcError({ message: "HarnessPipelineService is unavailable." }),
+            ),
+            Effect.flatMap((service) =>
+              service
+                .runModelRace({ ...input, baseRef: input.baseRef ?? "HEAD" })
+                .pipe(Effect.mapError((error) => new HarnessRpcError({ message: error.message }))),
+            ),
+          ),
+        [WS_METHODS.harnessPromoteWinner]: (input) =>
+          Effect.fromOption(harnessPipelineOpt).pipe(
+            Effect.mapError(
+              () => new HarnessRpcError({ message: "HarnessPipelineService is unavailable." }),
+            ),
+            Effect.flatMap((service) =>
+              service
+                .promoteWinner(input)
+                .pipe(Effect.mapError((error) => new HarnessRpcError({ message: error.message }))),
+            ),
+          ),
+        [WS_METHODS.harnessRunCrossModelReview]: (input) =>
+          Effect.fromOption(harnessPipelineOpt).pipe(
+            Effect.mapError(
+              () => new HarnessRpcError({ message: "HarnessPipelineService is unavailable." }),
+            ),
+            Effect.flatMap((service) =>
+              service
+                .runCrossModelReview(input)
+                .pipe(Effect.mapError((error) => new HarnessRpcError({ message: error.message }))),
+            ),
+          ),
+        [WS_METHODS.taskContractGet]:
+          /* Request instrumentation already owns the span; keep this helper in that context. */
+          Effect.fnUntraced(function* (input) {
+            const existing = getStoredTaskContract(input.threadId);
+            if (existing !== undefined) {
+              return { threadId: input.threadId, contract: existing };
+            }
+            if (input.planMarkdown === undefined) {
+              return { threadId: input.threadId, contract: null };
+            }
+            const parsed = parseTaskContractFromPlan(input.planMarkdown, {
+              id: input.threadId,
+              ...(input.title !== undefined ? { title: input.title } : {}),
+            });
+            const contract: TaskContract = {
+              ...parsed,
+              updatedAt: DateTime.formatIso(yield* DateTime.now),
+            };
+            return {
+              threadId: input.threadId,
+              contract: storeTaskContract(input.threadId, contract),
+            };
+          }),
+        [WS_METHODS.taskContractUpdateCriterion]:
+          /* Request instrumentation already owns the span; keep this helper in that context. */
+          Effect.fnUntraced(function* (input) {
+            const base: TaskContract = getStoredTaskContract(input.threadId) ?? {
+              id: input.threadId,
+              criteria: [],
+            };
+            const hasCriterion = base.criteria.some(
+              (criterion) => criterion.id === input.criterionId,
+            );
+            const seedCriteria = hasCriterion
+              ? base.criteria
+              : [
+                  ...base.criteria,
+                  {
+                    id: input.criterionId,
+                    text: input.text ?? input.criterionId,
+                    status: "pending" as const,
+                    tier: input.tier ?? ("targeted_test" as const),
+                  },
+                ];
+            const updatedCriteria = updateAcceptanceCriterionStatus(
+              seedCriteria,
+              input.criterionId,
+              input.status,
+              input.evidence,
+            );
+            const nextContract: TaskContract = {
+              ...base,
+              criteria: [...updatedCriteria],
+              updatedAt: DateTime.formatIso(yield* DateTime.now),
+            };
+            return {
+              threadId: input.threadId,
+              contract: storeTaskContract(input.threadId, nextContract),
+            };
+          }),
+        [WS_METHODS.repoMapImpactRadius]: (input) =>
+          Effect.fromOption(repoMapOpt).pipe(
+            Effect.mapError(
+              () => new RepoMapRpcError({ message: "RepoMapService is unavailable." }),
+            ),
+            Effect.flatMap((service) =>
+              service
+                .computeImpactRadius(input)
+                .pipe(Effect.mapError((error) => new RepoMapRpcError({ message: error.message }))),
             ),
           ),
       });

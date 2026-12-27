@@ -31,14 +31,23 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { CLOUD_MINT_PUBLIC_KEY, RELAY_ISSUER_SECRET } from "../cloud/config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as RelayDeliveryProof from "./RelayDeliveryProof.ts";
-import { SENTRY_WEBHOOK_MAX_BODY_BYTES, WEBHOOK_MAX_BODY_BYTES } from "./webhookRoute.ts";
+import {
+  FLOW_WEBHOOK_MAX_BODY_BYTES,
+  SENTRY_WEBHOOK_MAX_BODY_BYTES,
+  WEBHOOK_MAX_BODY_BYTES,
+} from "./webhookRoute.ts";
 import * as WebhookRoute from "./webhookRoute.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as Workflows from "../workflows/Workflows.ts";
 import * as AutomationFlowService from "../automations/AutomationFlowService.ts";
 import * as FolderWatchTriggerService from "../automations/FolderWatchTriggerService.ts";
+import * as MilestoneHub from "../milestones/MilestoneHub.ts";
+import * as RuntimeRequestService from "../orchestration-v2/RuntimeRequestService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ApprovalGatewayService from "../workspace/ApprovalGatewayService.ts";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 class WebhookTestApi extends HttpApi.make("environment").add(EnvironmentHttpApi.groups.webhooks) {}
 
@@ -543,6 +552,297 @@ describe("sentry webhook route", () => {
             expect(body).toMatchObject({
               accepted: true,
             });
+          } finally {
+            yield* Effect.promise(() => dispose());
+          }
+        }),
+      ),
+  );
+});
+
+describe("flow webhook route", () => {
+  const buildFlowAutomationLayer = () => {
+    const baseLayer = Layer.mergeAll(
+      SqlitePersistence.layerMemory,
+      ServerSettings.ServerSettingsService.layerTest(),
+      NodeServices.layer,
+      PlatformNodeCrypto.layer,
+    );
+    return AutomationFlowService.makeLayerForTest().pipe(
+      Layer.provideMerge(FolderWatchTriggerService.layer),
+      Layer.provideMerge(baseLayer),
+    );
+  };
+
+  it.live(
+    "dispatches generic flow webhook on valid HMAC/Bearer auth, rejects invalid auth (401), oversized bodies (413), and unknown flows (404)",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const secret = "flow-webhook-secret-xyz";
+          const automationLayer = buildFlowAutomationLayer();
+          const ctx = yield* Layer.build(automationLayer);
+          const service = Context.get(ctx, AutomationFlowService.AutomationFlowService);
+          const created = yield* service.upsertFlow({
+            name: TrimmedNonEmptyString.make("Generic Flow Webhook"),
+            description: "Triggered via POST /api/webhooks/flows/:flowId",
+            enabled: true,
+            trigger: {
+              kind: "webhook",
+              hookId: TrimmedNonEmptyString.make("generic-hook"),
+              secretToken: secret,
+            },
+            steps: [
+              {
+                id: TrimmedNonEmptyString.make("step_cond"),
+                kind: "condition",
+                field: "trigger.action",
+                operator: "equals",
+                value: "deploy",
+              },
+            ],
+          });
+          const flowId = created.flow.id;
+
+          const { handler, dispose } = sentryHandlerFor(
+            Layer.succeed(AutomationFlowService.AutomationFlowService, service),
+          );
+          try {
+            const payload = JSON.stringify({ action: "deploy", ref: "main" });
+            const validHmac = NodeCrypto.createHmac("sha256", secret).update(payload).digest("hex");
+
+            // 1. Unknown flow -> 404
+            const unknownRes = yield* Effect.promise(() =>
+              handler(
+                post("/api/webhooks/flows/missing-flow-id", payload, {
+                  authorization: `Bearer ${secret}`,
+                }),
+              ),
+            );
+            expect(unknownRes.status).toBe(404);
+
+            // 2. Missing / invalid auth -> 401
+            const missingAuthRes = yield* Effect.promise(() =>
+              handler(post(`/api/webhooks/flows/${flowId}`, payload)),
+            );
+            expect(missingAuthRes.status).toBe(401);
+
+            const badBearerRes = yield* Effect.promise(() =>
+              handler(
+                post(`/api/webhooks/flows/${flowId}`, payload, {
+                  authorization: "Bearer wrong-secret",
+                }),
+              ),
+            );
+            expect(badBearerRes.status).toBe(401);
+
+            const badHmacRes = yield* Effect.promise(() =>
+              handler(
+                post(`/api/webhooks/flows/${flowId}`, payload, {
+                  "x-orbis-signature-256": `sha256=${"0".repeat(64)}`,
+                }),
+              ),
+            );
+            expect(badHmacRes.status).toBe(401);
+
+            // 3. Oversized payload (> 256 KiB) -> 413
+            const big = new Uint8Array(FLOW_WEBHOOK_MAX_BODY_BYTES + 1);
+            const oversizedRes = yield* Effect.promise(() =>
+              handler(
+                post(`/api/webhooks/flows/${flowId}`, big, {
+                  authorization: `Bearer ${secret}`,
+                }),
+              ),
+            );
+            expect(oversizedRes.status).toBe(413);
+
+            // 4. Valid HMAC signature -> 202
+            const hmacRes = yield* Effect.promise(() =>
+              handler(
+                post(`/api/webhooks/flows/${flowId}`, payload, {
+                  "x-orbis-signature-256": `sha256=${validHmac}`,
+                }),
+              ),
+            );
+            expect(hmacRes.status).toBe(202);
+            const hmacJson = yield* Effect.promise(() => hmacRes.json());
+            expect(hmacJson).toMatchObject({
+              accepted: true,
+              matchedFlowCount: 1,
+            });
+
+            // 5. Valid Bearer token -> 202
+            const bearerRes = yield* Effect.promise(() =>
+              handler(
+                post(`/api/webhooks/flows/${flowId}`, payload, {
+                  authorization: `Bearer ${secret}`,
+                }),
+              ),
+            );
+            expect(bearerRes.status).toBe(202);
+            const bearerJson = yield* Effect.promise(() => bearerRes.json());
+            expect(bearerJson).toMatchObject({
+              accepted: true,
+              matchedFlowCount: 1,
+            });
+          } finally {
+            yield* Effect.promise(() => dispose());
+          }
+        }),
+      ),
+  );
+});
+
+describe("approval respond route", () => {
+  const approvalHandlerFor = (
+    approvalGatewayLayer: Layer.Layer<ApprovalGatewayService.ApprovalGatewayService>,
+    runtimeRequestLayer: Layer.Layer<RuntimeRequestService.RuntimeRequestServiceV2>,
+  ) =>
+    HttpRouter.toWebHandler(
+      HttpApiBuilder.layer(WebhookTestApi).pipe(
+        Layer.provide(WebhookRoute.layer),
+        Layer.provide(RelayDeliveryProof.layer),
+        Layer.provide(
+          Layer.mock(ScheduledTaskService)({
+            triggerWebhook: () => Effect.succeed({ _tag: "not_found" }),
+          }),
+        ),
+        Layer.provide([hooks, ManagedPolicy.layerTest()]),
+        Layer.provide(
+          Layer.mock(ServerSecretStore.ServerSecretStore)({
+            get: () => Effect.succeedNone,
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(ServerEnvironment.ServerEnvironment)({
+            getEnvironmentId: Effect.succeed(environmentId),
+          }),
+        ),
+        Layer.provide(approvalGatewayLayer),
+        Layer.provide(runtimeRequestLayer),
+        Layer.provide(
+          HttpPlatform.layer.pipe(
+            Layer.provideMerge(NodeServices.layer),
+            Layer.provideMerge(Etag.layerWeak),
+          ),
+        ),
+        Layer.provide([NodeServices.layer, PlatformNodeCrypto.layerSignature]),
+      ),
+      { disableLogger: true },
+    );
+
+  it.live(
+    "verifies signed one-time tokens, invokes RuntimeRequestService.respond on valid approve, and rejects invalid sig (401), expired (403), and replay (409)",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const gatewayBaseLayer = Layer.mergeAll(
+            ServerSettings.ServerSettingsService.layerTest(),
+            MilestoneHub.layer,
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make((request) =>
+                Effect.succeed(
+                  HttpClientResponse.fromWeb(request, new Response("ok", { status: 200 })),
+                ),
+              ),
+            ),
+          );
+          const approvalGatewayLayer = ApprovalGatewayService.layerWithoutHttpClient.pipe(
+            Layer.provideMerge(gatewayBaseLayer),
+          );
+          const gatewayCtx = yield* Layer.build(approvalGatewayLayer);
+          const gateway = Context.get(gatewayCtx, ApprovalGatewayService.ApprovalGatewayService);
+
+          const calls: Array<
+            Parameters<RuntimeRequestService.RuntimeRequestServiceV2["Service"]["respond"]>[0]
+          > = [];
+          const runtimeRequestLayer = Layer.mock(RuntimeRequestService.RuntimeRequestServiceV2)({
+            respond: (input) =>
+              Effect.sync(() => {
+                calls.push(input);
+              }),
+          });
+
+          const { handler, dispose } = approvalHandlerFor(
+            Layer.succeed(ApprovalGatewayService.ApprovalGatewayService, gateway),
+            runtimeRequestLayer,
+          );
+
+          try {
+            const validToken = yield* gateway.mintApprovalActionToken({
+              threadId: "thread-1",
+              requestId: "req-1",
+              decision: "accept",
+              providerSessionId: "session-1",
+            });
+            const expiredToken = yield* gateway.mintApprovalActionToken({
+              threadId: "thread-1",
+              requestId: "req-2",
+              decision: "accept",
+              providerSessionId: "session-1",
+              ttlMs: -5_000,
+            });
+            const [payloadPart, sigPart] = validToken.split(".");
+            const tamperedSig = `${sigPart!.slice(0, -1)}${sigPart!.endsWith("A") ? "B" : "A"}`;
+            const invalidSigToken = `${payloadPart}.${tamperedSig}`;
+
+            // 1. Invalid signature -> 401
+            const invalidRes = yield* Effect.promise(() =>
+              handler(
+                post("/api/approvals/respond", JSON.stringify({ token: invalidSigToken }), {
+                  "content-type": "application/json",
+                }),
+              ),
+            );
+            expect(invalidRes.status).toBe(401);
+            expect(calls).toHaveLength(0);
+
+            // 2. Expired token -> 403
+            const expiredRes = yield* Effect.promise(() =>
+              handler(
+                post("/api/approvals/respond", JSON.stringify({ token: expiredToken }), {
+                  "content-type": "application/json",
+                }),
+              ),
+            );
+            expect(expiredRes.status).toBe(403);
+            expect(calls).toHaveLength(0);
+
+            // 3. Valid approve -> 200 and calls RuntimeRequestService.respond
+            const okRes = yield* Effect.promise(() =>
+              handler(
+                post("/api/approvals/respond", JSON.stringify({ token: validToken }), {
+                  "content-type": "application/json",
+                }),
+              ),
+            );
+            expect(okRes.status).toBe(200);
+            const okBody = yield* Effect.promise(() => okRes.json());
+            expect(okBody).toEqual({
+              ok: true,
+              threadId: "thread-1",
+              requestId: "req-1",
+              decision: "accept",
+            });
+            expect(calls).toHaveLength(1);
+            expect(calls[0]).toEqual({
+              threadId: "thread-1",
+              requestId: "req-1",
+              decision: "accept",
+              providerSessionId: "session-1",
+            });
+
+            // 4. Replay same token -> 409 and does NOT invoke respond again
+            const replayRes = yield* Effect.promise(() =>
+              handler(
+                post("/api/approvals/respond", JSON.stringify({ token: validToken }), {
+                  "content-type": "application/json",
+                }),
+              ),
+            );
+            expect(replayRes.status).toBe(409);
+            expect(calls).toHaveLength(1);
           } finally {
             yield* Effect.promise(() => dispose());
           }

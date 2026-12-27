@@ -1,6 +1,10 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Bounded shell_cmd execution spawns child processes with explicit timeout/cleanup and Sentry webhook intake uses node:crypto HMAC timingSafeEqual.
+// @effect-diagnostics nodeBuiltinImport:off -- Bounded shell_cmd execution uses OS sandbox wrappers with explicit timeout/cleanup, screenshot persistence writes bounded artifacts, and Sentry webhook intake uses node:crypto HMAC timingSafeEqual.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 
 import {
   type AutomationFlow,
@@ -48,6 +52,11 @@ import {
 import { nextCronOccurrence, validateCronExpression } from "@t3tools/shared/cron";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import {
+  type OsSandboxMode,
+  resolveOsSandboxInvocation,
+  scrubHostEnvForAgent,
+} from "@t3tools/shared/osSandbox";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveSpeechPostProcessingModelSelection } from "@t3tools/shared/serverSettings";
 import * as Clock from "effect/Clock";
@@ -75,6 +84,7 @@ import {
   parseSentryWebhookPayload,
 } from "@t3tools/shared/sentryAutopilot";
 import * as CalendarService from "../calendar/CalendarService.ts";
+import * as ServerConfig from "../config.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -98,6 +108,7 @@ const LLM_DRAFT_TIMEOUT_MS = 15_000;
 const SIGKILL_FALLBACK_MS = 500;
 const MAX_VAULT_SEARCH_FILES = 500;
 const MAX_VAULT_SEARCH_HITS = 10;
+const MAX_SCREENSHOT_ARTIFACT_BYTES = 10 * 1024 * 1024;
 
 const AutomationFlowDbRow = Schema.Struct({
   id: Schema.String,
@@ -239,21 +250,87 @@ export interface ShellExecutionOutcome {
   readonly timedOut: boolean;
 }
 
+export interface BrowserTaskScreenshotOutcome {
+  readonly screenshotPath: string;
+  readonly bytes: number;
+}
+
+export type BrowserTaskOutcome = string | BrowserTaskScreenshotOutcome;
+
+function sanitizeArtifactSegment(raw: string | undefined, fallback: string): string {
+  const cleaned = (raw ?? "")
+    .replace(/[^a-zA-Z0-9_-]/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 80);
+  return cleaned.length > 0 ? cleaned : fallback;
+}
+
 const defaultRunShellCommand = (input: {
   readonly command: string;
   readonly cwd: string;
   readonly timeoutMs: number;
   readonly platform: NodeJS.Platform;
+  readonly hostEnv: NodeJS.ProcessEnv;
+  readonly sandboxMode?: OsSandboxMode | undefined;
 }): Effect.Effect<ShellExecutionOutcome> =>
   Effect.callback<ShellExecutionOutcome>((resume) => {
     const platform = input.platform;
-    const child = NodeChildProcess.spawn(input.command, {
-      cwd: input.cwd,
-      shell: true,
-      detached: platform !== "win32",
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
-    });
+    const scrubbedEnv = scrubHostEnvForAgent(input.hostEnv);
+    const sandboxMode = input.sandboxMode ?? "workspace-write";
+    const invocation =
+      platform !== "win32" && sandboxMode !== "unrestricted"
+        ? resolveOsSandboxInvocation({
+            command: "/bin/sh",
+            args: ["-c", input.command],
+            workspaceDir: input.cwd,
+            sandboxMode,
+            platform,
+          })
+        : { command: input.command, args: [] as ReadonlyArray<string>, sandboxed: false };
+
+    let profileCleaned = false;
+    const cleanupProfile = () => {
+      if (profileCleaned || !invocation.cleanupProfilePath) {
+        return;
+      }
+      profileCleaned = true;
+      try {
+        NodeFS.rmSync(invocation.cleanupProfilePath, { force: true });
+      } catch {
+        // Best-effort temp Seatbelt profile cleanup.
+      }
+    };
+
+    let child: NodeChildProcess.ChildProcess;
+    try {
+      child = invocation.sandboxed
+        ? NodeChildProcess.spawn(invocation.command, [...invocation.args], {
+            cwd: input.cwd,
+            env: scrubbedEnv,
+            shell: false,
+            detached: platform !== "win32",
+            stdio: ["ignore", "pipe", "pipe"],
+            windowsHide: true,
+          })
+        : NodeChildProcess.spawn(input.command, {
+            cwd: input.cwd,
+            env: scrubbedEnv,
+            shell: true,
+            detached: platform !== "win32",
+            stdio: ["ignore", "pipe", "pipe"],
+            windowsHide: true,
+          });
+    } catch (error) {
+      cleanupProfile();
+      resume(
+        Effect.succeed({
+          exitCode: null,
+          output: truncateText(error instanceof Error ? error.message : String(error)),
+          timedOut: false,
+        }),
+      );
+      return;
+    }
 
     let settled = false;
     let timedOut = false;
@@ -279,6 +356,7 @@ const defaultRunShellCommand = (input: {
       if (settled) return;
       settled = true;
       clearTimers();
+      cleanupProfile();
       resume(Effect.succeed(outcome));
     };
 
@@ -320,6 +398,7 @@ const defaultRunShellCommand = (input: {
       // @effect-diagnostics-next-line globalTimersInEffect:off -- Escalates interruption cleanup to SIGKILL only for the spawned child PID.
       const interruptKillTimer = setTimeout(() => {
         forceKillChildProcess(child, platform);
+        cleanupProfile();
       }, SIGKILL_FALLBACK_MS);
       interruptKillTimer.unref?.();
     });
@@ -329,7 +408,10 @@ const defaultRunBrowserTask = (input: {
   readonly url: string;
   readonly action: AutomationFlowBrowserAction;
   readonly selector?: string | undefined;
-}): Effect.Effect<string, string> =>
+  readonly runId?: string | undefined;
+  readonly stepId?: string | undefined;
+  readonly artifactsDir?: string | undefined;
+}): Effect.Effect<BrowserTaskOutcome, string> =>
   Effect.acquireUseRelease(
     Effect.tryPromise({
       try: async () => {
@@ -360,7 +442,24 @@ const defaultRunBrowserTask = (input: {
                   type: "png",
                   timeout: DEFAULT_BROWSER_TIMEOUT_MS,
                 });
-                return `Captured PNG screenshot (${buffer.byteLength} bytes) from ${input.url}`;
+                if (buffer.byteLength > MAX_SCREENSHOT_ARTIFACT_BYTES) {
+                  throw new Error(
+                    `Screenshot exceeds ${MAX_SCREENSHOT_ARTIFACT_BYTES} byte limit (${buffer.byteLength} bytes)`,
+                  );
+                }
+                const safeRunId = sanitizeArtifactSegment(input.runId, "run");
+                const safeStepId = sanitizeArtifactSegment(input.stepId, "step");
+                const artifactsDir = NodePath.resolve(
+                  input.artifactsDir ?? NodePath.join(NodeOS.tmpdir(), "automation-artifacts"),
+                );
+                const fileName = `${safeRunId}-${safeStepId}.png`;
+                const screenshotPath = NodePath.resolve(artifactsDir, fileName);
+                if (!screenshotPath.startsWith(`${artifactsDir}${NodePath.sep}`)) {
+                  throw new Error("Resolved screenshot artifact path escapes artifacts directory.");
+                }
+                await NodeFSP.mkdir(artifactsDir, { recursive: true });
+                await NodeFSP.writeFile(screenshotPath, buffer);
+                return { screenshotPath, bytes: buffer.byteLength };
               }
               case "check_selector": {
                 if (!selector) {
@@ -550,7 +649,10 @@ export interface AutomationFlowServiceTestOptions {
         readonly url: string;
         readonly action: AutomationFlowBrowserAction;
         readonly selector?: string | undefined;
-      }) => Effect.Effect<string, string>)
+        readonly runId?: string | undefined;
+        readonly stepId?: string | undefined;
+        readonly artifactsDir?: string | undefined;
+      }) => Effect.Effect<BrowserTaskOutcome, string>)
     | undefined;
   readonly runWorktreeCodingStep?:
     | ((input: WorktreeCodingStepInput) => Effect.Effect<WorktreeCodingStepOutcome, string>)
@@ -624,6 +726,12 @@ const makeWithOptions = Effect.fn("AutomationFlowService.make")(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
+  const hostEnv = yield* HostProcess.Environment;
+  const serverConfigOpt = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+  const automationArtifactsDir = path.join(
+    Option.isSome(serverConfigOpt) ? serverConfigOpt.value.stateDir : NodeOS.tmpdir(),
+    "automation-artifacts",
+  );
 
   const folderWatchOpt = yield* Effect.serviceOption(
     FolderWatchTriggerService.FolderWatchTriggerService,
@@ -1731,9 +1839,17 @@ const makeWithOptions = Effect.fn("AutomationFlowService.make")(function* (
           return { outcome: "pause", stepRunId, outputText: waitingText };
         }
 
+        const stepSandboxMode = (step as { readonly sandboxMode?: OsSandboxMode | undefined })
+          .sandboxMode;
         const shellRunner =
           options.runShellCommand ??
-          ((shellInput) => defaultRunShellCommand({ ...shellInput, platform }));
+          ((shellInput) =>
+            defaultRunShellCommand({
+              ...shellInput,
+              platform,
+              hostEnv,
+              ...(stepSandboxMode !== undefined ? { sandboxMode: stepSandboxMode } : {}),
+            }));
         const execOutcome = yield* shellRunner({
           command,
           cwd,
@@ -1797,6 +1913,9 @@ const makeWithOptions = Effect.fn("AutomationFlowService.make")(function* (
           url: urlCheck.url.toString(),
           action: step.action,
           ...(step.selector !== undefined ? { selector: step.selector } : {}),
+          runId,
+          stepId: step.id,
+          artifactsDir: automationArtifactsDir,
         }).pipe(Effect.result);
 
         if (Result.isFailure(browserResult)) {
@@ -1812,17 +1931,33 @@ const makeWithOptions = Effect.fn("AutomationFlowService.make")(function* (
           return { outcome: "error", stepRunId, errorMessage: browserResult.failure };
         }
 
-        const outputText = truncateText(browserResult.success);
+        const outcome = browserResult.success;
+        const rawOutputText =
+          typeof outcome === "string"
+            ? outcome
+            : yield* encodeUnknownJson(outcome).pipe(
+                Effect.orElseSucceed(
+                  () =>
+                    `Captured PNG screenshot (${outcome.bytes} bytes) at ${outcome.screenshotPath}`,
+                ),
+              );
+        const outputText = truncateText(rawOutputText);
         const stepRunId = yield* recordCompleted({
           status: "ok",
           inputPayload: {
             action: step.action,
             url: urlCheck.url.toString(),
             selector: step.selector,
+            ...(typeof outcome === "string"
+              ? {}
+              : { screenshotPath: outcome.screenshotPath, bytes: outcome.bytes }),
           },
           outputText,
         });
-        context.steps[step.id] = { output: outputText };
+        context.steps[step.id] =
+          typeof outcome === "string"
+            ? { output: outputText }
+            : { output: outputText, screenshotPath: outcome.screenshotPath, bytes: outcome.bytes };
         return { outcome: "continue", stepRunId, outputText };
       }
 
@@ -2594,9 +2729,17 @@ const makeWithOptions = Effect.fn("AutomationFlowService.make")(function* (
       const startMs = yield* Clock.currentTimeMillis;
       const command = interpolateFlowTemplate(targetStep.commandTemplate, context);
       const cwd = targetStep.cwd ? interpolateFlowTemplate(targetStep.cwd, context) : process.cwd();
+      const targetSandboxMode = (targetStep as { readonly sandboxMode?: OsSandboxMode | undefined })
+        .sandboxMode;
       const shellRunner =
         options.runShellCommand ??
-        ((shellInput) => defaultRunShellCommand({ ...shellInput, platform }));
+        ((shellInput) =>
+          defaultRunShellCommand({
+            ...shellInput,
+            platform,
+            hostEnv,
+            ...(targetSandboxMode !== undefined ? { sandboxMode: targetSandboxMode } : {}),
+          }));
       const execOutcome = yield* shellRunner({
         command,
         cwd,

@@ -211,7 +211,7 @@ it.effect("agent context matches the committed budget", () =>
 
     expect(measured.claudeSystemAppendBytes).toBe(budget.claudeSystemAppendBytes);
     expect(measured.codexAdditionalContextBytes).toBe(budget.codexAdditionalContextBytes);
-    // Deferred tool schemas in Wave 4C/6B/7B/A2/W1-2/W3-2 shifted mcpToolListJsonBytes while agentContextBudget.json stays owned separately.
-    expect(measured.mcpToolListJsonBytes).toBe(76630);
+    // Deferred tool schemas plus the v0.9.0 unified `orbis` MCP toolkit shifted mcpToolListJsonBytes.
+    expect(measured.mcpToolListJsonBytes).toBe(78427);
   }).pipe(Effect.provide(layerAdvertisedTools)),
 );

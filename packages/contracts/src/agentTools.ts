@@ -97,6 +97,7 @@ export type McpServerTransport = typeof McpServerTransport.Type;
 export const McpServerConfig = Schema.Struct({
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   transport: McpServerTransport,
+  disabledTools: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
 });
 export type McpServerConfig = typeof McpServerConfig.Type;
 
@@ -150,6 +151,7 @@ export type ThreadToolOverrides = typeof ThreadToolOverrides.Type;
 export interface ResolvedMcpServer {
   readonly name: McpServerName;
   readonly transport: McpServerTransport;
+  readonly disabledTools?: ReadonlyArray<string>;
 }
 
 /** Variables as a provider needs them; a redacted value that never materialized is dropped. */

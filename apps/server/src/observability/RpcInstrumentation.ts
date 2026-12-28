@@ -354,6 +354,10 @@ const RPC_AGGREGATES = {
   [WS_METHODS.taskContractGet]: "orchestration",
   [WS_METHODS.taskContractUpdateCriterion]: "orchestration",
   [WS_METHODS.repoMapImpactRadius]: "workspace",
+  [WS_METHODS.mcpProbeServer]: "provider",
+  [WS_METHODS.ollamaPullModel]: "provider",
+  [WS_METHODS.ollamaHardwareProfile]: "server",
+  [WS_METHODS.checkpointRestoreScopedFiles]: "orchestration",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 const RPC_SPAN_PREFIX = "ws.rpc";

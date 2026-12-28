@@ -834,6 +834,10 @@
     "./sentryAutopilot": {
       "types": "./src/sentryAutopilot.ts",
       "import": "./src/sentryAutopilot.ts"
+    },
+    "./localAiAdvisor": {
+      "types": "./src/localAiAdvisor.ts",
+      "import": "./src/localAiAdvisor.ts"
     }
   },
   "scripts": {

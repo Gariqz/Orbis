@@ -155,6 +155,9 @@ import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
+import { probeMcpServer } from "./mcp/McpServerProbeService.ts";
+import { getHostHardwareProfile, pullOllamaModel } from "./provider/OllamaModelPull.ts";
+import { restoreScopedCheckpointFiles } from "./orchestration-v2/ScopedFileRestore.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
@@ -4894,6 +4897,10 @@ export const layerWsRpc = (
                 .pipe(Effect.mapError((error) => new RepoMapRpcError({ message: error.message }))),
             ),
           ),
+        [WS_METHODS.mcpProbeServer]: (input) => probeMcpServer(input, { hostEnv: hostEnvironment }),
+        [WS_METHODS.ollamaPullModel]: (input) => pullOllamaModel(input),
+        [WS_METHODS.ollamaHardwareProfile]: () => Effect.sync(() => getHostHardwareProfile()),
+        [WS_METHODS.checkpointRestoreScopedFiles]: (input) => restoreScopedCheckpointFiles(input),
       });
       const serverOnlyHandlers: Pick<typeof handlers, ServerOnlyWsRpc["_tag"]> = handlers;
       const providerHandlers: Pick<typeof handlers, ProviderWsRpc["_tag"]> = handlers;

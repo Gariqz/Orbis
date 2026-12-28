@@ -186,6 +186,10 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.taskContractGet]: AuthOrchestrationReadScope,
   [WS_METHODS.taskContractUpdateCriterion]: AuthOrchestrationOperateScope,
   [WS_METHODS.repoMapImpactRadius]: AuthFilesystemReadScope,
+  [WS_METHODS.mcpProbeServer]: AuthOrchestrationReadScope,
+  [WS_METHODS.ollamaPullModel]: AuthSettingsWriteScope,
+  [WS_METHODS.ollamaHardwareProfile]: AuthOrchestrationReadScope,
+  [WS_METHODS.checkpointRestoreScopedFiles]: AuthOrchestrationOperateScope,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 

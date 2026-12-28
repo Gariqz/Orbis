@@ -1,7 +1,12 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import type { ModelSelection, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
+import type {
+  ModelSelection,
+  ProjectId,
+  ProviderInstanceId,
+  ServerProvider,
+} from "@t3tools/contracts";
 import {
   isProviderAvailable,
   isProviderTextGenerationCapable,
@@ -41,13 +46,49 @@ export class TextGeneration extends Context.Service<TextGeneration, ProviderText
   "t3/textGeneration/TextGeneration",
 ) {}
 
-type TextGenerationOp =
+export type TextGenerationOp =
   | "generateCommitMessage"
   | "generatePrContent"
   | "generateBranchName"
   | "generateThreadTitle"
   | "generateReviewGuide"
   | "generateTranscriptionPostProcessing";
+
+/**
+ * Selects the first ready local Ollama provider snapshot for zero-cost background text generation
+ * when the configured provider is unusable or exhausted, excluding checkout-investigating review guides.
+ */
+export function selectHybridLocalOllamaFallback(
+  snapshots: ReadonlyArray<ServerProvider>,
+  operation: TextGenerationOp,
+  now: number,
+): ModelSelection | undefined {
+  if (operation === "generateReviewGuide") {
+    return undefined;
+  }
+  for (const provider of snapshots) {
+    if (
+      provider.driver !== "ollama" ||
+      provider.enabled !== true ||
+      !provider.installed ||
+      provider.auth.status === "unauthenticated" ||
+      provider.status === "error" ||
+      !isProviderAvailable(provider) ||
+      !isProviderTextGenerationCapable(provider)
+    ) {
+      continue;
+    }
+    const model = provider.models.find(
+      (candidate) =>
+        candidate.supportsTextGeneration !== false &&
+        !exhaustedUsageWindow(provider, now, candidate.slug),
+    );
+    if (model !== undefined) {
+      return { instanceId: provider.instanceId, model: model.slug };
+    }
+  }
+  return undefined;
+}
 
 const resolveInstance = (
   registry: ProviderInstanceRegistry.ProviderInstanceRegistry["Service"],
@@ -116,41 +157,46 @@ export const make = Effect.gen(function* () {
           (selected.status === "error" &&
             (!selected.installed || selected.auth.status === "unauthenticated"))));
     if (unusable || exhaustedUsageWindow(selected, now, selection.model)) {
-      const settings = yield* serverSettings.getSettings.pipe(
-        Effect.mapError(
-          (cause) =>
-            new TextGenerationError({
-              operation,
-              detail: "Could not read fallback model settings.",
-              cause,
-            }),
-        ),
-      );
-      const rejected = selection;
-      const fallbackWhere = (sameInstance: boolean) =>
-        fallbackTextGenerationModelSelection(
-          settings.providerInstances,
-          (instanceId, driver, model) => {
-            const provider = snapshots.find((candidate) => candidate.instanceId === instanceId);
-            return (
-              (sameInstance ? model !== rejected.model : instanceId !== rejected.instanceId) &&
-              provider?.enabled === true &&
-              resolveProjectProviderInstanceEnabled(settings, projectId ?? null, instanceId) &&
-              provider.installed &&
-              provider.auth.status !== "unauthenticated" &&
-              provider.status !== "error" &&
-              isProviderAvailable(provider) &&
-              isProviderTextGenerationCapable(provider) &&
-              provider.models.find((candidate) => candidate.slug === model)
-                ?.supportsTextGeneration !== false &&
-              (operation !== "generateReviewGuide" || INVESTIGATING_DRIVERS.has(driver)) &&
-              !exhaustedUsageWindow(provider, now, model)
-            );
-          },
-          { defaultModelSelection: settings.defaultModelSelection },
+      const ollamaFallback = selectHybridLocalOllamaFallback(snapshots, operation, now);
+      if (ollamaFallback !== undefined) {
+        selection = ollamaFallback;
+      } else {
+        const settings = yield* serverSettings.getSettings.pipe(
+          Effect.mapError(
+            (cause) =>
+              new TextGenerationError({
+                operation,
+                detail: "Could not read fallback model settings.",
+                cause,
+              }),
+          ),
         );
-      // Another instance first; the rejected instance's other models only when none qualifies.
-      selection = fallbackWhere(false) ?? fallbackWhere(true) ?? selection;
+        const rejected = selection;
+        const fallbackWhere = (sameInstance: boolean) =>
+          fallbackTextGenerationModelSelection(
+            settings.providerInstances,
+            (instanceId, driver, model) => {
+              const provider = snapshots.find((candidate) => candidate.instanceId === instanceId);
+              return (
+                (sameInstance ? model !== rejected.model : instanceId !== rejected.instanceId) &&
+                provider?.enabled === true &&
+                resolveProjectProviderInstanceEnabled(settings, projectId ?? null, instanceId) &&
+                provider.installed &&
+                provider.auth.status !== "unauthenticated" &&
+                provider.status !== "error" &&
+                isProviderAvailable(provider) &&
+                isProviderTextGenerationCapable(provider) &&
+                provider.models.find((candidate) => candidate.slug === model)
+                  ?.supportsTextGeneration !== false &&
+                (operation !== "generateReviewGuide" || INVESTIGATING_DRIVERS.has(driver)) &&
+                !exhaustedUsageWindow(provider, now, model)
+              );
+            },
+            { defaultModelSelection: settings.defaultModelSelection },
+          );
+        // Another instance first; the rejected instance's other models only when none qualifies.
+        selection = fallbackWhere(false) ?? fallbackWhere(true) ?? selection;
+      }
     }
     if (textGeneratorCannotRun && selection.instanceId === textGeneratorId) {
       return yield* new TextGenerationError({

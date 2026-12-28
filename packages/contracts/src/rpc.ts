@@ -6,7 +6,13 @@ import {
   OrchestrationV2SearchThreadsResult,
 } from "./orchestrationV2.ts";
 import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
-import { AgentToolsList, AgentToolsListError, AgentToolsListInput } from "./agentTools.ts";
+import {
+  AgentToolsList,
+  AgentToolsListError,
+  AgentToolsListInput,
+  McpServerName,
+  McpServerTransport,
+} from "./agentTools.ts";
 import {
   McpAppCallToolInput,
   McpAppCallToolResult,
@@ -1018,6 +1024,10 @@ export const WS_METHODS = {
   taskContractGet: "taskContract.get",
   taskContractUpdateCriterion: "taskContract.updateCriterion",
   repoMapImpactRadius: "repoMap.impactRadius",
+  mcpProbeServer: "mcp.probeServer",
+  ollamaPullModel: "ollama.pullModel",
+  ollamaHardwareProfile: "ollama.hardwareProfile",
+  checkpointRestoreScopedFiles: "checkpoint.restoreScopedFiles",
 } as const;
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
@@ -3344,6 +3354,21 @@ export class RepoMapRpcError extends Schema.TaggedError<RepoMapRpcError>()("Repo
   message: Schema.String,
 }) {}
 
+export class McpProbeRpcError extends Schema.TaggedError<McpProbeRpcError>()("McpProbeRpcError", {
+  message: Schema.String,
+}) {}
+
+export class OllamaRpcError extends Schema.TaggedError<OllamaRpcError>()("OllamaRpcError", {
+  message: Schema.String,
+}) {}
+
+export class CheckpointRestoreRpcError extends Schema.TaggedError<CheckpointRestoreRpcError>()(
+  "CheckpointRestoreRpcError",
+  {
+    message: Schema.String,
+  },
+) {}
+
 export const HarnessAgentRolePipelineStage = Schema.Struct({
   roles: Schema.Array(TrimmedNonEmptyString),
   interactionMode: Schema.Literals(["plan", "default"]),
@@ -3616,6 +3641,95 @@ const WsRepoMapImpactRadiusRpc = Rpc.make(WS_METHODS.repoMapImpactRadius, {
   payload: RepoMapImpactRadiusInput,
   success: RepoMapImpactRadiusResult,
   error: Schema.Union([RepoMapRpcError, EnvironmentAuthorizationError]),
+});
+
+export const McpProbeServerInput = Schema.Struct({
+  name: Schema.optionalKey(McpServerName),
+  transport: McpServerTransport,
+  timeoutMs: Schema.optionalKey(Schema.Number),
+});
+export type McpProbeServerInput = typeof McpProbeServerInput.Type;
+
+export const McpProbeToolInfo = Schema.Struct({
+  name: TrimmedNonEmptyString,
+  description: Schema.optionalKey(Schema.String),
+});
+export type McpProbeToolInfo = typeof McpProbeToolInfo.Type;
+
+export const McpProbeServerResult = Schema.Struct({
+  ok: Schema.Boolean,
+  latencyMs: Schema.Number,
+  serverInfo: Schema.optionalKey(
+    Schema.Struct({
+      name: Schema.String,
+      version: Schema.optionalKey(Schema.String),
+    }),
+  ),
+  tools: Schema.Array(McpProbeToolInfo),
+  error: Schema.optionalKey(Schema.String),
+});
+export type McpProbeServerResult = typeof McpProbeServerResult.Type;
+
+export const OllamaPullModelInput = Schema.Struct({
+  baseUrl: Schema.optionalKey(TrimmedNonEmptyString),
+  model: TrimmedNonEmptyString,
+});
+export type OllamaPullModelInput = typeof OllamaPullModelInput.Type;
+
+export const OllamaPullModelResult = Schema.Struct({
+  ok: Schema.Boolean,
+  model: Schema.String,
+  status: Schema.String,
+  totalBytes: Schema.optionalKey(Schema.Number),
+  digest: Schema.optionalKey(Schema.String),
+  error: Schema.optionalKey(Schema.String),
+});
+export type OllamaPullModelResult = typeof OllamaPullModelResult.Type;
+
+export const OllamaHardwareProfileResult = Schema.Struct({
+  totalRamGiB: Schema.Number,
+  platform: Schema.String,
+  arch: Schema.String,
+  cpuCores: Schema.Number,
+});
+export type OllamaHardwareProfileResult = typeof OllamaHardwareProfileResult.Type;
+
+export const CheckpointRestoreScopedFilesInput = Schema.Struct({
+  threadId: ThreadId,
+  cwd: TrimmedNonEmptyString,
+  targetCommitSha: TrimmedNonEmptyString,
+  paths: Schema.Array(TrimmedNonEmptyString),
+});
+export type CheckpointRestoreScopedFilesInput = typeof CheckpointRestoreScopedFilesInput.Type;
+
+export const CheckpointRestoreScopedFilesResult = Schema.Struct({
+  restoredPaths: Schema.Array(Schema.String),
+  skippedPaths: Schema.Array(Schema.String),
+});
+export type CheckpointRestoreScopedFilesResult = typeof CheckpointRestoreScopedFilesResult.Type;
+
+const WsMcpProbeServerRpc = Rpc.make(WS_METHODS.mcpProbeServer, {
+  payload: McpProbeServerInput,
+  success: McpProbeServerResult,
+  error: Schema.Union([McpProbeRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsOllamaPullModelRpc = Rpc.make(WS_METHODS.ollamaPullModel, {
+  payload: OllamaPullModelInput,
+  success: OllamaPullModelResult,
+  error: Schema.Union([OllamaRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsOllamaHardwareProfileRpc = Rpc.make(WS_METHODS.ollamaHardwareProfile, {
+  payload: Schema.Struct({}),
+  success: OllamaHardwareProfileResult,
+  error: Schema.Union([OllamaRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsCheckpointRestoreScopedFilesRpc = Rpc.make(WS_METHODS.checkpointRestoreScopedFiles, {
+  payload: CheckpointRestoreScopedFilesInput,
+  success: CheckpointRestoreScopedFilesResult,
+  error: Schema.Union([CheckpointRestoreRpcError, EnvironmentAuthorizationError]),
 });
 
 export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthorization>()(
@@ -3966,4 +4080,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsTaskContractGetRpc,
   WsTaskContractUpdateCriterionRpc,
   WsRepoMapImpactRadiusRpc,
+  WsMcpProbeServerRpc,
+  WsOllamaPullModelRpc,
+  WsOllamaHardwareProfileRpc,
+  WsCheckpointRestoreScopedFilesRpc,
 ).middleware(RpcScopeAuthorization);

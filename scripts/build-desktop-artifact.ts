@@ -3835,7 +3835,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       buildCommand: "vp run build:desktop",
     });
   }
-  for (const wasmFile of ["simd.wasm", "nosimd.wasm"] as const) {
+  for (const wasmFile of ["simd.wasm"] as const) {
     const bundledWasmAsset = path.join(distDirs.serverDist, "wasm", wasmFile);
     if (!(yield* fs.exists(bundledWasmAsset))) {
       return yield* new MissingDesktopBuildInputError({

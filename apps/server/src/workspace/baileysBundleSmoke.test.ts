@@ -18,7 +18,7 @@ it.layer(NodeServices.layer)("baileys bundle smoke", (it) => {
       const baileysCoreEntry = baileysRequire.resolve("@whiskeysockets/baileys-core");
       const wasmDir = path.join(path.dirname(baileysCoreEntry), "wasm");
 
-      for (const fileName of ["simd.wasm", "nosimd.wasm"] as const) {
+      for (const fileName of ["simd.wasm"] as const) {
         const assetPath = path.join(wasmDir, fileName);
         assert.isTrue(yield* fs.exists(assetPath), `expected ${assetPath} to exist`);
         const stat = yield* fs.stat(assetPath);

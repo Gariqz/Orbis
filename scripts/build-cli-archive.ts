@@ -628,10 +628,6 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
     "Run `vp run --filter t3 build` first.",
   );
   yield* requireInput(
-    path.join(serverWasmDir, "nosimd.wasm"),
-    "Run `vp run --filter t3 build` first.",
-  );
-  yield* requireInput(
     resourceMonitorDir,
     "Build the resource monitor or pass --resource-monitor-dir.",
   );

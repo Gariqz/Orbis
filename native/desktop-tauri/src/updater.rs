@@ -1024,10 +1024,69 @@ fn write_temp_verify_file(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBu
     Ok(path)
 }
 
+const ED25519_SPKI_DER_PREFIX: [u8; 12] = [
+    0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
+];
+const ED25519_SPKI_DER_LEN: usize = 44;
+
+/// Parses and validates an `ed25519-pem:<PEM>` signing public key specification,
+/// returning the normalized PEM body ready for OpenSSL verification.
+pub fn parse_ed25519_pem_pubkey(pubkey_spec: &str) -> Result<String, String> {
+    let trimmed = pubkey_spec.trim();
+    let pem_body = trimmed
+        .strip_prefix("ed25519-pem:")
+        .ok_or_else(|| "ORBIS_UPDATER_SIGNING_PUBKEY must start with ed25519-pem:".to_string())?
+        .trim();
+    if pem_body.is_empty() {
+        return Err("ORBIS_UPDATER_SIGNING_PUBKEY ed25519-pem key is empty".to_string());
+    }
+
+    let begin_marker = "-----BEGIN PUBLIC KEY-----";
+    let end_marker = "-----END PUBLIC KEY-----";
+    let Some((_, after_begin)) = pem_body.split_once(begin_marker) else {
+        return Err(
+            "ORBIS_UPDATER_SIGNING_PUBKEY ed25519-pem key is missing PEM public key header"
+                .to_string(),
+        );
+    };
+    let Some((b64_section, after_end)) = after_begin.split_once(end_marker) else {
+        return Err(
+            "ORBIS_UPDATER_SIGNING_PUBKEY ed25519-pem key is missing PEM public key footer"
+                .to_string(),
+        );
+    };
+    if !after_end.trim().is_empty() {
+        return Err(
+            "ORBIS_UPDATER_SIGNING_PUBKEY ed25519-pem key contains trailing data".to_string(),
+        );
+    }
+
+    let compact_b64: String = b64_section
+        .chars()
+        .filter(|ch| !ch.is_ascii_whitespace())
+        .collect();
+    if compact_b64.is_empty() {
+        return Err("ORBIS_UPDATER_SIGNING_PUBKEY ed25519-pem key body is empty".to_string());
+    }
+    let der = base64::engine::general_purpose::STANDARD
+        .decode(&compact_b64)
+        .map_err(|_| {
+            "ORBIS_UPDATER_SIGNING_PUBKEY ed25519-pem key contains invalid base64".to_string()
+        })?;
+    if der.len() != ED25519_SPKI_DER_LEN || !der.starts_with(&ED25519_SPKI_DER_PREFIX) {
+        return Err(
+            "ORBIS_UPDATER_SIGNING_PUBKEY ed25519-pem key is not a valid Ed25519 SPKI public key"
+                .to_string(),
+        );
+    }
+
+    Ok(format!("{begin_marker}\n{compact_b64}\n{end_marker}\n"))
+}
+
 /// Verifies a detached signature over `SHA256SUMS.txt` using the configured
 /// `ORBIS_UPDATER_SIGNING_PUBKEY`. Supports:
 /// - `hmac-sha256:<hex_or_base64_key>` via built-in `hmac` + `sha2` crates
-/// - PEM public keys (`-----BEGIN PUBLIC KEY-----` or `openssl:<pem>`) via external `openssl`
+/// - `ed25519-pem:<pem>` or PEM public keys (`-----BEGIN PUBLIC KEY-----` / `openssl:<pem>`) via external `openssl`
 /// - Minisign public keys (`untrusted comment:` / `RW...` or `minisign:<key>`) via external `minisign`
 ///
 /// Never silently accepts missing tools, invalid keys, or bad signatures.
@@ -1068,11 +1127,18 @@ pub fn verify_detached_checksum_signature(
             .map_err(|_| "SHA256SUMS.txt.sig signature verification failed".to_string());
     }
 
-    let is_pem = trimmed_key.contains("-----BEGIN PUBLIC KEY-----")
+    let parsed_ed25519_pem = if trimmed_key.starts_with("ed25519-pem:") {
+        Some(parse_ed25519_pem_pubkey(trimmed_key)?)
+    } else {
+        None
+    };
+    let is_pem = parsed_ed25519_pem.is_some()
+        || trimmed_key.contains("-----BEGIN PUBLIC KEY-----")
         || trimmed_key.starts_with("openssl:");
-    let is_minisign = trimmed_key.starts_with("minisign:")
-        || trimmed_key.starts_with("untrusted comment:")
-        || (trimmed_key.starts_with("RW") && !trimmed_key.contains('\n'));
+    let is_minisign = !is_pem
+        && (trimmed_key.starts_with("minisign:")
+            || trimmed_key.starts_with("untrusted comment:")
+            || (trimmed_key.starts_with("RW") && !trimmed_key.contains('\n')));
 
     if !is_pem && !is_minisign {
         return Err("Unsupported ORBIS_UPDATER_SIGNING_PUBKEY format".to_string());
@@ -1092,7 +1158,9 @@ pub fn verify_detached_checksum_signature(
     let result = (|| -> Result<(), String> {
         let sums_path = write_temp_verify_file(&temp_dir, "SHA256SUMS.txt", checksums_bytes)?;
         if is_pem {
-            let pem_body = trimmed_key.strip_prefix("openssl:").unwrap_or(trimmed_key).trim();
+            let pem_body = parsed_ed25519_pem.as_deref().unwrap_or_else(|| {
+                trimmed_key.strip_prefix("openssl:").unwrap_or(trimmed_key).trim()
+            });
             let pem_path = write_temp_verify_file(&temp_dir, "pubkey.pem", pem_body.as_bytes())?;
             let sig_raw = decode_signature_bytes(signature_bytes)?;
             let sig_path = write_temp_verify_file(&temp_dir, "SHA256SUMS.txt.sig", &sig_raw)?;
@@ -4014,5 +4082,224 @@ mod tests {
             ))
             .expect("valid detached signature should resolve sha256");
         assert_eq!(resolved, expected_hash);
+    }
+
+    #[test]
+    fn detached_signature_unsigned_build_skips_signature_requirement() {
+        let rt = tokio::runtime::Runtime::new().expect("create tokio runtime");
+        let sums_url = "https://github.com/Gariqz/Orbis/releases/download/v1.0.0/SHA256SUMS.txt";
+        let expected_hash = "a".repeat(64);
+        let sums_text = format!("{expected_hash}  Orbis-Rust-1.0.0-arm64.dmg\n");
+
+        let resolved = rt
+            .block_on(resolve_expected_sha256_from_candidates_with_sig(
+                &[sums_url],
+                &HashMap::new(),
+                None,
+                "Orbis-Rust-1.0.0-arm64.dmg",
+                |_| {
+                    let text = sums_text.clone();
+                    async move { Ok(text) }
+                },
+                |_| async { panic!("unsigned build must not fetch SHA256SUMS.txt.sig") },
+            ))
+            .expect("unsigned build should skip detached signature check");
+        assert_eq!(resolved, expected_hash);
+    }
+
+    #[test]
+    fn detached_signature_hmac_sha256_accepts_valid_and_fails_closed() {
+        let key_bytes = b"orbis-v1-hmac-signing-key-32byte";
+        let expected_hash = "b".repeat(64);
+        let sums_text = format!("{expected_hash}  Orbis-Rust-1.0.0-arm64.dmg\n");
+        let tampered_sums = format!("{}  Orbis-Rust-1.0.0-arm64.dmg\n", "c".repeat(64));
+
+        let mut mac = <Hmac<Sha256>>::new_from_slice(key_bytes).expect("hmac key");
+        mac.update(sums_text.as_bytes());
+        let valid_sig = mac.finalize().into_bytes().to_vec();
+        let valid_sig_b64 = base64::engine::general_purpose::STANDARD.encode(&valid_sig);
+
+        let hex_pubkey = format!("hmac-sha256:{}", hex::encode(key_bytes));
+        let b64_pubkey = format!(
+            "hmac-sha256:{}",
+            base64::engine::general_purpose::STANDARD.encode(key_bytes)
+        );
+
+        assert!(
+            verify_detached_checksum_signature(sums_text.as_bytes(), &valid_sig, &hex_pubkey)
+                .is_ok()
+        );
+        assert!(
+            verify_detached_checksum_signature(
+                sums_text.as_bytes(),
+                valid_sig_b64.as_bytes(),
+                &b64_pubkey,
+            )
+            .is_ok()
+        );
+
+        // Tampered checksums must be rejected
+        assert!(
+            verify_detached_checksum_signature(tampered_sums.as_bytes(), &valid_sig, &hex_pubkey)
+                .is_err()
+        );
+        assert!(
+            verify_detached_checksum_signature(
+                tampered_sums.as_bytes(),
+                valid_sig_b64.as_bytes(),
+                &b64_pubkey,
+            )
+            .is_err()
+        );
+
+        // Empty or invalid hmac-sha256 key specs must fail closed
+        assert!(
+            verify_detached_checksum_signature(sums_text.as_bytes(), &valid_sig, "hmac-sha256:")
+                .is_err()
+        );
+        assert!(
+            verify_detached_checksum_signature(
+                sums_text.as_bytes(),
+                &valid_sig,
+                "hmac-sha256:not!valid!key"
+            )
+            .is_err()
+        );
+
+        // Missing .sig asset URL must fail closed when pubkey is configured
+        let rt = tokio::runtime::Runtime::new().expect("create tokio runtime");
+        let sums_url = "https://github.com/Gariqz/Orbis/releases/download/v1.0.0/SHA256SUMS.txt";
+        let missing_sig_err = rt
+            .block_on(resolve_expected_sha256_from_candidates_with_sig(
+                &[sums_url],
+                &HashMap::new(),
+                Some(&b64_pubkey),
+                "Orbis-Rust-1.0.0-arm64.dmg",
+                |_| {
+                    let text = sums_text.clone();
+                    async move { Ok(text) }
+                },
+                |_| async { Ok(Vec::new()) },
+            ))
+            .unwrap_err();
+        assert!(missing_sig_err.contains("SHA256SUMS.txt.sig"));
+
+        // Tampered SHA256SUMS.txt served alongside original .sig must fail closed
+        let mut sig_map = HashMap::new();
+        sig_map.insert(
+            sums_url.to_string(),
+            "https://github.com/Gariqz/Orbis/releases/download/v1.0.0/SHA256SUMS.txt.sig"
+                .to_string(),
+        );
+        let tampered_err = rt
+            .block_on(resolve_expected_sha256_from_candidates_with_sig(
+                &[sums_url],
+                &sig_map,
+                Some(&b64_pubkey),
+                "Orbis-Rust-1.0.0-arm64.dmg",
+                |_| {
+                    let text = tampered_sums.clone();
+                    async move { Ok(text) }
+                },
+                |_| {
+                    let sig = valid_sig.clone();
+                    async move { Ok(sig) }
+                },
+            ))
+            .unwrap_err();
+        assert!(tampered_err.contains("verification failed"));
+    }
+
+    #[test]
+    fn ed25519_pem_pubkey_format_parsing_valid_invalid_and_empty() {
+        let valid_pem = "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA0V8ubwAfqzQA1lIcCgRlYG9dBFvnCzxKyDLXBwkgCAQ=\n-----END PUBLIC KEY-----";
+        let valid_spec = format!("ed25519-pem:{valid_pem}");
+        let parsed = parse_ed25519_pem_pubkey(&valid_spec)
+            .expect("valid ed25519-pem pubkey should parse");
+        assert!(parsed.starts_with("-----BEGIN PUBLIC KEY-----\n"));
+        assert!(parsed.contains("MCowBQYDK2VwAyEA0V8ubwAfqzQA1lIcCgRlYG9dBFvnCzxKyDLXBwkgCAQ="));
+        assert!(parsed.ends_with("-----END PUBLIC KEY-----\n"));
+
+        // Whitespace around prefix and single-line PEM body also parse cleanly
+        let spaced_spec = "  ed25519-pem:  -----BEGIN PUBLIC KEY----- MCowBQYDK2VwAyEA0V8ubwAfqzQA1lIcCgRlYG9dBFvnCzxKyDLXBwkgCAQ= -----END PUBLIC KEY-----  ";
+        assert_eq!(
+            parse_ed25519_pem_pubkey(spaced_spec).expect("spaced ed25519-pem should parse"),
+            parsed
+        );
+
+        // Empty variants
+        for empty_case in [
+            "",
+            "   ",
+            "ed25519-pem:",
+            "ed25519-pem:   ",
+            "ed25519-pem:-----BEGIN PUBLIC KEY-----\n-----END PUBLIC KEY-----",
+        ] {
+            assert!(
+                parse_ed25519_pem_pubkey(empty_case).is_err(),
+                "expected empty ed25519-pem case to fail: {empty_case:?}"
+            );
+            assert!(
+                verify_detached_checksum_signature(b"sums", b"sig", empty_case).is_err(),
+                "expected verify to fail on empty ed25519-pem case: {empty_case:?}"
+            );
+        }
+
+        // Invalid variants
+        for invalid_case in [
+            valid_pem,
+            "ed25519-pem:not-a-pem-key",
+            "ed25519-pem:-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA",
+            "ed25519-pem:-----BEGIN PUBLIC KEY-----\n@@@invalid-base64@@@\n-----END PUBLIC KEY-----",
+            "ed25519-pem:-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----",
+            "ed25519-pem:-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA0V8ubwAfqzQA1lIcCgRlYG9dBFvnCzxKyDLXBwkgCAQ=\n-----END PUBLIC KEY-----\nextra",
+        ] {
+            assert!(
+                parse_ed25519_pem_pubkey(invalid_case).is_err(),
+                "expected invalid ed25519-pem case to fail: {invalid_case:?}"
+            );
+        }
+
+        // Also ensure verify_detached_checksum_signature rejects invalid ed25519-pem: specs before invoking openssl
+        assert!(
+            verify_detached_checksum_signature(b"sums", b"sig", "ed25519-pem:not-a-pem-key")
+                .is_err()
+        );
+        assert!(
+            verify_detached_checksum_signature(
+                b"sums",
+                b"sig",
+                "ed25519-pem:-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----"
+            )
+            .is_err()
+        );
+
+        // When openssl is available on PATH, verify full ed25519-pem signature acceptance & tamper rejection
+        if std::process::Command::new("openssl")
+            .arg("version")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+        {
+            let sums_text = format!("{}  Orbis-Rust-1.0.0-arm64.dmg\n", "d".repeat(64));
+            let valid_sig_b64 = b"ySozZ0Q5cXNPya3PIvaSw1b2LLxkfg68oHQTiC+F3U/19+KzxBGjZ3w4i8ztQUCuKp9/SIk42ypphl8hyWJjCw==";
+            assert!(
+                verify_detached_checksum_signature(
+                    sums_text.as_bytes(),
+                    valid_sig_b64,
+                    &valid_spec,
+                )
+                .is_ok()
+            );
+            assert!(
+                verify_detached_checksum_signature(
+                    b"tampered-checksums",
+                    valid_sig_b64,
+                    &valid_spec,
+                )
+                .is_err()
+            );
+        }
     }
 }

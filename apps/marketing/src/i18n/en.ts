@@ -30,7 +30,7 @@ export const en = {
     eyebrow: "Local-first agent workstation",
     heroTitle: "One workstation for every coding agent.",
     heroSub:
-      "Bring your own subscriptions or run local Ollama with zero API keys. Race models in isolated worktrees, review role-grouped diffs, and verify every TaskContract.",
+      "Bring your own subscriptions or run local Ollama with zero API keys. Orchestrate team pipelines, inspect Diff Review 3.0 Impact Maps, probe MCP tools live, and verify every TaskContract.",
     downloadForMac: "Download for macOS",
     downloadForWindows: "Download for Windows",
     downloadForLinux: "Download for Linux",
@@ -42,41 +42,43 @@ export const en = {
       {
         id: "hero",
         label: "Workstation",
-        caption: "Multi-agent workspace, uncommitted diff summary, and zero-lag glass shell.",
+        caption:
+          "Multi-agent workspace, Project Brain popover, pipeline composer, and zero-lag glass shell.",
       },
       {
         id: "diff",
-        label: "Diff Review 2.0",
+        label: "Diff Review 3.0",
         caption:
-          "Group changes by Contracts, Implementation, and Tests with risk badges and batched comments.",
+          "Group by role, map downstream impact, request a blind 2nd opinion, and revert individual files.",
       },
       {
         id: "automations",
         label: "Automations",
         caption:
-          "1-click Coding Autopilot playbooks, Sentry and GitHub webhooks, and SkillForge workflows.",
+          "Pipeline Studio, 1-click Coding Autopilot playbooks, webhooks, and SkillForge workflows.",
       },
       {
         id: "mcp",
-        label: "MCP Registry",
-        caption: "12 curated MCP servers, custom stdio/http CRUD, and the 7-domain Settings shell.",
+        label: "MCP & Settings",
+        caption:
+          "12 curated MCP servers, live transport probe with per-tool context toggles, and 7-domain Settings.",
       },
     ],
     capabilities: [
       {
-        eyebrow: "Local & cloud agents",
-        title: "Local Ollama or cloud plans. Zero lock-in.",
-        body: "Run local Ollama coding models on 127.0.0.1:11434 with zero API keys, or connect Claude Code, Codex, Antigravity, OpenCode, and Cursor. Race models side by side in Mission Control.",
+        eyebrow: "Local AI & Pipelines",
+        title: "Ollama Advisor & Pull. Team Pipelines.",
+        body: "Hardware-aware Ollama recommendations with 1-click model Pull on 127.0.0.1:11434, or cloud plans in Mission Control with Pipeline Studio and redacted Trace Export.",
       },
       {
-        eyebrow: "Diff Review 2.0 & TaskContract",
-        title: "Role-grouped diffs. Verified contracts.",
-        body: "Group files by Contracts, Implementation, and Tests, batch inline comments to the agent, and enforce checkable TaskContract criteria inside OS sandboxes.",
+        eyebrow: "Diff Review 3.0 & Brain",
+        title: "Impact Map, 2nd Opinion, per-file Revert.",
+        body: "Group changes by role, trace downstream blast radius, run blind cross-model audits, revert single files, and verify TaskContracts with Project Brain skills.",
       },
       {
-        eyebrow: "Automations & Custom MCP",
-        title: "SkillForge workflows. Custom MCP CRUD.",
-        body: "Run Coding Autopilot playbooks from Sentry or GitHub webhooks, configure custom stdio and http MCP servers, and approve runs from iOS or Android.",
+        eyebrow: "Live MCP Probe & Mobile",
+        title: "Per-tool context toggles. Zero-trust runtime.",
+        body: "Probe custom stdio and http MCP servers live, disable noisy tools to trim context bytes, run Autopilot webhooks, and approve runs from iOS or Android.",
       },
     ],
     voiceTitle: "Speak naturally. Ship faster.",
@@ -85,7 +87,7 @@ export const en = {
     voiceModes: ["Standby (0 bytes sent)", "Hands-free follow-up", "Voice approval"],
     benchTitle: "Measured, not guessed.",
     benchSub:
-      "Reproducible Apple M4 and Windows benchmarks: 40.67 MiB web bundle, 78.41 MiB Apple Silicon DMG, 851 ms cold start median, and 537.73 MiB core idle RSS.",
+      "Measured on Apple M4 and Windows CI: 40.81 MiB web bundle, 78.41 MiB local macOS DMG, 51.48 MiB Win ARM64 and 65.54 MiB Win x64 installers, and 824 ms cold start median.",
     paperCta: "Read the benchmark paper",
     privacyTitle: "Private before anything is saved.",
     privacySub:
@@ -95,9 +97,9 @@ export const en = {
       "Hard contact allowlists over chat context",
       "One-click pause and purge",
     ],
-    installTitle: "Start v0.9.0 in one command.",
+    installTitle: "Start v1.0.0 in one command.",
     installSub:
-      "Verify SHA-256 automatically on macOS (78.41 MiB ULFO DMG), or grab the Tauri installer for Windows, Linux, and Android.",
+      "Verify SHA-256 automatically on macOS (78.41 MiB ULFO DMG), or grab verified installers for Windows (51.48 MiB ARM64 / 65.54 MiB x64), Linux, and Android.",
   },
   download: {
     title: "Download Orbis | macOS, Windows, Linux & Mobile",

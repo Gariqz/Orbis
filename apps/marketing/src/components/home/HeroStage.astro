@@ -30,44 +30,44 @@ const rawSlides = [
     label: tabById.get("hero")?.label ?? "Workstation",
     caption:
       tabById.get("hero")?.caption ??
-      "Multi-agent workspace, uncommitted diff summary, and zero-lag glass shell.",
+      "Multi-agent workspace, Project Brain popover, pipeline composer, and zero-lag glass shell.",
     src: heroImg,
-    alt: "Orbis v0.9.0 workstation with multi-agent threads, uncommitted diff summary, and native glass shell",
+    alt: "Orbis v1.0.0 workstation with multi-agent threads, Project Brain popover trigger, uncommitted diff summary, and native glass shell",
   },
   {
     id: "diff",
-    label: tabById.get("diff")?.label ?? "Diff Review 2.0",
+    label: tabById.get("diff")?.label ?? "Diff Review 3.0",
     caption:
       tabById.get("diff")?.caption ??
-      "Group changes by Contracts, Implementation, and Tests with risk badges and batched comments.",
+      "Group by role, map downstream impact, request a blind 2nd opinion, and revert individual files.",
     src: diffImg,
-    alt: "Orbis Diff Review 2.0 grouping changed files by role with risk badges and inline comment batching",
+    alt: "Orbis Diff Review 3.0 showing Impact Map, AI Audit, 2nd Opinion, Group by role, and per-file Revert actions",
   },
   {
     id: "automations",
     label: tabById.get("automations")?.label ?? "Automations",
     caption:
       tabById.get("automations")?.caption ??
-      "1-click Coding Autopilot playbooks, Sentry and GitHub webhooks, and SkillForge workflows.",
+      "Pipeline Studio, 1-click Coding Autopilot playbooks, webhooks, and SkillForge workflows.",
     src: automationsImg,
-    alt: "Orbis Automations studio showing Coding Autopilot playbooks, webhooks, and SkillForge workflows",
+    alt: "Orbis Automation Studio showing 1-click recipes, natural-language flow builder, and Coding Autopilot playbooks",
   },
   {
     id: "mcp",
-    label: tabById.get("mcp")?.label ?? "MCP Registry",
+    label: tabById.get("mcp")?.label ?? "MCP & Settings",
     caption:
       tabById.get("mcp")?.caption ??
-      "12 curated MCP servers, custom stdio/http CRUD, and the 7-domain Settings shell.",
+      "12 curated MCP servers, live transport probe with per-tool context toggles, and 7-domain Settings.",
     src: mcpImg,
-    alt: "Orbis MCP Registry with 12 curated servers, custom stdio and http CRUD, and 7-domain Settings shell",
+    alt: "Orbis Settings showing Configured MCP servers, Add Custom MCP Server, and the 12-server Curated MCP registry",
   },
   {
     id: "ollama",
-    label: "Local Ollama",
+    label: "Ollama Advisor",
     caption:
-      "1-screen Fast Start with free local Ollama coding models (zero API keys).",
+      "Hardware-aware Local Ollama recommendations with 1-click model Pull and zero API keys.",
     src: welcomeImg,
-    alt: "Orbis Fast Start welcome screen configuring free local Ollama coding models with zero API keys",
+    alt: "Orbis Fast Start screen showing 16 GiB RAM recommendation for qwen2.5-coder:7b with 1-click Pull and agent setup",
   },
 ] as const;
 

@@ -22,61 +22,61 @@
   <img src="./.github/readme/hero.webp" width="100%" alt="Orbis workstation showing active coding agents, live timeline, and frosted glass interface" />
 </p>
 
-**Orbis `v0.9.0` (Ultra-Lean, Local AI &amp; Native Flagship)** pairs a Rust **Tauri v2** shell with a **`40.67 MiB`** web bundle (`-78.5%` vs `188.96 MiB` in `v0.7.0`), a **`78.41 MiB`** ULFO macOS DMG (`-54.5%` vs `172.66 MiB` in `v0.7.0`), and a built-in Local Ollama coding agent driver that works without API keys. Bring your existing subscriptions—Claude Code, Codex, Antigravity, OpenCode, Cursor, Kiro, Pi, Muse, fx, or local Ollama—and orchestrate them from one local-first control plane across desktop, web, and mobile.
+**Orbis `v1.0.0` GA ("Ultra-Lean, Local AI, Diff 3.0 &amp; Signed Supply Chain")** pairs a Rust **Tauri v2** shell with a **`40.81 MiB`** web bundle (`-78.4%` vs `188.96 MiB` in `v0.7.0`), a **`78.41 MiB`** local ULFO macOS DMG (`79.71 MiB` in `v0.9.0` CI), **`51.48 MiB`** (`arm64`) and **`65.54 MiB`** (`x64`) Windows CI installers (`v0.9.0` CI), and a zero-cost Local Ollama coding agent stack. Bring your existing subscriptions—Claude Code, Codex, Antigravity, OpenCode, Cursor, Kiro, Pi, Muse, fx, or local Ollama—and orchestrate them from one local-first control plane across desktop, web, and mobile.
 
 ---
 
 ## Install
 
-Live builds and `SHA256SUMS.txt` manifests publish via [GitHub Releases](https://github.com/Gariqz/Orbis/releases/latest) and [gariqz.github.io/Orbis/download](https://gariqz.github.io/Orbis/download).
+Live builds, unified `SHA256SUMS.txt` manifests, and optional detached `SHA256SUMS.txt.sig` signatures publish via [GitHub Releases](https://github.com/Gariqz/Orbis/releases/latest) and [gariqz.github.io/Orbis/download](https://gariqz.github.io/Orbis/download).
 
-- **macOS (`arm64`, `macOS 13.5+`):** `Orbis-Rust-<version>-arm64.dmg` (`78.41 MiB` local ULFO DMG in `v0.9.0`; `85.64 MiB` in `v0.8.0` CI)
+- **macOS (`arm64`, `macOS 13.5+`):** `Orbis-Rust-<version>-arm64.dmg` (`78.41 MiB` local ULFO DMG in `v1.0.0`; `79.71 MiB` in `v0.9.0` CI)
   ```bash
   curl -fsSL https://raw.githubusercontent.com/Gariqz/Orbis/main/scripts/install-macos.sh | bash
   ```
   Verifies `SHA256SUMS.txt` fail-closed, backs up `statev2.sqlite`, swaps `/Applications/Orbis.app`, clears quarantine, and launches Orbis. For manual DMG installs, run `xattr -cr /Applications/Orbis.app && open /Applications/Orbis.app`.
-- **Windows (`x64` &amp; `arm64`, No-UAC `.exe`):** `Orbis-Rust-<version>-x64-setup.exe` (`99.76 MiB` in `v0.8.0` CI) and `Orbis-Rust-<version>-arm64-setup.exe` (`72.41 MiB` in `v0.8.0` CI) — per-user NSIS using shared OS WebView2.
-- **Linux:** `.AppImage` and `.deb` packages on [GitHub Releases](https://github.com/Gariqz/Orbis/releases/latest).
-- **Mobile (`iOS 16.4+` &amp; `Android`):** Pair in 10 seconds via QR PWA from **Settings → Mobile**, or install `Orbis-<version>-android.apk` (`102.74 MiB` in `v0.8.0` CI).
+- **Windows (`x64` &amp; `arm64`, No-UAC `.exe`):** `Orbis-Rust-<version>-x64-setup.exe` (`65.54 MiB` in `v0.9.0` CI, `-64.8%` vs `v0.7.0`, `2.49x` smaller than Electron `163.09 MiB`) and `Orbis-Rust-<version>-arm64-setup.exe` (`51.48 MiB` in `v0.9.0` CI, `-67.6%` vs `v0.7.0`) — per-user NSIS using shared OS WebView2.
+- **Linux (`x64`):** `.deb` and `.AppImage` packages on [GitHub Releases](https://github.com/Gariqz/Orbis/releases/latest) with updated `ubuntu-24.04` release packaging.
+- **Mobile (`iOS 16.4+` &amp; `Android`):** Pair in 10 seconds via QR PWA from **Settings → Mobile**, or install `Orbis-<version>-android.apk` (`102.82 MiB` in `v0.9.0` CI, enforced `arm64-v8a` release diet plugin).
 
 ---
 
-## What's New in Orbis v0.9.0 (Ultra-Lean, Local AI &amp; Native Flagship)
+## What's New in Orbis `v1.0.0` GA ("Ultra-Lean, Local AI, Diff 3.0 &amp; Signed Supply Chain")
 
-### Local AI, Diet &amp; Native Shell
+### Diff Review 3.0, Hybrid Local AI &amp; Live MCP
 
-- **Local Ollama Coding Agent Driver (Zero API Keys):** Run local Ollama models directly as a first-class coding agent provider via `127.0.0.1:11434` with tool execution, file edits, and worktree isolation—no cloud API key required.
-- **`-78.5%` Web Bundle (`188.96 MiB` → `40.67 MiB`):** Stubbed the dead Shiki backend (`454` files removed), excluded redundant `en.json` from client assets, and trimmed `pdfjs-dist` on top of `v0.8.0`'s WASM/GLB/font removals (`649` files, `32.67 MiB` server-only dist across `88` files).
-- **ULFO DMG Compression &amp; Cargo LTO (`78.41 MiB`):** Switched macOS DMG packaging to `ULFO` (LZFSE) with `LTO=true` in `native/desktop-tauri`, cutting the DMG from `172.66 MiB` (`v0.7.0`) and `85.64 MiB` (`v0.8.0`) to `78.41 MiB` (`-54.5%`).
-- **Deep Links &amp; Global Quick Command:** Registered `orbis://` deep links across macOS, Windows, Linux, and mobile, alongside a system-wide `CmdOrCtrl+Shift+Space` global quick-command shortcut.
+- **Diff Review 3.0 (Impact Map, Blind 2nd Opinion &amp; Per-File Revert):** Inspect AST-backed blast radius in the **Impact Map** drawer, request a blind cross-model second opinion inline during diff review, and safely revert individual files directly from the diff panel (`ScopedFileRestore`).
+- **Hybrid Zero-Cost Local AI (`$0` Fallback):** Built-in **RAM Hardware Advisor** recommends quantized local models matched to host memory, **1-click Ollama Pull** fetches models directly inside setup and provider modals, and `$0` local Ollama text generation provides automatic zero-API-key fallback for summaries, titles, and commit drafts.
+- **Live MCP Server Probe &amp; Per-Tool Context Toggles:** Probe configured `stdio` and `http` MCP servers live to inspect discovered tools and latency, then toggle individual tools on or off to keep agent context lean.
+- **Pipeline Studio &amp; Redacted Trace Export:** Author and run multi-step agent pipelines visually in `/automations` and export execution traces with automatic secret redaction.
+- **Project Brain Popover:** Inspect project memory entries, Crystallized skills, and recall stats at a glance from the sidebar **Project Brain** popover.
 
-### Review, Orchestration &amp; Extensibility
+### Multi-Surface Parity, Packaging Diet &amp; Supply Chain
 
-- **Diff Review 2.0:** Groups changed files by risk and intent with `J`/`K`/`V` keyboard triage, per-file viewed state, hunk-level accept/revert (`git.applyHunk`), and multi-comment batch send directly to the active turn.
-- **Mission Control &amp; Model Race:** 5-lane `/board` (`Queued`, `Working`, `Needs You`, `Verifying`, `Done`) tracking parallel threads, worktrees, and fleet hosts, paired with `/race` multi-model execution and 1-click winner promotion.
-- **Interactive `TaskContract`:** Tiered acceptance checklists rendered inline in `PlanHandoffBar` and verified automatically before marking runs complete.
-- **Standalone SQLite SkillForge &amp; Unified `orbis` MCP Toolkit:** Incremental FTS5/BM25 `agentskills.io` skill discovery and a unified `orbis` MCP server toolkit replacing fragmented tool namespaces.
-- **Custom MCP Server CRUD:** Create, edit, test, toggle, and delete custom `stdio` and `http` MCP servers alongside the 12-server curated registry, with host-encrypted secrets and inline validation diagnostics.
-- **OS-Native Sandbox &amp; `127.0.0.1:0` Credential Proxy:** Commands default to `workspace-write` OS sandboxing (macOS Seatbelt `sandbox-exec`, Linux Bubblewrap `bwrap`) while Git auth runs over an ephemeral loopback `CredentialProxyService` + `GIT_ASKPASS` shim so tokens never touch disk or model context.
+- **Mobile Ollama &amp; MCP Probe Parity:** Manage local Ollama providers and run live MCP server probes from **Settings** in `apps/mobile`, alongside Mission Control triage and QR pairing.
+- **Linux Release Packaging &amp; Android `arm64-v8a` Diet:** Fixed Linux `.deb` and `.AppImage` bundle collection in release CI and added `withAndroidReleaseDiet.cjs` to strip non-`arm64-v8a` native ABIs during Android release builds.
+- **Optional Detached `SHA256SUMS.txt.sig` Signing:** Release CI produces unified `SHA256SUMS.txt` checksums with optional detached `SHA256SUMS.txt.sig` cryptographic signatures when signing keys are configured.
+- **Carried-Forward Core Foundations:** Built on the `v0.9.0` stack—`40.81 MiB` web dist (`653` files, `-78.4%` vs `v0.7.0`), `32.70 MiB` server dist (`88` files, `simd.wasm` only), `/board` Mission Control &amp; `/race`, interactive `TaskContract`, SQLite FTS5 SkillForge, OS-native Seatbelt/Bubblewrap sandbox, `127.0.0.1:0` credential proxy, `orbis://` deep links, and `CmdOrCtrl+Shift+Space` quick command.
 
 ---
 
-## Verified Benchmarks (`ORBIS-TR-2026-02`, Apple M4)
+## Verified Benchmarks (`ORBIS-TR-2026-03`, Apple M4)
 
-All measurements below are direct empirical captures from [`scripts/bench-orbis.sh`](./scripts/bench-orbis.sh), [`docs/user/benchmarks.md`](./docs/user/benchmarks.md), and [`docs/benchmarks/orbis-systems-benchmark-paper.tex`](./docs/benchmarks/orbis-systems-benchmark-paper.tex) (`ORBIS-TR-2026-02`) on Apple M4 (10-core, `16 GiB` RAM, `macOS 27.2.1`, Node `v26.13.1`).
+All measurements below are direct empirical captures from [`scripts/bench-orbis.sh`](./scripts/bench-orbis.sh), [`docs/user/benchmarks.md`](./docs/user/benchmarks.md), and [`docs/benchmarks/orbis-systems-benchmark-paper.tex`](./docs/benchmarks/orbis-systems-benchmark-paper.tex) (`ORBIS-TR-2026-03`) on Apple M4 (`10`-core, `16 GiB` RAM, `macOS 27.2.1`, Node `v26.13.1`), alongside exact CI artifact byte counts from `Gariqz/Orbis` releases.
 
-| Metric                                                       |                    Orbis `v0.9.0` | Comparison Baseline                            |              Delta / Ratio |
-| ------------------------------------------------------------ | --------------------------------: | ---------------------------------------------- | -------------------------: |
-| Web distribution (`apps/web/dist`, no `.map`)                |     **`40.67 MiB`** (`649` files) | `188.96 MiB` (`v0.7.0`)                        |               **`-78.5%`** |
-| Server distribution (`apps/server/dist`)                     |      **`32.67 MiB`** (`88` files) | `33.78 MiB` (`v0.8.0`)                         |                **`-3.3%`** |
-| macOS `arm64` DMG (`Orbis-Rust-0.9.0-arm64.dmg`, local ULFO) |                   **`78.41 MiB`** | `172.66 MiB` (`v0.7.0` CI)                     |               **`-54.5%`** |
-| Server cold start (`N=5`, HTTP 200 ready)                    |         **`851 ms`** (`IQR 6 ms`) | `870 ms` (`v0.5.2`, `IQR 596 ms`)              | **`99.3x` tighter jitter** |
-| Server 2s settled RSS (`N=5`, `--max-old-space-size=768`)    | **`409.30 MiB`** (`IQR 0.46 MiB`) | `432.23 MiB` (`v0.5.2`, `IQR 0.81 MiB`)        | **`-22.93 MiB`** (`-5.3%`) |
-| Cold UI total RSS (`15s` idle, incl. `WKWebView` XPC)        |      **`838.98 MiB`** (`5` procs) | `1,674.11 MiB` (VS Code `1.147.0`, `11` procs) |       **`2.00x` less RAM** |
-| Installed `.app` disk footprint (`arm64`)                    |                  **`242.38 MiB`** | `1,010.66 MiB` (VS Code `1.147.0`)             |        **`4.17x` smaller** |
-| Installed `.app` disk footprint vs. Antigravity              |                  **`242.38 MiB`** | `516.31 MiB` (Antigravity `2.38.0`)            |        **`2.13x` smaller** |
+| Metric                                                        |                          Orbis `v1.0.0` GA (or CI) | Comparison Baseline                            |                                          Delta / Ratio |
+| ------------------------------------------------------------- | -------------------------------------------------: | ---------------------------------------------- | -----------------------------------------------------: |
+| Web distribution (`apps/web/dist`, no `.map`)                 |                      **`40.81 MiB`** (`653` files) | `188.96 MiB` (`v0.7.0`)                        |                                           **`-78.4%`** |
+| Server distribution (`apps/server/dist`)                      |                       **`32.70 MiB`** (`88` files) | `33.78 MiB` (`v0.8.0`)                         |                                            **`-3.2%`** |
+| macOS `arm64` DMG (`Orbis-Rust-1.0.0-arm64.dmg`, local ULFO)  |          **`78.41 MiB`** (`79.71 MiB` `v0.9.0` CI) | `172.66 MiB` (`v0.7.0` CI)                     |                                           **`-54.6%`** |
+| Windows `arm64` NSIS (`Orbis-Rust-0.9.0-arm64-setup.exe`, CI) |                                    **`51.48 MiB`** | `158.80 MiB` (`v0.7.0` CI)                     |                                           **`-67.6%`** |
+| Windows `x64` NSIS (`Orbis-Rust-0.9.0-x64-setup.exe`, CI)     |                                    **`65.54 MiB`** | `163.09 MiB` (Electron `v0.8.0` CI)            |             **`2.49x` smaller** (`-64.8%` vs `v0.7.0`) |
+| Server cold start (`N=5`, HTTP 200 ready)                     | **`824 ms`** median (`835.6 ms` mean, `IQR 46 ms`) | `870 ms` median (`v0.5.2`, `1,249.6 ms` mean)  |                                 **`-33.1%` mean boot** |
+| Live standby host (`/Applications/Orbis.app`, no window)      |   **`316.19 MiB`** (`44.72` shell + `271.47` Node) | `1,674.11 MiB` (VS Code `1.147.0`, `11` procs) | **`5.29x` less RAM** (`838.98 MiB` active `v0.9.0` UI) |
+| Installed `.app` disk footprint (`v1.0.0`, `arm64`)           |                                   **`242.46 MiB`** | `1,010.66 MiB` (VS Code `1.147.0`)             |                                    **`4.17x` smaller** |
+| Installed `.app` disk footprint vs. Antigravity               |                                   **`242.46 MiB`** | `516.31 MiB` (Antigravity `2.38.0`)            |                                    **`2.13x` smaller** |
 
-See [`docs/user/benchmarks.md`](./docs/user/benchmarks.md) for the full longitudinal `N=5` tables, head-to-head Apple M4 process breakdowns, Windows/Android CI artifact sizes, strictly separated published literature context, and threats to validity.
+See [`docs/user/benchmarks.md`](./docs/user/benchmarks.md) for the full longitudinal `N=5` tables (including the Run 1 sleep/wake footnote), head-to-head Apple M4 process breakdowns, Windows/Android CI artifact sizes, strictly separated published literature context, and threats to validity.
 
 ```bash
 # Reproduce isolated server cold-start & RSS benchmark (Apple M4 / macOS / Linux)
@@ -87,13 +87,13 @@ bash scripts/bench-orbis.sh --json --runs 5
 
 ## Architecture
 
-| Package                | Role                                                                                                                                                                                                             |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `apps/server`          | Effect/WebSocket orchestrator, Ollama &amp; multi-provider drivers, `HarnessPipelineService`, `CredentialProxyService`, `RepoMapService` AST graph, `CheckoutCloner`, `SkillForgeService`, `orbis` MCP toolkit   |
-| `native/desktop-tauri` | Rust Tauri v2 shell: tray lifecycle, `orbis://` deep links, `CmdOrCtrl+Shift+Space` quick command, native DOM/React inspector bridge, `SFSpeechRecognizer` + `AVAudioEngine` wake word, `SHA256SUMS.txt` updater |
-| `apps/web`             | React + Vite UI: `/board` Mission Control, Diff Review 2.0, interactive `TaskContract`, `⌘⇧C` Inspector, 7-domain Settings, Curated + Custom MCP Server CRUD, Safari PWA                                         |
-| `apps/mobile`          | React Native iOS &amp; Android app: `Needs You` / `Orbis Live` thumb triage, MCP Registry, QR pairing                                                                                                            |
-| `packages/*`           | Shared Effect/Schema wire contracts (`contracts`), `osSandbox`, `taskContract`, `diffReviewTriage`, `modelPolicyRouter`, `mcpRegistry`, `sentryAutopilot` (`shared`), `missionControl` (`client-runtime`)        |
+| Package                | Role                                                                                                                                                                                                                                                |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/server`          | Effect/WebSocket orchestrator, Ollama pull &amp; `$0` local fallback (`OllamaModelPull`, `TextGeneration`), `McpServerProbeService`, `ScopedFileRestore`, `HarnessPipelineService`, `CredentialProxyService`, `RepoMapService`, `SkillForgeService` |
+| `native/desktop-tauri` | Rust Tauri v2 shell: tray lifecycle, `orbis://` deep links, `CmdOrCtrl+Shift+Space` quick command, native DOM/React inspector bridge, `SFSpeechRecognizer` + `AVAudioEngine` wake word, `SHA256SUMS.txt` updater                                    |
+| `apps/web`             | React + Vite UI: Diff Review 3.0 (`DiffImpactMapDrawer`, blind audit, per-file revert), `/board` Mission Control, Pipeline Studio + trace export, `ProjectBrainPopover`, Live MCP Probe, Safari PWA                                                 |
+| `apps/mobile`          | React Native iOS &amp; Android app: `Needs You` / `Orbis Live` thumb triage, Ollama &amp; Live MCP Probe parity, QR pairing, `withAndroidReleaseDiet.cjs` `arm64-v8a` APK diet                                                                      |
+| `packages/*`           | Shared Effect/Schema wire contracts (`contracts`), `localAiAdvisor`, `osSandbox`, `taskContract`, `diffReviewTriage`, `modelPolicyRouter`, `mcpRegistry`, `sentryAutopilot` (`shared`), `missionControl` (`client-runtime`)                         |
 
 ---
 

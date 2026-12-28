@@ -3,6 +3,7 @@ export type BenchmarkSource = "measured" | "local-build" | "ci-artifact";
 export interface BenchmarkEnvironment {
   readonly generatedAt: string;
   readonly version: string;
+  readonly reportId: string;
   readonly os: string;
   readonly arch: string;
   readonly cpuBrand: string;
@@ -19,8 +20,13 @@ export interface BenchmarkEnvironment {
 }
 
 export interface ServerLongitudinalRun {
-  readonly id: "v052-baseline" | "v060-turbo" | "v080-featherweight" | "v090-ultra-lean";
-  readonly version: "v0.5.2" | "v0.6.0" | "v0.8.0" | "v0.9.0";
+  readonly id:
+    | "v052-baseline"
+    | "v060-turbo"
+    | "v080-featherweight"
+    | "v090-ultra-lean"
+    | "v100-ga";
+  readonly version: "v0.5.2" | "v0.6.0" | "v0.8.0" | "v0.9.0" | "v1.0.0";
   readonly label: string;
   readonly condition: string;
   readonly date: string;
@@ -36,10 +42,11 @@ export interface ServerLongitudinalRun {
   readonly bootRss2sMeanMib?: number;
   readonly idleCpuMedianPct?: number;
   readonly idleCpuMeanPct?: number;
+  readonly note?: string;
 }
 
 export interface WebBundleVersion {
-  readonly version: "v0.7.0" | "v0.8.0" | "v0.9.0";
+  readonly version: "v0.7.0" | "v0.8.0" | "v0.9.0" | "v1.0.0";
   readonly mib: number;
   readonly bytes?: number;
   readonly files?: number;
@@ -48,10 +55,11 @@ export interface WebBundleVersion {
 }
 
 export interface ServerDistSummary {
-  readonly version: "v0.9.0";
+  readonly version: "v1.0.0";
   readonly serverOnlyMiB: number;
   readonly serverOnlyBytes: number;
   readonly serverOnlyFiles: number;
+  readonly v090ServerOnlyMiB: number;
   readonly v080ServerOnlyMiB: number;
   readonly wasmFiles: readonly string[];
 }
@@ -82,7 +90,6 @@ export interface DesktopHeadToHeadDataset {
     readonly backendNodeRssMiB: number;
     readonly backendNodeCpuPct: number;
     readonly shellPlusNodeMiB: number;
-    readonly standbyRangeMiB: readonly [number, number];
     readonly acpBridgesCount: number;
     readonly acpBridgesTotalRssMiB: number;
   };
@@ -106,6 +113,15 @@ export interface DesktopHeadToHeadDataset {
     readonly note: string;
   };
   readonly diskBreakdown: {
+    readonly orbisV100AppMiB: number;
+    readonly orbisV100AppKiB: number;
+    readonly orbisV100ShellBinaryMiB: number;
+    readonly orbisV100ServerDirMiB: number;
+    readonly orbisV100ServerNodeMiB: number;
+    readonly orbisV100ServerNodeModulesMiB: number;
+    readonly orbisV100ServerDistMiB: number;
+    readonly orbisV100DmgBytes: number;
+    readonly orbisV100DmgMiB: number;
     readonly orbisV090AppMiB: number;
     readonly orbisV090AppKiB: number;
     readonly orbisV090ShellBinaryMiB: number;
@@ -144,8 +160,9 @@ export interface PublishedLiteratureBaseline {
 }
 
 export const BENCHMARK_ENV: BenchmarkEnvironment = {
-  generatedAt: "2026-12-27T06:12:53.291Z",
-  version: "0.9.0",
+  generatedAt: "2026-12-27T20:20:15.967Z",
+  version: "1.0.0",
+  reportId: "ORBIS-TR-2026-03",
   os: "macOS 27.2.1 (26B131)",
   arch: "arm64",
   cpuBrand: "Apple M4",
@@ -234,13 +251,34 @@ export const SERVER_LONGITUDINAL_N5: ReadonlyArray<ServerLongitudinalRun> = [
     idleCpuMedianPct: 2.44,
     idleCpuMeanPct: 2.44,
   },
+  {
+    id: "v100-ga",
+    version: "v1.0.0",
+    label: "v1.0.0 GA",
+    condition:
+      "40.81 MiB web bundle · Diff 3.0 · Live MCP Probe · Ollama Pull · checkpointWorker: false · readerWorker: 0 · NODE_COMPILE_CACHE",
+    date: "2026-12-27",
+    coldStartRunsMs: [786, 824, 857, 811, 900],
+    coldStartMinMs: 786,
+    coldStartMedianMs: 824,
+    coldStartMaxMs: 900,
+    coldStartIqrMs: 46,
+    coldStartMeanMs: 835.6,
+    bootRss2sRunsMib: [343.95, 409.23, 409.95, 409.63, 407.91],
+    bootRss2sMedianMib: 409.23,
+    bootRss2sIqrMib: 1.72,
+    bootRss2sMeanMib: 396.13,
+    idleCpuMedianPct: 1.96,
+    idleCpuMeanPct: 1.85,
+    note: "Run 1 experienced a macOS sleep/wake pause during the 2s settle window (wallSettleMs=922097, allowing V8 GC to settle to 343.95 MiB); runs 2-5 settled in 2042-2075 ms at 407.91-409.95 MiB.",
+  },
 ];
 
 export const DESKTOP_HEAD_TO_HEAD_M4: DesktopHeadToHeadDataset = {
   methodology:
     "Isolated fresh profile, single small workspace file, 15s settled idle, all helper/renderer/XPC processes included via ps(1) RSS and du -sk disk size on identical Apple M4 (10-core, 16 GiB RAM, macOS 27.2.1).",
   orbisV090Tauri: {
-    name: "Orbis v0.9.0 (Tauri v2 + WKWebView)",
+    name: "Orbis v0.9.0 (Cold Active UI, Tauri v2 + WKWebView)",
     runtime: "Rust shell + Node v26.13.1 + WKWebView XPC",
     procsTree: 2,
     procsNewWebKit: 3,
@@ -254,18 +292,17 @@ export const DESKTOP_HEAD_TO_HEAD_M4: DesktopHeadToHeadDataset = {
     totalWithWebKitRssMiB: 838.98,
   },
   orbisLiveStandbyHost: {
-    name: "Orbis Live Standby Host",
+    name: "Orbis v1.0.0 Live Standby Host",
     appPath: "/Applications/Orbis.app",
-    appDiskKiB: 256032,
-    appDiskMiB: 250.03,
-    shellRssMiB: 76.66,
-    shellCpuPct: 3.3,
-    backendNodeRssMiB: 275.42,
-    backendNodeCpuPct: 0,
-    shellPlusNodeMiB: 352.08,
-    standbyRangeMiB: [291.28, 352.08],
+    appDiskKiB: 249188,
+    appDiskMiB: 243.35,
+    shellRssMiB: 44.72,
+    shellCpuPct: 0,
+    backendNodeRssMiB: 271.47,
+    backendNodeCpuPct: 0.7,
+    shellPlusNodeMiB: 316.19,
     acpBridgesCount: 1,
-    acpBridgesTotalRssMiB: 35.94,
+    acpBridgesTotalRssMiB: 65.77,
   },
   vscodeElectron: {
     name: "VS Code 1.147.0 (Electron, 0 extensions)",
@@ -287,6 +324,15 @@ export const DESKTOP_HEAD_TO_HEAD_M4: DesktopHeadToHeadDataset = {
     note: "Disk footprint measured directly; runtime RSS omitted to avoid perturbing the active host session.",
   },
   diskBreakdown: {
+    orbisV100AppMiB: 242.46,
+    orbisV100AppKiB: 248284,
+    orbisV100ShellBinaryMiB: 20.46,
+    orbisV100ServerDirMiB: 221.24,
+    orbisV100ServerNodeMiB: 140.54,
+    orbisV100ServerNodeModulesMiB: 47.8,
+    orbisV100ServerDistMiB: 32.89,
+    orbisV100DmgBytes: 82220255,
+    orbisV100DmgMiB: 78.41,
     orbisV090AppMiB: 242.38,
     orbisV090AppKiB: 248196,
     orbisV090ShellBinaryMiB: 20.39,
@@ -327,28 +373,99 @@ export const WEB_BUNDLE_EVOLUTION: ReadonlyArray<WebBundleVersion> = [
     deltaVsV070Pct: -78.5,
     note: "Stubbed dead Shiki backend (454 files), excluded en.json, trimmed pdfjs-dist",
   },
+  {
+    version: "v1.0.0",
+    mib: 40.81,
+    bytes: 42793609,
+    files: 653,
+    deltaVsV070Pct: -78.4,
+    note: "Added Diff 3.0 Impact Map/Revert, Live MCP Probe & tool toggles, Ollama Advisor/Pull, Pipeline Studio, Project Brain (+0.14 MiB vs v0.9.0; -78.4% vs v0.7.0)",
+  },
 ];
 
-export const SERVER_DIST_V090: ServerDistSummary = {
-  version: "v0.9.0",
-  serverOnlyMiB: 32.67,
-  serverOnlyBytes: 34258063,
+export const SERVER_DIST_V100: ServerDistSummary = {
+  version: "v1.0.0",
+  serverOnlyMiB: 32.7,
+  serverOnlyBytes: 34283256,
   serverOnlyFiles: 88,
+  v090ServerOnlyMiB: 32.67,
   v080ServerOnlyMiB: 33.78,
   wasmFiles: ["simd.wasm"],
 };
 
 export const ARTIFACT_EVOLUTION: ReadonlyArray<ArtifactEvolutionEntry> = [
   {
-    version: "v0.9.0",
-    label: "v0.9.0 Local macOS ULFO DMG",
+    version: "v1.0.0",
+    label: "v1.0.0 Local macOS ULFO DMG",
     source: "local-build",
     platform: "macOS arm64",
-    runtime: "Tauri v2 (Cargo LTO=true, ULFO LZFSE)",
-    filename: "Orbis-Rust-0.9.0-arm64.dmg",
+    runtime: "Tauri v2 (ULFO LZFSE, Cargo LTO=true)",
+    filename: "Orbis-Rust-1.0.0-arm64.dmg",
     mib: 78.41,
-    bytes: 82222295,
+    bytes: 82220255,
     note: "-54.5% vs v0.6.0 DMG (172.27 MiB)",
+  },
+  {
+    version: "v0.9.0",
+    label: "v0.9.0 CI Win arm64 NSIS",
+    source: "ci-artifact",
+    platform: "Windows arm64",
+    runtime: "Tauri v2 + WebView2",
+    filename: "Orbis-Rust-0.9.0-arm64-setup.exe",
+    mib: 51.48,
+    bytes: 53978694,
+    note: "-67.6% vs v0.7.0 Win arm64 NSIS (158.80 MiB)",
+  },
+  {
+    version: "v0.9.0",
+    label: "v0.9.0 CI Win x64 NSIS",
+    source: "ci-artifact",
+    platform: "Windows x64",
+    runtime: "Tauri v2 + WebView2",
+    filename: "Orbis-Rust-0.9.0-x64-setup.exe",
+    mib: 65.54,
+    bytes: 68723229,
+    note: "-64.8% vs v0.7.0 (186.13 MiB); 2.49x smaller than Electron (163.09 MiB)",
+  },
+  {
+    version: "v0.9.0",
+    label: "v0.9.0 CI Win arm64 MSI",
+    source: "ci-artifact",
+    platform: "Windows arm64",
+    runtime: "Tauri v2 + WebView2 (MSI)",
+    filename: "Orbis-Rust-0.9.0-arm64.msi",
+    mib: 69.65,
+    bytes: 73032659,
+  },
+  {
+    version: "v0.9.0",
+    label: "v0.9.0 CI Win x64 MSI",
+    source: "ci-artifact",
+    platform: "Windows x64",
+    runtime: "Tauri v2 + WebView2 (MSI)",
+    filename: "Orbis-Rust-0.9.0-x64.msi",
+    mib: 96.94,
+    bytes: 101651928,
+  },
+  {
+    version: "v0.9.0",
+    label: "v0.9.0 CI macOS arm64 DMG",
+    source: "ci-artifact",
+    platform: "macOS arm64",
+    runtime: "Tauri v2",
+    filename: "Orbis-Rust-0.9.0-arm64.dmg",
+    mib: 79.71,
+    bytes: 83583954,
+  },
+  {
+    version: "v0.9.0",
+    label: "v0.9.0 CI Android APK",
+    source: "ci-artifact",
+    platform: "Android",
+    runtime: "Capacitor / WebView",
+    filename: "Orbis-0.9.0-android.apk",
+    mib: 102.82,
+    bytes: 107817761,
   },
   {
     version: "v0.8.0",
@@ -549,31 +666,31 @@ export const PUBLISHED_LITERATURE_BASELINES: ReadonlyArray<PublishedLiteratureBa
 
 export const VERIFIED_RELEASE_ARTIFACTS = {
   macArm64Dmg: {
-    version: "v0.9.0",
+    version: "v1.0.0",
     size: "78.4 MiB",
-    filename: "Orbis-Rust-0.9.0-arm64.dmg",
+    filename: "Orbis-Rust-1.0.0-arm64.dmg",
     source: "local-build",
-    bytes: 82222295,
+    bytes: 82220255,
   },
   winArm64Nsis: {
-    version: "v0.8.0 CI",
-    size: "72.4 MiB",
-    filename: "Orbis-Rust-0.8.0-arm64-setup.exe",
+    version: "v0.9.0 CI",
+    size: "51.5 MiB",
+    filename: "Orbis-Rust-0.9.0-arm64-setup.exe",
     source: "ci-artifact",
-    bytes: 75923971,
+    bytes: 53978694,
   },
   winX64Nsis: {
-    version: "v0.8.0 CI",
-    size: "99.8 MiB",
-    filename: "Orbis-Rust-0.8.0-x64-setup.exe",
+    version: "v0.9.0 CI",
+    size: "65.5 MiB",
+    filename: "Orbis-Rust-0.9.0-x64-setup.exe",
     source: "ci-artifact",
-    bytes: 104606152,
+    bytes: 68723229,
   },
   androidApk: {
-    version: "v0.8.0 CI",
-    size: "102.7 MiB",
-    filename: "Orbis-0.8.0-android.apk",
+    version: "v0.9.0 CI",
+    size: "102.8 MiB",
+    filename: "Orbis-0.9.0-android.apk",
     source: "ci-artifact",
-    bytes: 107727217,
+    bytes: 107817761,
   },
 } as const;

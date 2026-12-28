@@ -21,23 +21,23 @@ const initialVersion = MARKETING_STATS.latestTag || ORBIS_RELEASE_FALLBACK_VERSI
 const releaseArtifacts = [
   {
     platform: "macOS Apple Silicon",
-    format: "ULFO DMG (local v0.9.0 build)",
-    detail: "78.41 MiB · SHA-256 verified",
+    format: "ULFO DMG (local v1.0.0 build)",
+    detail: "78.41 MiB local (79.71 MiB v0.9.0 CI) · SHA-256",
   },
   {
     platform: "Windows NSIS / MSI",
-    format: "ARM64 & x64 (v0.8.0 CI verified)",
-    detail: "72.41 MiB ARM64 / 99.76 MiB x64",
+    format: "ARM64 & x64 (v0.9.0 CI NSIS)",
+    detail: "51.48 MiB ARM64 / 65.54 MiB x64 · .sig signing",
   },
   {
-    platform: "Linux Desktop",
-    format: ".deb & AppImage packages",
-    detail: "Bubblewrap sandbox · SHA-256",
+    platform: "Linux x64",
+    format: ".deb & .AppImage packages",
+    detail: "Top-level release staging in v1.0.0 · Bubblewrap",
   },
   {
-    platform: "Mobile & Remote",
+    platform: "Android & Mobile",
     format: "Android APK & QR PWA",
-    detail: "102.74 MiB APK (v0.8.0 CI) · LAN/Relay",
+    detail: "102.82 MiB v0.9.0 CI APK · arm64-v8a release diet",
   },
 ] as const;
 ---

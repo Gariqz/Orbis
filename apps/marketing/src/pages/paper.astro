@@ -4,12 +4,12 @@ import { GITHUB_REPOSITORY_URL, withBase } from "../lib/site";
 
 const texSourceUrl = `${GITHUB_REPOSITORY_URL}/blob/main/docs/benchmarks/orbis-systems-benchmark-paper.tex`;
 
-const bibtexEntry = `@techreport{orbis2026tr02,
+const bibtexEntry = `@techreport{orbis2026tr03,
   author      = {{Orbis Systems Engineering}},
   title       = {Memory, Startup Latency, and Control-Plane Architecture of a Hybrid Rust/Node Desktop Workspace for Coding Agents},
   institution = {Independent Systems Performance Group},
-  number      = {ORBIS-TR-2026-02},
-  version     = {v0.9.0},
+  number      = {ORBIS-TR-2026-03},
+  version     = {v1.0.0},
   year        = {2026},
   month       = dec,
   day         = {27},
@@ -18,15 +18,15 @@ const bibtexEntry = `@techreport{orbis2026tr02,
 ---
 
 <Layout
-  title="ORBIS-TR-2026-02 | Orbis Systems Benchmark Paper"
-  description="Technical Report ORBIS-TR-2026-02: IEEEtran systems evaluation of Orbis v0.9.0 Ultra-Lean (40.67 MiB web dist, 78.41 MiB ULFO DMG, inline PASSIVE WAL checkpointer, Ollama local driver, SkillForge MCP, and direct Apple M4 head-to-head comparison vs. VS Code 1.147.0 and Antigravity IDE 2.38.0)."
+  title="ORBIS-TR-2026-03 | Orbis Systems Benchmark Paper"
+  description="Technical Report ORBIS-TR-2026-03: IEEEtran systems evaluation of Orbis v1.0.0 GA (40.81 MiB web dist, 78.41 MiB ULFO DMG, 316.19 MiB live standby RSS, 824 ms median server boot, Diff Review 3.0, zero-cost hybrid Ollama routing, live MCP probing, Pipeline Studio, and signed supply chain vs. VS Code 1.147.0 and Antigravity IDE 2.38.0)."
   pageClass="paper-reader-page"
   smoothScroll={false}
 >
   <div class="reader-toolbar" role="region" aria-label="Paper actions">
     <div class="reader-toolbar-inner">
       <div class="reader-meta">
-        <span class="reader-id mono-num">ORBIS-TR-2026-02 &middot; IEEEtran &middot; US Letter</span>
+        <span class="reader-id mono-num">ORBIS-TR-2026-03 &middot; Orbis v1.0.0 GA &middot; IEEEtran &middot; US Letter</span>
       </div>
       <div class="reader-actions">
         <button type="button" class="btn btn-secondary btn-sm" id="copy-bibtex-btn" data-bibtex={bibtexEntry}>
@@ -117,14 +117,14 @@ const bibtexEntry = `@techreport{orbis2026tr02,
   </div>
 
   <div class="paper-stage">
-    <article class="paper-sheet" aria-label="Technical Report ORBIS-TR-2026-02">
+    <article class="paper-sheet" aria-label="Technical Report ORBIS-TR-2026-03">
       <header class="ieee-header">
         <h1 class="ieee-title">
           Memory, Startup Latency, and Control-Plane Architecture of a Hybrid Rust/Node Desktop Workspace for Coding Agents
         </h1>
         <p class="ieee-authors">Orbis Systems Engineering</p>
         <p class="ieee-affiliation">
-          Technical Report ORBIS-TR-2026-02 &middot; December 27, 2026 &middot;
+          Technical Report ORBIS-TR-2026-03 &middot; Orbis v1.0.0 GA &middot; December 27, 2026 &middot;
           <code>https://github.com/Gariqz/Orbis</code>
         </p>
       </header>
@@ -132,12 +132,12 @@ const bibtexEntry = `@techreport{orbis2026tr02,
       <div class="paper-body">
         <p class="abstract-runin">
           <span class="ieee-runin">Abstract</span>&mdash;<span class="abstract-text"
-            >Desktop control planes that orchestrate coding agents routinely remain resident in the background while developers switch among editors, compilers, and remote terminals. Electron-based editors bundle an entire Chromium runtime and retain persistent renderer, GPU, and extension-host processes even in empty-workspace idle states. This paper evaluates Orbis v0.9.0 (Ultra-Lean), a hybrid Rust Tauri v2 and Node.js/SQLite control plane that delegates rendering to the host OS WebView while confining orchestration state, SQLite storage, and local/remote AI execution to a resource-bounded sidecar. In direct head-to-head measurements on identical Apple M4 hardware (16&nbsp;GiB RAM, macOS 27.2.1, isolated fresh profile, 15&nbsp;s settled idle, all helper/XPC processes included), Orbis v0.9.0 occupies 838.98&nbsp;MiB in cold active UI operation (118.69&nbsp;MiB shell + 419.05&nbsp;MiB Node core = 537.73&nbsp;MiB, plus 301.25&nbsp;MiB across three <code>WKWebView</code> XPC processes; 5&nbsp;processes total) and 352.08&nbsp;MiB in live tray-evicted standby (<code>76.66 + 275.42</code>&nbsp;MiB), with a 242.38&nbsp;MiB <code>.app</code> disk footprint&mdash;2.00&times; lower idle RSS and 4.17&times; smaller disk size than VS Code 1.147.0 with zero extensions (1,674.11&nbsp;MiB across 11&nbsp;processes; 1,010.66&nbsp;MiB on disk), and 2.13&times; smaller on disk than Antigravity IDE 2.38.0 (516.31&nbsp;MiB). Across longitudinal <i>N</i>=5 standalone server cold-start trials (<code>v0.5.2</code>&ndash;<code>v0.9.0</code>), v0.9.0 achieves 851&nbsp;ms median readiness with 6&nbsp;ms IQR (99.3&times; tighter jitter than v0.5.2&rsquo;s 596&nbsp;ms IQR) and 409.30&nbsp;MiB 2&nbsp;s median RSS (0.46&nbsp;MiB IQR) by pairing <code>NODE_COMPILE_CACHE</code> with an inline debounced <code>PASSIVE</code> WAL checkpointer (<code>checkpointWorker: false</code>), guarded <code>ANALYZE sqlite_schema</code>, and deferred CLI launcher imports. Production Shiki backend stubbing (454&nbsp;files eliminated), dead <code>en.json</code> exclusion, <code>pdfjs-dist</code> trimming, <code>simd.wasm</code>-only server packaging, Cargo fat LTO (<code>lto = true</code>), and <code>ULFO</code> (LZFSE) DMG compression reduce the web dist from 188.96&nbsp;MiB (v0.7.0) to 40.67&nbsp;MiB (649&nbsp;files), server dist to 32.67&nbsp;MiB (88&nbsp;files), and local macOS <code>arm64</code> DMG to 78.41&nbsp;MiB (82,222,295&nbsp;B). We also document v0.9.0&rsquo;s local Ollama coding driver, standalone SQLite SkillForge + unified <code>orbis</code> MCP toolkit, Seatbelt/Bubblewrap sandboxing with an ephemeral <code>127.0.0.1:0</code> credential proxy, Diff Review 2.0, interactive <code>TaskContract</code>, and budget-aware <code>ModelPolicyRouter</code>.</span
+            >Desktop control planes that orchestrate coding agents routinely remain resident in the background while developers switch among editors, compilers, and remote terminals. Electron-based editors bundle an entire Chromium runtime and retain persistent renderer, GPU, and extension-host processes even in empty-workspace idle states. This paper evaluates Orbis v1.0.0 GA (Ultra-Lean Multi-OS Architecture, Local AI Routing, Diff Review 3.0, and Signed Supply Chain), a hybrid Rust Tauri v2 and Node.js/SQLite control plane that delegates rendering to the host OS WebView while confining orchestration state, SQLite storage, and local/remote AI execution to a resource-bounded sidecar. In direct head-to-head measurements on identical Apple M4 hardware (16&nbsp;GiB RAM, macOS 27.2.1, isolated fresh profile, 15&nbsp;s settled idle, all helper/XPC processes included), Orbis consumes 838.98&nbsp;MiB in cold active UI operation (118.69&nbsp;MiB shell + 419.05&nbsp;MiB Node core = 537.73&nbsp;MiB, plus 301.25&nbsp;MiB across three <code>WKWebView</code> XPC processes; 5&nbsp;processes total), settles to 316.19&nbsp;MiB in live v1.0.0 tray-evicted standby (<code>44.72 + 271.47</code>&nbsp;MiB), and occupies 242.46&nbsp;MiB on disk for the unpacked v1.0.0 <code>.app</code>&mdash;2.00&times; lower cold UI RSS (5.29&times; lower standby RSS) and 4.17&times; smaller disk size than zero-extension VS Code 1.147.0 (1,674.11&nbsp;MiB across 11&nbsp;processes; 1,010.66&nbsp;MiB on disk), and 2.13&times; smaller on disk than Antigravity IDE 2.38.0 (516.31&nbsp;MiB). Across longitudinal <i>N</i>=5 standalone server cold-start trials (<code>v0.5.2</code>&ndash;<code>v1.0.0</code>), v1.0.0 achieves 824&nbsp;ms median readiness (786&ndash;900&nbsp;ms, 46&nbsp;ms IQR, 835.6&nbsp;ms mean) and 409.23&nbsp;MiB 2&nbsp;s median RSS (1.96% median idle CPU) by pairing <code>NODE_COMPILE_CACHE</code> with an inline debounced <code>PASSIVE</code> WAL checkpointer (<code>checkpointWorker: false</code>), guarded <code>ANALYZE sqlite_schema</code>, and deferred CLI launcher imports. Even with v1.0.0&rsquo;s expanded feature set&mdash;Diff Review 3.0 (<code>DiffImpactMapDrawer</code>, <code>harness.runCrossModelReview</code>, <code>checkpoint.restoreScopedFiles</code>), hybrid $0 local Ollama routing (<code>recommendLocalCodingModels</code>, <code>ollama.pullModel</code>, <code>selectHybridLocalOllamaFallback</code>), live <code>mcp.probeServer</code> + <code>disabledTools</code> budgeting, Pipeline Studio (<code>harness.runPipeline</code>), redacted trace export (<code>buildRedactedTraceMarkdown</code>), <code>ProjectBrainPopover</code>, and signed supply-chain verification (<code>SHA256SUMS.txt.sig</code>)&mdash;the production web dist holds at 40.81&nbsp;MiB (653&nbsp;files; &minus;78.4% vs. v0.7.0&rsquo;s 188.96&nbsp;MiB), server dist at 32.70&nbsp;MiB (88&nbsp;files, <code>simd.wasm</code> only), and local macOS <code>arm64</code> <code>ULFO</code> DMG at 78.41&nbsp;MiB (82,220,255&nbsp;B), while verified v0.9.0 CI installers reach 65.54&nbsp;MiB on Windows <code>x64</code> (2.49&times; smaller than Electron 163.09&nbsp;MiB) and 51.48&nbsp;MiB on Windows <code>arm64</code>.</span
           >
         </p>
 
         <p class="index-terms">
-          <span class="ieee-runin">Index Terms</span>&mdash;Coding-agent orchestration, desktop control planes, V8 compile cache, SQLite WAL, memory footprint, OS sandboxing, local LLM agents, Tauri v2.
+          <span class="ieee-runin">Index Terms</span>&mdash;Coding-agent orchestration, desktop control planes, V8 compile cache, SQLite WAL, memory footprint, OS sandboxing, local LLM routing, supply-chain signing, Tauri v2.
         </p>
 
         <h2>I. Introduction</h2>
@@ -148,98 +148,103 @@ const bibtexEntry = `@techreport{orbis2026tr02,
           Contemporary desktop editors and AI-native workspaces predominantly adopt Electron [15], packaging a dedicated Chromium and Node.js runtime per application and keeping renderer, GPU, and utility processes resident while windows are idle. Although multi-process browser decomposition strengthens fault isolation [1], duplicating Chromium across applications incurs high idle resident set size (RSS), large on-disk footprints, and multi-process startup overhead.
         </p>
         <p>
-          Orbis separates UI presentation from durable agent orchestration across an explicit native boundary. A Rust Tauri v2 shell [13] compiled with Cargo fat link-time optimization (<code>lto = true</code>) manages the system tray, global quick-command hotkey, OS deep links (<code>orbis://</code>, <code>t3code://</code>), strict HTTPS updater verification, window lifecycle, and native speech recognition [16], delegating rendering to the host OS WebView (<code>WKWebView</code> on macOS; WebView2 Evergreen on Windows). Event-sourced orchestration, SQLite WAL checkpointing [7, 12], local Ollama tool execution, and Agent Client Protocol (ACP) bridges execute inside a bounded Node.js sidecar governed by V8 heap, libuv thread-pool, and page-cache limits [2, 14].
+          Orbis separates UI presentation from durable agent orchestration across an explicit native boundary. A Rust Tauri v2 shell [13] compiled with Cargo fat link-time optimization (<code>lto = true</code>) manages the system tray, global quick-command hotkey, OS deep links (<code>orbis://</code>, <code>t3code://</code>), strict HTTPS updater verification with optional detached <code>SHA256SUMS.txt.sig</code> signatures, window lifecycle, and native speech recognition [16], delegating rendering to the host OS WebView (<code>WKWebView</code> on macOS; WebView2 Evergreen on Windows; <code>WebKitGTK</code> on Linux). Event-sourced orchestration, SQLite WAL checkpointing [7, 12], local Ollama tool execution and fallback routing, live MCP probing, and Agent Client Protocol (ACP) bridges execute inside a bounded Node.js sidecar governed by V8 heap, libuv thread-pool, and page-cache limits [2, 14].
         </p>
         <p>
-          This technical report (<code>ORBIS-TR-2026-02</code>) makes three contributions. First, we formalize the resource-bounding and latency equations governing Orbis across idle WebView eviction, inline WAL checkpointing, and cold boot. Second, we present longitudinal <i>N</i>=5 Apple M4 server benchmarks (<code>v0.5.2</code>&ndash;<code>v0.9.0</code>), direct head-to-head Apple M4 desktop measurements comparing Orbis v0.9.0 against VS Code 1.147.0 (zero extensions) and Antigravity IDE 2.38.0 (disk), and verified bundle/installer compression from v0.5.2 through v0.9.0, while strictly separating published literature baselines into Table IV. Third, we document the verified v0.9.0 control-plane architecture spanning bundle diet, local Ollama execution, SkillForge MCP, OS sandboxing, Diff Review 2.0, <code>TaskContract</code>, and <code>ModelPolicyRouter</code>.
+          This technical report (<code>ORBIS-TR-2026-03</code>) makes three contributions. First, we formalize the resource-bounding and latency equations governing Orbis across idle WebView eviction, inline WAL checkpointing, and cold boot. Second, we present longitudinal <i>N</i>=5 Apple M4 server benchmarks (<code>v0.5.2</code>&ndash;<code>v1.0.0</code>), direct head-to-head Apple M4 desktop measurements comparing Orbis against VS Code 1.147.0 (zero extensions) and Antigravity IDE 2.38.0 (disk), and verified bundle/installer compression across v0.5.2&ndash;v0.9.0 CI releases plus the v1.0.0 local <code>ULFO</code> DMG, while strictly separating published literature baselines into Table IV. Third, we document the v1.0.0 GA control-plane architecture spanning Diff Review 3.0, zero-cost hybrid Ollama routing, live MCP probing and context-budget control, Pipeline Studio, redacted trace export, <code>ProjectBrainPopover</code>, and multi-OS supply-chain hardening.
         </p>
 
-        <h2>II. Architecture and v0.9.0 Control-Plane Design</h2>
+        <h2>II. Architecture and v1.0.0 GA Control-Plane Design</h2>
 
         <h3>A. Hybrid Control-Plane Process Boundary</h3>
         <p>
-          Orbis partitions desktop execution into two primary OS processes supplemented by evictable OS WebView XPC/renderer processes and user-initiated ACP child bridges (Fig. 1). The Rust shell owns the system tray, native window surfaces, hardware acoustic echo cancellation (AEC), global quick-command hotkey, deep-link dispatch, and orchestrator supervision. UI-to-orchestrator communication traverses loopback HTTP and WebSocket endpoints, allowing the shell to tear down the WebView process tree after inactivity without interrupting running turns or scheduled tasks.
+          Orbis partitions desktop execution into two primary OS processes supplemented by evictable OS WebView XPC/renderer processes and user-initiated ACP child bridges (Fig. 1). The Rust shell owns the system tray, native window surfaces, hardware acoustic echo cancellation (AEC), global quick-command hotkey, deep-link dispatch, and orchestrator supervision. UI-to-orchestrator communication traverses loopback HTTP and WebSocket endpoints, allowing the shell to tear down the WebView process tree after inactivity without interrupting running turns, scheduled pipelines, or mobile relays.
         </p>
 
         <div class="span-all">
           <figure class="paper-figure">
-            <svg viewBox="0 0 760 242" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Fig. 1. Orbis v0.9.0 hybrid control-plane architecture and isolation boundary">
+            <svg viewBox="0 0 760 254" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Fig. 1. Orbis v1.0.0 GA hybrid control-plane architecture and isolation boundary">
               <defs>
                 <marker id="paper-arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
                   <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#000000" />
                 </marker>
               </defs>
-              <rect x="0" y="0" width="760" height="242" fill="#ffffff" />
+              <rect x="0" y="0" width="760" height="254" fill="#ffffff" />
 
-              <rect x="10" y="10" width="224" height="222" fill="#ffffff" stroke="#000000" stroke-width="1.2" />
+              <rect x="10" y="10" width="224" height="234" fill="#ffffff" stroke="#000000" stroke-width="1.2" />
               <text x="20" y="26" font-family="STIX Two Text, Times New Roman, serif" font-size="10" font-weight="700" fill="#000000">Native Rust Tauri v2 Shell</text>
-              <text x="20" y="38" font-family="SF Mono, Menlo, monospace" font-size="7.2" fill="#222222">lto=true (20.39 MiB) &middot; 78.41 MiB ULFO DMG</text>
+              <text x="20" y="38" font-family="SF Mono, Menlo, monospace" font-size="7" fill="#222222">lto=true (20.46 MiB) &middot; 78.41 MiB ULFO DMG</text>
 
-              <rect x="20" y="48" width="204" height="50" fill="#ffffff" stroke="#000000" stroke-width="0.8" />
-              <text x="28" y="62" font-family="STIX Two Text, Times New Roman, serif" font-size="9" font-weight="700" fill="#000000">Tray, Deep Links &amp; Updater</text>
-              <text x="28" y="74" font-family="SF Mono, Menlo, monospace" font-size="7" fill="#111111">orbis:// &middot; t3code:// &middot; Global Hotkey</text>
-              <text x="28" y="86" font-family="SF Mono, Menlo, monospace" font-size="7" fill="#111111">Strict HTTPS updater &middot; 180s auto-unload</text>
+              <rect x="20" y="48" width="204" height="56" fill="#ffffff" stroke="#000000" stroke-width="0.8" />
+              <text x="28" y="62" font-family="STIX Two Text, Times New Roman, serif" font-size="9" font-weight="700" fill="#000000">Tray, Deep Links &amp; Signed Updater</text>
+              <text x="28" y="74" font-family="SF Mono, Menlo, monospace" font-size="6.8" fill="#111111">orbis:// &middot; t3code:// &middot; 180s auto-unload</text>
+              <text x="28" y="86" font-family="SF Mono, Menlo, monospace" font-size="6.8" fill="#111111">SHA256SUMS.txt.sig (Ed25519 / HMAC-SHA256)</text>
+              <text x="28" y="97" font-family="SF Mono, Menlo, monospace" font-size="6.8" fill="#111111">ORBIS_UPDATER_SIGNING_PUBKEY fail-closed</text>
 
-              <rect x="20" y="106" width="204" height="48" fill="#ffffff" stroke="#000000" stroke-width="0.8" />
-              <text x="28" y="120" font-family="STIX Two Text, Times New Roman, serif" font-size="9" font-weight="700" fill="#000000">Native Speech &amp; Hardware AEC</text>
-              <text x="28" y="133" font-family="SF Mono, Menlo, monospace" font-size="7" fill="#111111">SFSpeechRecognizer + AVAudioEngine</text>
-              <text x="28" y="145" font-family="SF Mono, Menlo, monospace" font-size="7" fill="#111111">76.66 MiB live standby shell RSS</text>
+              <rect x="20" y="112" width="204" height="50" fill="#ffffff" stroke="#000000" stroke-width="0.8" />
+              <text x="28" y="126" font-family="STIX Two Text, Times New Roman, serif" font-size="9" font-weight="700" fill="#000000">Native Speech &amp; Hardware AEC</text>
+              <text x="28" y="139" font-family="SF Mono, Menlo, monospace" font-size="6.9" fill="#111111">SFSpeechRecognizer + AVAudioEngine</text>
+              <text x="28" y="151" font-family="SF Mono, Menlo, monospace" font-size="6.9" fill="#111111">44.72 MiB v1.0.0 live standby shell RSS</text>
 
-              <rect x="20" y="162" width="204" height="58" fill="#ffffff" stroke="#000000" stroke-width="0.8" stroke-dasharray="4,2.5" />
-              <text x="28" y="177" font-family="STIX Two Text, Times New Roman, serif" font-size="9" font-weight="700" fill="#000000">Evictable OS WebView (WKWebView)</text>
-              <text x="28" y="190" font-family="SF Mono, Menlo, monospace" font-size="7" fill="#111111">3 XPC procs: 301.25 MiB active &rarr; 0 MiB</text>
-              <text x="28" y="203" font-family="SF Mono, Menlo, monospace" font-size="7" fill="#111111">40.67 MiB web dist (649 files; Shiki stub)</text>
+              <rect x="20" y="170" width="204" height="64" fill="#ffffff" stroke="#000000" stroke-width="0.8" stroke-dasharray="4,2.5" />
+              <text x="28" y="185" font-family="STIX Two Text, Times New Roman, serif" font-size="9" font-weight="700" fill="#000000">Evictable OS WebView (WKWebView)</text>
+              <text x="28" y="198" font-family="SF Mono, Menlo, monospace" font-size="6.9" fill="#111111">3 XPC procs: 301.25 MiB active &rarr; 0 MiB</text>
+              <text x="28" y="211" font-family="SF Mono, Menlo, monospace" font-size="6.9" fill="#111111">40.81 MiB web dist (653 files; Shiki stub)</text>
+              <text x="28" y="224" font-family="SF Mono, Menlo, monospace" font-size="6.9" fill="#111111">DiffImpactMapDrawer &middot; ProjectBrainPopover</text>
 
-              <rect x="274" y="10" width="256" height="222" fill="#ffffff" stroke="#000000" stroke-width="1.2" />
-              <text x="284" y="26" font-family="STIX Two Text, Times New Roman, serif" font-size="10" font-weight="700" fill="#000000">Orbis v0.9.0 Orchestrator &amp; Harness</text>
-              <text x="284" y="38" font-family="SF Mono, Menlo, monospace" font-size="7.1" fill="#222222">409.30 MiB 2s boot &middot; 275.42 MiB live standby</text>
+              <rect x="272" y="10" width="258" height="234" fill="#ffffff" stroke="#000000" stroke-width="1.2" />
+              <text x="282" y="26" font-family="STIX Two Text, Times New Roman, serif" font-size="10" font-weight="700" fill="#000000">Orbis v1.0.0 GA Orchestrator &amp; Harness</text>
+              <text x="282" y="38" font-family="SF Mono, Menlo, monospace" font-size="7" fill="#222222">409.23 MiB 2s boot &middot; 271.47 MiB live standby</text>
 
-              <rect x="284" y="48" width="236" height="50" fill="#ffffff" stroke="#000000" stroke-width="0.8" />
-              <text x="292" y="62" font-family="STIX Two Text, Times New Roman, serif" font-size="9" font-weight="700" fill="#000000">Ultra-Lean Node Sidecar (32.67 MiB dist)</text>
-              <text x="292" y="74" font-family="SF Mono, Menlo, monospace" font-size="7" fill="#111111">NODE_COMPILE_CACHE &middot; Deferred CLI import</text>
-              <text x="292" y="86" font-family="SF Mono, Menlo, monospace" font-size="7" fill="#111111">simd.wasm only &middot; --max-old-space-size=768</text>
+              <rect x="282" y="48" width="238" height="52" fill="#ffffff" stroke="#000000" stroke-width="0.8" />
+              <text x="290" y="62" font-family="STIX Two Text, Times New Roman, serif" font-size="9" font-weight="700" fill="#000000">Ultra-Lean Node Sidecar (32.70 MiB dist)</text>
+              <text x="290" y="74" font-family="SF Mono, Menlo, monospace" font-size="6.8" fill="#111111">NODE_COMPILE_CACHE &middot; Deferred CLI import</text>
+              <text x="290" y="86" font-family="SF Mono, Menlo, monospace" font-size="6.8" fill="#111111">simd.wasm parity &middot; --max-old-space-size=768</text>
+              <text x="290" y="96" font-family="SF Mono, Menlo, monospace" font-size="6.8" fill="#111111">824 ms median boot &middot; 1.96% idle CPU (N=5)</text>
 
-              <rect x="284" y="106" width="236" height="62" fill="#ffffff" stroke="#000000" stroke-width="0.8" />
-              <text x="292" y="120" font-family="STIX Two Text, Times New Roman, serif" font-size="9" font-weight="700" fill="#000000">Local AI, Review &amp; Routing Subsystems</text>
-              <text x="292" y="133" font-family="SF Mono, Menlo, monospace" font-size="7" fill="#111111">OllamaDriver (/v1/chat/completions SSE + 6 tools)</text>
-              <text x="292" y="145" font-family="SF Mono, Menlo, monospace" font-size="7" fill="#111111">Diff Review 2.0 &middot; TaskContract &middot; ModelPolicyRouter</text>
-              <text x="292" y="157" font-family="SF Mono, Menlo, monospace" font-size="7" fill="#111111">Turn-tail cache &middot; 127.0.0.1:0 CredentialProxy</text>
+              <rect x="282" y="108" width="238" height="74" fill="#ffffff" stroke="#000000" stroke-width="0.8" />
+              <text x="290" y="122" font-family="STIX Two Text, Times New Roman, serif" font-size="9" font-weight="700" fill="#000000">Diff 3.0, Hybrid $0 AI &amp; Pipeline Studio</text>
+              <text x="290" y="134" font-family="SF Mono, Menlo, monospace" font-size="6.7" fill="#111111">repoMap.impactRadius &middot; runCrossModelReview</text>
+              <text x="290" y="146" font-family="SF Mono, Menlo, monospace" font-size="6.7" fill="#111111">restoreScopedFiles (canRestoreScopedFiles)</text>
+              <text x="290" y="158" font-family="SF Mono, Menlo, monospace" font-size="6.7" fill="#111111">recommendLocalCodingModels &middot; ollama.pullModel</text>
+              <text x="290" y="170" font-family="SF Mono, Menlo, monospace" font-size="6.7" fill="#111111">selectHybridLocalOllamaFallback &middot; runPipeline</text>
 
-              <rect x="284" y="176" width="236" height="44" fill="#ffffff" stroke="#000000" stroke-width="0.8" />
-              <text x="292" y="190" font-family="STIX Two Text, Times New Roman, serif" font-size="9" font-weight="700" fill="#000000">Loopback HTTP/WS &amp; Remote Relay</text>
-              <text x="292" y="203" font-family="SF Mono, Menlo, monospace" font-size="7" fill="#111111">851 ms median boot &middot; 6 ms IQR (N=5, M4)</text>
-              <text x="292" y="214" font-family="SF Mono, Menlo, monospace" font-size="7" fill="#111111">Unified orbis MCP toolkit &amp; CoW worktrees</text>
+              <rect x="282" y="188" width="238" height="46" fill="#ffffff" stroke="#000000" stroke-width="0.8" />
+              <text x="290" y="202" font-family="STIX Two Text, Times New Roman, serif" font-size="9" font-weight="700" fill="#000000">MCP Probe, Trace Export &amp; Multi-OS CI</text>
+              <text x="290" y="214" font-family="SF Mono, Menlo, monospace" font-size="6.7" fill="#111111">mcp.probeServer &middot; disabledTools &middot; Redact MD</text>
+              <text x="290" y="226" font-family="SF Mono, Menlo, monospace" font-size="6.7" fill="#111111">Linux .deb/.AppImage &middot; withAndroidReleaseDiet</text>
 
-              <rect x="560" y="10" width="190" height="112" fill="#ffffff" stroke="#000000" stroke-width="1.2" />
-              <text x="570" y="26" font-family="STIX Two Text, Times New Roman, serif" font-size="9.8" font-weight="700" fill="#000000">SQLite Event, Graph &amp; Skill Store</text>
-              <text x="570" y="39" font-family="SF Mono, Menlo, monospace" font-size="6.9" fill="#111111">readerWorker=0 &middot; checkpointWorker=false</text>
-              <line x1="570" y1="45" x2="740" y2="45" stroke="#000000" stroke-width="0.5" />
-              <text x="570" y="58" font-family="SF Mono, Menlo, monospace" font-size="6.9" fill="#000000">Inline debounced PASSIVE WAL (32 MiB)</text>
-              <text x="570" y="70" font-family="SF Mono, Menlo, monospace" font-size="6.9" fill="#000000">Guarded ANALYZE sqlite_schema</text>
-              <text x="570" y="82" font-family="SF Mono, Menlo, monospace" font-size="6.9" fill="#000000">PRAGMA cache_size = -8000 (8 MiB)</text>
-              <text x="570" y="95" font-family="SF Mono, Menlo, monospace" font-size="6.9" fill="#000000">Standalone SkillForge + BM25 top-3</text>
-              <text x="570" y="108" font-family="SF Mono, Menlo, monospace" font-size="6.9" fill="#000000">10010_RepoSymbolGraph (k-hop impact)</text>
+              <rect x="558" y="10" width="192" height="114" fill="#ffffff" stroke="#000000" stroke-width="1.2" />
+              <text x="568" y="26" font-family="STIX Two Text, Times New Roman, serif" font-size="9.8" font-weight="700" fill="#000000">SQLite Event, Graph &amp; Skill Store</text>
+              <text x="568" y="39" font-family="SF Mono, Menlo, monospace" font-size="6.8" fill="#111111">readerWorker=0 &middot; checkpointWorker=false</text>
+              <line x1="568" y1="45" x2="740" y2="45" stroke="#000000" stroke-width="0.5" />
+              <text x="568" y="58" font-family="SF Mono, Menlo, monospace" font-size="6.8" fill="#000000">Inline debounced PASSIVE WAL (32 MiB)</text>
+              <text x="568" y="70" font-family="SF Mono, Menlo, monospace" font-size="6.8" fill="#000000">Guarded ANALYZE sqlite_schema</text>
+              <text x="568" y="82" font-family="SF Mono, Menlo, monospace" font-size="6.8" fill="#000000">PRAGMA cache_size = -8000 (8 MiB)</text>
+              <text x="568" y="95" font-family="SF Mono, Menlo, monospace" font-size="6.8" fill="#000000">Standalone SkillForge + BM25 top-3</text>
+              <text x="568" y="108" font-family="SF Mono, Menlo, monospace" font-size="6.8" fill="#000000">10010_RepoSymbolGraph (k-hop impact)</text>
 
-              <rect x="560" y="132" width="190" height="100" fill="#ffffff" stroke="#000000" stroke-width="1" stroke-dasharray="3.5,2" />
-              <text x="570" y="148" font-family="STIX Two Text, Times New Roman, serif" font-size="9.8" font-weight="700" fill="#000000">Sandboxed ACP &amp; Tool Workers</text>
-              <text x="570" y="161" font-family="STIX Two Text, Times New Roman, serif" font-size="8" fill="#222222">Seatbelt (macOS) / bwrap (Linux)</text>
-              <line x1="570" y1="167" x2="740" y2="167" stroke="#000000" stroke-width="0.5" />
-              <text x="570" y="181" font-family="SF Mono, Menlo, monospace" font-size="6.9" fill="#000000">scrubHostEnvForAgent (default-deny)</text>
-              <text x="570" y="194" font-family="SF Mono, Menlo, monospace" font-size="6.9" fill="#000000">6 cwd-contained Ollama coding tools</text>
-              <text x="570" y="207" font-family="SF Mono, Menlo, monospace" font-size="6.9" fill="#000000">GIT_ASKPASS &rarr; 127.0.0.1:0 lease proxy</text>
-              <text x="570" y="220" font-family="SF Mono, Menlo, monospace" font-size="6.9" fill="#222222">Live standby ACP bridge: 35.94 MiB</text>
+              <rect x="558" y="134" width="192" height="110" fill="#ffffff" stroke="#000000" stroke-width="1" stroke-dasharray="3.5,2" />
+              <text x="568" y="150" font-family="STIX Two Text, Times New Roman, serif" font-size="9.8" font-weight="700" fill="#000000">Sandboxed ACP &amp; Probe Workers</text>
+              <text x="568" y="163" font-family="STIX Two Text, Times New Roman, serif" font-size="8" fill="#222222">Seatbelt (macOS) / bwrap (Linux)</text>
+              <line x1="568" y1="169" x2="740" y2="169" stroke="#000000" stroke-width="0.5" />
+              <text x="568" y="183" font-family="SF Mono, Menlo, monospace" font-size="6.8" fill="#000000">scrubHostEnvForAgent (stdio MCP + ACP)</text>
+              <text x="568" y="196" font-family="SF Mono, Menlo, monospace" font-size="6.8" fill="#000000">Metadata-blocking http probe &amp; Ollama</text>
+              <text x="568" y="209" font-family="SF Mono, Menlo, monospace" font-size="6.8" fill="#000000">GIT_ASKPASS &rarr; 127.0.0.1:0 lease proxy</text>
+              <text x="568" y="222" font-family="SF Mono, Menlo, monospace" font-size="6.8" fill="#222222">6 cwd-contained Ollama coding tools</text>
+              <text x="568" y="234" font-family="SF Mono, Menlo, monospace" font-size="6.8" fill="#222222">Live standby ACP bridge: 65.77 MiB</text>
 
-              <line x1="234" y1="72" x2="271" y2="72" stroke="#000000" stroke-width="1" marker-end="url(#paper-arrow)" />
-              <text x="253" y="66" font-family="STIX Two Text, Times New Roman, serif" font-size="7" text-anchor="middle" fill="#000000">spawns</text>
+              <line x1="234" y1="74" x2="269" y2="74" stroke="#000000" stroke-width="1" marker-end="url(#paper-arrow)" />
+              <text x="252" y="68" font-family="STIX Two Text, Times New Roman, serif" font-size="7" text-anchor="middle" fill="#000000">spawns</text>
 
-              <line x1="227" y1="194" x2="281" y2="194" stroke="#000000" stroke-width="1" marker-start="url(#paper-arrow)" marker-end="url(#paper-arrow)" />
-              <text x="254" y="187" font-family="STIX Two Text, Times New Roman, serif" font-size="6.9" text-anchor="middle" fill="#000000">WS/HTTP</text>
+              <line x1="227" y1="202" x2="279" y2="202" stroke="#000000" stroke-width="1" marker-start="url(#paper-arrow)" marker-end="url(#paper-arrow)" />
+              <text x="253" y="195" font-family="STIX Two Text, Times New Roman, serif" font-size="6.8" text-anchor="middle" fill="#000000">WS/HTTP</text>
 
-              <line x1="530" y1="62" x2="557" y2="62" stroke="#000000" stroke-width="1" marker-end="url(#paper-arrow)" />
-              <line x1="530" y1="180" x2="557" y2="180" stroke="#000000" stroke-width="1" marker-end="url(#paper-arrow)" />
+              <line x1="530" y1="66" x2="555" y2="66" stroke="#000000" stroke-width="1" marker-end="url(#paper-arrow)" />
+              <line x1="530" y1="186" x2="555" y2="186" stroke="#000000" stroke-width="1" marker-end="url(#paper-arrow)" />
             </svg>
             <figcaption>
-              Fig. 1. Architecture and resource-bounding boundaries of Orbis v0.9.0. The Rust Tauri v2 shell supervises the Node.js orchestrator, evicts the main WebView after 180&nbsp;s (and <code>orbis-hud</code> after 60&nbsp;s in <code>ptt</code> mode), eliminates the dedicated SQLite checkpoint V8 isolate via inline debounced <code>PASSIVE</code> WAL checkpointing, and isolates child agents and local Ollama coding tools behind Seatbelt/Bubblewrap sandboxes and a loopback credential proxy.
+              Fig. 1. Architecture and resource-bounding boundaries of Orbis v1.0.0 GA. The Rust Tauri v2 shell supervises the Node.js orchestrator, evicts the main WebView after 180&nbsp;s (and <code>orbis-hud</code> after 60&nbsp;s in <code>ptt</code> mode), eliminates the dedicated SQLite checkpoint V8 isolate via inline debounced <code>PASSIVE</code> WAL checkpointing, enforces signed updater verification, and isolates child agents, live MCP probes, and local Ollama coding tools behind Seatbelt/Bubblewrap sandboxes and metadata-blocking network guards.
             </figcaption>
           </figure>
         </div>
@@ -257,10 +262,10 @@ const bibtexEntry = `@techreport{orbis2026tr02,
         </div>
 
         <p>
-          In cold active UI operation on Apple M4, <i>R</i><sub>shell</sub> + <i>R</i><sub>node</sub> = 118.69 + 419.05 = 537.73&nbsp;MiB and <i>R</i><sub>ui</sub> = 301.25&nbsp;MiB across three <code>WKWebView</code> XPC services (<i>R</i><sub>total</sub> = 838.98&nbsp;MiB). When tray eviction tears down <i>R</i><sub>ui</sub> &rarr; 0 and V8 settles, live standby host RSS holds at 76.66 + 275.42 = 352.08&nbsp;MiB.
+          In cold active UI operation on Apple M4, <i>R</i><sub>shell</sub> + <i>R</i><sub>node</sub> = 118.69 + 419.05 = 537.73&nbsp;MiB and <i>R</i><sub>ui</sub> = 301.25&nbsp;MiB across three <code>WKWebView</code> XPC services (<i>R</i><sub>total</sub> = 838.98&nbsp;MiB). When tray eviction tears down <i>R</i><sub>ui</sub> &rarr; 0 and V8 settles in v1.0.0, live standby host RSS holds at 44.72 + 271.47 = 316.19&nbsp;MiB.
         </p>
 
-        <h3>B. v0.9.0 Ultra-Lean Packaging, SQLite Checkpointing, and Startup Bounds</h3>
+        <h3>B. Ultra-Lean Packaging, SQLite Checkpointing, and Supply-Chain Parity</h3>
         <p>Cold-start HTTP readiness obeys the four-stage latency decomposition in (2):</p>
 
         <div class="eq-block" role="math" aria-label="Equation 2: Cold-start latency decomposition">
@@ -271,58 +276,38 @@ const bibtexEntry = `@techreport{orbis2026tr02,
         </div>
 
         <p>
-          Orbis v0.9.0 targets every term of (2) as well as installer and disk weight through six concrete engineering changes:
+          Orbis v1.0.0 preserves the sub-second boot path of (2) while tightening multi-OS packaging and supply-chain verification across six mechanisms:
         </p>
         <ol>
           <li>
-            <em>Production Bundle Diet.</em> Production builds stub out the unused Shiki server backend (eliminating 454&nbsp;files), exclude the redundant <code>en.json</code> locale payload, trim <code>pdfjs-dist</code> assets, and package only <code>simd.wasm</code> (omitting <code>nosimd.wasm</code>) in the server bundle. Together with v0.8.0&rsquo;s removal of <code>@betteroffice</code> WASM, CJK <code>.zst</code> fonts, and 3D GLBs, web dist shrinks from 188.96&nbsp;MiB (v0.7.0) to 55.65&nbsp;MiB (v0.8.0, 1,063&nbsp;files) and 40.67&nbsp;MiB (v0.9.0, 42,650,456&nbsp;B, 649&nbsp;files), while server-only dist drops to 32.67&nbsp;MiB (34,258,063&nbsp;B, 88&nbsp;files).
+            <em>Production Bundle Diet &amp; <code>simd.wasm</code> Parity.</em> Production builds stub out the unused Shiki server backend (454&nbsp;files removed), exclude <code>en.json</code>, trim <code>pdfjs-dist</code>, and enforce <code>simd.wasm</code>-only packaging consistently across desktop, CLI archive builds, and bundle smoke tests (omitting <code>nosimd.wasm</code>). Despite shipping Diff Review 3.0, live MCP probing, the local Ollama advisor, Pipeline Studio, and <code>ProjectBrainPopover</code>, v1.0.0 web dist grows by only +0.14&nbsp;MiB over v0.9.0 to 40.81&nbsp;MiB (42,793,609&nbsp;B, 653&nbsp;files; &minus;78.4% vs. v0.7.0&rsquo;s 188.96&nbsp;MiB), while server dist holds at 32.70&nbsp;MiB (34,283,256&nbsp;B, 88&nbsp;files).
           </li>
           <li>
-            <em>Inline Debounced <code>PASSIVE</code> WAL Checkpointer.</em> Orbis v0.9.0 sets <code>checkpointWorker: false</code> alongside <code>readerWorker: 0</code> while preserving non-blocking <code>writerWorker: true</code> [12]. Eliminating the dedicated checkpoint V8 worker isolate removes one V8 context during <i>T</i><sub>sqlite_init</sub> and steady state while running debounced non-blocking <code>PRAGMA wal_checkpoint(PASSIVE)</code> inline against the 32&nbsp;MiB WAL ceiling [7, 12].
+            <em>Inline Debounced <code>PASSIVE</code> WAL Checkpointer.</em> Setting <code>checkpointWorker: false</code> alongside <code>readerWorker: 0</code> and non-blocking <code>writerWorker: true</code> [12] eliminates a dedicated checkpoint V8 isolate while issuing debounced non-blocking <code>PRAGMA wal_checkpoint(PASSIVE)</code> against the 32&nbsp;MiB WAL ceiling [7, 12].
           </li>
           <li>
-            <em>Guarded <code>ANALYZE sqlite_schema</code> &amp; Deferred CLI Import.</em> Startup schema maintenance checks <code>sqlite_stat1</code> before issuing <code>ANALYZE sqlite_schema</code>, avoiding unnecessary full-page scans on clean warm boots, and CLI subcommand modules load via deferred dynamic import off the server boot path.
+            <em>Guarded <code>ANALYZE sqlite_schema</code> &amp; Deferred CLI Import.</em> Startup maintenance inspects <code>sqlite_stat1</code> before issuing <code>ANALYZE sqlite_schema</code>, avoiding full-page scans on warm boots, and CLI subcommands load off the server boot path via dynamic import.
           </li>
           <li>
             <em>Bytecode Persistence &amp; Heap Bounds.</em> Native V8 <code>NODE_COMPILE_CACHE</code> [14] collapses <i>T</i><sub>parse_compile</sub> after first-run warmup [6], bounded by <code>--max-old-space-size=768</code>, <code>UV_THREADPOOL_SIZE=4</code> [2], and <code>PRAGMA cache_size = -8000</code> (8&nbsp;MiB SQLite page cache).
           </li>
           <li>
-            <em>Native Compiler LTO &amp; Installer Compression.</em> Enabling Cargo fat LTO (<code>lto = true</code>) produces a 20.39&nbsp;MiB Rust shell binary; packaging with macOS <code>ULFO</code> (LZFSE) compression yields a 78.41&nbsp;MiB (82,222,295&nbsp;B) <code>arm64</code> DMG, paired with Windows NSIS <code>lzma</code> compression.
+            <em>Signed Multi-OS Supply Chain &amp; CI Parity.</em> Cargo fat LTO (<code>lto = true</code>) produces a 20.46&nbsp;MiB v1.0.0 Rust shell binary and 78.41&nbsp;MiB (82,220,255&nbsp;B) <code>ULFO</code> DMG. Release CI stages Linux top-level <code>.deb</code> and <code>.AppImage</code> artifacts alongside Windows NSIS/MSI installers, trims Android APKs via <code>withAndroidReleaseDiet.cjs</code> (production <code>arm64-v8a</code> ABI filtering plus <code>META-INF</code> packaging excludes), and supports optional detached <code>SHA256SUMS.txt.sig</code> signing (<code>ORBIS_UPDATER_SIGNING_KEY_PEM</code> in CI; <code>ORBIS_UPDATER_SIGNING_PUBKEY</code> in <code>updater.rs</code>) with fail-closed Ed25519 and HMAC-SHA256 verification.
           </li>
           <li>
-            <em>Native Desktop Integration.</em> The Rust shell adds OS deep links (<code>orbis://</code>, <code>t3code://</code>), a global quick-command hotkey, and strict HTTPS updater verification, while lazy 180&nbsp;s UI WebView and 60&nbsp;s <code>orbis-hud</code> eviction keep standby overhead bounded.
+            <em>Native Desktop Integration.</em> The Rust shell integrates OS deep links (<code>orbis://</code>, <code>t3code://</code>), a global quick-command hotkey, and lazy 180&nbsp;s UI WebView / 60&nbsp;s <code>orbis-hud</code> eviction.
           </li>
         </ol>
 
-        <h3>C. Local AI Execution, SkillForge MCP, Sandboxing, and Verification</h3>
+        <h3>C. v1.0.0 Subsystems: Diff Review 3.0, Hybrid $0 Local AI, Live MCP Probe, and Pipeline Studio</h3>
         <p>
-          Orbis v0.9.0 consolidates autonomous execution, local model support, and workspace safety around five integrated subsystems:
+          Orbis v1.0.0 expands its autonomous orchestration and workspace governance across five integrated subsystems:
         </p>
         <p>
-          <strong>1) Local Ollama Coding Agent Driver.</strong> <code>OllamaDriver</code> communicates with local Ollama instances over OpenAI-compatible <code>/v1/chat/completions</code> Server-Sent Events (SSE) streaming and equips local models with six <code>cwd</code>-contained, OS-sandboxed coding tools for file inspection, patching, search, and bounded command execution without cloud API egress.
-        </p>
-        <p>
-          <strong>2) Standalone SQLite SkillForge &amp; Unified <code>orbis</code> MCP Toolkit.</strong> SkillForge runs against standalone SQLite persistence (<code>10009_SkillForgeAndEmail</code>) using BM25 top-3 progressive disclosure [8], exposed alongside workspace graph and control-plane primitives through the unified <code>orbis</code> MCP toolkit.
-        </p>
-        <p>
-          <strong>3) OS-Native Seatbelt/Bubblewrap Sandbox &amp; <code>127.0.0.1:0</code> Credential Proxy.</strong> <code>scrubHostEnvForAgent</code> applies a default-deny environment allowlist stripping host tokens (<code>GH_TOKEN</code>, <code>GITHUB_TOKEN</code>, <code>AWS_*</code>, <code>ORBIS_*</code>, <code>*_API_KEY</code>, <code>*_SECRET</code>) [17, 18]. Under <code>workspace-write</code> mode, <code>resolveOsSandboxInvocation</code> wraps agent and verification processes in macOS <code>sandbox-exec</code> Seatbelt (<code>.sb</code>) profiles or Linux unprivileged <code>bwrap</code> (Bubblewrap) [17]. <code>CredentialProxyService</code> binds an ephemeral <code>127.0.0.1:0</code> loopback server issuing short-lived, host-scoped Git leases via <code>GIT_ASKPASS</code>.
-        </p>
-        <p>
-          <strong>4) Prefix-Stable Turn-Tail Context &amp; Incremental Symbol Graph.</strong> Orbis preserves an immutable prefix up to <code>contextBoundaryOrdinal</code>, appending ephemeral telemetry strictly at the turn tail and monitoring prompt-cache locality via:
+          <strong>1) Diff Review 3.0: Impact Graph, Blind Cross-Model Audit, &amp; Scoped Rollback.</strong> <code>DiffImpactMapDrawer</code> queries <code>repoMap.impactRadius</code> over <code>10010_RepoSymbolGraph</code> to render <i>k</i>-hop blast-radius dependencies for edited files:
         </p>
 
-        <div class="eq-block" role="math" aria-label="Equation 3: Prompt-cache hit rate">
-          <div class="eq-math">
-            <i>H</i><sub>cache</sub> = <i>C</i><sub>cached</sub> / <i>C</i><sub>input</sub>, &emsp;&ensp; &Delta;<sub>rot</sub> = <i>H</i><sub>cache,<i>t</i>&minus;1</sub> &minus; <i>H</i><sub>cache,<i>t</i></sub>
-          </div>
-          <div class="eq-num">(3)</div>
-        </div>
-
-        <p>
-          where <i>C</i><sub>cached</sub> and <i>C</i><sub>input</sub> denote cached and total input tokens. Migration <code>10010_RepoSymbolGraph</code> maintains <code>repo_symbol_files</code>, <code>repo_symbols</code>, and <code>repo_symbol_edges</code>, re-parsing only modified files &Delta;<i>F</i> and computing bounded <i>k</i>-hop impact radii:
-        </p>
-
-        <div class="eq-block" role="math" aria-label="Equation 4: Bounded symbol impact radius">
+        <div class="eq-block" role="math" aria-label="Equation 3: Bounded symbol impact radius">
           <div class="eq-math eq-lines">
             <span>
               <i>I</i><sub><i>k</i></sub>(<i>S</i>) = &lbrace; <i>u</i> &isin; <i>V</i> : min<sub><i>v</i>&isin;<i>S</i></sub> <i>d</i><sub><i>G</i></sub>(<i>v</i>, <i>u</i>) &le; <i>k</i> &rbrace;
@@ -331,12 +316,31 @@ const bibtexEntry = `@techreport{orbis2026tr02,
               &Delta;<i>F</i> = &lbrace; <i>f</i> : <i>h</i>(<i>f</i>) &ne; <i>h</i><sub>db</sub>(<i>f</i>) &rbrace;
             </span>
           </div>
-          <div class="eq-num">(4)</div>
+          <div class="eq-num">(3)</div>
         </div>
 
         <p>
-          <strong>5) Diff Review 2.0, Interactive <code>TaskContract</code>, &amp; Budget-Aware <code>ModelPolicyRouter</code>.</strong> <code>TaskContract</code> schemas parse and track interactive plan acceptance checklists (<code>ws.ts</code>) gated by tiered <code>VerificationRunner</code> checks and blind cross-model Diff Review 2.0, while <code>ModelPolicyRouter</code> (<code>@t3tools/shared/modelPolicyRouter</code>) routes turns across effort and budget tiers with automatic quota failover.
+          <code>harness.runCrossModelReview</code> dispatches a blind review diff to a distinct provider family and parses structured JSON findings (failing closed on malformed output), while <code>checkpoint.restoreScopedFiles</code> validates candidate paths and commit SHAs via <code>canRestoreScopedFiles</code> before executing <code>git checkout</code> for safe per-file rollback.
         </p>
+        <p>
+          <strong>2) Hybrid Zero-Cost Local AI Routing.</strong> <code>recommendLocalCodingModels</code> matches quantized local coding models against host RAM tiers, <code>ollama.pullModel</code> streams validated model pulls (blocking cloud metadata endpoints and restricting plain HTTP to loopback), and <code>selectHybridLocalOllamaFallback</code> routes background text generation (commit messages, PR text, branch names, thread titles, and transcription post-processing) to ready local Ollama models at $0 when cloud quotas are exhausted or unavailable.
+        </p>
+        <p>
+          <strong>3) Live MCP Server Probing &amp; Context Budget Control.</strong> <code>mcp.probeServer</code> executes live initialization and tool discovery against candidate MCP servers within a clamped 1&ndash;8&nbsp;s timeout, scrubbing child <code>stdio</code> environments with <code>scrubHostEnvForAgent</code> (stripping <code>GH_TOKEN</code>, <code>AWS_*</code>, <code>ORBIS_*</code>, <code>*_API_KEY</code>, <code>*_SECRET</code>) and blocking cloud metadata URLs on <code>http</code> probes. Users toggle individual tools via <code>disabledTools</code> to bound prompt context overhead.
+        </p>
+        <p>
+          <strong>4) Pipeline Studio, Redacted Trace Export, &amp; Transparent Project Brain.</strong> <code>harness.runPipeline</code> orchestrates multi-stage execution pipelines; <code>buildRedactedTraceMarkdown</code> exports shareable execution traces with secret redaction; and <code>ProjectBrainPopover</code> exposes project memory, symbol-graph status, and active context state directly in the sidebar.
+        </p>
+        <p>
+          <strong>5) OS Sandboxing, Credential Proxy, &amp; Prefix-Stable Context.</strong> Under <code>workspace-write</code> mode, <code>resolveOsSandboxInvocation</code> confines ACP agents and <code>OllamaDriver</code> coding tools behind macOS <code>sandbox-exec</code> Seatbelt (<code>.sb</code>) profiles or Linux unprivileged <code>bwrap</code> [17, 18] paired with an ephemeral <code>127.0.0.1:0</code> <code>GIT_ASKPASS</code> lease proxy. An immutable prefix up to <code>contextBoundaryOrdinal</code> preserves prompt-cache locality:
+        </p>
+
+        <div class="eq-block" role="math" aria-label="Equation 4: Prompt-cache hit rate">
+          <div class="eq-math">
+            <i>H</i><sub>cache</sub> = <i>C</i><sub>cached</sub> / <i>C</i><sub>input</sub>, &emsp;&ensp; &Delta;<sub>rot</sub> = <i>H</i><sub>cache,<i>t</i>&minus;1</sub> &minus; <i>H</i><sub>cache,<i>t</i></sub>
+          </div>
+          <div class="eq-num">(4)</div>
+        </div>
 
         <h2>III. Experimental Methodology</h2>
 
@@ -345,29 +349,29 @@ const bibtexEntry = `@techreport{orbis2026tr02,
           All direct empirical measurements were collected on an Apple M4 workstation (<code>arm64</code>, 10-core CPU, 16&nbsp;GiB unified RAM) running <code>macOS 27.2.1 (26B131)</code> and Node.js <code>v26.13.1</code> (using <code>/Applications/<wbr />Orbis.app/<wbr />Contents/<wbr />Resources/<wbr />server/<wbr />node</code>). Following established VM benchmarking and bias-control methodology [3, 4, 5], each longitudinal <i>N</i>=5 server iteration allocates an isolated temporary directory (<code>mktemp -d</code>), binds an ephemeral loopback port, and spawns <code>apps/server/dist/bin.mjs</code> with <code>--max-old-space-size=768</code> and <code>UV_THREADPOOL_SIZE=4</code> against a clean SQLite database. An HTTP poller records latency to <code>200 OK</code> readiness, waits 2&nbsp;s, and samples RSS (<code>ps -o rss=</code>) and CPU utilization.
         </p>
         <p>
-          Four release configurations spanning December 25&ndash;27, 2026 were evaluated: <strong>v0.5.2 Baseline</strong> (uncached compile, <code>readerWorker: true</code>, <code>checkpointWorker: true</code>), <strong>v0.6.0 Turbo</strong> (<code>NODE_COMPILE_CACHE</code>, <code>readerWorker: 0</code>, <code>checkpointWorker: true</code>), <strong>v0.8.0 Featherweight</strong> (55.65&nbsp;MiB web dist, <code>NODE_COMPILE_CACHE</code>, <code>readerWorker: 0</code>), and <strong>v0.9.0 Ultra-Lean</strong> (40.67&nbsp;MiB web dist, <code>checkpointWorker: false</code>, <code>readerWorker: 0</code>, <code>NODE_COMPILE_CACHE</code>). Because Run&nbsp;1 absorbs VM bytecode cache population [6], non-parametric location and dispersion estimators compare v0.9.0 against the v0.5.2 baseline:
+          Five release configurations spanning December 25&ndash;27, 2026 were evaluated: <strong>v0.5.2 Baseline</strong> (uncached compile, <code>readerWorker: true</code>, <code>checkpointWorker: true</code>), <strong>v0.6.0 Turbo</strong> (<code>NODE_COMPILE_CACHE</code>, <code>readerWorker: 0</code>, <code>checkpointWorker: true</code>), <strong>v0.8.0 Featherweight</strong> (55.65&nbsp;MiB web dist, <code>NODE_COMPILE_CACHE</code>, <code>readerWorker: 0</code>), <strong>v0.9.0 Ultra-Lean</strong> (40.67&nbsp;MiB web dist, <code>checkpointWorker: false</code>, <code>readerWorker: 0</code>, <code>NODE_COMPILE_CACHE</code>), and <strong>v1.0.0 GA</strong> (40.81&nbsp;MiB web dist, Diff Review 3.0, Live MCP Probe, Ollama Pull, <code>checkpointWorker: false</code>, <code>readerWorker: 0</code>, <code>NODE_COMPILE_CACHE</code>). Non-parametric location and dispersion estimators compare v1.0.0 GA against the v0.5.2 baseline [6]:
         </p>
 
         <div class="eq-block" role="math" aria-label="Equation 5: Non-parametric shift and dispersion">
           <div class="eq-math eq-lines">
-            <span>&Delta;<sub>median</sub> = 851 &minus; 870 = &minus;19&nbsp;ms (&minus;2.2%)</span>
-            <span>&Delta;<sub>mean</sub> = 917.2 &minus; 1,249.6 = &minus;332.4&nbsp;ms (&minus;26.6%)</span>
-            <span><i>J</i><sub>ratio</sub> = IQR<sub>0.5.2</sub> / IQR<sub>0.9.0</sub> = 596 / 6 = 99.3&times;</span>
-            <span>&Delta;<sub>RSS,2s</sub> = 409.30 &minus; 432.23 = &minus;22.93&nbsp;MiB (&minus;5.3%)</span>
+            <span>&Delta;<sub>median</sub> = 824 &minus; 870 = &minus;46&nbsp;ms (&minus;5.3%)</span>
+            <span>&Delta;<sub>mean</sub> = 835.6 &minus; 1,249.6 = &minus;414.0&nbsp;ms (&minus;33.1%)</span>
+            <span><i>J</i><sub>ratio</sub> = IQR<sub>0.5.2</sub> / IQR<sub>1.0.0</sub> = 596 / 46 = 13.0&times; (v0.9.0: 99.3&times;)</span>
+            <span>&Delta;<sub>RSS,2s</sub> = 409.23 &minus; 432.23 = &minus;23.00&nbsp;MiB (&minus;5.3%)</span>
           </div>
           <div class="eq-num">(5)</div>
         </div>
 
         <h3>B. Direct Head-to-Head Desktop Protocol &amp; Baseline Provenance</h3>
         <p>
-          Desktop memory and disk comparisons were measured directly on the same Apple M4 host using an isolated fresh user profile, a single small workspace file, and a 15&nbsp;s settled idle window. Every child, renderer, helper, and OS WebKit XPC process was summed via <code>ps(1)</code> RSS, and application bundle sizes were measured with <code>du -sk</code>. Orbis v0.9.0 cold active UI (<code>native/desktop-tauri</code> release build) and VS Code 1.147.0 (zero extensions) were measured under identical idle conditions; the live resident <code>/Applications/Orbis.app</code> host (<code>PID 1882 + 1884</code>) was sampled in parallel standby; Antigravity IDE 2.38.0 was measured on disk only (516.31&nbsp;MiB), omitting runtime RSS intentionally so as not to perturb the active host session. Non-local framework and editor figures appear strictly in Table IV with verifiable external citations.
+          Desktop memory and disk comparisons were measured directly on the same Apple M4 host using an isolated fresh user profile, a single small workspace file, and a 15&nbsp;s settled idle window. Every child, renderer, helper, and OS WebKit XPC process was summed via <code>ps(1)</code> RSS, and application bundle sizes were measured with <code>du -sk</code>. Cold active UI (<code>native/desktop-tauri</code> release build, identical Tauri v2 + <code>WKWebView</code> + Node architecture) and VS Code 1.147.0 (zero extensions) were measured under identical idle conditions; the live resident <code>/Applications/Orbis.app</code> v1.0.0 host (<code>PID 64952 + 64956</code>) and the built v1.0.0 <code>.app</code> (242.46&nbsp;MiB) were measured directly; Antigravity IDE 2.38.0 was measured on disk only (516.31&nbsp;MiB), omitting runtime RSS intentionally so as not to perturb the active host session. Non-local framework and editor figures appear strictly in Table IV with verifiable external citations.
         </p>
 
         <h2>IV. Empirical Evaluation</h2>
 
         <h3>A. Longitudinal Server Startup Latency and 2 s RSS (RQ1)</h3>
         <p>
-          Table I details the <i>N</i>=5 longitudinal progression from v0.5.2 to v0.9.0. Uncached v0.5.2 exhibits severe cold-start variance (840&ndash;2,222&nbsp;ms, IQR 596&nbsp;ms, mean 1,249.6&nbsp;ms) and 432.23&nbsp;MiB 2&nbsp;s median RSS. Enabling <code>NODE_COMPILE_CACHE</code> and <code>readerWorker: 0</code> in v0.6.0 drops median boot to 812&nbsp;ms (IQR 15&nbsp;ms) and 2&nbsp;s RSS to 409.80&nbsp;MiB. Across v0.8.0 (854&nbsp;ms median, 410.44&nbsp;MiB RSS) and v0.9.0&mdash;which integrates Ollama, SkillForge MCP, and the full verification harness while turning off <code>checkpointWorker</code>&mdash;median latency settles at 851&nbsp;ms with an IQR of just <strong>6&nbsp;ms</strong> (Runs&nbsp;2&ndash;5 within 833&ndash;856&nbsp;ms after Run&nbsp;1&rsquo;s 1,196&nbsp;ms cache fill), achieving a <strong>99.3&times;</strong> jitter reduction over v0.5.2 and the lowest 2&nbsp;s median RSS of all releases at <strong>409.30&nbsp;MiB</strong> (IQR 0.46&nbsp;MiB; 2.44% median CPU).
+          Table I details the <i>N</i>=5 longitudinal progression from v0.5.2 to v1.0.0 GA. Uncached v0.5.2 exhibits severe cold-start variance (840&ndash;2,222&nbsp;ms, IQR 596&nbsp;ms, mean 1,249.6&nbsp;ms) and 432.23&nbsp;MiB 2&nbsp;s median RSS. Enabling <code>NODE_COMPILE_CACHE</code> and <code>readerWorker: 0</code> in v0.6.0 drops median boot to 812&nbsp;ms (IQR 15&nbsp;ms) and 2&nbsp;s RSS to 409.80&nbsp;MiB. Turning off <code>checkpointWorker</code> in v0.9.0 achieves 851&nbsp;ms median boot with a 6&nbsp;ms IQR (99.3&times; tighter than v0.5.2) and 409.30&nbsp;MiB median RSS. In <strong>v1.0.0 GA</strong>&mdash;adding Diff Review 3.0, live MCP probing, Ollama model pull/routing, Pipeline Studio, and <code>ProjectBrainPopover</code>&mdash;cold-start latency improves further to <strong>824&nbsp;ms</strong> median (786&ndash;900&nbsp;ms range, <strong>835.6&nbsp;ms</strong> mean, 46&nbsp;ms IQR), while 2&nbsp;s median RSS holds at <strong>409.23&nbsp;MiB</strong> with a record-low <strong>1.96%</strong> median idle CPU (1.85% mean). Run&nbsp;1 of v1.0.0 experienced a macOS sleep/wake pause during its 2&nbsp;s settle window (<code>wallSettleMs=922097</code>, allowing V8 GC to settle to 343.95&nbsp;MiB), whereas Runs&nbsp;2&ndash;5 settled normally in 2,042&ndash;2,075&nbsp;ms at 407.91&ndash;409.95&nbsp;MiB.
         </p>
 
         <div class="span-all">
@@ -408,29 +412,37 @@ const bibtexEntry = `@techreport{orbis2026tr02,
                   <td>v0.8.0 Featherweight (2026-12-26)</td>
                   <td>55.65 MiB web dist; <code>NODE_COMPILE_CACHE</code>; <code>readerWorker=0</code></td>
                   <td class="num">807 / 854 / 888 ms</td>
-                  <td class="num"><strong>847.6</strong> / 59 ms</td>
+                  <td class="num">847.6 / 59 ms</td>
                   <td class="num">410.44 MiB (2.50)</td>
                   <td class="num">&mdash;</td>
                 </tr>
-                <tr class="emphasis-row">
+                <tr>
                   <td>v0.9.0 Ultra-Lean (2026-12-27)</td>
                   <td>40.67 MiB web dist; <code>checkpointWorker=false</code>, <code>readerWorker=0</code></td>
                   <td class="num">833 / 851 / 1,196 ms</td>
-                  <td class="num">917.2 / 6 ms</td>
+                  <td class="num">917.2 / <strong>6 ms</strong></td>
                   <td class="num">409.30 MiB (0.46)</td>
                   <td class="num">2.44%</td>
+                </tr>
+                <tr class="emphasis-row">
+                  <td>v1.0.0 GA (2026-12-27)</td>
+                  <td>40.81 MiB dist; Diff 3.0; Live MCP; Ollama Pull; <code>checkpointWorker=false</code></td>
+                  <td class="num">786 / 824 / 900 ms</td>
+                  <td class="num">835.6 / 46 ms</td>
+                  <td class="num">409.23 MiB (1.72)<sup>&dagger;</sup></td>
+                  <td class="num">1.96%</td>
                 </tr>
               </tbody>
             </table>
           </div>
           <p class="table-note">
-            Individual v0.9.0 cold-start runs: [1,196, 856, 833, 851, 850]&nbsp;ms; 2&nbsp;s RSS runs: [434.94, 407.16, 409.30, 409.52, 409.06]&nbsp;MiB (mean 414.00&nbsp;MiB); idle CPU mean 2.44%. Individual v0.5.2 runs: [2,222, 1,456, 840, 860, 870]&nbsp;ms; 2&nbsp;s RSS mean 431.04&nbsp;MiB; CPU mean 2.64%. Individual v0.6.0 runs: [1,064, 812, 806, 821, 798]&nbsp;ms; 2&nbsp;s RSS mean 415.11&nbsp;MiB; CPU mean 2.81%.
+            <sup>&dagger;</sup>v1.0.0 Run&nbsp;1 experienced a macOS sleep/wake pause during the 2&nbsp;s settle window (<code>wallSettleMs=922097</code>, allowing V8 GC to settle to 343.95&nbsp;MiB); Runs&nbsp;2&ndash;5 settled in 2,042&ndash;2,075&nbsp;ms at 407.91&ndash;409.95&nbsp;MiB. Individual v1.0.0 cold-start runs: [786, 824, 857, 811, 900]&nbsp;ms; 2&nbsp;s RSS runs: [343.95, 409.23, 409.95, 409.63, 407.91]&nbsp;MiB (mean 396.13&nbsp;MiB); CPU mean 1.85%. v0.9.0 runs: [1,196, 856, 833, 851, 850]&nbsp;ms; RSS [434.94, 407.16, 409.30, 409.52, 409.06]&nbsp;MiB (mean 414.00&nbsp;MiB). v0.5.2 runs: [2,222, 1,456, 840, 860, 870]&nbsp;ms (RSS mean 431.04&nbsp;MiB). v0.6.0 runs: [1,064, 812, 806, 821, 798]&nbsp;ms (RSS mean 415.11&nbsp;MiB).
           </p>
         </div>
 
         <h3>B. Direct Head-to-Head Apple M4 Desktop Comparison (RQ2)</h3>
         <p>
-          Table II and Fig. 2 report direct head-to-head measurements on Apple M4 hardware under an isolated fresh profile with a single small workspace file after 15&nbsp;s idle settling. With all five OS processes accounted for&mdash;the Rust Tauri v2 shell (118.69&nbsp;MiB), Node.js core (419.05&nbsp;MiB; core subtotal 537.73&nbsp;MiB), and three <code>WKWebView</code> XPC services (32.02 + 253.28 + 15.95 = 301.25&nbsp;MiB)&mdash;Orbis v0.9.0 cold active UI consumes <strong>838.98&nbsp;MiB</strong>. In live tray-evicted standby (<code>/Applications/Orbis.app</code>, PID&nbsp;1882 + PID&nbsp;1884), host core RSS settles at <strong>352.08&nbsp;MiB</strong> (76.66&nbsp;MiB shell + 275.42&nbsp;MiB Node, excluding one 35.94&nbsp;MiB external ACP bridge). By contrast, VS Code 1.147.0 running Electron with <em>zero</em> extensions spawns 11&nbsp;processes totaling <strong>1,674.11&nbsp;MiB</strong> idle RSS (<strong>2.00&times;</strong> Orbis v0.9.0 cold UI and <strong>4.75&times;</strong> Orbis standby), including 543.80&nbsp;MiB for a single renderer, 215.77&nbsp;MiB main, 196.78&nbsp;MiB and 191.22&nbsp;MiB helpers, and 175.44&nbsp;MiB plugin host. On disk, the unpacked Orbis v0.9.0 <code>.app</code> measures <strong>242.38&nbsp;MiB</strong> (248,196&nbsp;KiB), compared to 516.31&nbsp;MiB for Antigravity IDE 2.38.0 (<strong>2.13&times;</strong>) and 1,010.66&nbsp;MiB for VS Code 1.147.0 (<strong>4.17&times;</strong>).
+          Table II and Fig. 2 report direct head-to-head measurements on Apple M4 hardware under an isolated fresh profile with a single small workspace file after 15&nbsp;s idle settling. Accounting for all five OS processes&mdash;the Rust Tauri v2 shell (118.69&nbsp;MiB), Node.js core (419.05&nbsp;MiB; core subtotal 537.73&nbsp;MiB), and three <code>WKWebView</code> XPC services (32.02 + 253.28 + 15.95 = 301.25&nbsp;MiB)&mdash;Orbis cold active UI consumes <strong>838.98&nbsp;MiB</strong>. In live v1.0.0 tray-evicted standby (<code>/Applications/Orbis.app</code>, PID&nbsp;64952 + PID&nbsp;64956), host core RSS settles at <strong>316.19&nbsp;MiB</strong> (44.72&nbsp;MiB shell + 271.47&nbsp;MiB Node, excluding one 65.77&nbsp;MiB user-launched ACP bridge). By contrast, VS Code 1.147.0 running Electron with <em>zero</em> extensions spawns 11&nbsp;processes totaling <strong>1,674.11&nbsp;MiB</strong> idle RSS (<strong>2.00&times;</strong> Orbis cold UI and <strong>5.29&times;</strong> Orbis v1.0.0 standby), including 543.80&nbsp;MiB for a single renderer, 215.77&nbsp;MiB main, 196.78&nbsp;MiB and 191.22&nbsp;MiB helpers, and 175.44&nbsp;MiB plugin host. On disk, the unpacked Orbis v1.0.0 <code>.app</code> measures <strong>242.46&nbsp;MiB</strong> (248,284&nbsp;KiB; +0.08&nbsp;MiB over v0.9.0&rsquo;s 242.38&nbsp;MiB), compared to 516.31&nbsp;MiB for Antigravity IDE 2.38.0 (<strong>2.13&times;</strong>) and 1,010.66&nbsp;MiB for VS Code 1.147.0 (<strong>4.17&times;</strong>).
         </p>
 
         <div class="span-all">
@@ -451,18 +463,18 @@ const bibtexEntry = `@techreport{orbis2026tr02,
               </thead>
               <tbody>
                 <tr class="emphasis-row">
-                  <td>Orbis v0.9.0 (Cold Active UI)</td>
+                  <td>Orbis Cold Active UI</td>
                   <td>Rust Tauri v2 + <code>WKWebView</code> + Node.js</td>
                   <td class="num">5</td>
                   <td class="num">838.98</td>
-                  <td class="num">242.38 (1.00&times;)</td>
+                  <td class="num">242.46 (v1.0.0, 1.00&times;)</td>
                 </tr>
                 <tr>
                   <td>&nbsp;&nbsp;Shell + Node Core Subtotal</td>
                   <td><code>118.69</code> MiB shell + <code>419.05</code> MiB Node</td>
                   <td class="num">2</td>
                   <td class="num">537.73</td>
-                  <td class="num">20.39 + 221.21</td>
+                  <td class="num">20.46 + 221.24 (v1.0.0)</td>
                 </tr>
                 <tr>
                   <td>&nbsp;&nbsp;<code>WKWebView</code> XPC Services</td>
@@ -472,11 +484,11 @@ const bibtexEntry = `@techreport{orbis2026tr02,
                   <td class="num">Shared OS</td>
                 </tr>
                 <tr class="emphasis-row">
-                  <td>Orbis Live Standby Host</td>
-                  <td><code>/Applications/Orbis.app</code> (PID 1882 + PID 1884)</td>
+                  <td>Orbis v1.0.0 Live Standby Host</td>
+                  <td><code>/Applications/Orbis.app</code> (PID 64952 + PID 64956)</td>
                   <td class="num">2</td>
-                  <td class="num">352.08 (<code>76.66+275.42</code>)</td>
-                  <td class="num">250.03</td>
+                  <td class="num">316.19 (<code>44.72+271.47</code>)</td>
+                  <td class="num">243.35</td>
                 </tr>
                 <tr>
                   <td>VS Code 1.147.0 (0 Extensions)</td>
@@ -496,7 +508,7 @@ const bibtexEntry = `@techreport{orbis2026tr02,
             </table>
           </div>
           <p class="table-note">
-            Orbis v0.9.0 <code>.app</code> disk breakdown (248,196&nbsp;KiB = 242.38&nbsp;MiB): 20.39&nbsp;MiB Rust shell binary + 221.21&nbsp;MiB server directory (140.54&nbsp;MiB Node binary, 47.80&nbsp;MiB <code>node_modules</code>, 32.87&nbsp;MiB server dist). Live standby host excludes one 35.94&nbsp;MiB user-launched ACP bridge. VS Code 1.147.0 disk = 1,034,912&nbsp;KiB; Antigravity 2.38.0 disk = 528,700&nbsp;KiB.
+            Orbis v1.0.0 <code>.app</code> disk breakdown (248,284&nbsp;KiB = 242.46&nbsp;MiB; vs. v0.9.0&rsquo;s 242.38&nbsp;MiB / 248,196&nbsp;KiB): 20.46&nbsp;MiB Rust shell binary + 221.24&nbsp;MiB server directory (140.54&nbsp;MiB Node binary, 47.80&nbsp;MiB <code>node_modules</code>, 32.89&nbsp;MiB server dist). Cold Active UI RSS (838.98&nbsp;MiB) was captured on the identical Tauri v2 + <code>WKWebView</code> + Node stack (<code>v0.9.0</code>); v1.0.0 live standby host (316.19&nbsp;MiB; 249,188&nbsp;KiB live bundle) excludes one 65.77&nbsp;MiB external ACP bridge. VS Code 1.147.0 disk = 1,034,912&nbsp;KiB; Antigravity 2.38.0 disk = 528,700&nbsp;KiB.
           </p>
         </div>
 
@@ -528,16 +540,16 @@ const bibtexEntry = `@techreport{orbis2026tr02,
               </g>
               <text x="14" y="118" font-family="STIX Two Text, Times New Roman, serif" font-size="8" fill="#000000" transform="rotate(-90 14 118)" text-anchor="middle">RSS (MiB)</text>
 
-              <rect x="82" y="163.4" width="42" height="24.6" fill="#111111" />
-              <text x="103" y="159" font-family="SF Mono, Menlo, monospace" font-size="7" font-weight="700" text-anchor="middle" fill="#000000">352.1</text>
-              <text x="103" y="199" font-family="STIX Two Text, Times New Roman, serif" font-size="7.6" font-weight="700" text-anchor="middle" fill="#000000">Orbis v0.9</text>
+              <rect x="82" y="165.9" width="42" height="22.1" fill="#111111" />
+              <text x="103" y="161.5" font-family="SF Mono, Menlo, monospace" font-size="7" font-weight="700" text-anchor="middle" fill="#000000">316.2</text>
+              <text x="103" y="199" font-family="STIX Two Text, Times New Roman, serif" font-size="7.6" font-weight="700" text-anchor="middle" fill="#000000">Orbis v1.0</text>
               <text x="103" y="208" font-family="STIX Two Text, Times New Roman, serif" font-size="7" text-anchor="middle" fill="#222222">Live Standby (2 proc)</text>
 
               <rect x="184" y="150.4" width="42" height="37.6" fill="#111111" />
               <rect x="184" y="129.3" width="42" height="21.1" fill="#9a9a9a" stroke="#000000" stroke-width="0.6" />
               <text x="205" y="125" font-family="SF Mono, Menlo, monospace" font-size="7" font-weight="700" text-anchor="middle" fill="#000000">839.0</text>
-              <text x="205" y="199" font-family="STIX Two Text, Times New Roman, serif" font-size="7.6" font-weight="700" text-anchor="middle" fill="#000000">Orbis v0.9</text>
-              <text x="205" y="208" font-family="STIX Two Text, Times New Roman, serif" font-size="7" text-anchor="middle" fill="#222222">Cold UI (5 procs)</text>
+              <text x="205" y="199" font-family="STIX Two Text, Times New Roman, serif" font-size="7.6" font-weight="700" text-anchor="middle" fill="#000000">Orbis Cold UI</text>
+              <text x="205" y="208" font-family="STIX Two Text, Times New Roman, serif" font-size="7" text-anchor="middle" fill="#222222">Tauri+WebKit (5 proc)</text>
 
               <rect x="286" y="70.8" width="42" height="117.2" fill="#9a9a9a" stroke="#000000" stroke-width="0.7" />
               <text x="307" y="66.5" font-family="SF Mono, Menlo, monospace" font-size="7" font-weight="700" text-anchor="middle" fill="#000000">1,674.1 (2.00x)</text>
@@ -546,7 +558,7 @@ const bibtexEntry = `@techreport{orbis2026tr02,
 
               <text x="434" y="26" font-family="STIX Two Text, Times New Roman, serif" font-size="9.5" font-weight="700" fill="#000000">B. Disk Footprint &amp; Bundle Diet (MiB)</text>
               <rect x="434" y="32" width="8" height="8" fill="#111111" />
-              <text x="445" y="39" font-family="STIX Two Text, Times New Roman, serif" font-size="7.6" fill="#000000">Orbis v0.9.0</text>
+              <text x="445" y="39" font-family="STIX Two Text, Times New Roman, serif" font-size="7.6" fill="#000000">Orbis v1.0.0</text>
               <rect x="506" y="32" width="8" height="8" fill="#9a9a9a" stroke="#000000" stroke-width="0.6" />
               <text x="517" y="39" font-family="STIX Two Text, Times New Roman, serif" font-size="7.6" fill="#000000">v0.7.0 / Comparison</text>
 
@@ -567,7 +579,7 @@ const bibtexEntry = `@techreport{orbis2026tr02,
               </g>
 
               <rect x="448" y="159.7" width="24" height="28.3" fill="#111111" />
-              <text x="460" y="155.5" font-family="SF Mono, Menlo, monospace" font-size="6.8" font-weight="700" text-anchor="middle" fill="#000000">242.4</text>
+              <text x="460" y="155.5" font-family="SF Mono, Menlo, monospace" font-size="6.8" font-weight="700" text-anchor="middle" fill="#000000">242.5</text>
               <text x="460" y="199" font-family="STIX Two Text, Times New Roman, serif" font-size="7.2" font-weight="700" text-anchor="middle" fill="#000000">Orbis .app</text>
 
               <rect x="498" y="127.8" width="24" height="60.2" fill="#9a9a9a" stroke="#000000" stroke-width="0.6" />
@@ -583,14 +595,14 @@ const bibtexEntry = `@techreport{orbis2026tr02,
               <text x="619" y="164" font-family="SF Mono, Menlo, monospace" font-size="6.4" text-anchor="middle" fill="#000000">172.7</text>
               <text x="639" y="175" font-family="SF Mono, Menlo, monospace" font-size="6.4" font-weight="700" text-anchor="middle" fill="#000000">78.4</text>
               <text x="629" y="199" font-family="STIX Two Text, Times New Roman, serif" font-size="7.2" text-anchor="middle" fill="#000000">arm64 DMG</text>
-              <text x="629" y="208" font-family="STIX Two Text, Times New Roman, serif" font-size="6.6" text-anchor="middle" fill="#222222">v0.7 &rarr; v0.9</text>
+              <text x="629" y="208" font-family="STIX Two Text, Times New Roman, serif" font-size="6.6" text-anchor="middle" fill="#222222">v0.7 &rarr; v1.0</text>
 
               <rect x="678" y="166.0" width="18" height="22.0" fill="#9a9a9a" stroke="#000000" stroke-width="0.6" />
-              <rect x="698" y="183.3" width="18" height="4.7" fill="#111111" />
+              <rect x="698" y="183.2" width="18" height="4.8" fill="#111111" />
               <text x="687" y="162" font-family="SF Mono, Menlo, monospace" font-size="6.4" text-anchor="middle" fill="#000000">189.0</text>
-              <text x="707" y="179.5" font-family="SF Mono, Menlo, monospace" font-size="6.4" font-weight="700" text-anchor="middle" fill="#000000">40.7</text>
+              <text x="707" y="179.4" font-family="SF Mono, Menlo, monospace" font-size="6.4" font-weight="700" text-anchor="middle" fill="#000000">40.8</text>
               <text x="697" y="199" font-family="STIX Two Text, Times New Roman, serif" font-size="7.2" text-anchor="middle" fill="#000000">Web Dist</text>
-              <text x="697" y="208" font-family="STIX Two Text, Times New Roman, serif" font-size="6.6" text-anchor="middle" fill="#222222">v0.7 &rarr; v0.9</text>
+              <text x="697" y="208" font-family="STIX Two Text, Times New Roman, serif" font-size="6.6" text-anchor="middle" fill="#222222">v0.7 &rarr; v1.0</text>
 
               <text x="380" y="224" font-family="STIX Two Text, Times New Roman, serif" font-size="7.4" text-anchor="middle" fill="#222222">
                 All figures measured directly on Apple M4 (16 GiB, macOS 27.2.1). Antigravity 2.38.0 runtime RSS omitted to avoid perturbing the active host session.
@@ -604,12 +616,12 @@ const bibtexEntry = `@techreport{orbis2026tr02,
 
         <h3>C. Tray Auto-Unload Memory Reclamation Trajectory</h3>
         <p>
-          Fig. 3 models the memory reclamation schedule under <code>tray_sleep_mode = "auto-unload"</code>. While the window is visible or within the 180&nbsp;s grace period (<code>AUTO_UNLOAD_GRACE_SECS = 180 s</code>), Orbis v0.9.0 retains the 301.25&nbsp;MiB <code>WKWebView</code> XPC tree alongside the 537.73&nbsp;MiB core (838.98&nbsp;MiB cold active UI). At <code>t = 180 s</code>, the Rust shell tears down the WebView process tree, reclaiming 301.25&nbsp;MiB immediately (<i>R</i><sub>ui</sub> &rarr; 0) and leaving only the Rust shell and Node orchestrator, which settle post-GC to the observed 352.08&nbsp;MiB live standby footprint (76.66&nbsp;MiB shell + 275.42&nbsp;MiB Node).
+          Fig. 3 models the memory reclamation schedule under <code>tray_sleep_mode = "auto-unload"</code>. While the window is visible or within the 180&nbsp;s grace period (<code>AUTO_UNLOAD_GRACE_SECS = 180 s</code>), Orbis retains the 301.25&nbsp;MiB <code>WKWebView</code> XPC tree alongside the 537.73&nbsp;MiB core (838.98&nbsp;MiB cold active UI). At <code>t = 180 s</code>, the Rust shell tears down the WebView process tree, reclaiming 301.25&nbsp;MiB immediately (<i>R</i><sub>ui</sub> &rarr; 0) and leaving only the Rust shell and Node orchestrator, which settle post-GC to the observed <strong>316.19&nbsp;MiB</strong> v1.0.0 live standby footprint (44.72&nbsp;MiB shell + 271.47&nbsp;MiB Node).
         </p>
 
         <div class="col-block">
           <figure class="paper-figure">
-            <svg viewBox="0 0 356 184" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Fig. 3. Orbis v0.9.0 180 s Tray Auto-Unload Memory Trajectory">
+            <svg viewBox="0 0 356 184" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Fig. 3. Orbis 180 s Tray Auto-Unload Memory Trajectory">
               <rect x="0" y="0" width="356" height="184" fill="#ffffff" />
               <rect x="46" y="24" width="219" height="120" fill="#f5f5f5" />
               <text x="155" y="17" font-family="STIX Two Text, Times New Roman, serif" font-size="7.4" font-style="italic" text-anchor="middle" fill="#222222">
@@ -657,23 +669,23 @@ const bibtexEntry = `@techreport{orbis2026tr02,
               <text x="51" y="38.5" font-family="STIX Two Text, Times New Roman, serif" font-size="7.1" fill="#000000">Cold Active UI (838.98 MiB)</text>
               <text x="334" y="74.5" font-family="SF Mono, Menlo, monospace" font-size="6.7" font-weight="700" text-anchor="end" fill="#000000">537.7 MiB Core</text>
 
-              <line x1="46" y1="101.8" x2="338" y2="101.8" stroke="#444444" stroke-width="1.1" stroke-dasharray="2.5,2" />
-              <circle cx="338" cy="101.8" r="2.1" fill="#000000" />
-              <text x="334" y="96.5" font-family="SF Mono, Menlo, monospace" font-size="6.7" text-anchor="end" fill="#111111">352.1 MiB Standby</text>
+              <line x1="46" y1="106.1" x2="338" y2="106.1" stroke="#444444" stroke-width="1.1" stroke-dasharray="2.5,2" />
+              <circle cx="338" cy="106.1" r="2.1" fill="#000000" />
+              <text x="334" y="100.5" font-family="SF Mono, Menlo, monospace" font-size="6.7" text-anchor="end" fill="#111111">316.2 MiB Standby</text>
 
               <polyline points="46,107.9 263,107.9 267,143.5 338,143.5" fill="none" stroke="#777777" stroke-width="1.1" />
-              <text x="51" y="121" font-family="STIX Two Text, Times New Roman, serif" font-size="7" fill="#333333">WKWebView XPC (301.25 MiB)</text>
+              <text x="51" y="122" font-family="STIX Two Text, Times New Roman, serif" font-size="7" fill="#333333">WKWebView XPC (301.25 MiB)</text>
               <text x="334" y="138.5" font-family="SF Mono, Menlo, monospace" font-size="6.7" text-anchor="end" fill="#222222">0 MiB UI</text>
             </svg>
             <figcaption>
-              Fig. 3. State-transition schematic of the 180&nbsp;s <code>auto-unload</code> grace schedule for Orbis v0.9.0. Evicting the <code>WKWebView</code> XPC processes drops UI RSS to 0&nbsp;MiB; live standby host RSS settles at 352.08&nbsp;MiB.
+              Fig. 3. State-transition schematic of the 180&nbsp;s <code>auto-unload</code> grace schedule. Evicting the <code>WKWebView</code> XPC processes drops UI RSS to 0&nbsp;MiB; live v1.0.0 standby host RSS settles at 316.19&nbsp;MiB.
             </figcaption>
           </figure>
         </div>
 
         <h3>D. Verified Release Artifact &amp; Bundle Evolution (RQ3)</h3>
         <p>
-          Table III traces exact byte counts across Orbis web/server bundles and desktop/mobile installers from v0.5.2 to v0.9.0. Pruning <code>@betteroffice</code> WASM, CJK <code>.zst</code> fonts, and 3D GLBs in v0.8.0 followed by v0.9.0&rsquo;s Shiki backend stubbing (454&nbsp;files), dead <code>en.json</code> removal, and <code>pdfjs-dist</code> trimming compresses the web dist by <strong>78.5%</strong> overall (188.96&nbsp;&rarr;&nbsp;40.67&nbsp;MiB), while <code>simd.wasm</code>-only server packaging brings the server dist to 32.67&nbsp;MiB. Across Windows <code>x64</code> CI artifacts in v0.8.0, the Tauri NSIS installer measures 99.76&nbsp;MiB (104,606,152&nbsp;B) versus 163.09&nbsp;MiB (171,008,809&nbsp;B) for the Electron reference build (38.8% smaller). Combining the v0.9.0 bundle diet with Cargo <code>lto = true</code> and <code>ULFO</code> (LZFSE) DMG compression shrinks the local macOS <code>arm64</code> DMG to <strong>78.41&nbsp;MiB</strong> (82,222,295&nbsp;B)&mdash;a <strong>54.6%</strong> reduction relative to v0.7.0&rsquo;s 172.66&nbsp;MiB CI DMG.
+          Table III traces exact byte counts across Orbis web/server bundles and desktop/mobile installers from v0.5.2 through v0.9.0 verified CI releases and the v1.0.0 GA local build. Pruning <code>@betteroffice</code> WASM, CJK <code>.zst</code> fonts, and 3D GLBs in v0.8.0 followed by Shiki backend stubbing (454&nbsp;files), dead <code>en.json</code> removal, and <code>pdfjs-dist</code> trimming compresses the web dist from 188.96&nbsp;MiB (v0.7.0) to 55.65&nbsp;MiB (v0.8.0), 40.67&nbsp;MiB (v0.9.0), and <strong>40.81&nbsp;MiB</strong> in v1.0.0 GA (&minus;78.4% vs. v0.7.0; only +0.14&nbsp;MiB for Diff Review 3.0, Live MCP Probe, Ollama Advisor/Pull, Pipeline Studio, and <code>ProjectBrainPopover</code>), while <code>simd.wasm</code>-only packaging holds server dist at <strong>32.70&nbsp;MiB</strong> (88&nbsp;files). Across verified <strong>v0.9.0 CI</strong> installers, Windows <code>arm64</code> NSIS drops to <strong>51.48&nbsp;MiB</strong> (53,978,694&nbsp;B; MSI 69.65&nbsp;MiB), Windows <code>x64</code> NSIS drops to <strong>65.54&nbsp;MiB</strong> (68,723,229&nbsp;B; MSI 96.94&nbsp;MiB)&mdash;<strong>2.49&times;</strong> smaller than v0.8.0&rsquo;s Electron <code>x64</code> reference build (163.09&nbsp;MiB)&mdash;macOS <code>arm64</code> CI DMG reaches <strong>79.71&nbsp;MiB</strong> (83,583,954&nbsp;B), and Android APK measures <strong>102.82&nbsp;MiB</strong> (107,817,761&nbsp;B). Locally, Cargo <code>lto = true</code> + <code>ULFO</code> (LZFSE) DMG packaging holds <code>Orbis-Rust-1.0.0-arm64.dmg</code> at <strong>78.41&nbsp;MiB</strong> (82,220,255&nbsp;B; &minus;54.6% vs. v0.7.0&rsquo;s 172.66&nbsp;MiB CI DMG).
         </p>
 
         <div class="span-all">
@@ -710,22 +722,29 @@ const bibtexEntry = `@techreport{orbis2026tr02,
                   <td class="num">55.65</td>
                   <td>Removed WASM, GLBs, CJK <code>.zst</code>; isolated <code>voice-hud.html</code></td>
                 </tr>
-                <tr class="emphasis-row">
+                <tr>
                   <td>v0.9.0</td>
                   <td>Web dist (649 files)</td>
                   <td class="num">42,650,456</td>
                   <td class="num">40.67</td>
                   <td>Stubbed Shiki (454 files), dropped <code>en.json</code>, trimmed <code>pdfjs-dist</code></td>
                 </tr>
+                <tr class="emphasis-row">
+                  <td>v1.0.0 GA</td>
+                  <td>Web dist (653 files)</td>
+                  <td class="num">42,793,609</td>
+                  <td class="num">40.81</td>
+                  <td>+0.14 MiB (Diff 3.0, MCP Probe, Ollama, Pipeline, Brain); &minus;78.4% vs. v0.7.0</td>
+                </tr>
                 <tr>
-                  <td>v0.8.0 / <strong>v0.9.0</strong></td>
-                  <td>Server-only dist (88 files in v0.9.0)</td>
-                  <td class="num">34,258,063</td>
-                  <td class="num">33.78 / <strong>32.67</strong></td>
-                  <td><code>simd.wasm</code> only in v0.9.0</td>
+                  <td>v0.8.0 / v0.9.0 / <strong>v1.0.0</strong></td>
+                  <td>Server-only dist (88 files in v1.0.0)</td>
+                  <td class="num">34,283,256</td>
+                  <td class="num">33.78 / 32.67 / <strong>32.70</strong></td>
+                  <td><code>simd.wasm</code> only across desktop/CLI/tests</td>
                 </tr>
                 <tr class="group-head">
-                  <td colspan="5">Verified CI Release Installers (v0.5.2&ndash;v0.8.0) &amp; Local v0.9.0 Build</td>
+                  <td colspan="5">Verified CI Release Installers (v0.5.2&ndash;v0.9.0) &amp; Local v1.0.0 Build</td>
                 </tr>
                 <tr>
                   <td>v0.5.2 (CI)</td>
@@ -750,51 +769,65 @@ const bibtexEntry = `@techreport{orbis2026tr02,
                 </tr>
                 <tr>
                   <td>v0.8.0 (CI)</td>
-                  <td><code>Orbis-Rust-0.8.0-arm64.dmg</code></td>
-                  <td class="num">89,800,269</td>
-                  <td class="num">85.64</td>
-                  <td>Featherweight macOS <code>arm64</code> DMG</td>
+                  <td><code>arm64.dmg</code> / <code>arm64-setup.exe</code> / <code>arm64.msi</code></td>
+                  <td class="num">89.80M / 75.92M / 76.49M</td>
+                  <td class="num">85.64 / 72.41 / 72.95</td>
+                  <td>Featherweight macOS &amp; Win <code>arm64</code></td>
                 </tr>
                 <tr>
                   <td>v0.8.0 (CI)</td>
-                  <td><code>arm64-setup.exe</code> / <code>arm64.msi</code></td>
-                  <td class="num">75,923,971 / 76,494,051</td>
-                  <td class="num">72.41 / 72.95</td>
-                  <td>Windows <code>arm64</code> NSIS / MSI</td>
-                </tr>
-                <tr>
-                  <td>v0.8.0 (CI)</td>
-                  <td><code>x64-setup.exe</code> / <code>x64.msi</code></td>
-                  <td class="num">104,606,152 / 105,109,224</td>
-                  <td class="num">99.76 / 100.24</td>
-                  <td>Windows <code>x64</code> Tauri NSIS / MSI</td>
+                  <td><code>x64-setup.exe</code> / <code>x64.msi</code> / <code>android.apk</code></td>
+                  <td class="num">104.61M / 105.11M / 107.73M</td>
+                  <td class="num">99.76 / 100.24 / 102.74</td>
+                  <td>Featherweight Win <code>x64</code> &amp; Android</td>
                 </tr>
                 <tr>
                   <td>v0.8.0 (CI)</td>
                   <td><code>Orbis-0.8.0-x64.exe</code> (Electron ref.)</td>
                   <td class="num">171,008,809</td>
                   <td class="num">163.09</td>
-                  <td>Electron reference (+63.5% vs. Tauri <code>x64</code> NSIS)</td>
-                </tr>
-                <tr>
-                  <td>v0.8.0 (CI)</td>
-                  <td><code>Orbis-0.8.0-android.apk</code></td>
-                  <td class="num">107,727,217</td>
-                  <td class="num">102.74</td>
-                  <td>Android mobile client APK</td>
+                  <td>Electron reference (2.49&times; vs. v0.9.0 Tauri <code>x64</code> NSIS)</td>
                 </tr>
                 <tr class="emphasis-row">
-                  <td>v0.9.0 (Local)</td>
+                  <td>v0.9.0 (CI)</td>
                   <td><code>Orbis-Rust-0.9.0-arm64.dmg</code></td>
-                  <td class="num">82,222,295</td>
+                  <td class="num">83,583,954</td>
+                  <td class="num">79.71</td>
+                  <td>Ultra-Lean verified CI macOS <code>arm64</code> DMG</td>
+                </tr>
+                <tr class="emphasis-row">
+                  <td>v0.9.0 (CI)</td>
+                  <td><code>arm64-setup.exe</code> / <code>arm64.msi</code></td>
+                  <td class="num">53,978,694 / 73,032,659</td>
+                  <td class="num">51.48 / 69.65</td>
+                  <td>Ultra-Lean Win <code>arm64</code> NSIS / MSI</td>
+                </tr>
+                <tr class="emphasis-row">
+                  <td>v0.9.0 (CI)</td>
+                  <td><code>x64-setup.exe</code> / <code>x64.msi</code></td>
+                  <td class="num">68,723,229 / 101,651,928</td>
+                  <td class="num">65.54 / 96.94</td>
+                  <td>Ultra-Lean Win <code>x64</code> NSIS (2.49&times; &lt; Electron) / MSI</td>
+                </tr>
+                <tr class="emphasis-row">
+                  <td>v0.9.0 (CI)</td>
+                  <td><code>Orbis-0.9.0-android.apk</code></td>
+                  <td class="num">107,817,761</td>
+                  <td class="num">102.82</td>
+                  <td>Ultra-Lean Android mobile client APK</td>
+                </tr>
+                <tr class="emphasis-row">
+                  <td>v1.0.0 (Local)</td>
+                  <td><code>Orbis-Rust-1.0.0-arm64.dmg</code></td>
+                  <td class="num">82,220,255</td>
                   <td class="num">78.41</td>
-                  <td><code>ULFO</code> (LZFSE), Cargo <code>lto = true</code></td>
+                  <td><code>ULFO</code> (LZFSE), Cargo <code>lto = true</code> (&minus;54.6% vs. v0.7.0)</td>
                 </tr>
               </tbody>
             </table>
           </div>
           <p class="table-note">
-            Exact byte counts for v0.5.2&ndash;v0.7.0 CI artifacts: v0.5.2 (180,455,880 / 194,799,963 / 166,097,802 / 152,243,242&nbsp;B); v0.6.0 (180,633,134 / 195,015,617 / 166,330,242 / 152,414,446&nbsp;B); v0.7.0 (181,045,873 / 195,174,900 / 166,509,395 / 152,638,958&nbsp;B).
+            Exact byte counts for v0.5.2&ndash;v0.7.0 CI artifacts: v0.5.2 (180,455,880 / 194,799,963 / 166,097,802 / 152,243,242&nbsp;B); v0.6.0 (180,633,134 / 195,015,617 / 166,330,242 / 152,414,446&nbsp;B); v0.7.0 (181,045,873 / 195,174,900 / 166,509,395 / 152,638,958&nbsp;B). Exact v0.8.0 CI bytes: <code>arm64.dmg</code> 89,800,269; <code>arm64-setup.exe</code> 75,923,971; <code>arm64.msi</code> 76,494,051; <code>x64-setup.exe</code> 104,606,152; <code>x64.msi</code> 105,109,224; <code>android.apk</code> 107,727,217&nbsp;B.
           </p>
         </div>
 
@@ -849,16 +882,16 @@ const bibtexEntry = `@techreport{orbis2026tr02,
             <strong>Single-Host Apple M4 Sample (External Validity):</strong> All direct empirical runs were captured on one 16&nbsp;GiB Apple M4 workstation (<code>macOS 27.2.1</code>, Node.js <code>v26.13.1</code>). Windows WebView2 Evergreen and Linux <code>WebKitGTK</code> runtime RSS are not instrumentally measured on physical Windows/Linux hosts in this report.
           </li>
           <li>
-            <strong>Warm OS Page Cache vs. First-Launch Cold Boot (Internal Validity):</strong> Repeated trials on the same workstation execute against a warm APFS/unified-memory page cache; additionally, Run&nbsp;1 of v0.9.0 (1,196&nbsp;ms, 434.94&nbsp;MiB) pays one-time <code>NODE_COMPILE_CACHE</code> population before Runs&nbsp;2&ndash;5 stabilize at 833&ndash;856&nbsp;ms and 407.16&ndash;409.52&nbsp;MiB [6].
+            <strong>Warm OS Page Cache &amp; v1.0.0 Run 1 Sleep/Wake Pause (Internal Validity):</strong> Repeated trials execute against a warm APFS/unified-memory page cache; additionally, Run&nbsp;1 of v1.0.0 experienced a macOS sleep/wake pause during its 2&nbsp;s settle window (<code>wallSettleMs=922097</code>, allowing V8 GC to drop RSS to 343.95&nbsp;MiB), whereas Runs&nbsp;2&ndash;5 settled normally in 2,042&ndash;2,075&nbsp;ms at 407.91&ndash;409.95&nbsp;MiB [6].
           </li>
           <li>
-            <strong>WKWebView XPC Process Accounting (Construct Validity):</strong> macOS executes <code>WKWebView</code> rendering and networking in out-of-process <code>com.apple.WebKit.*</code> XPC services (301.25&nbsp;MiB across three processes in our cold UI snapshot). Counting only the Rust shell and Node sidecar (537.73&nbsp;MiB) understates active UI RSS; Table II therefore reports both subtotals and the full 838.98&nbsp;MiB 5-process aggregate.
+            <strong>WKWebView XPC Process Accounting &amp; Cold UI Snapshot (Construct Validity):</strong> macOS executes <code>WKWebView</code> rendering and networking in out-of-process <code>com.apple.WebKit.*</code> XPC services (301.25&nbsp;MiB across three processes). Cold active UI RSS (838.98&nbsp;MiB) was measured on the identical Tauri v2 + <code>WKWebView</code> + Node stack (<code>v0.9.0</code>), while v1.0.0 <code>.app</code> disk (242.46&nbsp;MiB) and v1.0.0 live standby host RSS (316.19&nbsp;MiB) were measured directly on v1.0.0.
           </li>
           <li>
             <strong>Active-Host Omission for Antigravity IDE RSS:</strong> Antigravity IDE 2.38.0 is reported strictly by <code>.app</code> disk size (516.31&nbsp;MiB); runtime RSS was intentionally omitted so as not to perturb the active host session orchestrating the benchmark run.
           </li>
           <li>
-            <strong>Local-Build Status of v0.9.0 DMG:</strong> Unlike the v0.5.2&ndash;v0.8.0 CI artifacts in Table III, <code>Orbis-Rust-0.9.0-arm64.dmg</code> (78.41&nbsp;MiB, 82,222,295&nbsp;B) reflects a local release build (<code>ULFO</code>/LZFSE, Cargo <code>lto = true</code>) pending CI notarization and multi-platform release packaging.
+            <strong>Local-Build Status of v1.0.0 DMG vs. v0.9.0 CI Artifacts:</strong> Whereas v0.5.2&ndash;v0.9.0 installers in Table III come from verified GitHub Actions CI release runs, <code>Orbis-Rust-1.0.0-arm64.dmg</code> (78.41&nbsp;MiB, 82,220,255&nbsp;B) reflects a local release build (<code>ULFO</code>/LZFSE, Cargo <code>lto = true</code>) pending the v1.0.0 CI release run for notarized macOS, Windows NSIS/MSI, Linux <code>.deb</code>/<code>.AppImage</code>, and Android <code>arm64-v8a</code> APK artifacts.
           </li>
           <li>
             <strong>Non-Local Literature Baselines:</strong> Published metrics in Table IV describe empty Tauri/Electron shells or a GPU-rendered editor without a multi-agent Node.js orchestrator and are not direct apples-to-apples comparisons against full Orbis control-plane workloads.
@@ -877,12 +910,12 @@ const bibtexEntry = `@techreport{orbis2026tr02,
           <strong>Managed Heap Bounds &amp; Embedded WAL Storage.</strong> Tracing garbage collectors trade memory headroom for throughput [2]. Orbis bounds V8 with <code>--max-old-space-size=768</code> [14], eliminates unnecessary reader and checkpoint worker V8 isolates via <code>readerWorker=0</code> and inline debounced <code>PASSIVE</code> WAL checkpointing [7, 12], and caps SQLite at an 8&nbsp;MiB page cache and 32&nbsp;MiB WAL limit.
         </p>
         <p>
-          <strong>OS Sandboxing, Local LLMs, and Skill Retrieval.</strong> For execution confinement across both ACP bridges and local Ollama coding tools, Orbis builds directly on Linux unprivileged user namespaces (Bubblewrap [17]) and Darwin Seatbelt sandboxes [18], paired with an ephemeral <code>127.0.0.1:0</code> credential proxy, BM25 SkillForge retrieval [8], and hardware-AEC native speech [16].
+          <strong>OS Sandboxing, Local LLMs, and Supply-Chain Verification.</strong> For execution confinement across ACP bridges, <code>mcp.probeServer</code> <code>stdio</code> probes, and local Ollama coding tools, Orbis builds directly on Linux unprivileged user namespaces (Bubblewrap [17]) and Darwin Seatbelt sandboxes [18], paired with an ephemeral <code>127.0.0.1:0</code> credential proxy, BM25 SkillForge retrieval [8], hardware-AEC native speech [16], and fail-closed Ed25519/HMAC-SHA256 release verification.
         </p>
 
         <h2>VII. Conclusion</h2>
         <p>
-          Orbis v0.9.0 demonstrates that a hybrid Rust Tauri v2 and bounded Node.js/SQLite control plane can expand into local Ollama agent execution, standalone SQLite SkillForge + unified <code>orbis</code> MCP tooling, OS-native Seatbelt/Bubblewrap sandboxing, Diff Review 2.0, interactive <code>TaskContract</code> verification, and budget-aware <code>ModelPolicyRouter</code> routing while shrinking its footprint. On identical Apple M4 hardware, Orbis v0.9.0 cuts cold active UI RSS 2.00&times; (838.98&nbsp;MiB vs. 1,674.11&nbsp;MiB) and <code>.app</code> disk size 4.17&times; (242.38&nbsp;MiB vs. 1,010.66&nbsp;MiB) relative to zero-extension VS Code 1.147.0, settles at 352.08&nbsp;MiB in live tray standby, tightens cold-start IQR 99.3&times; (596&nbsp;ms to 6&nbsp;ms) with 409.30&nbsp;MiB 2&nbsp;s median RSS, and compresses its web dist to 40.67&nbsp;MiB and local <code>ULFO</code> DMG to 78.41&nbsp;MiB.
+          Orbis v1.0.0 GA demonstrates that a hybrid Rust Tauri v2 and bounded Node.js/SQLite control plane can expand into Diff Review 3.0 (<code>DiffImpactMapDrawer</code>, <code>harness.runCrossModelReview</code>, <code>checkpoint.restoreScopedFiles</code>), zero-cost hybrid Ollama routing (<code>recommendLocalCodingModels</code>, <code>ollama.pullModel</code>, <code>selectHybridLocalOllamaFallback</code>), live metadata-blocking <code>mcp.probeServer</code> + <code>disabledTools</code> budgeting, Pipeline Studio (<code>harness.runPipeline</code>), redacted trace export (<code>buildRedactedTraceMarkdown</code>), <code>ProjectBrainPopover</code>, and signed multi-OS release verification without regressing its ultra-lean footprint. On identical Apple M4 hardware, Orbis cuts cold active UI RSS 2.00&times; (838.98&nbsp;MiB vs. 1,674.11&nbsp;MiB), lowers v1.0.0 live tray standby to 316.19&nbsp;MiB (5.29&times; below VS Code), shrinks <code>.app</code> disk size 4.17&times; (242.46&nbsp;MiB vs. 1,010.66&nbsp;MiB) relative to zero-extension VS Code 1.147.0, boots in 824&nbsp;ms median (835.6&nbsp;ms mean, 409.23&nbsp;MiB 2&nbsp;s median RSS, 1.96% idle CPU), holds web dist at 40.81&nbsp;MiB and local <code>ULFO</code> DMG at 78.41&nbsp;MiB, and achieves 65.54&nbsp;MiB Windows <code>x64</code> and 51.48&nbsp;MiB Windows <code>arm64</code> verified CI installers.
         </p>
 
         <h2>References</h2>
@@ -1024,7 +1057,7 @@ const bibtexEntry = `@techreport{orbis2026tr02,
   .paper-sheet code,
   .paper-sheet pre {
     font-family: "SF Mono", "Menlo", "Courier New", monospace;
-    font-size: 0.9em;
+    font-size: 0.88em;
     background: none;
     border: none;
     padding: 0;
@@ -1199,28 +1232,28 @@ const bibtexEntry = `@techreport{orbis2026tr02,
     border-collapse: collapse;
     border-top: 1.1pt solid #000000;
     border-bottom: 1.1pt solid #000000;
-    font-size: 7.7pt;
-    line-height: 9.8pt;
+    font-size: 7.5pt;
+    line-height: 9.5pt;
     text-align: left;
   }
 
   table.booktabs thead th {
     font-weight: 700;
     color: #000000;
-    padding: 3.5pt 4pt;
+    padding: 3.3pt 3.5pt;
     border-bottom: 0.5pt solid #000000;
     vertical-align: bottom;
   }
 
   table.booktabs tbody td {
-    padding: 2.6pt 4pt;
+    padding: 2.4pt 3.5pt;
     vertical-align: top;
     color: #000000;
   }
 
   table.booktabs tbody tr.group-head td {
     font-style: italic;
-    padding-top: 4.5pt;
+    padding-top: 4pt;
     padding-bottom: 2pt;
     border-top: 0.4pt solid #000000;
   }
@@ -1241,28 +1274,13 @@ const bibtexEntry = `@techreport{orbis2026tr02,
   }
 
   table.booktabs code {
-    font-size: 7.1pt;
+    font-size: 6.9pt;
     white-space: nowrap;
   }
 
-  table.booktabs-compact {
-    table-layout: fixed;
-    font-size: 7.5pt;
-  }
-
-  table.booktabs-compact thead th,
-  table.booktabs-compact tbody td {
-    padding: 2.6pt 3pt;
-  }
-
-  table.booktabs-compact code {
-    white-space: normal;
-    font-size: 6.9pt;
-  }
-
   .table-note {
-    font-size: 7.4pt;
-    line-height: 9.4pt;
+    font-size: 7.3pt;
+    line-height: 9.3pt;
     color: #222222;
     margin: 3pt 0 0 0;
     text-indent: 0 !important;
@@ -1316,7 +1334,7 @@ const bibtexEntry = `@techreport{orbis2026tr02,
     flex: 1 1 auto;
     min-width: 0;
     font-family: "STIX Two Text", "Times New Roman", Times, serif;
-    font-size: 8.9pt;
+    font-size: 8.8pt;
     line-height: 12pt;
     text-align: center;
     color: #000000;

@@ -11,7 +11,7 @@ const initialMissionCards = [
   {
     id: "card-sandbox",
     branch: "fix/seatbelt-ro",
-    agent: "Ollama qwen2.5-coder:14b",
+    agent: "Ollama qwen2.5-coder:7b",
     lane: "running",
     statusText: "Streaming local patch on 127.0.0.1:11434",
     meta: "1 file · +18 / -4",
@@ -76,21 +76,42 @@ const initialCriteria = [
   { id: "c3", text: "Run vitest checkout suite with zero skipped assertions", state: "failed" },
   { id: "c4", text: "Verify Seatbelt workspace-write sandbox passes on macOS", state: "pending" },
 ] as const;
+
+const initialSkills = [
+  {
+    id: "contract-first-diff",
+    name: "$contract-first-diff",
+    summary: "Require backwards-compatible contract types before service edits",
+    enabled: true,
+  },
+  {
+    id: "checkout-invariants",
+    name: "$checkout-invariants",
+    summary: "Enforce HTTP 422 status and expired-token unit test on coupon paths",
+    enabled: true,
+  },
+  {
+    id: "auto-redact-traces",
+    name: "$auto-redact-traces",
+    summary: "Scrub Bearer tokens, JWTs, and email literals before trace export",
+    enabled: false,
+  },
+] as const;
 ---
 
 <section id="capabilities" class="cap-section surface-soft">
   <div class="container">
     <div class="cap-header" data-reveal>
-      <span class="eyebrow">Interactive Playground · v0.9.0</span>
+      <span class="eyebrow">Interactive Playground · v1.0.0</span>
       <h2 class="display-lg cap-heading">Inspect every workflow live.</h2>
       <p class="lead cap-lead">
-        Switch between Mission Control, Diff Review 2.0, TaskContract verification, and Local Ollama + Custom MCP.
+        Switch between Mission Control &amp; Pipelines, Diff Review 3.0, TaskContract &amp; Project Brain, and Ollama Advisor &amp; Live MCP Probe.
       </p>
     </div>
 
     <div class="pg-shell hairline-card" data-pg-root>
       <div class="pg-tablist-wrap">
-        <div class="segmented pg-tablist" role="tablist" aria-label="Orbis v0.9.0 interactive capabilities">
+        <div class="segmented pg-tablist" role="tablist" aria-label="Orbis v1.0.0 interactive capabilities">
           <button
             type="button"
             role="tab"
@@ -100,7 +121,7 @@ const initialCriteria = [
             tabindex="0"
             data-pg-tab="mission"
           >
-            Mission Control &amp; Model Race
+            Mission Control &amp; Pipelines
           </button>
           <button
             type="button"
@@ -111,7 +132,7 @@ const initialCriteria = [
             tabindex="-1"
             data-pg-tab="diff"
           >
-            Diff Review 2.0
+            Diff Review 3.0
           </button>
           <button
             type="button"
@@ -122,7 +143,7 @@ const initialCriteria = [
             tabindex="-1"
             data-pg-tab="contract"
           >
-            TaskContract &amp; Terminal Fix
+            TaskContract &amp; Brain
           </button>
           <button
             type="button"
@@ -133,12 +154,11 @@ const initialCriteria = [
             tabindex="-1"
             data-pg-tab="ollama-mcp"
           >
-            Local Ollama &amp; Custom MCP
+            Ollama Advisor &amp; MCP Probe
           </button>
         </div>
       </div>
 
-      <!-- TAB 1: Mission Control & Model Race -->
       <div
         id="pg-panel-mission"
         role="tabpanel"
@@ -148,8 +168,8 @@ const initialCriteria = [
       >
         <div class="pg-panel-head">
           <div>
-            <span class="eyebrow">Mission Control</span>
-            <h3 class="pg-panel-title">Approve queued turns, steer inline, or race two models on one prompt.</h3>
+            <span class="eyebrow">Mission Control · Pipeline Studio</span>
+            <h3 class="pg-panel-title">Approve queued turns, race models, run team pipelines, and export redacted traces.</h3>
           </div>
           <div class="pg-head-actions">
             <button type="button" class="btn btn-ghost btn-sm" data-mission-reset>Reset lanes</button>
@@ -286,9 +306,65 @@ const initialCriteria = [
 
           <p class="race-banner mono-num" aria-live="polite" data-race-banner hidden></p>
         </div>
+
+        <div class="v1-duo-grid">
+          <div class="race-box" data-pipeline-box>
+            <div class="race-head">
+              <div>
+                <span class="eyebrow">Pipeline Studio · /pipeline</span>
+                <p class="race-sub">Run specialist role stages sequentially inside isolated worktrees.</p>
+              </div>
+              <button type="button" class="btn btn-primary btn-sm" data-pipeline-run>
+                Run Pipeline
+              </button>
+            </div>
+
+            <div class="segmented pg-sub-segmented" role="group" aria-label="Team pipeline preset">
+              <button type="button" aria-pressed="true" data-pipeline-preset="feature">
+                Feature Delivery
+              </button>
+              <button type="button" aria-pressed="false" data-pipeline-preset="bugfix">
+                Bug Fix
+              </button>
+              <button type="button" aria-pressed="false" data-pipeline-preset="audit">
+                Security Audit
+              </button>
+            </div>
+
+            <ol class="pipeline-stage-list" data-pipeline-stages></ol>
+            <p class="pipeline-note mono-num" aria-live="polite" data-pipeline-status>
+              Select a preset or click Run Pipeline to step stages.
+            </p>
+          </div>
+
+          <div class="race-box" data-trace-box>
+            <div class="race-head">
+              <div>
+                <span class="eyebrow">Redacted Trace Export</span>
+                <p class="race-sub">Scrubs Bearer tokens, JWTs, API keys, and emails locally before export.</p>
+              </div>
+              <div class="v1-inline-actions">
+                <div class="segmented" role="group" aria-label="Trace export format">
+                  <button type="button" aria-pressed="true" data-trace-format="markdown">MD</button>
+                  <button type="button" aria-pressed="false" data-trace-format="json">JSON</button>
+                </div>
+                <button type="button" class="btn btn-secondary btn-sm" data-trace-export>
+                  Export Redacted Trace
+                </button>
+              </div>
+            </div>
+
+            <div class="trace-preview-wrap" data-trace-preview-wrap hidden>
+              <pre class="terminal-pre trace-pre mono-num" data-trace-preview></pre>
+              <p class="trace-scrub-note mono-num" aria-live="polite" data-trace-note></p>
+            </div>
+            <p class="pipeline-note mono-num" data-trace-idle>
+              Click Export Redacted Trace to preview deterministic secret scrubbing.
+            </p>
+          </div>
+        </div>
       </div>
 
-      <!-- TAB 2: Diff Review 2.0 -->
       <div
         id="pg-panel-diff"
         role="tabpanel"
@@ -299,15 +375,62 @@ const initialCriteria = [
       >
         <div class="pg-panel-head">
           <div>
-            <span class="eyebrow">Diff Review 2.0</span>
-            <h3 class="pg-panel-title">Toggle Flat vs Role grouping, click any line to draft comments, and batch-send.</h3>
+            <span class="eyebrow">Diff Review 3.0</span>
+            <h3 class="pg-panel-title">Inspect Impact Map, request a blind 2nd Opinion, revert single files, or batch line comments.</h3>
           </div>
-          <div class="segmented" role="group" aria-label="Diff grouping mode">
-            <button type="button" aria-pressed="true" data-diff-mode="role">
-              Group by role
+          <div class="v1-inline-actions">
+            <button type="button" class="btn btn-secondary btn-sm" aria-pressed="false" data-diff-impact-btn>
+              Impact Map
             </button>
-            <button type="button" aria-pressed="false" data-diff-mode="flat">
-              Flat
+            <button type="button" class="btn btn-secondary btn-sm" aria-pressed="false" data-diff-opinion-btn>
+              2nd Opinion
+            </button>
+            <div class="segmented" role="group" aria-label="Diff grouping mode">
+              <button type="button" aria-pressed="true" data-diff-mode="role">
+                Group by role
+              </button>
+              <button type="button" aria-pressed="false" data-diff-mode="flat">
+                Flat
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="diff-insight-panel" data-diff-impact-panel hidden>
+          <div class="diff-insight-head">
+            <span class="eyebrow">Impact Map · SQLite Symbol Graph</span>
+            <span class="mono-num diff-insight-meta">2 direct callers · 1 UI consumer · 1 test suite</span>
+          </div>
+          <div class="impact-chain">
+            <button type="button" class="impact-node is-root" data-impact-focus="contracts">
+              <span class="mono-num">ApplyCouponInput</span>
+              <span class="impact-sub">src/contracts/order.ts</span>
+            </button>
+            <span class="impact-arrow mono-num" aria-hidden="true">-&gt;</span>
+            <button type="button" class="impact-node" data-impact-focus="impl">
+              <span class="mono-num">validateCoupon()</span>
+              <span class="impact-sub">src/services/checkout.ts</span>
+            </button>
+            <span class="impact-arrow mono-num" aria-hidden="true">-&gt;</span>
+            <button type="button" class="impact-node" data-impact-focus="tests">
+              <span class="mono-num">checkout.test.ts</span>
+              <span class="impact-sub">ApplyCouponForm.tsx + 14 specs</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="diff-insight-panel" data-diff-opinion-panel hidden>
+          <div class="diff-insight-head">
+            <span class="eyebrow">Blind 2nd Opinion · Cross-Model Audit (Author stripped)</span>
+            <span class="mono-num diff-insight-meta">Reviewer: Codex · 1 boundary note</span>
+          </div>
+          <div class="opinion-row">
+            <p class="opinion-text">
+              <span class="mono-num opinion-loc">src/services/checkout.ts:42</span>
+              Boundary check <code>expiresAtMs &lt;= nowMs</code> rejects coupons expiring on the exact current millisecond; confirm whether inclusive tolerance is expected.
+            </p>
+            <button type="button" class="btn btn-primary btn-sm" data-opinion-queue>
+              Queue as Comment
             </button>
           </div>
         </div>
@@ -316,13 +439,24 @@ const initialCriteria = [
 
         <div class="diff-list" data-diff-list data-mode="role">
           {diffFiles.map((file) => (
-            <div class="diff-file-card" data-diff-file={file.id} data-file-role={file.role}>
+            <div class="diff-file-card" data-diff-file={file.id} data-file-role={file.role} data-reverted="false">
               <div class="diff-role-bar" data-diff-role-bar>
                 <span class="eyebrow">{file.role}</span>
               </div>
               <div class="diff-file-head">
                 <span class="mono-num diff-file-path">{file.path}</span>
-                <span class:list={["mono-num", "diff-risk", `is-${file.riskTone}`]}>{file.risk}</span>
+                <div class="v1-inline-actions">
+                  <span class:list={["mono-num", "diff-risk", `is-${file.riskTone}`]}>{file.risk}</span>
+                  <button
+                    type="button"
+                    class="btn btn-ghost btn-sm diff-revert-btn"
+                    aria-pressed="false"
+                    data-diff-revert={file.id}
+                    data-file-path={file.path}
+                  >
+                    Revert
+                  </button>
+                </div>
               </div>
               <div class="diff-lines">
                 {file.lines.map((line) => {
@@ -386,7 +520,6 @@ const initialCriteria = [
         </div>
       </div>
 
-      <!-- TAB 3: TaskContract & Terminal Fix -->
       <div
         id="pg-panel-contract"
         role="tabpanel"
@@ -397,8 +530,8 @@ const initialCriteria = [
       >
         <div class="pg-panel-head">
           <div>
-            <span class="eyebrow">TaskContract &amp; Verification</span>
-            <h3 class="pg-panel-title">Cycle acceptance criteria states, add checks, and dispatch terminal failures to the agent.</h3>
+            <span class="eyebrow">TaskContract · Terminal Fix · Project Brain</span>
+            <h3 class="pg-panel-title">Cycle criteria states, dispatch terminal failures, and toggle SkillForge skills in Project Brain.</h3>
           </div>
           <span class="mono-num contract-counts" data-contract-counts>2/4 passed · 1 failed · 1 pending</span>
         </div>
@@ -436,30 +569,67 @@ const initialCriteria = [
           <button type="submit" class="btn btn-secondary btn-sm">+ Add criterion</button>
         </form>
 
-        <div class="terminal-box" data-terminal-box>
-          <div class="terminal-head">
-            <span class="mono-num terminal-title">vitest run src/services/checkout.test.ts</span>
-            <div class="terminal-actions">
-              <button type="button" class="btn btn-primary btn-sm" data-fix-run>
-                Ask Agent to Fix
-              </button>
-              <button type="button" class="btn btn-ghost btn-sm" data-fix-reset hidden>
-                Reset trace
-              </button>
+        <div class="v1-duo-grid">
+          <div class="terminal-box" data-terminal-box>
+            <div class="terminal-head">
+              <span class="mono-num terminal-title">vitest run src/services/checkout.test.ts</span>
+              <div class="terminal-actions">
+                <button type="button" class="btn btn-primary btn-sm" data-fix-run>
+                  Ask Agent to Fix
+                </button>
+                <button type="button" class="btn btn-ghost btn-sm" data-fix-reset hidden>
+                  Reset trace
+                </button>
+              </div>
             </div>
-          </div>
 
-          <pre class="terminal-pre mono-num" data-terminal-trace>{`FAIL  src/services/checkout.test.ts > rejects expired coupon codes
+            <pre class="terminal-pre mono-num" data-terminal-trace>{`FAIL  src/services/checkout.test.ts > rejects expired coupon codes
 AssertionError: expected 200 to be 422
   - Expected: 422
   + Received: 200
   at src/services/checkout.test.ts:30:22`}</pre>
 
-          <div class="terminal-fix-status mono-num" aria-live="polite" data-fix-status hidden></div>
+            <div class="terminal-fix-status mono-num" aria-live="polite" data-fix-status hidden></div>
+          </div>
+
+          <div class="race-box" data-brain-box>
+            <div class="race-head">
+              <div>
+                <span class="eyebrow">Project Brain · SkillForge</span>
+                <p class="race-sub">Style profile: Direct prose · Strict TS · Vitest</p>
+              </div>
+              <span class="mono-num lane-pill is-accent" data-brain-count>2/3 active</span>
+            </div>
+
+            <ul class="brain-skill-list">
+              {initialSkills.map((skill) => (
+                <li class="brain-skill-item">
+                  <div class="brain-skill-info">
+                    <span class="mono-num brain-skill-name">{skill.name}</span>
+                    <span class="brain-skill-desc">{skill.summary}</span>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={skill.enabled ? "true" : "false"}
+                    aria-label={`Toggle ${skill.name}`}
+                    class="brain-switch"
+                    data-skill-toggle={skill.id}
+                    data-skill-name={skill.name}
+                  >
+                    <span class="brain-switch-thumb" aria-hidden="true"></span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+
+            <p class="pipeline-note mono-num" aria-live="polite" data-brain-preview>
+              Injected into next turn: $contract-first-diff, $checkout-invariants
+            </p>
+          </div>
         </div>
       </div>
 
-      <!-- TAB 4: Local Ollama & Custom MCP -->
       <div
         id="pg-panel-ollama-mcp"
         role="tabpanel"
@@ -470,8 +640,8 @@ AssertionError: expected 200 to be 422
       >
         <div class="pg-panel-head">
           <div>
-            <span class="eyebrow">Zero-Key Local Inference &amp; MCP CRUD</span>
-            <h3 class="pg-panel-title">Switch between local Ollama and cloud APIs, and validate custom stdio or http MCP servers.</h3>
+            <span class="eyebrow">Ollama Hardware Advisor · Live MCP Probe</span>
+            <h3 class="pg-panel-title">Match local coding models to host RAM, pull in 1 click, and toggle individual MCP tools.</h3>
           </div>
           <div class="segmented" role="group" aria-label="Provider mode">
             <button type="button" aria-pressed="true" data-provider-mode="ollama">
@@ -486,27 +656,20 @@ AssertionError: expected 200 to be 422
         <div class="ollama-mcp-grid">
           <div class="provider-card" data-provider-panel="ollama">
             <div class="provider-card-head">
-              <span class="provider-name">Local Ollama Coding Agent</span>
-              <span class="mono-num provider-cost is-ok">$0.00 / token</span>
+              <span class="provider-name">Local Ollama Advisor</span>
+              <div class="segmented" role="group" aria-label="System RAM selector">
+                <button type="button" aria-pressed="false" data-ram-select="8">8 GiB</button>
+                <button type="button" aria-pressed="true" data-ram-select="16">16 GiB</button>
+                <button type="button" aria-pressed="false" data-ram-select="32">32 GiB</button>
+                <button type="button" aria-pressed="false" data-ram-select="64">64 GiB</button>
+              </div>
             </div>
-            <ul class="provider-specs">
-              <li>
-                <span class="spec-key">Endpoint</span>
-                <span class="mono-num spec-val">http://127.0.0.1:11434</span>
-              </li>
-              <li>
-                <span class="spec-key">Runtime</span>
-                <span class="mono-num spec-val">qwen2.5-coder:14b (OpenAI-compat tool calls)</span>
-              </li>
-              <li>
-                <span class="spec-key">Network egress</span>
-                <span class="mono-num spec-val">0 bytes external · OS sandbox active</span>
-              </li>
-              <li>
-                <span class="spec-key">Tradeoff</span>
-                <span class="spec-val">Zero API keys and offline-capable; slower multi-file reasoning than frontier cloud models.</span>
-              </li>
-            </ul>
+
+            <div class="advisor-meta mono-num" data-advisor-meta>
+              127.0.0.1:11434 · $0.00 / token · 0 bytes external egress
+            </div>
+
+            <div class="advisor-models" data-ollama-models></div>
           </div>
 
           <div class="provider-card" data-provider-panel="cloud" hidden>
@@ -521,7 +684,7 @@ AssertionError: expected 200 to be 422
               </li>
               <li>
                 <span class="spec-key">Routing</span>
-                <span class="mono-num spec-val">Automatic quota failover + Model Race</span>
+                <span class="mono-num spec-val">Team Pipelines + Automatic quota failover + Model Race</span>
               </li>
               <li>
                 <span class="spec-key">Auth boundary</span>
@@ -536,40 +699,52 @@ AssertionError: expected 200 to be 422
 
           <form class="mcp-form" data-mcp-form novalidate>
             <div class="mcp-form-head">
-              <span class="provider-name">Custom MCP Server</span>
+              <span class="provider-name">Live MCP Probe &amp; Tool Filter</span>
               <div class="segmented" role="group" aria-label="MCP transport">
                 <button type="button" aria-pressed="true" data-mcp-transport="stdio">stdio</button>
                 <button type="button" aria-pressed="false" data-mcp-transport="http">http</button>
               </div>
             </div>
 
-            <label class="mcp-field">
-              <span class="mcp-label">Server name</span>
-              <input
-                type="text"
-                class="pg-input"
-                value="postgres-local"
-                data-mcp-name
-              />
-            </label>
+            <div class="mcp-fields-row">
+              <label class="mcp-field">
+                <span class="mcp-label">Server name</span>
+                <input
+                  type="text"
+                  class="pg-input"
+                  value="postgres-local"
+                  data-mcp-name
+                />
+              </label>
 
-            <label class="mcp-field">
-              <span class="mcp-label" data-mcp-target-label>Command &amp; arguments</span>
-              <input
-                type="text"
-                class="pg-input mono-num"
-                value="npx -y @modelcontextprotocol/server-postgres postgresql://127.0.0.1:5432/app"
-                data-mcp-target
-              />
-            </label>
+              <label class="mcp-field">
+                <span class="mcp-label" data-mcp-target-label>Command &amp; arguments</span>
+                <input
+                  type="text"
+                  class="pg-input mono-num"
+                  value="npx -y @modelcontextprotocol/server-postgres postgresql://127.0.0.1:5432/app"
+                  data-mcp-target
+                />
+              </label>
+            </div>
 
             <div class="mcp-actions">
               <button type="submit" class="btn btn-primary btn-sm" data-mcp-test>
                 Test Connection
               </button>
               <span class="mono-num mcp-status" aria-live="polite" data-mcp-status>
-                Ready to probe transport
+                Connected (stdio) · 4 tools discovered
               </span>
+            </div>
+
+            <div class="mcp-tools-box" data-mcp-tools-box>
+              <div class="mcp-tools-head">
+                <span class="spec-key">Discovered tools</span>
+                <span class="mono-num mcp-context-meter" data-mcp-context-meter>
+                  1,210 / 1,600 B active (24% saved)
+                </span>
+              </div>
+              <ul class="mcp-tools-list" data-mcp-tools-list></ul>
             </div>
           </form>
         </div>
@@ -684,7 +859,6 @@ AssertionError: expected 200 to be 422
       moveAuthCard("input", "Awaiting approval: run vitest + update order schema");
     });
 
-    // Model Race
     const raceRunBtn = root.querySelector<HTMLButtonElement>("[data-race-run]");
     const raceBanner = root.querySelector<HTMLElement>("[data-race-banner]");
     const contenders = ["claude", "codex"] as const;
@@ -781,11 +955,186 @@ AssertionError: expected 200 to be 422
         });
     });
 
+    const pipelines = {
+      feature: [
+        { roles: "Architect (@architect)", mode: "plan", summary: "Map affected files and interfaces" },
+        { roles: "Coder + UI/UX", mode: "build", summary: "Implement logic and UI in parallel" },
+        { roles: "Reviewer + Tester", mode: "build", summary: "Audit regressions and run vitest" },
+      ],
+      bugfix: [
+        { roles: "Debugger (@debugger)", mode: "build", summary: "Reproduce failure and isolate root cause" },
+        { roles: "Coder (@coder)", mode: "build", summary: "Apply minimal targeted fix" },
+        { roles: "Tester (@tester)", mode: "build", summary: "Add and run regression test" },
+      ],
+      audit: [
+        { roles: "Security + Reviewer", mode: "plan", summary: "Parallel read-only trust boundary audit" },
+      ],
+    } as const;
+
+    type PipelineKey = keyof typeof pipelines;
+    let activePipeline: PipelineKey = "feature";
+    let pipelineTimers: number[] = [];
+    const pipelinePresetBtns = Array.from(
+      root.querySelectorAll<HTMLButtonElement>("[data-pipeline-preset]"),
+    );
+    const pipelineStagesEl = root.querySelector<HTMLElement>("[data-pipeline-stages]");
+    const pipelineRunBtn = root.querySelector<HTMLButtonElement>("[data-pipeline-run]");
+    const pipelineStatus = root.querySelector<HTMLElement>("[data-pipeline-status]");
+
+    const clearPipelineTimers = () => {
+      pipelineTimers.forEach((id) => window.clearTimeout(id));
+      pipelineTimers = [];
+    };
+
+    const renderPipelineStages = (states: ReadonlyArray<"queued" | "running" | "passed">) => {
+      if (!pipelineStagesEl) return;
+      pipelineStagesEl.replaceChildren();
+      const stages = pipelines[activePipeline];
+      stages.forEach((stage, idx) => {
+        const li = document.createElement("li");
+        li.className = "pipeline-stage-item";
+        const state = states[idx] ?? "queued";
+        li.dataset.stageState = state;
+
+        const left = document.createElement("div");
+        left.className = "pipeline-stage-main";
+
+        const role = document.createElement("span");
+        role.className = "pipeline-stage-role";
+        role.textContent = `${idx + 1}. ${stage.roles}`;
+
+        const summary = document.createElement("span");
+        summary.className = "pipeline-stage-summary";
+        summary.textContent = stage.summary;
+
+        left.append(role, summary);
+
+        const right = document.createElement("span");
+        right.className = "mono-num pipeline-stage-badge";
+        right.textContent = `${stage.mode} · ${state}`;
+
+        li.append(left, right);
+        pipelineStagesEl.appendChild(li);
+      });
+    };
+
+    renderPipelineStages(pipelines[activePipeline].map(() => "queued"));
+
+    pipelinePresetBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        clearPipelineTimers();
+        const key = btn.dataset.pipelinePreset as PipelineKey | undefined;
+        if (!key || !(key in pipelines)) return;
+        activePipeline = key;
+        pipelinePresetBtns.forEach((other) => {
+          other.setAttribute("aria-pressed", String(other === btn));
+        });
+        renderPipelineStages(pipelines[activePipeline].map(() => "queued"));
+        if (pipelineStatus) {
+          pipelineStatus.textContent = `Loaded /pipeline ${activePipeline} (${pipelines[activePipeline].length} stages).`;
+        }
+      });
+    });
+
+    pipelineRunBtn?.addEventListener("click", () => {
+      clearPipelineTimers();
+      const stages = pipelines[activePipeline];
+      if (reducedMotion || stages.length === 1) {
+        renderPipelineStages(stages.map(() => "passed"));
+        if (pipelineStatus) {
+          pipelineStatus.textContent = `/pipeline ${activePipeline} completed (${stages.length}/${stages.length} stages passed).`;
+        }
+        return;
+      }
+
+      stages.forEach((_, stepIdx) => {
+        const timer = window.setTimeout(() => {
+          const states = stages.map((_, i) =>
+            i < stepIdx ? "passed" : i === stepIdx ? "running" : "queued",
+          );
+          renderPipelineStages(states);
+          if (pipelineStatus) {
+            pipelineStatus.textContent = `Running stage ${stepIdx + 1}/${stages.length}: ${stages[stepIdx]?.roles}`;
+          }
+        }, stepIdx * 360);
+        pipelineTimers.push(timer);
+      });
+
+      const doneTimer = window.setTimeout(() => {
+        renderPipelineStages(stages.map(() => "passed"));
+        if (pipelineStatus) {
+          pipelineStatus.textContent = `/pipeline ${activePipeline} completed (${stages.length}/${stages.length} stages passed).`;
+        }
+      }, stages.length * 360);
+      pipelineTimers.push(doneTimer);
+    });
+
+    const traceFormatBtns = Array.from(root.querySelectorAll<HTMLButtonElement>("[data-trace-format]"));
+    const traceExportBtn = root.querySelector<HTMLButtonElement>("[data-trace-export]");
+    const traceWrap = root.querySelector<HTMLElement>("[data-trace-preview-wrap]");
+    const tracePreview = root.querySelector<HTMLElement>("[data-trace-preview]");
+    const traceNote = root.querySelector<HTMLElement>("[data-trace-note]");
+    const traceIdle = root.querySelector<HTMLElement>("[data-trace-idle]");
+    let traceFormat: "markdown" | "json" = "markdown";
+
+    const renderRedactedTrace = () => {
+      if (!tracePreview || !traceWrap || !traceNote || !traceIdle) return;
+      if (traceFormat === "json") {
+        tracePreview.textContent = JSON.stringify(
+          {
+            title: "feat/checkout-guard verification trace",
+            status: "passed",
+            branch: "feat/checkout-guard",
+            provider: "claude-code",
+            durationMs: 1420,
+            verificationSummary: "14/14 vitest pass · Bearer [REDACTED]",
+            notes: "Reviewer: [REDACTED_EMAIL] · Token: [REDACTED]",
+          },
+          null,
+          2,
+        );
+      } else {
+        tracePreview.textContent = [
+          "# feat/checkout-guard verification trace",
+          "",
+          "- Status: passed",
+          "- Branch: feat/checkout-guard",
+          "- Duration: 1420 ms",
+          "- Auth header: Bearer [REDACTED]",
+          "- Maintainer: [REDACTED_EMAIL]",
+          "- Token: [REDACTED]",
+        ].join("\n");
+      }
+      traceWrap.hidden = false;
+      traceIdle.hidden = true;
+      traceNote.textContent =
+        "Scrubbed 3 secrets/emails locally (Bearer, JWT/API token, email) before export.";
+    };
+
+    traceFormatBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        traceFormat = btn.dataset.traceFormat === "json" ? "json" : "markdown";
+        traceFormatBtns.forEach((other) => {
+          other.setAttribute("aria-pressed", String(other === btn));
+        });
+        if (traceWrap && !traceWrap.hidden) {
+          renderRedactedTrace();
+        }
+      });
+    });
+
+    traceExportBtn?.addEventListener("click", renderRedactedTrace);
+
     const diffList = root.querySelector<HTMLElement>("[data-diff-list]");
     const diffModeBtns = Array.from(root.querySelectorAll<HTMLButtonElement>("[data-diff-mode]"));
     const diffSummary = root.querySelector<HTMLElement>("[data-diff-summary]");
     const diffSendBtn = root.querySelector<HTMLButtonElement>("[data-diff-send]");
     const diffBanner = root.querySelector<HTMLElement>("[data-diff-banner]");
+    const diffImpactBtn = root.querySelector<HTMLButtonElement>("[data-diff-impact-btn]");
+    const diffImpactPanel = root.querySelector<HTMLElement>("[data-diff-impact-panel]");
+    const diffOpinionBtn = root.querySelector<HTMLButtonElement>("[data-diff-opinion-btn]");
+    const diffOpinionPanel = root.querySelector<HTMLElement>("[data-diff-opinion-panel]");
+    const opinionQueueBtn = root.querySelector<HTMLButtonElement>("[data-opinion-queue]");
     const queuedComments = new Map<string, string>();
 
     const renderDiffQueue = () => {
@@ -802,6 +1151,65 @@ AssertionError: expected 200 to be 422
         diffSendBtn.textContent = `Send ${count} ${noun} to agent`;
       }
     };
+
+    diffImpactBtn?.addEventListener("click", () => {
+      if (!diffImpactPanel) return;
+      const nextOpen = diffImpactPanel.hidden;
+      diffImpactPanel.hidden = !nextOpen;
+      diffImpactBtn.setAttribute("aria-pressed", String(nextOpen));
+    });
+
+    diffOpinionBtn?.addEventListener("click", () => {
+      if (!diffOpinionPanel) return;
+      const nextOpen = diffOpinionPanel.hidden;
+      diffOpinionPanel.hidden = !nextOpen;
+      diffOpinionBtn.setAttribute("aria-pressed", String(nextOpen));
+    });
+
+    root.querySelectorAll<HTMLButtonElement>("[data-impact-focus]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const fileId = btn.dataset.impactFocus;
+        if (!fileId) return;
+        root.querySelectorAll<HTMLElement>("[data-diff-file]").forEach((card) => {
+          card.classList.toggle("is-highlighted", card.dataset.diffFile === fileId);
+        });
+      });
+    });
+
+    opinionQueueBtn?.addEventListener("click", () => {
+      const key = "src/services/checkout.ts:42";
+      const text = "2nd Opinion: verify <= nowMs clock skew tolerance for exact expiry";
+      queuedComments.set(key, text);
+      const note = root.querySelector<HTMLElement>(`[data-diff-queued-note="${key}"]`);
+      if (note) {
+        note.textContent = `Draft (${key}): ${text}`;
+        note.hidden = false;
+      }
+      if (diffBanner) {
+        diffBanner.textContent = "Queued Codex blind 2nd opinion note on checkout.ts:42.";
+        diffBanner.hidden = false;
+      }
+      renderDiffQueue();
+    });
+
+    root.querySelectorAll<HTMLButtonElement>("[data-diff-revert]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const fileId = btn.dataset.diffRevert;
+        const filePath = btn.dataset.filePath ?? fileId ?? "file";
+        const card = root.querySelector<HTMLElement>(`[data-diff-file="${fileId}"]`);
+        if (!card) return;
+        const nextReverted = card.dataset.reverted !== "true";
+        card.dataset.reverted = String(nextReverted);
+        btn.setAttribute("aria-pressed", String(nextReverted));
+        btn.textContent = nextReverted ? "Restore" : "Revert";
+        if (diffBanner) {
+          diffBanner.textContent = nextReverted
+            ? `Reverted ${filePath} in isolated worktree (click Restore to undo).`
+            : `Restored ${filePath} changes in worktree.`;
+          diffBanner.hidden = false;
+        }
+      });
+    });
 
     diffModeBtns.forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -1006,6 +1414,33 @@ PASS  src/services/checkout.test.ts (14/14 tests passed, 0 skipped)`;
       fixResetBtn.hidden = true;
     });
 
+    const skillSwitches = Array.from(root.querySelectorAll<HTMLButtonElement>("[data-skill-toggle]"));
+    const brainCount = root.querySelector<HTMLElement>("[data-brain-count]");
+    const brainPreview = root.querySelector<HTMLElement>("[data-brain-preview]");
+
+    const syncBrainSkills = () => {
+      const activeNames = skillSwitches
+        .filter((sw) => sw.getAttribute("aria-checked") === "true")
+        .map((sw) => sw.dataset.skillName ?? "");
+      if (brainCount) {
+        brainCount.textContent = `${activeNames.length}/${skillSwitches.length} active`;
+      }
+      if (brainPreview) {
+        brainPreview.textContent =
+          activeNames.length > 0
+            ? `Injected into next turn: ${activeNames.join(", ")}`
+            : "No SkillForge skills injected into next turn.";
+      }
+    };
+
+    skillSwitches.forEach((sw) => {
+      sw.addEventListener("click", () => {
+        const nextChecked = sw.getAttribute("aria-checked") !== "true";
+        sw.setAttribute("aria-checked", String(nextChecked));
+        syncBrainSkills();
+      });
+    });
+
     const providerBtns = Array.from(root.querySelectorAll<HTMLButtonElement>("[data-provider-mode]"));
     const providerPanels = Array.from(root.querySelectorAll<HTMLElement>("[data-provider-panel]"));
 
@@ -1021,6 +1456,182 @@ PASS  src/services/checkout.test.ts (14/14 tests passed, 0 skipped)`;
       });
     });
 
+    const ramRecommendations = {
+      "8": [
+        {
+          modelTag: "qwen2.5-coder:3b",
+          approxSizeLabel: "~1.9 GB",
+          recommended: true,
+          reason: "Best coding accuracy and speed fit for systems with up to 10 GiB RAM.",
+        },
+        {
+          modelTag: "llama3.2:3b",
+          approxSizeLabel: "~2.0 GB",
+          recommended: false,
+          reason: "Lightweight general-purpose fallback for short summaries and chat.",
+        },
+      ],
+      "16": [
+        {
+          modelTag: "qwen2.5-coder:7b",
+          approxSizeLabel: "~4.7 GB",
+          recommended: true,
+          reason: "Strong code editing, title generation, and tool-use quality for 11-20 GiB RAM.",
+        },
+        {
+          modelTag: "deepseek-r1:8b",
+          approxSizeLabel: "~4.9 GB",
+          recommended: false,
+          reason: "Reasoning-oriented alternative when deeper step-by-step planning is useful.",
+        },
+      ],
+      "32": [
+        {
+          modelTag: "qwen2.5-coder:14b",
+          approxSizeLabel: "~9.0 GB",
+          recommended: true,
+          reason: "High-precision multi-file coding and refactoring model for 21-40 GiB RAM.",
+        },
+        {
+          modelTag: "qwen2.5-coder:7b",
+          approxSizeLabel: "~4.7 GB",
+          recommended: false,
+          reason: "Lower-memory option for faster throughput alongside heavy local workloads.",
+        },
+      ],
+      "64": [
+        {
+          modelTag: "qwen2.5-coder:32b",
+          approxSizeLabel: "~19.9 GB",
+          recommended: true,
+          reason: "Frontier-class local coding and review quality for workstations above 40 GiB RAM.",
+        },
+        {
+          modelTag: "qwen2.5-coder:14b",
+          approxSizeLabel: "~9.0 GB",
+          recommended: false,
+          reason: "Faster mid-size model when reserving memory for containers or large builds.",
+        },
+      ],
+    } as const;
+
+    type RamTier = keyof typeof ramRecommendations;
+    const ramBtns = Array.from(root.querySelectorAll<HTMLButtonElement>("[data-ram-select]"));
+    const ollamaModelsEl = root.querySelector<HTMLElement>("[data-ollama-models]");
+    const pulledModels = new Set<string>();
+    let pullTimers: number[] = [];
+
+    const clearPullTimers = () => {
+      pullTimers.forEach((id) => window.clearTimeout(id));
+      pullTimers = [];
+    };
+
+    const renderOllamaModels = (ramTier: RamTier) => {
+      if (!ollamaModelsEl) return;
+      ollamaModelsEl.replaceChildren();
+      const models = ramRecommendations[ramTier];
+
+      models.forEach((model) => {
+        const card = document.createElement("div");
+        card.className = "advisor-model-card";
+
+        const top = document.createElement("div");
+        top.className = "advisor-model-top";
+
+        const tagWrap = document.createElement("div");
+        tagWrap.className = "advisor-model-title";
+
+        const tag = document.createElement("span");
+        tag.className = "mono-num advisor-model-tag";
+        tag.textContent = model.modelTag;
+
+        const size = document.createElement("span");
+        size.className = "mono-num advisor-model-size";
+        size.textContent = model.approxSizeLabel;
+
+        tagWrap.append(tag, size);
+        if (model.recommended) {
+          const rec = document.createElement("span");
+          rec.className = "mono-num advisor-rec-badge";
+          rec.textContent = "Recommended";
+          tagWrap.appendChild(rec);
+        }
+
+        const pullBtn = document.createElement("button");
+        pullBtn.type = "button";
+        pullBtn.className = "btn btn-secondary btn-sm";
+        const isPulled = pulledModels.has(model.modelTag);
+        pullBtn.textContent = isPulled ? "Ready locally" : "Pull";
+        pullBtn.disabled = isPulled;
+
+        top.append(tagWrap, pullBtn);
+
+        const reason = document.createElement("p");
+        reason.className = "advisor-model-reason";
+        reason.textContent = model.reason;
+
+        const track = document.createElement("div");
+        track.className = "race-bar-track";
+        track.setAttribute("aria-hidden", "true");
+        const fill = document.createElement("div");
+        fill.className = "race-bar-fill";
+        fill.style.width = isPulled ? "100%" : "0%";
+        track.appendChild(fill);
+
+        const status = document.createElement("span");
+        status.className = "mono-num advisor-pull-status";
+        status.textContent = isPulled
+          ? `${model.modelTag} cached at 127.0.0.1:11434`
+          : "Click Pull to download manifest";
+
+        pullBtn.addEventListener("click", () => {
+          pullBtn.disabled = true;
+          if (reducedMotion) {
+            pulledModels.add(model.modelTag);
+            fill.style.width = "100%";
+            pullBtn.textContent = "Ready locally";
+            status.textContent = `${model.modelTag} cached at 127.0.0.1:11434`;
+            return;
+          }
+
+          pullBtn.textContent = "Pulling...";
+          fill.style.width = "38%";
+          status.textContent = `Pulling ${model.modelTag} layers (38%)...`;
+
+          const t1 = window.setTimeout(() => {
+            fill.style.width = "76%";
+            status.textContent = `Verifying digest (76%)...`;
+          }, 260);
+
+          const t2 = window.setTimeout(() => {
+            pulledModels.add(model.modelTag);
+            fill.style.width = "100%";
+            pullBtn.textContent = "Ready locally";
+            status.textContent = `${model.modelTag} cached at 127.0.0.1:11434`;
+          }, 560);
+
+          pullTimers.push(t1, t2);
+        });
+
+        card.append(top, reason, track, status);
+        ollamaModelsEl.appendChild(card);
+      });
+    };
+
+    renderOllamaModels("16");
+
+    ramBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        clearPullTimers();
+        const ramTier = (btn.dataset.ramSelect ?? "16") as RamTier;
+        if (!(ramTier in ramRecommendations)) return;
+        ramBtns.forEach((other) => {
+          other.setAttribute("aria-pressed", String(other === btn));
+        });
+        renderOllamaModels(ramTier);
+      });
+    });
+
     const mcpForm = root.querySelector<HTMLFormElement>("[data-mcp-form]");
     const mcpTransportBtns = Array.from(
       root.querySelectorAll<HTMLButtonElement>("[data-mcp-transport]"),
@@ -1029,12 +1640,79 @@ PASS  src/services/checkout.test.ts (14/14 tests passed, 0 skipped)`;
     const mcpTargetLabel = root.querySelector<HTMLElement>("[data-mcp-target-label]");
     const mcpTargetInput = root.querySelector<HTMLInputElement>("[data-mcp-target]");
     const mcpStatus = root.querySelector<HTMLElement>("[data-mcp-status]");
+    const mcpToolsList = root.querySelector<HTMLElement>("[data-mcp-tools-list]");
+    const mcpContextMeter = root.querySelector<HTMLElement>("[data-mcp-context-meter]");
+
+    const mcpToolSets = {
+      stdio: [
+        { name: "query", bytes: 410, enabled: true },
+        { name: "list_tables", bytes: 280, enabled: true },
+        { name: "describe_schema", bytes: 520, enabled: true },
+        { name: "explain_plan", bytes: 390, enabled: false },
+      ],
+      http: [
+        { name: "search_issues", bytes: 460, enabled: true },
+        { name: "get_stacktrace", bytes: 640, enabled: true },
+        { name: "list_releases", bytes: 350, enabled: true },
+        { name: "update_issue", bytes: 480, enabled: false },
+        { name: "create_comment", bytes: 310, enabled: true },
+        { name: "query_metrics", bytes: 580, enabled: false },
+      ],
+    } as const;
 
     let mcpTransport: "stdio" | "http" = "stdio";
+    let toolStates: Array<{ name: string; bytes: number; enabled: boolean }> =
+      mcpToolSets.stdio.map((t) => ({ ...t }));
+
     const defaultTargets = {
       stdio: "npx -y @modelcontextprotocol/server-postgres postgresql://127.0.0.1:5432/app",
       http: "https://mcp.internal.dev/sse",
     } as const;
+
+    const syncMcpContextMeter = () => {
+      if (!mcpContextMeter) return;
+      const totalBytes = toolStates.reduce((acc, t) => acc + t.bytes, 0);
+      const activeBytes = toolStates.reduce((acc, t) => acc + (t.enabled ? t.bytes : 0), 0);
+      const savedPct = totalBytes > 0 ? Math.round(((totalBytes - activeBytes) / totalBytes) * 100) : 0;
+      mcpContextMeter.textContent = `${activeBytes.toLocaleString("en-US")} / ${totalBytes.toLocaleString("en-US")} B active (${savedPct}% saved)`;
+    };
+
+    const renderMcpTools = () => {
+      if (!mcpToolsList) return;
+      mcpToolsList.replaceChildren();
+      toolStates.forEach((tool, idx) => {
+        const li = document.createElement("li");
+        li.className = "mcp-tool-item";
+
+        const label = document.createElement("label");
+        label.className = "mcp-tool-label";
+
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.checked = tool.enabled;
+        checkbox.addEventListener("change", () => {
+          const item = toolStates[idx];
+          if (!item) return;
+          item.enabled = checkbox.checked;
+          syncMcpContextMeter();
+        });
+
+        const nameSpan = document.createElement("span");
+        nameSpan.className = "mono-num mcp-tool-name";
+        nameSpan.textContent = tool.name;
+
+        const bytesSpan = document.createElement("span");
+        bytesSpan.className = "mono-num mcp-tool-bytes";
+        bytesSpan.textContent = `${tool.bytes} B`;
+
+        label.append(checkbox, nameSpan);
+        li.append(label, bytesSpan);
+        mcpToolsList.appendChild(li);
+      });
+      syncMcpContextMeter();
+    };
+
+    renderMcpTools();
 
     mcpTransportBtns.forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -1049,6 +1727,8 @@ PASS  src/services/checkout.test.ts (14/14 tests passed, 0 skipped)`;
         if (mcpTargetInput) {
           mcpTargetInput.value = defaultTargets[mcpTransport];
         }
+        toolStates = mcpToolSets[mcpTransport].map((t) => ({ ...t }));
+        renderMcpTools();
         if (mcpStatus) {
           delete mcpStatus.dataset.tone;
           mcpStatus.textContent = "Ready to probe transport";
@@ -1076,7 +1756,7 @@ PASS  src/services/checkout.test.ts (14/14 tests passed, 0 skipped)`;
             throw new Error("bad protocol");
           }
           mcpStatus.dataset.tone = "ok";
-          mcpStatus.textContent = `Connected (http) to ${parsed.host} · 6 tools discovered`;
+          mcpStatus.textContent = `Connected (http) to ${parsed.host} · ${toolStates.length} tools discovered`;
         } catch {
           mcpStatus.dataset.tone = "error";
           mcpStatus.textContent = "Invalid URL: expected http:// or https:// MCP endpoint.";
@@ -1091,7 +1771,7 @@ PASS  src/services/checkout.test.ts (14/14 tests passed, 0 skipped)`;
         return;
       }
       mcpStatus.dataset.tone = "ok";
-      mcpStatus.textContent = `Connected (stdio: ${parts[0]}) · 4 tools discovered`;
+      mcpStatus.textContent = `Connected (stdio: ${parts[0]}) · ${toolStates.length} tools discovered`;
     });
   }
 
@@ -1119,7 +1799,7 @@ PASS  src/services/checkout.test.ts (14/14 tests passed, 0 skipped)`;
   }
 
   .cap-lead {
-    max-width: 56ch;
+    max-width: 58ch;
     text-wrap: balance;
   }
 
@@ -1186,7 +1866,23 @@ PASS  src/services/checkout.test.ts (14/14 tests passed, 0 skipped)`;
     color: var(--fg-subtle);
   }
 
-  /* Tab 1: Mission Control & Model Race */
+  .v1-inline-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .v1-duo-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .pg-sub-segmented {
+    align-self: flex-start;
+  }
+
   .mission-lanes {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1380,7 +2076,175 @@ PASS  src/services/checkout.test.ts (14/14 tests passed, 0 skipped)`;
     background: var(--bg-elev);
   }
 
-  /* Tab 2: Diff Review 2.0 */
+  .pipeline-stage-list {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .pipeline-stage-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--bg-elev);
+  }
+
+  .pipeline-stage-main {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .pipeline-stage-role {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--fg);
+  }
+
+  .pipeline-stage-summary {
+    font-size: 12px;
+    color: var(--fg-muted);
+  }
+
+  .pipeline-stage-badge {
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    color: var(--fg-muted);
+    white-space: nowrap;
+  }
+
+  .pipeline-stage-item[data-stage-state="running"] .pipeline-stage-badge {
+    color: var(--accent);
+    border-color: var(--accent);
+  }
+
+  .pipeline-stage-item[data-stage-state="passed"] .pipeline-stage-badge {
+    color: var(--ok);
+    border-color: var(--ok);
+  }
+
+  .pipeline-note,
+  .trace-scrub-note {
+    font-size: 11.5px;
+    color: var(--fg-muted);
+  }
+
+  .trace-preview-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .trace-preview-wrap[hidden] {
+    display: none;
+  }
+
+  .trace-pre {
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--stage-border);
+    background: var(--stage-bg);
+    color: var(--stage-fg);
+    font-size: 11.5px;
+    line-height: 1.45;
+  }
+
+  .trace-scrub-note {
+    color: var(--ok);
+  }
+
+  .diff-insight-panel {
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--bg-soft);
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .diff-insight-panel[hidden] {
+    display: none;
+  }
+
+  .diff-insight-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .diff-insight-meta {
+    font-size: 11.5px;
+    color: var(--fg-muted);
+  }
+
+  .impact-chain {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .impact-node {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--bg-elev);
+    font-size: 12px;
+    transition: border-color 0.14s ease;
+  }
+
+  .impact-node:hover,
+  .impact-node.is-root {
+    border-color: var(--accent);
+  }
+
+  .impact-sub {
+    font-size: 11px;
+    color: var(--fg-muted);
+  }
+
+  .impact-arrow {
+    font-size: 12px;
+    color: var(--fg-subtle);
+  }
+
+  .opinion-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .opinion-text {
+    flex: 1;
+    min-width: 240px;
+    font-size: 12.5px;
+    color: var(--fg);
+    line-height: 1.45;
+  }
+
+  .opinion-loc {
+    display: inline-block;
+    margin-right: 6px;
+    font-size: 11.5px;
+    color: var(--warn);
+  }
+
   .diff-confirm {
     font-size: 12px;
     color: var(--ok);
@@ -1405,6 +2269,21 @@ PASS  src/services/checkout.test.ts (14/14 tests passed, 0 skipped)`;
     border: 1px solid var(--border);
     background: var(--bg-soft);
     overflow: hidden;
+    transition: border-color 0.16s ease, opacity 0.16s ease;
+  }
+
+  .diff-file-card.is-highlighted {
+    border-color: var(--accent);
+  }
+
+  .diff-file-card[data-reverted="true"] .diff-lines {
+    opacity: 0.45;
+    text-decoration: line-through;
+  }
+
+  .diff-file-card[data-reverted="true"] .diff-revert-btn {
+    color: var(--warn);
+    border-color: var(--warn);
   }
 
   .diff-role-bar {
@@ -1548,7 +2427,6 @@ PASS  src/services/checkout.test.ts (14/14 tests passed, 0 skipped)`;
     cursor: not-allowed;
   }
 
-  /* Tab 3: TaskContract & Terminal Fix */
   .contract-counts {
     font-size: 12px;
     color: var(--fg-muted);
@@ -1682,7 +2560,73 @@ PASS  src/services/checkout.test.ts (14/14 tests passed, 0 skipped)`;
     border-top: 1px solid var(--stage-border);
   }
 
-  /* Tab 4: Local Ollama & Custom MCP */
+  .brain-skill-list {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .brain-skill-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--bg-elev);
+  }
+
+  .brain-skill-info {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .brain-skill-name {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--fg);
+  }
+
+  .brain-skill-desc {
+    font-size: 12px;
+    color: var(--fg-muted);
+    line-height: 1.35;
+  }
+
+  .brain-switch {
+    flex-shrink: 0;
+    width: 36px;
+    height: 20px;
+    border-radius: 999px;
+    background: var(--bg-soft);
+    border: 1px solid var(--border-strong);
+    padding: 2px;
+    display: inline-flex;
+    align-items: center;
+    transition: background-color 0.16s ease, border-color 0.16s ease;
+  }
+
+  .brain-switch[aria-checked="true"] {
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+
+  .brain-switch-thumb {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: #ffffff;
+    transform: translateX(0);
+    transition: transform 0.16s ease;
+  }
+
+  .brain-switch[aria-checked="true"] .brain-switch-thumb {
+    transform: translateX(16px);
+  }
+
   .ollama-mcp-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1732,6 +2676,72 @@ PASS  src/services/checkout.test.ts (14/14 tests passed, 0 skipped)`;
     color: var(--accent);
   }
 
+  .advisor-meta {
+    font-size: 11.5px;
+    color: var(--ok);
+  }
+
+  .advisor-models {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .advisor-model-card {
+    padding: 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--bg-elev);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .advisor-model-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .advisor-model-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .advisor-model-tag {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--fg);
+  }
+
+  .advisor-model-size {
+    font-size: 11.5px;
+    color: var(--fg-muted);
+  }
+
+  .advisor-rec-badge {
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 1px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--ok);
+    color: var(--ok);
+  }
+
+  .advisor-model-reason {
+    font-size: 12px;
+    color: var(--fg-muted);
+    line-height: 1.35;
+  }
+
+  .advisor-pull-status {
+    font-size: 11px;
+    color: var(--fg-subtle);
+  }
+
   .provider-specs {
     list-style: none;
     display: flex;
@@ -1763,6 +2773,12 @@ PASS  src/services/checkout.test.ts (14/14 tests passed, 0 skipped)`;
     line-height: 1.4;
   }
 
+  .mcp-fields-row {
+    display: grid;
+    grid-template-columns: 1fr 1.6fr;
+    gap: 8px;
+  }
+
   .mcp-field {
     display: flex;
     flex-direction: column;
@@ -1780,7 +2796,6 @@ PASS  src/services/checkout.test.ts (14/14 tests passed, 0 skipped)`;
     flex-wrap: wrap;
     align-items: center;
     gap: 10px;
-    margin-top: auto;
   }
 
   .mcp-status {
@@ -1796,10 +2811,77 @@ PASS  src/services/checkout.test.ts (14/14 tests passed, 0 skipped)`;
     color: var(--danger);
   }
 
+  .mcp-tools-box {
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--bg-elev);
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: auto;
+  }
+
+  .mcp-tools-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .mcp-context-meter {
+    font-size: 11.5px;
+    color: var(--accent);
+  }
+
+  .mcp-tools-list {
+    list-style: none;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .mcp-tool-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--bg-soft);
+  }
+
+  .mcp-tool-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    min-width: 0;
+  }
+
+  .mcp-tool-name {
+    font-size: 11.5px;
+    color: var(--fg);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .mcp-tool-bytes {
+    font-size: 11px;
+    color: var(--fg-subtle);
+    flex-shrink: 0;
+  }
+
   @media (max-width: 900px) {
     .mission-lanes,
     .race-grid,
-    .ollama-mcp-grid {
+    .v1-duo-grid,
+    .ollama-mcp-grid,
+    .mcp-fields-row,
+    .mcp-tools-list {
       grid-template-columns: 1fr;
     }
   }

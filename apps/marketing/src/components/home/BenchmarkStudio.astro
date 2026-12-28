@@ -5,7 +5,7 @@ import {
   BENCHMARK_ENV,
   DESKTOP_HEAD_TO_HEAD_M4,
   PUBLISHED_LITERATURE_BASELINES,
-  SERVER_DIST_V090,
+  SERVER_DIST_V100,
   SERVER_LONGITUDINAL_N5,
   WEB_BUNDLE_EVOLUTION,
 } from "../../lib/benchmarks";
@@ -18,10 +18,10 @@ interface Props {
 const { t } = Astro.props;
 
 const kpis = [
-  { value: "40.67 MiB", label: "v0.9.0 web dist (-78.5% vs v0.7.0)" },
-  { value: "78.41 MiB", label: "macOS ULFO DMG (-54.5% vs v0.6.0)" },
-  { value: "851 ms", label: "N=5 cold start median (IQR 6 ms)" },
-  { value: "838.98 MiB", label: "Cold UI vs VS Code 1,674.11 MiB (2.00x less)" },
+  { value: "51.48 MiB", label: "Win ARM64 CI, -67.6% vs v0.7.0" },
+  { value: "65.54 MiB", label: "Win x64 CI, 2.49x smaller vs Electron" },
+  { value: "824 ms", label: "v1.0.0 N=5 cold start, 835.6 ms mean" },
+  { value: "316.19 MiB", label: "Live standby · 242.46 MiB disk" },
 ] as const;
 
 const maxColdMedian = Math.max(...SERVER_LONGITUDINAL_N5.map((r) => r.coldStartMedianMs), 1);
@@ -29,11 +29,11 @@ const maxColdMedian = Math.max(...SERVER_LONGITUDINAL_N5.map((r) => r.coldStartM
 const desktopRssRows = [
   {
     id: "orbis-standby",
-    name: "Orbis Live Standby Host",
-    runtime: "76.66 MiB shell + 275.42 MiB Node (range 291.28-352.08 MiB)",
+    name: "Orbis v1.0.0 Live Standby Host",
+    runtime: "44.72 MiB shell + 271.47 MiB Node (1 optional ACP bridge 65.77 MiB)",
     isOrbis: true,
     value: DESKTOP_HEAD_TO_HEAD_M4.orbisLiveStandbyHost.shellPlusNodeMiB,
-    display: "352.08 MiB",
+    display: "316.19 MiB",
     tag: "Measured",
   },
   {
@@ -61,11 +61,11 @@ const maxDesktopRss = Math.max(...desktopRssRows.map((r) => r.value), 1);
 const desktopDiskRows = [
   {
     id: "orbis-disk",
-    name: "Orbis v0.9.0 (.app)",
-    runtime: "20.39 shell + 140.54 node + 47.80 node_modules + 32.87 dist",
+    name: "Orbis v1.0.0 (.app)",
+    runtime: "20.46 shell + 140.54 node + 47.80 node_modules + 32.89 dist",
     isOrbis: true,
-    value: DESKTOP_HEAD_TO_HEAD_M4.diskBreakdown.orbisV090AppMiB,
-    display: "242.38 MiB",
+    value: DESKTOP_HEAD_TO_HEAD_M4.diskBreakdown.orbisV100AppMiB,
+    display: "242.46 MiB",
     tag: "Measured",
   },
   {
@@ -95,40 +95,40 @@ const maxWebBundle = Math.max(...WEB_BUNDLE_EVOLUTION.map((w) => w.mib), 1);
 const appDiskSegments = [
   {
     label: "Node.js v26.13.1 runtime",
-    mib: DESKTOP_HEAD_TO_HEAD_M4.diskBreakdown.orbisV090ServerNodeMiB,
+    mib: DESKTOP_HEAD_TO_HEAD_M4.diskBreakdown.orbisV100ServerNodeMiB,
     pct: (
-      (DESKTOP_HEAD_TO_HEAD_M4.diskBreakdown.orbisV090ServerNodeMiB /
-        DESKTOP_HEAD_TO_HEAD_M4.diskBreakdown.orbisV090AppMiB) *
+      (DESKTOP_HEAD_TO_HEAD_M4.diskBreakdown.orbisV100ServerNodeMiB /
+        DESKTOP_HEAD_TO_HEAD_M4.diskBreakdown.orbisV100AppMiB) *
       100
     ).toFixed(1),
     tone: "accent",
   },
   {
     label: "Server node_modules",
-    mib: DESKTOP_HEAD_TO_HEAD_M4.diskBreakdown.orbisV090ServerNodeModulesMiB,
+    mib: DESKTOP_HEAD_TO_HEAD_M4.diskBreakdown.orbisV100ServerNodeModulesMiB,
     pct: (
-      (DESKTOP_HEAD_TO_HEAD_M4.diskBreakdown.orbisV090ServerNodeModulesMiB /
-        DESKTOP_HEAD_TO_HEAD_M4.diskBreakdown.orbisV090AppMiB) *
+      (DESKTOP_HEAD_TO_HEAD_M4.diskBreakdown.orbisV100ServerNodeModulesMiB /
+        DESKTOP_HEAD_TO_HEAD_M4.diskBreakdown.orbisV100AppMiB) *
       100
     ).toFixed(1),
     tone: "muted",
   },
   {
     label: "Server + web dist",
-    mib: DESKTOP_HEAD_TO_HEAD_M4.diskBreakdown.orbisV090ServerDistMiB,
+    mib: DESKTOP_HEAD_TO_HEAD_M4.diskBreakdown.orbisV100ServerDistMiB,
     pct: (
-      (DESKTOP_HEAD_TO_HEAD_M4.diskBreakdown.orbisV090ServerDistMiB /
-        DESKTOP_HEAD_TO_HEAD_M4.diskBreakdown.orbisV090AppMiB) *
+      (DESKTOP_HEAD_TO_HEAD_M4.diskBreakdown.orbisV100ServerDistMiB /
+        DESKTOP_HEAD_TO_HEAD_M4.diskBreakdown.orbisV100AppMiB) *
       100
     ).toFixed(1),
     tone: "ok",
   },
   {
     label: "Rust Tauri v2 shell",
-    mib: DESKTOP_HEAD_TO_HEAD_M4.diskBreakdown.orbisV090ShellBinaryMiB,
+    mib: DESKTOP_HEAD_TO_HEAD_M4.diskBreakdown.orbisV100ShellBinaryMiB,
     pct: (
-      (DESKTOP_HEAD_TO_HEAD_M4.diskBreakdown.orbisV090ShellBinaryMiB /
-        DESKTOP_HEAD_TO_HEAD_M4.diskBreakdown.orbisV090AppMiB) *
+      (DESKTOP_HEAD_TO_HEAD_M4.diskBreakdown.orbisV100ShellBinaryMiB /
+        DESKTOP_HEAD_TO_HEAD_M4.diskBreakdown.orbisV100AppMiB) *
       100
     ).toFixed(1),
     tone: "subtle",
@@ -148,7 +148,7 @@ function formatRunsInline(run: (typeof SERVER_LONGITUDINAL_N5)[number]): string 
 <section id="benchmarks" class="bench-section">
   <div class="container">
     <div class="bench-header" data-reveal>
-      <span class="eyebrow">Verified Empirical Benchmarks · ORBIS-TR-2026-02</span>
+      <span class="eyebrow">Verified Empirical Benchmarks · {BENCHMARK_ENV.reportId}</span>
       <h2 class="display-lg bench-title">{t.benchTitle}</h2>
       <p class="lead bench-sub">{t.benchSub}</p>
     </div>
@@ -207,7 +207,7 @@ function formatRunsInline(run: (typeof SERVER_LONGITUDINAL_N5)[number]): string 
         <div class="bench-chart" role="region" aria-label="Server N=5 longitudinal benchmark">
           {SERVER_LONGITUDINAL_N5.map((row) => {
             const ratio = Math.max(0.04, row.coldStartMedianMs / maxColdMedian);
-            const isLatest = row.id === "v090-ultra-lean";
+            const isLatest = row.id === "v100-ga";
             return (
               <button
                 type="button"
@@ -255,6 +255,9 @@ function formatRunsInline(run: (typeof SERVER_LONGITUDINAL_N5)[number]): string 
           </div>
           <div class="mono-num bench-detail-runs" data-detail-runs>
             Cold start runs (ms): {defaultServerRun.coldStartRunsMs?.join(", ")} · 2s RSS runs (MiB): {defaultServerRun.bootRss2sRunsMib?.join(", ")} (median {defaultServerRun.bootRss2sMedianMib.toFixed(2)} MiB, IQR {defaultServerRun.bootRss2sIqrMib} MiB)
+          </div>
+          <div class="bench-detail-note" data-detail-note hidden={!defaultServerRun.note}>
+            {defaultServerRun.note ?? ""}
           </div>
         </div>
       </div>
@@ -322,14 +325,14 @@ function formatRunsInline(run: (typeof SERVER_LONGITUDINAL_N5)[number]): string 
           <div class="desktop-card">
             <div class="desktop-card-head">
               <h3 class="desktop-card-title">Web Bundle (apps/web/dist)</h3>
-              <span class="mono-num bench-badge-ok">-78.5% vs v0.7.0</span>
+              <span class="mono-num bench-badge-ok">-78.4% vs v0.7.0</span>
             </div>
             <div class="desktop-bars">
               {WEB_BUNDLE_EVOLUTION.map((item) => {
                 const ratio = Math.max(0.04, item.mib / maxWebBundle);
-                const isV090 = item.version === "v0.9.0";
+                const isLatest = item.version === "v1.0.0";
                 return (
-                  <div class:list={["desktop-row", isV090 && "is-orbis"]}>
+                  <div class:list={["desktop-row", isLatest && "is-orbis"]}>
                     <div class="desktop-row-top">
                       <span class="bench-row-name">
                         {item.version}{item.files ? ` (${item.files.toLocaleString("en-US")} files)` : ""}
@@ -348,8 +351,8 @@ function formatRunsInline(run: (typeof SERVER_LONGITUDINAL_N5)[number]): string 
 
           <div class="desktop-card">
             <div class="desktop-card-head">
-              <h3 class="desktop-card-title">Orbis.app Disk Breakdown ({DESKTOP_HEAD_TO_HEAD_M4.diskBreakdown.orbisV090AppMiB} MiB)</h3>
-              <span class="mono-num bench-hw-spec">apps/server/dist: {SERVER_DIST_V090.serverOnlyMiB} MiB ({SERVER_DIST_V090.serverOnlyFiles} files)</span>
+              <h3 class="desktop-card-title">Orbis.app Disk Breakdown ({DESKTOP_HEAD_TO_HEAD_M4.diskBreakdown.orbisV100AppMiB} MiB)</h3>
+              <span class="mono-num bench-hw-spec">apps/server/dist: {SERVER_DIST_V100.serverOnlyMiB.toFixed(2)} MiB ({SERVER_DIST_V100.serverOnlyFiles} files)</span>
             </div>
 
             <div class="stacked-bar" role="img" aria-label="Orbis.app disk composition">
@@ -373,9 +376,9 @@ function formatRunsInline(run: (typeof SERVER_LONGITUDINAL_N5)[number]): string 
             </div>
 
             <div class="server-dist-pill mono-num">
-              <span>Server dist: {SERVER_DIST_V090.serverOnlyMiB} MiB (down from {SERVER_DIST_V090.v080ServerOnlyMiB} MiB in v0.8.0)</span>
+              <span>Server dist: {SERVER_DIST_V100.serverOnlyMiB.toFixed(2)} MiB (v0.9.0: {SERVER_DIST_V100.v090ServerOnlyMiB} MiB, v0.8.0: {SERVER_DIST_V100.v080ServerOnlyMiB} MiB)</span>
               <span>·</span>
-              <span>WASM retained: {SERVER_DIST_V090.wasmFiles.join(", ")} only</span>
+              <span>WASM retained: {SERVER_DIST_V100.wasmFiles.join(", ")} only</span>
             </div>
           </div>
         </div>
@@ -396,7 +399,7 @@ function formatRunsInline(run: (typeof SERVER_LONGITUDINAL_N5)[number]): string 
             </thead>
             <tbody>
               {ARTIFACT_EVOLUTION.map((art) => (
-                <tr class:list={[art.version === "v0.9.0" && "is-highlight-row"]}>
+                <tr class:list={[(art.version === "v1.0.0" || art.version === "v0.9.0") && "is-highlight-row"]}>
                   <td>
                     <div class="art-label">{art.label}</div>
                     {art.note && <div class="art-note">{art.note}</div>}
@@ -506,10 +509,11 @@ function formatRunsInline(run: (typeof SERVER_LONGITUDINAL_N5)[number]): string 
     const detailTitle = studio.querySelector<HTMLElement>("[data-detail-title]");
     const detailSummary = studio.querySelector<HTMLElement>("[data-detail-summary]");
     const detailRuns = studio.querySelector<HTMLElement>("[data-detail-runs]");
+    const detailNote = studio.querySelector<HTMLElement>("[data-detail-note]");
 
     let currentTab: MainTabKey = "server";
     let currentMetric: ServerMetricKey = "coldStartMedianMs";
-    let selectedRunId: ServerLongitudinalRun["id"] = "v090-ultra-lean";
+    let selectedRunId: ServerLongitudinalRun["id"] = "v100-ga";
 
     const switchMainTab = (next: MainTabKey) => {
       currentTab = next;
@@ -594,6 +598,10 @@ function formatRunsInline(run: (typeof SERVER_LONGITUDINAL_N5)[number]): string 
           ? `2s RSS runs (MiB): ${run.bootRss2sRunsMib.join(", ")} (median ${run.bootRss2sMedianMib.toFixed(2)} MiB, IQR ${run.bootRss2sIqrMib} MiB)`
           : `2s RSS median: ${run.bootRss2sMedianMib.toFixed(2)} MiB (IQR ${run.bootRss2sIqrMib} MiB)`;
         detailRuns.textContent = `${coldPart} · ${rssPart}`;
+      }
+      if (detailNote) {
+        detailNote.textContent = run.note ?? "";
+        detailNote.hidden = !run.note;
       }
     };
 
@@ -894,6 +902,11 @@ function formatRunsInline(run: (typeof SERVER_LONGITUDINAL_N5)[number]): string 
   .bench-detail-title {
     font-weight: 600;
     color: var(--fg);
+  }
+
+  .bench-detail-note {
+    font-size: 11.5px;
+    color: var(--fg-subtle);
   }
 
   .desktop-grid,

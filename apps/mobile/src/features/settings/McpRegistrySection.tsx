@@ -1,8 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  createEnvironmentRpcCommand,
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import {
   AuthProvidersManageScope,
+  WS_METHODS,
   type EnvironmentId,
   type McpServerConfig,
   type McpServerVariable,
@@ -16,7 +21,7 @@ import {
   type McpRegistryEntry,
 } from "@t3tools/shared/mcpRegistry";
 import * as Haptics from "expo-haptics";
-import { part, plural, T, useGT, useMessages } from "gt-react-native";
+import { part, plural, T, useGT, useMessages, Var } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 
@@ -29,6 +34,7 @@ import { ErrorBanner } from "../../components/ui/ErrorBanner";
 import { Notice } from "../../components/ui/Notice";
 import { SecretTextInput } from "../../components/ui/SecretTextInput";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
+import { connectionAtomRuntime } from "../../connection/runtime";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
@@ -39,6 +45,25 @@ export interface McpRegistrySectionProps {
 }
 
 type CategoryFilter = McpRegistryCategory | "all";
+
+type McpProbeFeedback =
+  | { readonly status: "ok"; readonly latencyMs: number; readonly toolCount: number }
+  | { readonly status: "error"; readonly message: string };
+
+const mcpProbeServerCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:server:mcp-probe-server",
+  tag: WS_METHODS.mcpProbeServer,
+  concurrency: {
+    mode: "singleFlight",
+    key: ({ environmentId, input }) => `${environmentId}:${input.name ?? ""}`,
+  },
+});
+
+function formatSafeProbeError(raw: string | undefined, fallback: string): string {
+  const normalized = (raw ?? "").replace(/\s+/g, " ").trim();
+  if (normalized.length === 0) return fallback;
+  return normalized.length > 200 ? `${normalized.slice(0, 197)}…` : normalized;
+}
 
 function categoryLabel(category: CategoryFilter, gt: ReturnType<typeof useGT>): string {
   switch (category) {
@@ -204,8 +229,13 @@ export function McpRegistrySection({ environmentId }: McpRegistrySectionProps) {
   );
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const canEdit = canUpdateSettings && canManageProviders;
+  const canProbe = useAtomValue(mcpProbeServerCommand.permissionAtom(environmentId));
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
     label: "mcp registry settings update",
+    reportFailure: false,
+  });
+  const probeServer = useAtomCommand(mcpProbeServerCommand, {
+    label: "mcp probe server",
     reportFailure: false,
   });
 
@@ -214,6 +244,8 @@ export function McpRegistrySection({ environmentId }: McpRegistrySectionProps) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [fieldDrafts, setFieldDrafts] = useState<Record<string, Record<string, string>>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [probingId, setProbingId] = useState<string | null>(null);
+  const [probeResults, setProbeResults] = useState<Record<string, McpProbeFeedback>>({});
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
 
@@ -259,6 +291,12 @@ export function McpRegistrySection({ environmentId }: McpRegistrySectionProps) {
     setBusyId(null);
     if (result._tag === "Success") {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      setProbeResults((prev) => {
+        if (!Object.hasOwn(prev, entry.id)) return prev;
+        const rest = { ...prev };
+        delete rest[entry.id];
+        return rest;
+      });
       setFeedback(successMessage);
       return;
     }
@@ -291,6 +329,55 @@ export function McpRegistrySection({ environmentId }: McpRegistrySectionProps) {
         ? gt`Updated ${{ name: entry.name }}.`
         : gt`Added ${{ name: entry.name }} to environment MCP servers.`,
     );
+  };
+
+  const handleTestConnection = async (entry: McpRegistryEntry, installed: McpServerConfig) => {
+    if (!canProbe || probingId !== null || busyId !== null) return;
+    setProbingId(entry.id);
+    const result = await probeServer({
+      environmentId,
+      input: {
+        name: entry.id,
+        transport: installed.transport,
+      },
+    });
+    setProbingId(null);
+    if (result._tag === "Success") {
+      if (result.value.ok) {
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        setProbeResults((prev) => ({
+          ...prev,
+          [entry.id]: {
+            status: "ok",
+            latencyMs: Math.max(0, Math.round(result.value.latencyMs)),
+            toolCount: result.value.tools.length,
+          },
+        }));
+      } else {
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+        setProbeResults((prev) => ({
+          ...prev,
+          [entry.id]: {
+            status: "error",
+            message: formatSafeProbeError(result.value.error, gt`Connection test failed.`),
+          },
+        }));
+      }
+      return;
+    }
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+    if (!isAtomCommandInterrupted(result)) {
+      const failure = squashAtomCommandFailure(result);
+      const rawMessage =
+        failure instanceof Error ? (errorDisplayMessage(failure, m) ?? failure.message) : undefined;
+      setProbeResults((prev) => ({
+        ...prev,
+        [entry.id]: {
+          status: "error",
+          message: formatSafeProbeError(rawMessage, gt`Connection test failed.`),
+        },
+      }));
+    }
   };
 
   return (
@@ -392,6 +479,8 @@ export function McpRegistrySection({ environmentId }: McpRegistrySectionProps) {
               const status = installedTone(installed, gt);
               const isExpanded = expandedId === entry.id;
               const isBusy = busyId === entry.id;
+              const isProbing = probingId === entry.id;
+              const probeResult = installed ? probeResults[entry.id] : undefined;
               const draft = fieldDrafts[entry.id] ?? initialFieldValues(entry, installed);
               const existingVars = existingVariableMap(installed);
 
@@ -541,18 +630,64 @@ export function McpRegistrySection({ environmentId }: McpRegistrySectionProps) {
                           onPress={() => void handleInstallOrSave(entry)}
                         />
                         {installed ? (
-                          <Button
-                            size="compact"
-                            tone="secondary"
-                            icon="trash"
-                            label={gt`Remove`}
-                            disabled={!canEdit || busyId !== null}
-                            onPress={() =>
-                              void persistServer(entry, null, gt`Removed ${{ name: entry.name }}.`)
-                            }
-                          />
+                          <>
+                            <Button
+                              size="compact"
+                              tone="secondary"
+                              icon="bolt.circle"
+                              label={gt`Test Connection`}
+                              loading={isProbing}
+                              disabled={!canProbe || probingId !== null || busyId !== null}
+                              onPress={() => void handleTestConnection(entry, installed)}
+                            />
+                            <Button
+                              size="compact"
+                              tone="secondary"
+                              icon="trash"
+                              label={gt`Remove`}
+                              disabled={!canEdit || busyId !== null || isProbing}
+                              onPress={() =>
+                                void persistServer(
+                                  entry,
+                                  null,
+                                  gt`Removed ${{ name: entry.name }}.`,
+                                )
+                              }
+                            />
+                          </>
                         ) : null}
                       </View>
+                      {probeResult ? (
+                        probeResult.status === "ok" ? (
+                          <Text
+                            accessibilityLiveRegion="polite"
+                            textRole="caption"
+                            className="font-t3-medium text-adaptive-emerald-700-300"
+                          >
+                            <T>
+                              OK · <Var>{probeResult.latencyMs}</Var> ms ·{" "}
+                              <Var>
+                                {gt`${plural(
+                                  { count: probeResult.toolCount },
+                                  {
+                                    one: part`${{ count: probeResult.toolCount }} tool`,
+                                    other: part`${{ count: probeResult.toolCount }} tools`,
+                                  },
+                                )}`}
+                              </Var>
+                            </T>
+                          </Text>
+                        ) : (
+                          <Text
+                            accessibilityRole="alert"
+                            textRole="caption"
+                            numberOfLines={3}
+                            className="text-danger-foreground"
+                          >
+                            {probeResult.message}
+                          </Text>
+                        )
+                      ) : null}
                     </View>
                   ) : null}
                 </View>

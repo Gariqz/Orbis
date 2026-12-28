@@ -10576,6 +10576,7 @@
   "8ed11937242516a9": "Wypełnij wszystkie wymagane pola przed zapisaniem.",
   "00a2bf139891cbc5": ["Zaktualizowano ", ["name"], "."],
   "f85a4a257aa3a2e8": ["Dodano ", ["name"], " do serwerów MCP środowiska."],
+  "aa03bb2667a43532": "Connection test failed.",
   "e043a43977adef44": [
     [
       "count",
@@ -10596,7 +10597,18 @@
   "ed4f0723b43a79f7": ["Wstrzymano ", ["name"], "."],
   "c10ec1578b6a3f99": "Zapisany sekret, wpisz wartość aby zastąpić",
   "2c9fe5d16838766f": "Dodaj serwer",
+  "6b77bca0e964cee0": "Test Connection",
   "318e33f8c26a5ebb": ["Usunięto ", ["name"], "."],
+  "fdc1d111c1e2d0b6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tool"],
+        "other": [["count"], " tools"]
+      }
+    ]
+  ],
   "cc61c0e08d01bcfe": "Wszystkie",
   "6eefc4a4a2fea182": "Kod",
   "77c0f975e83753fb": "Zgłoszenia",
@@ -10613,6 +10625,19 @@
   "3ab13dda9ff4f921": "Kuratowane serwery MCP gotowe do dodania.",
   "d30eb81290770cac": "Wymagane uprawnienie zarządzania dostawcami.",
   "26266ea8eae08f4e": "Brak serwerów MCP pasujących do filtra.",
+  "54f137d5367a1fed": [
+    "OK · ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ms ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "d49fbd14932fd72d": "Failed to load pending memory proposals.",
   "17ea413aa36d659c": ["Saved approved memory note to ", ["file"], "."],
   "88c0529a3ba89308": "Dismissed memory proposal.",
@@ -11160,6 +11185,15 @@
     ["environment"],
     ", ale nie może zmieniać ich ustawień."
   ],
+  "004b2b37fbbf025e": ["Zarządzane przez ", ["organization"], "."],
+  "17f6d6c3e6efa395": "your organization",
+  "48a543bacbdac76a": "Ollama (Local)",
+  "2cc31a4c5a8bd546": "Could not enable Local Ollama.",
+  "8fa6bb49ec58953b": ["Turned off · ", ["baseUrl"]],
+  "696485efdddc8688": ["Ready on host · ", ["baseUrl"]],
+  "837954430f513142": ["Configured on host · ", ["baseUrl"]],
+  "1038970365574fa5": ["Run free local models on ", ["environment"], " at ", ["baseUrl"], "."],
+  "0133a44052c4eb2b": "Enable Local Ollama",
   "caa7d94f4b91f896": "Nie udało się zaktualizować logowania dostawcy.",
   "87db335d17f1a59a": "Wykrywanie metod logowania…",
   "706a381ab54273c1": "Brak obsługi logowania w aplikacji. Skorzystaj z dokumentacji dostawcy, aby dokończyć konfigurację.",
@@ -11190,6 +11224,32 @@
   "16bc6f6dc21e6167": "Wybierz połączone środowisko.",
   "229961ee1c32a532": "Ograniczone uprawnienia",
   "7cc151a4ae532ee7": "Skonfiguruj dostawcę z logowaniem w aplikacji w Ustawieniach webowych lub desktopowych.",
+  "c57ad6304d628d8e": "Local Ollama (Free)",
+  "16a2dcd6db47b3d5": [
+    "Recommended for ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " GiB RAM:",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " (",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " ·",
+    " ",
+    {
+      "i": 4,
+      "v": "v"
+    },
+    ")"
+  ],
   "4072ed310308636f": [
     "Wpisz kod ",
     {
@@ -11704,7 +11764,6 @@
   "79f104850584367f": "Rozpoczynaj nowe wątki w ostatnim projekcie, którego użyłeś na tym urządzeniu.",
   "115808deb6cce3ae": "Beta: Feedback agentów",
   "0679c5c182b11ff5": ["Beta: Feedback agentów · ", ["label"]],
-  "004b2b37fbbf025e": ["Zarządzane przez ", ["organization"], "."],
   "7f4410b72f4ab572": ["Beta: ", ["feature"]],
   "a0027242afc82925": "Agenci nie wysyłają feedbacku zespołowi T3.",
   "67b629d0f2dcabdb": "Gdy zapytam",

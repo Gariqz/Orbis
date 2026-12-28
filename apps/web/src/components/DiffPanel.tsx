@@ -3,6 +3,7 @@ import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { useAtomValue } from "@effect/atom-react";
 import type { FileDiffContentsLoader, FileDiffMetadata } from "@pierre/diffs";
 import {
+  createEnvironmentRpcCommand,
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
@@ -11,6 +12,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   CHECKPOINT_DIFF_TRUNCATED_MARKER,
+  WS_METHODS,
   type ReviewBranchCommitsResult,
   type ScopedProjectRef,
   type ScopedThreadRef,
@@ -34,6 +36,7 @@ import {
   SlidersHorizontalIcon,
   TextWrapIcon,
   Trash2Icon,
+  Undo2Icon,
   ChevronRightIcon,
   ChevronsDownUpIcon,
   ChevronsUpDownIcon,
@@ -107,6 +110,7 @@ import { DiffPanelLoadingState, DiffPanelShell, type DiffPanelMode } from "./Dif
 import { DiffStatLabel } from "./chat/DiffStatLabel";
 import { AnnotatableCodeView, type AnnotatableCodeViewHandle } from "./diffs/AnnotatableCodeView";
 import { AiDiffAuditButton } from "./diffs/AiDiffAuditButton";
+import { DiffImpactMapDrawer } from "./diffs/DiffImpactMapDrawer";
 import { parseAiDiffAuditFindings, type AuditConversationMessage } from "./diffs/aiDiffAudit.logic";
 import { DiffFileTree } from "./diffs/DiffFileTree";
 import { FileExplorerPane } from "./files/FileExplorerPane";
@@ -148,6 +152,8 @@ import {
 } from "./ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { toastManager } from "./ui/toast";
+import { connectionAtomRuntime } from "~/connection/runtime";
 import { useEnvironmentQuery, useEnvironmentQueryRefresh } from "../state/query";
 import { useAtomCommand } from "../state/use-atom-command";
 import { serverEnvironment } from "../state/server";
@@ -188,6 +194,11 @@ const EMPTY_COLLAPSED_DIFF_FILE_KEYS: ReadonlySet<string> = new Set();
 const EMPTY_SCOPED_PROJECT_REFS: ReadonlyArray<ScopedProjectRef> = [];
 const EMPTY_AUDIT_MESSAGES: ReadonlyArray<AuditConversationMessage> = [];
 const EMPTY_REVIEW_COMMENTS: ReadonlyArray<ReviewCommentContext> = [];
+
+const checkpointRestoreScopedFilesCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:checkpoint:restore-scoped-files",
+  tag: WS_METHODS.checkpointRestoreScopedFiles,
+});
 
 type DiffFileRole = "contracts" | "implementation" | "tests" | "other";
 
@@ -349,6 +360,9 @@ function DiffFileHeaderSuffix({
   roleLabel,
   viewed,
   onToggleViewed,
+  canRevert,
+  reverting,
+  onRevert,
 }: {
   filePath: string;
   workspaceRoot: string | undefined;
@@ -360,6 +374,9 @@ function DiffFileHeaderSuffix({
   roleLabel?: string | undefined;
   viewed?: boolean | undefined;
   onToggleViewed?: ((path: string) => void) | undefined;
+  canRevert?: boolean | undefined;
+  reverting?: boolean | undefined;
+  onRevert?: ((path: string) => void) | undefined;
 }) {
   const gt = useGT();
   return (
@@ -397,6 +414,27 @@ function DiffFileHeaderSuffix({
         >
           <EyeIcon className="size-3" />
           <span className="text-3xs">{viewed ? <T>Viewed</T> : <T>Mark viewed</T>}</span>
+        </SharedTooltipTrigger>
+      ) : null}
+      {canRevert && onRevert ? (
+        <SharedTooltipTrigger
+          render={
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost-muted"
+              disabled={reverting}
+              aria-label={gt`Revert uncommitted changes to ${{ path: filePath }}`}
+              onClick={(event) => {
+                event.stopPropagation();
+                onRevert(filePath);
+              }}
+            />
+          }
+          label={gt`Revert file to HEAD`}
+        >
+          <Undo2Icon className="size-3" />
+          <span className="text-3xs">{reverting ? <T>Reverting…</T> : <T>Revert</T>}</span>
         </SharedTooltipTrigger>
       ) : null}
       <span data-diff-copy-path className="inline-flex">
@@ -452,6 +490,7 @@ export default function DiffPanel({
   const [openCommitMenu, setOpenCommitMenu] = useState<ReviewBranchCommitsResult | null>(null);
   const [activeReviewFilePath, setActiveReviewFilePath] = useState<string | null>(null);
   const [visualProofOpen, setVisualProofOpen] = useState(true);
+  const [revertingFilePath, setRevertingFilePath] = useState<string | null>(null);
   const reviewComments = useComposerDraftStore(
     (store) => store.getComposerDraft(composerDraftTarget)?.reviewComments ?? EMPTY_REVIEW_COMMENTS,
   );
@@ -1134,6 +1173,91 @@ export default function DiffPanel({
   const auditFindings = parseAiDiffAuditFindings(auditMessages, auditFilePaths);
   const hunkApplyCwd =
     isGitSelection && selectedCommitSha === null && gitCwd != null ? gitCwd : undefined;
+  const revertThreadId = panelThreadRef?.threadId ?? null;
+  const canRevertScopedFilesPermission = useAtomValue(
+    checkpointRestoreScopedFilesCommand.permissionAtom(
+      isGitSelection &&
+        selectedCommitSha === null &&
+        gitCwd != null &&
+        activeThread &&
+        revertThreadId
+        ? activeThread.environmentId
+        : null,
+    ),
+  );
+  const runCheckpointRestoreScopedFiles = useAtomCommand(checkpointRestoreScopedFilesCommand);
+  const canRevertScopedFiles =
+    canRevertScopedFilesPermission &&
+    isGitSelection &&
+    selectedCommitSha === null &&
+    gitCwd != null &&
+    activeThread != null &&
+    revertThreadId !== null;
+  const revertScopedFile = async (filePath: string) => {
+    if (
+      !canRevertScopedFiles ||
+      !activeThread ||
+      !revertThreadId ||
+      !gitCwd ||
+      revertingFilePath !== null
+    ) {
+      return;
+    }
+    if (!window.confirm(gt`Revert uncommitted changes to ${{ path: filePath }}?`)) return;
+    setRevertingFilePath(filePath);
+    let result: Awaited<ReturnType<typeof runCheckpointRestoreScopedFiles>>;
+    try {
+      result = await runCheckpointRestoreScopedFiles({
+        environmentId: activeThread.environmentId,
+        input: {
+          threadId: revertThreadId,
+          cwd: gitCwd,
+          targetCommitSha: "HEAD",
+          paths: [filePath],
+        },
+      });
+    } catch (error) {
+      setRevertingFilePath((current) => (current === filePath ? null : current));
+      toastManager.add({
+        type: "error",
+        title: gt`Could not revert file`,
+        description: error instanceof Error ? error.message : gt`Failed to revert file changes.`,
+      });
+      return;
+    }
+    setRevertingFilePath((current) => (current === filePath ? null : current));
+    if (result._tag === "Success") {
+      if (result.value.restoredPaths.length > 0) {
+        toastManager.add({
+          type: "success",
+          title: gt`Reverted file`,
+          description: filePath,
+        });
+      } else if (result.value.skippedPaths.length > 0) {
+        toastManager.add({
+          type: "warning",
+          title: gt`File could not be reverted`,
+          description: filePath,
+        });
+      } else {
+        toastManager.add({
+          type: "success",
+          title: gt`Reverted file`,
+          description: filePath,
+        });
+      }
+      gitStatusQuery.refresh();
+      gitCwdStatusQuery.refresh();
+      refreshDiffFromUserAction();
+    } else if (!isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add({
+        type: "error",
+        title: gt`Could not revert file`,
+        description: error instanceof Error ? error.message : gt`Failed to revert file changes.`,
+      });
+    }
+  };
   const imageArtifactEntries = shownFileEntries.filter(({ fileDiff }) =>
     isWorkspaceImagePreviewPath(resolveFileDiffPath(fileDiff)),
   );
@@ -1944,6 +2068,18 @@ export default function DiffPanel({
             />
           </span>
         ) : null}
+        {gitCwd && auditFilePaths.length > 0 && (
+          <DiffImpactMapDrawer
+            environmentId={activeThread?.environmentId}
+            cwd={gitCwd}
+            filePaths={auditFilePaths}
+            onSelectFile={(relPath) => {
+              if (!revealDiffFile(relPath)) {
+                openDiffFile(relPath);
+              }
+            }}
+          />
+        )}
         {onSendPrompt && auditFilePaths.length > 0 && (
           <AiDiffAuditButton
             files={auditFilePaths}
@@ -1952,6 +2088,24 @@ export default function DiffPanel({
             commitSha={headerCommitSha}
             findingCount={auditFindings.length}
             onTriggerAudit={onSendPrompt}
+            environmentId={activeThread?.environmentId}
+            projectId={activeProjectId}
+            parentThreadId={activeThreadId}
+            cwd={gitCwd}
+            worktreePath={activeThread?.worktreePath}
+            baseRef={
+              isGitSelection
+                ? selectedGitScope === "unstaged"
+                  ? "HEAD"
+                  : (selectedGitSource?.baseRef ?? selectedBaseRef ?? undefined)
+                : undefined
+            }
+            diff={
+              typeof selectedPatch === "string" && selectedPatch.trim().length > 0
+                ? selectedPatch
+                : undefined
+            }
+            authorModelSelection={serverThread?.modelSelection}
           />
         )}
         {canRefreshGitDiff && (
@@ -2550,6 +2704,11 @@ export default function DiffPanel({
                           }
                           viewed={viewedFileSet.has(path)}
                           onToggleViewed={toggleFileViewed}
+                          canRevert={canRevertScopedFiles}
+                          reverting={revertingFilePath === path}
+                          onRevert={(targetPath) => {
+                            void revertScopedFile(targetPath);
+                          }}
                         />
                       );
                     }}

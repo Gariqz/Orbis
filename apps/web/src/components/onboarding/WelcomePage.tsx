@@ -11,6 +11,7 @@ import type {
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { resolveProviderInstanceDisplayName as agentName } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
+  createEnvironmentRpcCommand,
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
@@ -28,8 +29,10 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
+  WS_METHODS,
   withProviderUsageAccess,
 } from "@t3tools/contracts";
+import { recommendLocalCodingModels } from "@t3tools/shared/localAiAdvisor";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { deriveAvailableInstanceId } from "@t3tools/client-runtime/provider-instance-ids";
 import {
@@ -56,6 +59,7 @@ import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "rea
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { MOBILE_APP_URL } from "../../branding";
 import { isElectron } from "../../env";
+import { connectionAtomRuntime } from "../../connection/runtime";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import {
   useEnvironmentSettings,
@@ -809,6 +813,20 @@ const OLLAMA_BASE_URL = "http://127.0.0.1:11434";
 const OLLAMA_TAGS_URL = `${OLLAMA_BASE_URL}/api/tags`;
 const OLLAMA_PROBE_TIMEOUT_MS = 2_000;
 
+const ollamaHardwareProfileCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:ollama:hardware-profile",
+  tag: WS_METHODS.ollamaHardwareProfile,
+  concurrency: {
+    mode: "singleFlight",
+    key: ({ environmentId }) => environmentId,
+  },
+});
+
+const ollamaPullModelCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:ollama:pull-model",
+  tag: WS_METHODS.ollamaPullModel,
+});
+
 type OllamaProbeState =
   | { readonly status: "idle" }
   | { readonly status: "checking" }
@@ -1233,8 +1251,46 @@ function LocalOllamaRow({
   const settings = useEnvironmentSettings(environmentId);
   const persistProviderInstance = usePersistEnvironmentProviderInstanceMutation(environmentId);
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const canReadHardwareProfile = useAtomValue(
+    ollamaHardwareProfileCommand.permissionAtom(environmentId),
+  );
+  const canPullOllamaModel = useAtomValue(ollamaPullModelCommand.permissionAtom(environmentId));
+  const fetchHardwareProfile = useAtomCommand(ollamaHardwareProfileCommand, {
+    reportFailure: false,
+  });
+  const pullOllamaModel = useAtomCommand(ollamaPullModelCommand, {
+    reportFailure: false,
+  });
   const [probe, setProbe] = useState<OllamaProbeState>({ status: "idle" });
   const [isSaving, setIsSaving] = useState(false);
+  const [hardwareProfile, setHardwareProfile] = useState<{
+    readonly totalRamGiB: number;
+  } | null>(null);
+  const [pullState, setPullState] = useState<
+    | { readonly status: "idle" }
+    | { readonly status: "pulling"; readonly modelTag: string }
+    | { readonly status: "success"; readonly modelTag: string }
+    | { readonly status: "error"; readonly modelTag: string; readonly message: string }
+  >({ status: "idle" });
+
+  const loadHardwareProfile = useEffectEvent(async (targetEnvId: EnvironmentId) => {
+    const result = await fetchHardwareProfile({ environmentId: targetEnvId, input: {} });
+    return result._tag === "Success" ? { totalRamGiB: result.value.totalRamGiB } : null;
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- queries host RAM profile once when the environment session is ready to recommend an appropriately sized Ollama model
+  useEffect(() => {
+    if (!canReadHardwareProfile) return;
+    let cancelled = false;
+    void loadHardwareProfile(environmentId).then((profile) => {
+      if (!cancelled && profile !== null) {
+        setHardwareProfile(profile);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [environmentId, canReadHardwareProfile]);
 
   const existingOllamaEntry = Object.entries(settings.providerInstances ?? {}).find(
     ([, instance]) => instance.driver === OLLAMA_DRIVER_KIND,
@@ -1310,7 +1366,7 @@ function LocalOllamaRow({
     return true;
   };
 
-  const detectAndConnect = async () => {
+  const detectAndConnect = async (preferredModel?: string) => {
     if (probe.status === "checking" || isSaving) return;
     setProbe({ status: "checking" });
 
@@ -1351,9 +1407,13 @@ function LocalOllamaRow({
     }
 
     const chosenModel =
-      (configuredDefaultModel && modelNames.includes(configuredDefaultModel)
-        ? configuredDefaultModel
-        : modelNames[0]) ?? configuredDefaultModel;
+      (preferredModel && modelNames.includes(preferredModel)
+        ? preferredModel
+        : configuredDefaultModel && modelNames.includes(configuredDefaultModel)
+          ? configuredDefaultModel
+          : modelNames[0]) ??
+      preferredModel ??
+      configuredDefaultModel;
     await persistOllamaInstance(chosenModel);
 
     setProbe({
@@ -1367,6 +1427,58 @@ function LocalOllamaRow({
     if (isSaving) return;
     setProbe((prev) => (prev.status === "detected" ? { ...prev, selectedModel: nextModel } : prev));
     await persistOllamaInstance(nextModel);
+  };
+
+  const recommendations =
+    hardwareProfile !== null ? recommendLocalCodingModels(hardwareProfile.totalRamGiB) : [];
+  const primaryRecommendation =
+    recommendations.find((item) => item.recommended) ?? recommendations[0] ?? null;
+  const roundedRamGiB = hardwareProfile !== null ? Math.round(hardwareProfile.totalRamGiB) : null;
+  const isRecommendedModelInstalled =
+    primaryRecommendation !== null &&
+    probe.status === "detected" &&
+    probe.modelNames.includes(primaryRecommendation.modelTag);
+
+  const handlePullRecommendedModel = async () => {
+    if (
+      !primaryRecommendation ||
+      pullState.status === "pulling" ||
+      !readEnvironmentScope(environmentId, AuthSettingsWriteScope)
+    ) {
+      return;
+    }
+    const modelTag = primaryRecommendation.modelTag;
+    setPullState({ status: "pulling", modelTag });
+    const result = await pullOllamaModel({
+      environmentId,
+      input: {
+        baseUrl: configuredBaseUrl,
+        model: modelTag,
+      },
+    });
+    if (result._tag === "Failure") {
+      if (isAtomCommandInterrupted(result)) return;
+      const cause = squashAtomCommandFailure(result);
+      setPullState({
+        status: "error",
+        modelTag,
+        message:
+          cause instanceof Error
+            ? (thrownErrorMessage(cause, resolveMessage) ?? cause.message)
+            : gt`Could not pull model.`,
+      });
+      return;
+    }
+    if (!result.value.ok) {
+      setPullState({
+        status: "error",
+        modelTag,
+        message: result.value.error?.trim() || result.value.status || gt`Could not pull model.`,
+      });
+      return;
+    }
+    setPullState({ status: "success", modelTag });
+    await detectAndConnect(modelTag);
   };
 
   const detectedCount = probe.status === "detected" ? probe.modelNames.length : 0;
@@ -1393,6 +1505,49 @@ function LocalOllamaRow({
             <T>Zero API keys</T>
           </Badge>
         </div>
+        {primaryRecommendation && roundedRamGiB !== null ? (
+          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+            <Badge variant="outline" size="sm" title={primaryRecommendation.reason}>
+              {gt`${{ ram: roundedRamGiB }} GiB RAM · Recommended: ${{ model: primaryRecommendation.modelTag }} (${{ size: primaryRecommendation.approxSizeLabel }})`}
+            </Badge>
+            {isRecommendedModelInstalled ? (
+              <span className="text-2xs font-medium text-success-foreground">
+                <T>Installed</T>
+              </span>
+            ) : (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                disabled={pullState.status === "pulling" || isSaving || !canPullOllamaModel}
+                onClick={() => void handlePullRecommendedModel()}
+              >
+                {pullState.status === "pulling" ? <T>Pulling…</T> : <T>Pull</T>}
+              </Button>
+            )}
+          </div>
+        ) : null}
+        {pullState.status === "success" ? (
+          <p className="mt-1 text-2xs text-success-foreground">
+            <T>
+              Pulled{" "}
+              <code className="font-mono">
+                <Var>{pullState.modelTag}</Var>
+              </code>{" "}
+              and refreshed models.
+            </T>
+          </p>
+        ) : pullState.status === "error" ? (
+          <p className="mt-1 text-2xs text-destructive">
+            <T>
+              Pull failed for{" "}
+              <code className="font-mono">
+                <Var>{pullState.modelTag}</Var>
+              </code>
+              : <Var>{pullState.message}</Var>
+            </T>
+          </p>
+        ) : null}
         <p className="text-xs leading-relaxed text-muted-foreground">
           {probe.status === "offline" ? (
             <T>

@@ -1,19 +1,33 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  deriveAvailableInstanceId,
+  deriveInstanceId,
+} from "@t3tools/client-runtime/provider-instance-ids";
 import { T, useGT, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import {
+  createEnvironmentRpcCommand,
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthProvidersManageScope,
+  defaultInstanceIdForDriver,
   isManagedDriverAllowed,
+  isManagedSettingPath,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  WS_METHODS,
+  type EnvironmentId,
+  type OllamaHardwareProfileResult,
   type ProviderAuthResponse,
   type ServerProvider,
 } from "@t3tools/contracts";
+import { recommendLocalCodingModels } from "@t3tools/shared/localAiAdvisor";
 import { useAtomValue } from "@effect/atom-react";
-import { useRef, useState } from "react";
+import * as Haptics from "expo-haptics";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Pressable, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -21,11 +35,14 @@ import { m } from "../../i18n/messages";
 
 import type { MenuAction } from "@react-native-menu/menu";
 
+import { StatusPill } from "../../components/StatusPill";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
 import { ControlPill } from "../../components/ui/ControlPill";
 import { Menu } from "../../components/ui/Menu";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
+import { connectionAtomRuntime } from "../../connection/runtime";
 import { environmentPresentations } from "../../state/presentation";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -100,6 +117,10 @@ function EnvironmentProviders({
     environment.serverConfig.managedPolicy,
     CLAUDE_DRIVER,
   );
+  const canAddOllama = isManagedDriverAllowed(
+    environment.serverConfig.managedPolicy,
+    OLLAMA_DRIVER,
+  );
   return (
     <>
       {accounts.map((provider, index) => (
@@ -119,7 +140,224 @@ function EnvironmentProviders({
         <ClaudeAccount key={provider.instanceId} environment={environment} provider={provider} />
       ))}
       {canAddClaude ? <AddClaudeAccount environment={environment} /> : null}
+      {canAddOllama ? <LocalOllamaCard environment={environment} providers={providers} /> : null}
     </>
+  );
+}
+
+const OLLAMA_DRIVER = ProviderDriverKind.make("ollama");
+const DEFAULT_OLLAMA_INSTANCE_ID = defaultInstanceIdForDriver(OLLAMA_DRIVER);
+const DEFAULT_OLLAMA_BASE_URL = "http://127.0.0.1:11434";
+
+const ollamaHardwareProfileCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:server:ollama-hardware-profile",
+  tag: WS_METHODS.ollamaHardwareProfile,
+  concurrency: {
+    mode: "singleFlight",
+    key: ({ environmentId }) => environmentId,
+  },
+});
+
+function readOllamaBaseUrl(config: unknown): string | undefined {
+  if (config === null || typeof config !== "object") return undefined;
+  const candidate = (config as Record<string, unknown>).baseUrl;
+  return typeof candidate === "string" && candidate.trim().length > 0
+    ? candidate.trim()
+    : undefined;
+}
+
+function LocalOllamaCard({
+  environment,
+  providers,
+}: {
+  readonly environment: SettingsTarget;
+  readonly providers: ReadonlyArray<ServerProvider>;
+}) {
+  const gt = useGT();
+  const environmentId = environment.environmentId;
+  const providerInstances = environment.serverConfig.settings.providerInstances;
+  const ollamaProvider = providers.find((provider) => provider.driver === OLLAMA_DRIVER);
+  const configuredEntry = Object.entries(providerInstances).find(
+    ([, instance]) => instance.driver === OLLAMA_DRIVER,
+  );
+  const isConfigured = ollamaProvider !== undefined || configuredEntry !== undefined;
+  const baseUrl =
+    readOllamaBaseUrl(configuredEntry?.[1]?.config) ??
+    ollamaProvider?.auth.endpoint ??
+    DEFAULT_OLLAMA_BASE_URL;
+
+  const canReadHardwareProfile = useAtomValue(
+    ollamaHardwareProfileCommand.permissionAtom(environmentId),
+  );
+  const fetchHardwareProfile = useAtomCommand(ollamaHardwareProfileCommand, {
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
+    reportFailure: false,
+    reportDefect: false,
+  });
+
+  const [hardwareProfile, setHardwareProfile] = useState<OllamaHardwareProfileResult | null>(null);
+  const [enabling, setEnabling] = useState(false);
+  const enablingRef = useRef(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadHardwareProfile = useEffectEvent((targetEnvironmentId: EnvironmentId) =>
+    fetchHardwareProfile({ environmentId: targetEnvironmentId, input: {} }),
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches host RAM profile when the environment providers view mounts
+  useEffect(() => {
+    if (!canReadHardwareProfile) return;
+    let cancelled = false;
+    void loadHardwareProfile(environmentId).then((result) => {
+      if (!cancelled && result._tag === "Success") {
+        setHardwareProfile(result.value);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [canReadHardwareProfile, environmentId]);
+
+  const recommendations = hardwareProfile
+    ? recommendLocalCodingModels(hardwareProfile.totalRamGiB)
+    : [];
+  const recommendedModel =
+    recommendations.find((entry) => entry.recommended) ?? recommendations[0] ?? null;
+
+  const statusTone = isConfigured
+    ? ollamaProvider && !ollamaProvider.enabled
+      ? {
+          label: gt`Turned off`,
+          pillClassName: "bg-warning",
+          textClassName: "text-warning-foreground",
+        }
+      : {
+          label: gt`Configured`,
+          pillClassName: "bg-adaptive-emerald-500-a12-a16",
+          textClassName: "text-adaptive-emerald-700-300",
+        }
+    : {
+        label: gt`Not configured`,
+        pillClassName: "bg-subtle",
+        textClassName: "text-foreground-secondary",
+      };
+
+  const handleEnableOllama = async () => {
+    if (isConfigured || enablingRef.current) return;
+    const candidateInstanceId = Object.hasOwn(providerInstances, DEFAULT_OLLAMA_INSTANCE_ID)
+      ? ProviderInstanceId.make(
+          deriveAvailableInstanceId(
+            (label) => deriveInstanceId(OLLAMA_DRIVER, label) || OLLAMA_DRIVER,
+            "ollama",
+            new Set(Object.keys(providerInstances)),
+          ),
+        )
+      : DEFAULT_OLLAMA_INSTANCE_ID;
+
+    if (
+      isManagedSettingPath(
+        environment.serverConfig.managedPolicy,
+        `providerInstances.${candidateInstanceId}`,
+      )
+    ) {
+      setError(
+        gt`Managed by ${{ organization: environment.serverConfig.managedPolicy?.organization ?? gt`your organization` }}.`,
+      );
+      return;
+    }
+
+    enablingRef.current = true;
+    setEnabling(true);
+    setError(null);
+    const result = await updateSettings({
+      environmentId,
+      input: {
+        patch: {},
+        providerInstanceMutation: {
+          operation: "create",
+          instanceId: candidateInstanceId,
+          instance: {
+            driver: OLLAMA_DRIVER,
+            enabled: true,
+            displayName: gt`Ollama (Local)`,
+            config: {
+              baseUrl: DEFAULT_OLLAMA_BASE_URL,
+            },
+          },
+        },
+      },
+    });
+    enablingRef.current = false;
+    setEnabling(false);
+
+    if (result._tag === "Success") {
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      return;
+    }
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+    if (!isAtomCommandInterrupted(result)) {
+      const failure = squashAtomCommandFailure(result);
+      setError(
+        failure instanceof Error
+          ? (errorDisplayMessage(failure, m) ?? failure.message)
+          : gt`Could not enable Local Ollama.`,
+      );
+    }
+  };
+
+  return (
+    <View className="gap-2 border-t border-border-subtle px-4 py-3">
+      <View className="flex-row items-center justify-between gap-3">
+        <View className="min-w-0 flex-1 gap-0.5">
+          <Text textRole="body" className="text-foreground" numberOfLines={1}>
+            <T>Local Ollama (Free)</T>
+          </Text>
+          <Text textRole="footnote" className="text-foreground-muted">
+            {isConfigured
+              ? ollamaProvider && !ollamaProvider.enabled
+                ? gt`Turned off · ${{ baseUrl }}`
+                : ollamaProvider?.availability === "available"
+                  ? gt`Ready on host · ${{ baseUrl }}`
+                  : gt`Configured on host · ${{ baseUrl }}`
+              : gt`Run free local models on ${{ environment: environment.label }} at ${{ baseUrl }}.`}
+          </Text>
+        </View>
+        <StatusPill {...statusTone} size="compact" />
+      </View>
+
+      {recommendedModel && hardwareProfile ? (
+        <Text textRole="caption" className="text-foreground-muted">
+          <T>
+            Recommended for <Var>{Math.round(hardwareProfile.totalRamGiB)}</Var> GiB RAM:{" "}
+            <Var>{recommendedModel.displayName}</Var> (<Var>{recommendedModel.modelTag}</Var> ·{" "}
+            <Var>{recommendedModel.approxSizeLabel}</Var>)
+          </T>
+        </Text>
+      ) : null}
+
+      {!isConfigured ? (
+        <View className="pt-0.5">
+          <Button
+            size="compact"
+            tone="primary"
+            icon="plus"
+            label={gt`Enable Local Ollama`}
+            loading={enabling}
+            disabled={enabling}
+            onPress={() => void handleEnableOllama()}
+          />
+        </View>
+      ) : null}
+
+      {error ? (
+        <Text accessibilityRole="alert" textRole="footnote" className="text-danger-foreground">
+          {error}
+        </Text>
+      ) : null}
+    </View>
   );
 }
 

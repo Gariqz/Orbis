@@ -1,29 +1,38 @@
+import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 
 import { Radio as RadioPrimitive } from "@base-ui/react/radio";
 import { CheckIcon, ChevronDownIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
 import {
   deriveAvailableInstanceId,
   deriveInstanceId,
 } from "@t3tools/client-runtime/provider-instance-ids";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  createEnvironmentRpcCommand,
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
 import {
   type AcpRegistrySearchAgent,
   AuthProvidersManageScope,
+  AuthSettingsWriteScope,
   ProviderInstanceId,
   ProviderDriverKind,
+  WS_METHODS,
   type EnvironmentId,
   type ProviderInstanceConfig,
   type ProviderInstanceEnvironmentVariable,
   isManagedDriverAllowed,
 } from "@t3tools/contracts";
+import { recommendLocalCodingModels } from "@t3tools/shared/localAiAdvisor";
 
+import { connectionAtomRuntime } from "../../connection/runtime";
 import {
   useEnvironmentSettings,
   usePersistEnvironmentProviderInstanceMutation,
@@ -33,6 +42,7 @@ import { cn } from "../../lib/utils";
 import { normalizeProviderAccentColor } from "../../providerInstances";
 import { managedInstanceLocks, useManagedPolicy } from "../../state/managedPolicy";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { ChatGptConnectionButton } from "./ChatGptConnectionButton";
 import { Dialog } from "../ui/dialog";
@@ -81,6 +91,20 @@ const EMPTY_CONFIG_DRAFT: Record<string, unknown> = {};
 const OLLAMA_DRIVER_KIND = ProviderDriverKind.make("ollama");
 const DEFAULT_OLLAMA_BASE_URL = "http://127.0.0.1:11434";
 const OLLAMA_PROBE_TIMEOUT_MS = 2_000;
+
+const ollamaHardwareProfileCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:ollama:hardware-profile",
+  tag: WS_METHODS.ollamaHardwareProfile,
+  concurrency: {
+    mode: "singleFlight",
+    key: ({ environmentId }) => environmentId,
+  },
+});
+
+const ollamaPullModelCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:ollama:pull-model",
+  tag: WS_METHODS.ollamaPullModel,
+});
 
 function normalizeOllamaBaseUrl(rawBaseUrl: string): string {
   const trimmed = rawBaseUrl.trim() || DEFAULT_OLLAMA_BASE_URL;
@@ -215,6 +239,16 @@ export function AddProviderInstanceDialog({
   const secretSources = useSecretSources(environmentId);
   const persistProviderInstance = usePersistEnvironmentProviderInstanceMutation(environmentId);
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const canReadHardwareProfile = useAtomValue(
+    ollamaHardwareProfileCommand.permissionAtom(environmentId),
+  );
+  const canPullOllamaModel = useAtomValue(ollamaPullModelCommand.permissionAtom(environmentId));
+  const fetchHardwareProfile = useAtomCommand(ollamaHardwareProfileCommand, {
+    reportFailure: false,
+  });
+  const pullOllamaModel = useAtomCommand(ollamaPullModelCommand, {
+    reportFailure: false,
+  });
 
   const [wizardStep, setWizardStep] = useState(0);
   const [addingChatGptAccount, setAddingChatGptAccount] = useState(false);
@@ -253,12 +287,49 @@ export function AddProviderInstanceDialog({
   const [ollamaProbeStatus, setOllamaProbeStatus] = useState<
     "idle" | "checking" | "detected" | "offline"
   >("idle");
+  const [hardwareProfile, setHardwareProfile] = useState<{
+    readonly totalRamGiB: number;
+  } | null>(null);
+  const [ollamaPullState, setOllamaPullState] = useState<
+    | { readonly status: "idle" }
+    | { readonly status: "pulling"; readonly modelTag: string }
+    | { readonly status: "success"; readonly modelTag: string }
+    | { readonly status: "error"; readonly modelTag: string; readonly message: string }
+  >({ status: "idle" });
   const [createdInstanceId, setCreatedInstanceId] = useState<ProviderInstanceId | null>(null);
 
   const ollamaAllowed = isManagedDriverAllowed(managedPolicy, OLLAMA_DRIVER_KIND);
   const isOllamaConfigured = Object.values(settings.providerInstances ?? {}).some(
     (entry) => entry.driver === OLLAMA_DRIVER_KIND && entry.enabled !== false,
   );
+  const loadHardwareProfile = useEffectEvent(async (targetEnvId: EnvironmentId) => {
+    const result = await fetchHardwareProfile({ environmentId: targetEnvId, input: {} });
+    return result._tag === "Success" ? { totalRamGiB: result.value.totalRamGiB } : null;
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- queries host RAM profile when the dialog opens on a connected environment to recommend an Ollama model
+  useEffect(() => {
+    if (!open || !ollamaAllowed || !canReadHardwareProfile) return;
+    let cancelled = false;
+    void loadHardwareProfile(environmentId).then((profile) => {
+      if (!cancelled && profile !== null) {
+        setHardwareProfile(profile);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, ollamaAllowed, canReadHardwareProfile, environmentId]);
+
+  const ollamaRecommendations =
+    hardwareProfile !== null ? recommendLocalCodingModels(hardwareProfile.totalRamGiB) : [];
+  const recommendedOllamaModel =
+    ollamaRecommendations.find((item) => item.recommended) ?? ollamaRecommendations[0] ?? null;
+  const roundedRamGiB = hardwareProfile !== null ? Math.round(hardwareProfile.totalRamGiB) : null;
+  const isRecommendedModelDetected =
+    recommendedOllamaModel !== null &&
+    ollamaProbeStatus === "detected" &&
+    ollamaDetectedModels.includes(recommendedOllamaModel.modelTag);
 
   // Reserve Codex/Claude default ids because they run before configuration; other unconfigured slots are
   // available.
@@ -441,8 +512,7 @@ export function AddProviderInstanceDialog({
   // A policy that owns this driver's launch settings also rules out ChatGPT's own runtime.
   const driverLocks = managedInstanceLocks(managedPolicy, driver, m);
 
-  const handleDetectOllama = async () => {
-    if (ollamaProbeStatus === "checking" || isSavingOllama) return;
+  const refreshDetectedOllamaModels = async (preferredModel?: string) => {
     setOllamaProbeStatus("checking");
     const result = await fetchOllamaModels(ollamaBaseUrl, ollamaApiKey);
     if (!result.ok) {
@@ -453,10 +523,62 @@ export function AddProviderInstanceDialog({
     }
     setOllamaProbeStatus("detected");
     setOllamaDetectedModels(result.models);
-    if (ollamaDefaultModel.trim().length === 0 && result.models.length > 0) {
+    if (preferredModel && result.models.includes(preferredModel)) {
+      setOllamaDefaultModel(preferredModel);
+    } else if (ollamaDefaultModel.trim().length === 0 && result.models.length > 0) {
       setOllamaDefaultModel(result.models[0]!);
     }
     setOllamaExpanded(true);
+  };
+
+  const handleDetectOllama = async () => {
+    if (ollamaProbeStatus === "checking" || isSavingOllama) return;
+    await refreshDetectedOllamaModels();
+  };
+
+  const handlePullRecommendedOllamaModel = async () => {
+    if (
+      !recommendedOllamaModel ||
+      ollamaPullState.status === "pulling" ||
+      isSaving ||
+      isSavingOllama ||
+      !readEnvironmentScope(environmentId, AuthSettingsWriteScope)
+    ) {
+      return;
+    }
+    const modelTag = recommendedOllamaModel.modelTag;
+    const normalizedBaseUrl = normalizeOllamaBaseUrl(ollamaBaseUrl);
+    setOllamaPullState({ status: "pulling", modelTag });
+    const result = await pullOllamaModel({
+      environmentId,
+      input: {
+        baseUrl: normalizedBaseUrl,
+        model: modelTag,
+      },
+    });
+    if (result._tag === "Failure") {
+      if (isAtomCommandInterrupted(result)) return;
+      const cause = squashAtomCommandFailure(result);
+      setOllamaPullState({
+        status: "error",
+        modelTag,
+        message:
+          cause instanceof Error
+            ? (thrownErrorMessage(cause, resolveMessage) ?? cause.message)
+            : gt`Could not pull model.`,
+      });
+      return;
+    }
+    if (!result.value.ok) {
+      setOllamaPullState({
+        status: "error",
+        modelTag,
+        message: result.value.error?.trim() || result.value.status || gt`Could not pull model.`,
+      });
+      return;
+    }
+    setOllamaPullState({ status: "success", modelTag });
+    await refreshDetectedOllamaModels(modelTag);
   };
 
   const handleAddOllamaInstance = async () => {
@@ -756,6 +878,57 @@ export function AddProviderInstanceDialog({
                         </Button>
                       </div>
                     </div>
+
+                    {recommendedOllamaModel && roundedRamGiB !== null ? (
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                        <Badge variant="outline" size="sm" title={recommendedOllamaModel.reason}>
+                          {gt`${{ ram: roundedRamGiB }} GiB RAM · Recommended: ${{ model: recommendedOllamaModel.modelTag }} (${{ size: recommendedOllamaModel.approxSizeLabel }})`}
+                        </Badge>
+                        {isRecommendedModelDetected ? (
+                          <span className="text-2xs font-medium text-success-foreground">
+                            <T>Installed</T>
+                          </span>
+                        ) : (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            disabled={
+                              isSaving ||
+                              isSavingOllama ||
+                              isPreparingRegistryAgent ||
+                              ollamaPullState.status === "pulling" ||
+                              !canPullOllamaModel
+                            }
+                            onClick={() => void handlePullRecommendedOllamaModel()}
+                          >
+                            {ollamaPullState.status === "pulling" ? <T>Pulling…</T> : <T>Pull</T>}
+                          </Button>
+                        )}
+                      </div>
+                    ) : null}
+
+                    {ollamaPullState.status === "success" ? (
+                      <p className="mt-1.5 text-2xs text-success-foreground">
+                        <T>
+                          Pulled{" "}
+                          <code className="font-mono">
+                            <Var>{ollamaPullState.modelTag}</Var>
+                          </code>{" "}
+                          and refreshed models.
+                        </T>
+                      </p>
+                    ) : ollamaPullState.status === "error" ? (
+                      <p className="mt-1.5 text-2xs text-destructive">
+                        <T>
+                          Pull failed for{" "}
+                          <code className="font-mono">
+                            <Var>{ollamaPullState.modelTag}</Var>
+                          </code>
+                          : <Var>{ollamaPullState.message}</Var>
+                        </T>
+                      </p>
+                    ) : null}
 
                     {ollamaExpanded ? (
                       <div className="mt-3 space-y-2.5 border-t border-border/60 pt-3">

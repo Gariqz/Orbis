@@ -28,17 +28,21 @@ import {
   resolveEnvironmentMachineKind,
   WS_METHODS,
   type EnvironmentId,
+  type HarnessRunPipelineResult,
   type ProviderInstanceId,
   type RuntimeRequestId,
+  type ThreadId,
 } from "@t3tools/contracts";
+import { buildRedactedTraceMarkdown } from "@t3tools/shared/localAiAdvisor";
 import { formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
-import { useNavigate } from "@tanstack/react-router";
-import { part, plural, T, useGT, useLocale, useMessages } from "gt-react";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { msg, part, plural, T, useGT, useLocale, useMessages } from "gt-react";
 import {
   CheckIcon,
   Columns3Icon,
   ExternalLinkIcon,
   FileDiffIcon,
+  FileOutputIcon,
   FlagIcon,
   FolderGit2Icon,
   GitBranchIcon,
@@ -48,6 +52,7 @@ import {
   SearchIcon,
   SendIcon,
   Trash2Icon,
+  WorkflowIcon,
 } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
@@ -55,6 +60,7 @@ import { useOpenLink } from "../browser/useOpenLink";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { isElectron } from "../env";
+import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { cn, newMessageId, randomUUID } from "../lib/utils";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
@@ -79,6 +85,7 @@ import { buildThreadRouteParams } from "../threadRoutes";
 import { formatRelativeTimeLabel } from "../timestampFormat";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { PullRequestGlyph } from "./pullRequest/pullRequestIcons";
+import { Alert, AlertDescription, AlertTitle } from "./ui/alert";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import {
@@ -116,6 +123,31 @@ const harnessRunModelRaceCommand = createEnvironmentRpcCommand(connectionAtomRun
   label: "environment-data:harness:run-model-race",
   tag: WS_METHODS.harnessRunModelRace,
 });
+
+const harnessRunPipelineCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:harness:run-pipeline",
+  tag: WS_METHODS.harnessRunPipeline,
+});
+
+const PIPELINE_PRESETS = [
+  {
+    id: "feature",
+    label: msg("Feature"),
+    roles: ["architect", "coder", "tester"],
+  },
+  {
+    id: "bugfix",
+    label: msg("Bugfix"),
+    roles: ["debugger", "coder", "tester"],
+  },
+  {
+    id: "audit",
+    label: msg("Security Audit"),
+    roles: ["architect", "security", "reviewer"],
+  },
+] as const;
+
+type PipelinePresetId = (typeof PIPELINE_PRESETS)[number]["id"];
 
 function isEditableKeyboardTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
@@ -289,6 +321,7 @@ export function MissionControlBoard() {
   const [searchQuery, setSearchQuery] = useState("");
   const [focusedCardKey, setFocusedCardKey] = useState<string | null>(null);
   const [modelRaceOpen, setModelRaceOpen] = useState(false);
+  const [pipelineOpen, setPipelineOpen] = useState(false);
   const [mountNowMs] = useState(() => Date.now());
   const nowMinute = useNowMinute();
   const parsedNowMs = Date.parse(`${nowMinute}:00Z`);
@@ -353,7 +386,8 @@ export function MissionControlBoard() {
       event.altKey ||
       event.isComposing ||
       isCommandPaletteOpen() ||
-      modelRaceOpen
+      modelRaceOpen ||
+      pipelineOpen
     ) {
       return;
     }
@@ -512,6 +546,16 @@ export function MissionControlBoard() {
             size="xs"
             variant="outline"
             disabled={projects.length === 0}
+            onClick={() => setPipelineOpen(true)}
+          >
+            <WorkflowIcon className="size-3.5" aria-hidden="true" />
+            <T>Run Pipeline</T>
+          </Button>
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            disabled={projects.length === 0}
             onClick={() => setModelRaceOpen(true)}
           >
             <FlagIcon className="size-3.5" aria-hidden="true" />
@@ -568,6 +612,7 @@ export function MissionControlBoard() {
           </div>
         </ScrollArea>
       )}
+      <PipelineDialog open={pipelineOpen} onOpenChange={setPipelineOpen} projects={projects} />
       <ModelRaceDialog open={modelRaceOpen} onOpenChange={setModelRaceOpen} projects={projects} />
     </SidebarInset>
   );
@@ -709,6 +754,29 @@ function MissionControlCardItem({
   );
   const [quickReplyText, setQuickReplyText] = useState("");
   const [isSendingQuickReply, setIsSendingQuickReply] = useState(false);
+
+  const { copyToClipboard: copyTraceToClipboard, isCopied: isTraceCopied } = useCopyToClipboard({
+    onCopy: () => {
+      toastManager.add(
+        stackedThreadToast({
+          type: "success",
+          title: gt`Redacted trace copied`,
+          description: card.title || gt`Untitled thread`,
+          data: { threadRef: card.threadRef },
+        }),
+      );
+    },
+    onError: (error) => {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Could not copy redacted trace`,
+          description: thrownErrorMessage(error, messages) ?? error.message,
+          data: { threadRef: card.threadRef },
+        }),
+      );
+    },
+  });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks viewport intersection to defer off-screen card RPC polling
   useEffect(() => {
@@ -975,6 +1043,30 @@ function MissionControlCardItem({
     }
   };
 
+  const handleExportTrace = () => {
+    const diffSummary = card.diff
+      ? card.diff.changedFiles !== null
+        ? `${card.diff.changedFiles} files changed (+${card.diff.additions} / -${card.diff.deletions})`
+        : `+${card.diff.additions} / -${card.diff.deletions}`
+      : undefined;
+    const verificationSummary = card.verification.label
+      ? `${card.verification.status}: ${card.verification.label}`
+      : card.verification.status;
+    const markdown = buildRedactedTraceMarkdown({
+      title: card.title || gt`Untitled thread`,
+      status: `${card.lane} (${card.statusReason})`,
+      ...(card.branch ? { branch: card.branch } : {}),
+      ...(card.thread.modelSelection.model ? { model: card.thread.modelSelection.model } : {}),
+      ...(diffSummary !== undefined ? { diffSummary } : {}),
+      verificationSummary,
+      ...(card.usage?.tokensUsed !== null && card.usage?.tokensUsed !== undefined
+        ? { tokens: card.usage.tokensUsed }
+        : {}),
+      ...(card.elapsedMs !== null ? { durationMs: card.elapsedMs } : {}),
+    });
+    copyTraceToClipboard(markdown, undefined);
+  };
+
   const handleApprove = async () => {
     if (approvalRequestId === null || !canOperate || !canApproveLive || isApproving) return;
     setRespondingRequestId(approvalRequestId);
@@ -1221,6 +1313,18 @@ function MissionControlCardItem({
             <T>Open Thread</T>
           </span>
         </Button>
+        {isActionableReviewOrMergeLane ? (
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost-muted"
+            aria-label={gt`Export Trace`}
+            onClick={handleExportTrace}
+          >
+            {isTraceCopied ? <CheckIcon aria-hidden /> : <FileOutputIcon aria-hidden />}
+            <span>{isTraceCopied ? <T>Copied</T> : <T>Export Trace</T>}</span>
+          </Button>
+        ) : null}
       </div>
 
       {card.lane === "input_needed" ? (
@@ -1580,6 +1684,316 @@ function ModelRaceDialogForm({
         <DialogAction type="submit" disabled={!canSubmit}>
           {isLaunching ? <Spinner size="sm" aria-hidden="true" /> : <FlagIcon aria-hidden="true" />}
           <span>{isLaunching ? <T>Running race…</T> : <T>Start Model Race</T>}</span>
+        </DialogAction>
+      </DialogFooter>
+    </form>
+  );
+}
+
+interface PipelineResultThread {
+  readonly threadId: ThreadId;
+  readonly roleId: string;
+  readonly ok: boolean;
+  readonly error: string | null;
+}
+
+function collectPipelineResultThreads(
+  result: HarnessRunPipelineResult,
+): ReadonlyArray<PipelineResultThread> {
+  const seen = new Set<ThreadId>();
+  const threads: PipelineResultThread[] = [];
+  for (const stage of result.stages) {
+    for (const dispatch of stage.dispatches) {
+      if (seen.has(dispatch.threadId)) continue;
+      seen.add(dispatch.threadId);
+      threads.push({
+        threadId: dispatch.threadId,
+        roleId: dispatch.roleId,
+        ok: dispatch.ok,
+        error: dispatch.error ?? null,
+      });
+    }
+  }
+  if (result.parentThreadId !== null && !seen.has(result.parentThreadId)) {
+    threads.unshift({
+      threadId: result.parentThreadId,
+      roleId: result.pipelineId,
+      ok: result.passed,
+      error: null,
+    });
+  }
+  return threads;
+}
+
+function PipelineDialog({
+  open,
+  onOpenChange,
+  projects,
+}: {
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+  readonly projects: ReadonlyArray<EnvironmentProject>;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogPopup className="max-w-xl">
+        {open && projects.length > 0 ? (
+          <PipelineDialogContent projects={projects} onOpenChange={onOpenChange} />
+        ) : null}
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
+function PipelineDialogContent({
+  projects,
+  onOpenChange,
+}: {
+  readonly projects: ReadonlyArray<EnvironmentProject>;
+  readonly onOpenChange: (open: boolean) => void;
+}) {
+  const [selectedProjectKey, setSelectedProjectKey] = useState(() => {
+    const first = projects[0];
+    return first ? `${first.environmentId}:${first.id}` : "";
+  });
+  const selectedProject =
+    projects.find((project) => `${project.environmentId}:${project.id}` === selectedProjectKey) ??
+    projects[0];
+
+  if (!selectedProject) {
+    return null;
+  }
+
+  return (
+    <PipelineDialogForm
+      key={`${selectedProject.environmentId}:${selectedProject.id}`}
+      projects={projects}
+      selectedProject={selectedProject}
+      onSelectProjectKey={setSelectedProjectKey}
+      onOpenChange={onOpenChange}
+    />
+  );
+}
+
+function PipelineDialogForm({
+  projects,
+  selectedProject,
+  onSelectProjectKey,
+  onOpenChange,
+}: {
+  readonly projects: ReadonlyArray<EnvironmentProject>;
+  readonly selectedProject: EnvironmentProject;
+  readonly onSelectProjectKey: (key: string) => void;
+  readonly onOpenChange: (open: boolean) => void;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const canRunPipeline = useAtomValue(
+    harnessRunPipelineCommand.permissionAtom(selectedProject.environmentId),
+  );
+  const runPipeline = useAtomCommand(harnessRunPipelineCommand, { reportFailure: false });
+
+  const [presetId, setPresetId] = useState<PipelinePresetId>("feature");
+  const [prompt, setPrompt] = useState("");
+  const [isRunning, setIsRunning] = useState(false);
+  const [pipelineError, setPipelineError] = useState<string | null>(null);
+  const [pipelineResult, setPipelineResult] = useState<HarnessRunPipelineResult | null>(null);
+
+  const canSubmit = canRunPipeline && !isRunning && prompt.trim().length > 0;
+  const resultThreads = pipelineResult ? collectPipelineResultThreads(pipelineResult) : [];
+
+  const handleRunPipeline = async () => {
+    const trimmedPrompt = prompt.trim();
+    if (!canSubmit || trimmedPrompt.length === 0) {
+      return;
+    }
+    setIsRunning(true);
+    setPipelineError(null);
+    setPipelineResult(null);
+
+    const result = await runPipeline({
+      environmentId: selectedProject.environmentId,
+      input: {
+        projectId: selectedProject.id,
+        pipelineId: presetId,
+        prompt: trimmedPrompt,
+      },
+    });
+    setIsRunning(false);
+
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        setPipelineError(
+          error instanceof Error
+            ? (thrownErrorMessage(error, messages) ?? error.message)
+            : gt`Failed to run pipeline.`,
+        );
+      }
+      return;
+    }
+
+    setPipelineResult(result.value);
+  };
+
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        void handleRunPipeline();
+      }}
+    >
+      <DialogHeader>
+        <DialogTitle>
+          <T>Run Pipeline</T>
+        </DialogTitle>
+        <DialogDescription>
+          <T>Execute a multi-stage agent role pipeline on the selected project.</T>
+        </DialogDescription>
+      </DialogHeader>
+
+      <DialogPanel>
+        <div className="space-y-4">
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-foreground">
+              <T>Project</T>
+            </label>
+            <Select
+              value={`${selectedProject.environmentId}:${selectedProject.id}`}
+              onValueChange={(value) => {
+                if (value) onSelectProjectKey(value);
+              }}
+            >
+              <SelectTrigger aria-label={gt`Project`} size="sm">
+                <SelectValue>{selectedProject.title}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                {projects.map((project) => {
+                  const key = `${project.environmentId}:${project.id}`;
+                  return (
+                    <SelectItem key={key} value={key}>
+                      {project.title}
+                    </SelectItem>
+                  );
+                })}
+              </SelectPopup>
+            </Select>
+          </div>
+
+          <div className="space-y-1.5">
+            <span className="text-xs font-medium text-foreground">
+              <T>Pipeline preset</T>
+            </span>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              {PIPELINE_PRESETS.map((preset) => {
+                const selected = presetId === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    aria-pressed={selected}
+                    disabled={isRunning}
+                    onClick={() => setPresetId(preset.id)}
+                    className={cn(
+                      "flex cursor-pointer flex-col items-start gap-0.5 rounded-lg border px-3 py-2 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                      selected
+                        ? "border-primary bg-primary/8 text-foreground"
+                        : "border-border/70 bg-card/50 text-foreground hover:border-border hover:bg-accent/40",
+                    )}
+                  >
+                    <span className="text-xs font-medium">{messages(preset.label)}</span>
+                    <span className="font-mono text-3xs text-muted-foreground">
+                      {preset.roles.join(" -> ")}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-foreground">
+              <T>Task prompt</T>
+            </label>
+            <Textarea
+              rows={4}
+              aria-label={gt`Task prompt`}
+              placeholder={gt`Describe the task for the pipeline stages…`}
+              disabled={isRunning}
+              value={prompt}
+              onChange={(event) => setPrompt(event.target.value)}
+            />
+          </div>
+
+          {pipelineError !== null ? (
+            <Alert variant="error" size="compact">
+              <AlertTitle>
+                <T>Pipeline failed</T>
+              </AlertTitle>
+              <AlertDescription>{pipelineError}</AlertDescription>
+            </Alert>
+          ) : null}
+
+          {pipelineResult !== null ? (
+            <Alert variant={pipelineResult.passed ? "success" : "warning"} size="compact">
+              <AlertTitle>
+                <span className="inline-flex items-center gap-2">
+                  <span>
+                    {pipelineResult.passed ? (
+                      <T>Pipeline completed</T>
+                    ) : (
+                      <T>Pipeline completed with failures</T>
+                    )}
+                  </span>
+                  <Badge variant="outline" size="sm">
+                    {pipelineResult.pipelineId}
+                  </Badge>
+                </span>
+              </AlertTitle>
+              <AlertDescription>
+                <div className="space-y-2">
+                  {resultThreads.length > 0 ? (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                      {resultThreads.map((entry) => (
+                        <Link
+                          key={entry.threadId}
+                          to="/$environmentId/$threadId"
+                          params={buildThreadRouteParams({
+                            environmentId: selectedProject.environmentId,
+                            threadId: entry.threadId,
+                          })}
+                          onClick={() => onOpenChange(false)}
+                          className="inline-flex items-center gap-1 rounded-md border border-border/70 bg-background/80 px-2 py-0.5 font-mono text-2xs text-foreground transition-colors hover:bg-accent"
+                        >
+                          <span>@{entry.roleId}</span>
+                          <ExternalLinkIcon className="size-3 text-muted-foreground" aria-hidden />
+                        </Link>
+                      ))}
+                    </div>
+                  ) : null}
+                  {pipelineResult.finalSummary.trim().length > 0 ? (
+                    <p className="max-h-32 overflow-y-auto whitespace-pre-wrap rounded-md border border-border/50 bg-background/60 p-2 font-mono text-2xs text-foreground">
+                      {pipelineResult.finalSummary}
+                    </p>
+                  ) : null}
+                </div>
+              </AlertDescription>
+            </Alert>
+          ) : null}
+        </div>
+      </DialogPanel>
+
+      <DialogFooter>
+        <DialogClose render={<Button type="button" variant="outline" />}>
+          {pipelineResult !== null ? <T>Close</T> : <T>Cancel</T>}
+        </DialogClose>
+        <DialogAction type="submit" disabled={!canSubmit}>
+          {isRunning ? (
+            <Spinner size="sm" aria-hidden="true" />
+          ) : (
+            <WorkflowIcon aria-hidden="true" />
+          )}
+          <span>{isRunning ? <T>Running pipeline…</T> : <T>Run Pipeline</T>}</span>
         </DialogAction>
       </DialogFooter>
     </form>

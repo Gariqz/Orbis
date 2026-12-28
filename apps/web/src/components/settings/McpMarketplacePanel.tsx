@@ -1,9 +1,18 @@
+import { useAtomValue } from "@effect/atom-react";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  createEnvironmentRpcCommand,
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import {
   AuthProvidersManageScope,
   McpServerConfig,
   McpServerName,
   mcpServerTransportSummary,
+  WS_METHODS,
   type EnvironmentId,
+  type McpProbeToolInfo,
   type McpServerOAuth,
   type McpServerVariable,
 } from "@t3tools/contracts";
@@ -23,23 +32,30 @@ import {
   AlertTriangleIcon,
   BlocksIcon,
   CheckIcon,
+  ChevronDownIcon,
   ExternalLinkIcon,
   LockIcon,
   LockOpenIcon,
   PencilIcon,
   PlusIcon,
+  RefreshCwIcon,
   SearchIcon,
   Settings2Icon,
   Trash2Icon,
+  WrenchIcon,
   XIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
+import { connectionAtomRuntime } from "../../connection/runtime";
 import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
+import { m as resolveMessage } from "../../i18n/messages";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { useEnvironmentScope } from "../../state/session";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
 import {
   Dialog,
   DialogClose,
@@ -131,19 +147,30 @@ function initialFieldValues(
   return values;
 }
 
+const mcpProbeServerCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:mcp:probe-server",
+  tag: WS_METHODS.mcpProbeServer,
+});
+
 const decodeMcpServerName = Schema.decodeUnknownOption(McpServerName);
 const decodeMcpServerConfig = Schema.decodeUnknownOption(McpServerConfig);
 const MCP_SERVER_NAME_PATTERN = /^[a-z][a-z0-9_-]*$/;
 const RESERVED_MCP_SERVER_NAMES = new Set(["t3-code", "t3-code-direct"]);
 
-type McpDiagnosticsStatus = "invalid" | "config_valid_unprobed";
+type McpDiagnosticsStatus =
+  | "testing"
+  | "connected"
+  | "probe_error"
+  | "invalid"
+  | "config_valid_unprobed";
 
 interface McpConnectionDiagnostics {
   readonly status: McpDiagnosticsStatus;
   readonly latencyMs: number;
   readonly detail: string;
   readonly errors: ReadonlyArray<string>;
-  readonly discoveredTools: ReadonlyArray<string>;
+  readonly discoveredTools: ReadonlyArray<McpProbeToolInfo>;
+  readonly serverInfo?: { readonly name: string; readonly version?: string } | undefined;
   readonly checkedAtLabel: string;
 }
 
@@ -173,6 +200,7 @@ interface CustomServerDialogState {
   readonly envRows: ReadonlyArray<CustomVariableDraftRow>;
   readonly headerRows: ReadonlyArray<CustomVariableDraftRow>;
   readonly existingOAuth: McpServerOAuth | undefined;
+  readonly existingDisabledTools: ReadonlyArray<string> | undefined;
   readonly validationError: string | null;
   readonly diagnostics: McpConnectionDiagnostics | null;
 }
@@ -339,6 +367,9 @@ function buildCustomServerPayload(
     }
     const candidate: McpServerConfig = {
       enabled: draft.enabled,
+      ...(draft.existingDisabledTools !== undefined
+        ? { disabledTools: [...draft.existingDisabledTools] }
+        : {}),
       transport: {
         type: "stdio",
         command: command as McpServerConfig["transport"] extends { readonly command: infer C }
@@ -382,6 +413,9 @@ function buildCustomServerPayload(
   }
   const candidate: McpServerConfig = {
     enabled: draft.enabled,
+    ...(draft.existingDisabledTools !== undefined
+      ? { disabledTools: [...draft.existingDisabledTools] }
+      : {}),
     transport: {
       type: "http",
       url: url as McpServerConfig["transport"] extends { readonly url: infer U } ? U : never,
@@ -396,7 +430,7 @@ function buildCustomServerPayload(
   return { serverName, config: decoded.value };
 }
 
-function runMcpConfigDiagnostics(
+function validateMcpConfigSyntax(
   input: {
     readonly serverName: string;
     readonly config: McpServerConfig | null;
@@ -404,7 +438,17 @@ function runMcpConfigDiagnostics(
     readonly isSaved: boolean;
   },
   gt: ReturnType<typeof useGT>,
-): McpConnectionDiagnostics {
+):
+  | {
+      readonly ok: false;
+      readonly diagnostics: McpConnectionDiagnostics;
+    }
+  | {
+      readonly ok: true;
+      readonly serverName: McpServerName | null;
+      readonly config: McpServerConfig;
+      readonly fallbackDiagnostics: McpConnectionDiagnostics;
+    } {
   const startedAt = performance.now();
   const errors: string[] = [...(input.preflightErrors ?? [])];
 
@@ -440,12 +484,15 @@ function runMcpConfigDiagnostics(
 
   if (errors.length > 0 || validatedConfig === null) {
     return {
-      status: "invalid",
-      latencyMs,
-      detail: gt`Configuration failed validation. Fix the errors below before launching sessions with this MCP server.`,
-      errors,
-      discoveredTools: [],
-      checkedAtLabel,
+      ok: false,
+      diagnostics: {
+        status: "invalid",
+        latencyMs,
+        detail: gt`Configuration failed validation. Fix the errors below before launching sessions with this MCP server.`,
+        errors,
+        discoveredTools: [],
+        checkedAtLabel,
+      },
     };
   }
 
@@ -459,22 +506,24 @@ function runMcpConfigDiagnostics(
       ? gt`Saved & enabled in environment settings.`
       : gt`Saved in environment settings (currently paused).`
     : gt`Draft validated (not yet saved).`;
-  const probeNote =
-    validatedConfig.transport.type === "stdio"
-      ? gt`No live server MCP probe RPC is available to spawn stdio processes from the browser. Tools will be discovered when a provider session starts.`
-      : gt`No live server MCP probe RPC is available to perform a remote HTTP handshake with host-stored secrets. Tools will be discovered when a provider session starts.`;
+  const probeNote = gt`Live MCP server probe is unavailable on this connection; syntax check passed.`;
   const secretNote =
     redactedCount > 0
       ? gt`${{ count: redactedCount }} secret value(s) are stored encrypted on the host.`
       : "";
 
   return {
-    status: "config_valid_unprobed",
-    latencyMs,
-    detail: [stateNote, probeNote, secretNote].filter((part) => part.length > 0).join(" "),
-    errors: [],
-    discoveredTools: [],
-    checkedAtLabel,
+    ok: true,
+    serverName: "serverName" in nameCheck ? nameCheck.serverName : null,
+    config: validatedConfig,
+    fallbackDiagnostics: {
+      status: "config_valid_unprobed",
+      latencyMs,
+      detail: [stateNote, probeNote, secretNote].filter((part) => part.length > 0).join(" "),
+      errors: [],
+      discoveredTools: [],
+      checkedAtLabel,
+    },
   };
 }
 
@@ -489,6 +538,24 @@ function McpDiagnosticsCard({
 }) {
   const gt = useGT();
   const isInvalid = diagnostics.status === "invalid";
+  const isTesting = diagnostics.status === "testing";
+  const isConnected = diagnostics.status === "connected";
+  const isProbeError = diagnostics.status === "probe_error";
+  const badgeVariant =
+    isInvalid || isProbeError
+      ? "error"
+      : isConnected
+        ? "success"
+        : isTesting
+          ? "secondary"
+          : "warning";
+
+  const serverInfoLabel = diagnostics.serverInfo
+    ? diagnostics.serverInfo.version
+      ? `${diagnostics.serverInfo.name} ${diagnostics.serverInfo.version}`
+      : diagnostics.serverInfo.name
+    : null;
+
   return (
     <div
       role="status"
@@ -496,22 +563,41 @@ function McpDiagnosticsCard({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <Badge variant={isInvalid ? "error" : "warning"} size="sm">
-            {isInvalid ? (
+          <Badge variant={badgeVariant} size="sm">
+            {isInvalid || isProbeError ? (
               <AlertTriangleIcon className="size-3" aria-hidden />
+            ) : isConnected ? (
+              <CheckIcon className="size-3" aria-hidden />
             ) : (
               <ActivityIcon className="size-3" aria-hidden />
             )}
-            {isInvalid ? gt`Invalid configuration` : gt`Config valid · Live probe unavailable`}
+            {isInvalid
+              ? gt`Invalid configuration`
+              : isTesting
+                ? gt`Probing server…`
+                : isConnected
+                  ? gt`Connected · ${{ ms: diagnostics.latencyMs }} ms · ${{ count: diagnostics.discoveredTools.length }} tools`
+                  : isProbeError
+                    ? gt`Connection failed`
+                    : gt`Config valid · Live probe unavailable`}
           </Badge>
-          <span className="font-mono text-2xs text-muted-foreground">
-            {gt`Check: ${{ ms: diagnostics.latencyMs }} ms · Probe: N/A`}
-          </span>
+          {serverInfoLabel ? (
+            <span className="font-mono text-2xs text-foreground">{serverInfoLabel}</span>
+          ) : null}
+          {isProbeError ? (
+            <span className="font-mono text-2xs text-muted-foreground">
+              {gt`${{ ms: diagnostics.latencyMs }} ms`}
+            </span>
+          ) : !isConnected && !isTesting ? (
+            <span className="font-mono text-2xs text-muted-foreground">
+              {gt`Check: ${{ ms: diagnostics.latencyMs }} ms`}
+            </span>
+          ) : null}
           <span className="text-2xs text-muted-foreground">{diagnostics.checkedAtLabel}</span>
         </div>
         <div className="flex items-center gap-1">
           {onRetest ? (
-            <Button type="button" size="xs" variant="ghost" onClick={onRetest}>
+            <Button type="button" size="xs" variant="ghost" disabled={isTesting} onClick={onRetest}>
               <T>Re-test</T>
             </Button>
           ) : null}
@@ -529,7 +615,9 @@ function McpDiagnosticsCard({
         </div>
       </div>
 
-      <p className="mt-2 leading-relaxed text-muted-foreground">{diagnostics.detail}</p>
+      {diagnostics.detail ? (
+        <p className="mt-2 leading-relaxed text-muted-foreground">{diagnostics.detail}</p>
+      ) : null}
 
       {diagnostics.errors.length > 0 ? (
         <ul className="mt-2 list-disc space-y-1 pl-4 font-mono text-2xs text-destructive">
@@ -539,29 +627,36 @@ function McpDiagnosticsCard({
         </ul>
       ) : null}
 
-      <div className="mt-2 border-t border-border/50 pt-2">
-        <p className="text-2xs font-medium text-foreground">
-          <T>
-            Discovered tools (<Var>{diagnostics.discoveredTools.length}</Var>)
-          </T>
-        </p>
-        {diagnostics.discoveredTools.length === 0 ? (
-          <p className="mt-0.5 text-2xs text-muted-foreground">
+      {diagnostics.status === "connected" || diagnostics.discoveredTools.length > 0 ? (
+        <div className="mt-2 border-t border-border/50 pt-2">
+          <p className="text-2xs font-medium text-foreground">
             <T>
-              No tools discovered yet: live tool discovery requires a server MCP probe RPC or an
-              active provider session.
+              Discovered tools (<Var>{diagnostics.discoveredTools.length}</Var>)
             </T>
           </p>
-        ) : (
-          <div className="mt-1 flex flex-wrap gap-1">
-            {diagnostics.discoveredTools.map((toolName) => (
-              <Badge key={toolName} variant="outline" size="sm">
-                {toolName}
-              </Badge>
-            ))}
-          </div>
-        )}
-      </div>
+          {diagnostics.discoveredTools.length === 0 ? (
+            <p className="mt-0.5 text-2xs text-muted-foreground">
+              <T>Connected successfully. Server did not advertise any tools.</T>
+            </p>
+          ) : (
+            <div className="mt-1 flex flex-wrap gap-1">
+              {diagnostics.discoveredTools.map((tool) => (
+                <Badge key={tool.name} variant="outline" size="sm" title={tool.description}>
+                  {tool.name}
+                </Badge>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : diagnostics.status === "config_valid_unprobed" ? (
+        <div className="mt-2 border-t border-border/50 pt-2">
+          <p className="text-2xs text-muted-foreground">
+            <T>
+              Syntax passed. Connect with probe permission to discover live tools from this server.
+            </T>
+          </p>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -617,6 +712,8 @@ function McpMarketplaceContent({
   const gt = useGT();
   const mcpServers = useEnvironmentSettings(environmentId, (settings) => settings.mcpServers);
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const canProbeMcp = useAtomValue(mcpProbeServerCommand.permissionAtom(environmentId));
+  const probeMcpServer = useAtomCommand(mcpProbeServerCommand, { reportFailure: false });
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
   const editable = !readOnly && canManageProviders;
 
@@ -633,6 +730,19 @@ function McpMarketplaceContent({
   const [diagnosticsByServer, setDiagnosticsByServer] = useState<
     Readonly<Record<string, McpConnectionDiagnostics>>
   >({});
+  const [discoveredToolsByServer, setDiscoveredToolsByServer] = useState<
+    Readonly<Record<string, ReadonlyArray<McpProbeToolInfo>>>
+  >({});
+  const [expandedToolsServers, setExpandedToolsServers] = useState<
+    Readonly<Record<string, boolean>>
+  >({});
+  const [probingRowTools, setProbingRowTools] = useState<Readonly<Record<string, boolean>>>({});
+  const [toolsErrorByServer, setToolsErrorByServer] = useState<Readonly<Record<string, string>>>(
+    {},
+  );
+  const curatedProbeGenerationRef = useRef(0);
+  const customProbeGenerationRef = useRef(0);
+  const rowProbeGenerationRef = useRef<Record<string, number>>({});
 
   const filteredEntries = filterMcpRegistryEntries({
     query,
@@ -650,6 +760,7 @@ function McpMarketplaceContent({
     displayName: string,
     config: McpServerConfig | null,
     onSaved?: () => void,
+    prePopulatedTools?: ReadonlyArray<McpProbeToolInfo>,
   ) => {
     updateSettings(
       { mcpServers: { [serverName]: config } },
@@ -661,6 +772,25 @@ function McpMarketplaceContent({
             delete next[serverName];
             return next;
           });
+          if (config === null) {
+            setDiscoveredToolsByServer((prev) => {
+              if (!Object.hasOwn(prev, serverName)) return prev;
+              const next = { ...prev };
+              delete next[serverName];
+              return next;
+            });
+            setExpandedToolsServers((prev) => {
+              if (!Object.hasOwn(prev, serverName)) return prev;
+              const next = { ...prev };
+              delete next[serverName];
+              return next;
+            });
+          } else if (prePopulatedTools !== undefined) {
+            setDiscoveredToolsByServer((prev) => ({
+              ...prev,
+              [serverName]: prePopulatedTools,
+            }));
+          }
           toastManager.add({
             type: "success",
             title:
@@ -675,6 +805,7 @@ function McpMarketplaceContent({
   };
 
   const openConfigureDialog = (entry: McpRegistryEntry) => {
+    curatedProbeGenerationRef.current += 1;
     const installed = mcpServers[entry.id];
     setDialogState({
       entry,
@@ -686,6 +817,7 @@ function McpMarketplaceContent({
   };
 
   const openNewCustomDialog = () => {
+    customProbeGenerationRef.current += 1;
     setCustomDialogState({
       mode: "create",
       originalName: null,
@@ -698,12 +830,14 @@ function McpMarketplaceContent({
       envRows: [],
       headerRows: [],
       existingOAuth: undefined,
+      existingDisabledTools: undefined,
       validationError: null,
       diagnostics: null,
     });
   };
 
   const openEditCustomDialog = (serverName: McpServerName, config: McpServerConfig) => {
+    customProbeGenerationRef.current += 1;
     if (config.transport.type === "stdio") {
       setCustomDialogState({
         mode: "edit",
@@ -717,6 +851,7 @@ function McpMarketplaceContent({
         envRows: toVariableDraftRows(config.transport.env),
         headerRows: [],
         existingOAuth: undefined,
+        existingDisabledTools: config.disabledTools,
         validationError: null,
         diagnostics: null,
       });
@@ -735,6 +870,7 @@ function McpMarketplaceContent({
       envRows: [],
       headerRows: toVariableDraftRows(config.transport.headers),
       existingOAuth: config.transport.oauth,
+      existingDisabledTools: config.disabledTools,
       validationError: null,
       diagnostics: null,
     });
@@ -790,10 +926,14 @@ function McpMarketplaceContent({
           : variable,
       );
 
+    const preservedDisabledTools =
+      installed?.disabledTools !== undefined ? { disabledTools: [...installed.disabledTools] } : {};
+
     const finalConfig: McpServerConfig =
       built.transport.type === "stdio"
         ? {
             ...built,
+            ...preservedDisabledTools,
             transport: {
               ...built.transport,
               env: restoreRedacted(built.transport.env),
@@ -801,6 +941,7 @@ function McpMarketplaceContent({
           }
         : {
             ...built,
+            ...preservedDisabledTools,
             transport: {
               ...built.transport,
               headers: restoreRedacted(built.transport.headers),
@@ -808,6 +949,98 @@ function McpMarketplaceContent({
           };
 
     return { config: finalConfig };
+  };
+
+  const runLiveProbeDiagnostics = async (
+    input: {
+      readonly serverName: string;
+      readonly config: McpServerConfig | null;
+      readonly preflightErrors?: ReadonlyArray<string>;
+      readonly isSaved: boolean;
+    },
+    onIntermediate: (diagnostics: McpConnectionDiagnostics) => void,
+    isStale: () => boolean,
+  ): Promise<McpConnectionDiagnostics | null> => {
+    const syntax = validateMcpConfigSyntax(input, gt);
+    if (!syntax.ok) {
+      onIntermediate(syntax.diagnostics);
+      return syntax.diagnostics;
+    }
+
+    if (!canProbeMcp) {
+      onIntermediate(syntax.fallbackDiagnostics);
+      return syntax.fallbackDiagnostics;
+    }
+
+    onIntermediate({
+      status: "testing",
+      latencyMs: syntax.fallbackDiagnostics.latencyMs,
+      detail: gt`Connecting to MCP server and discovering tools…`,
+      errors: [],
+      discoveredTools: [],
+      checkedAtLabel: new Date().toLocaleTimeString(),
+    });
+
+    const startedAt = performance.now();
+    const probeResult = await probeMcpServer({
+      environmentId,
+      input: {
+        ...(syntax.serverName !== null ? { name: syntax.serverName } : {}),
+        transport: syntax.config.transport,
+      },
+    });
+    if (isStale()) return null;
+
+    const checkedAtLabel = new Date().toLocaleTimeString();
+    if (probeResult._tag === "Failure") {
+      if (isAtomCommandInterrupted(probeResult)) {
+        return null;
+      }
+      const cause = squashAtomCommandFailure(probeResult);
+      const failureReason =
+        cause instanceof Error
+          ? (thrownErrorMessage(cause, resolveMessage) ?? cause.message)
+          : gt`Live probe failed.`;
+      const fallback: McpConnectionDiagnostics = {
+        ...syntax.fallbackDiagnostics,
+        detail: `${gt`Live probe failed (${{ error: failureReason }}).`} ${syntax.fallbackDiagnostics.detail}`,
+        checkedAtLabel,
+      };
+      onIntermediate(fallback);
+      return fallback;
+    }
+
+    const res = probeResult.value;
+    const latencyMs = Math.max(1, Math.round(res.latencyMs || performance.now() - startedAt));
+    if (res.ok) {
+      const diagnostics: McpConnectionDiagnostics = {
+        status: "connected",
+        latencyMs,
+        detail:
+          res.serverInfo !== undefined
+            ? gt`Live handshake succeeded with ${{ server: res.serverInfo.name }}.`
+            : gt`Live handshake succeeded.`,
+        errors: [],
+        discoveredTools: res.tools,
+        ...(res.serverInfo !== undefined ? { serverInfo: res.serverInfo } : {}),
+        checkedAtLabel,
+      };
+      onIntermediate(diagnostics);
+      return diagnostics;
+    }
+
+    const errorMessage = res.error?.trim() || gt`MCP server connection failed.`;
+    const failedDiagnostics: McpConnectionDiagnostics = {
+      status: "probe_error",
+      latencyMs,
+      detail: errorMessage,
+      errors: [errorMessage],
+      discoveredTools: res.tools,
+      ...(res.serverInfo !== undefined ? { serverInfo: res.serverInfo } : {}),
+      checkedAtLabel,
+    };
+    onIntermediate(failedDiagnostics);
+    return failedDiagnostics;
   };
 
   const handleSaveDialog = () => {
@@ -818,76 +1051,113 @@ function McpMarketplaceContent({
       return;
     }
 
-    saveServerConfig(dialogState.entry.id, dialogState.entry.name, built.config, () =>
-      setDialogState(null),
+    const prePopulatedTools =
+      dialogState.diagnostics?.status === "connected"
+        ? dialogState.diagnostics.discoveredTools
+        : undefined;
+    saveServerConfig(
+      dialogState.entry.id,
+      dialogState.entry.name,
+      built.config,
+      () => setDialogState(null),
+      prePopulatedTools,
     );
   };
 
-  const handleTestCuratedDialog = () => {
+  const handleTestCuratedDialog = async () => {
     if (!dialogState) return;
+    const generation = curatedProbeGenerationRef.current + 1;
+    curatedProbeGenerationRef.current = generation;
     const built = buildCuratedDialogConfig(dialogState);
-    const diagnostics =
+    const serverId = dialogState.entry.id;
+    const isSaved = mcpServers[serverId] !== undefined;
+
+    await runLiveProbeDiagnostics(
       "error" in built
-        ? runMcpConfigDiagnostics(
-            {
-              serverName: dialogState.entry.id,
-              config: null,
-              preflightErrors: [built.error],
-              isSaved: mcpServers[dialogState.entry.id] !== undefined,
-            },
-            gt,
-          )
-        : runMcpConfigDiagnostics(
-            {
-              serverName: dialogState.entry.id,
-              config: built.config,
-              isSaved: mcpServers[dialogState.entry.id] !== undefined,
-            },
-            gt,
-          );
-    setDialogState((prev) => (prev ? { ...prev, diagnostics } : null));
+        ? {
+            serverName: serverId,
+            config: null,
+            preflightErrors: [built.error],
+            isSaved,
+          }
+        : {
+            serverName: serverId,
+            config: built.config,
+            isSaved,
+          },
+      (diagnostics) => {
+        setDialogState((prev) =>
+          prev && prev.entry.id === serverId ? { ...prev, diagnostics } : prev,
+        );
+        if (diagnostics.status === "connected" && isSaved) {
+          setDiscoveredToolsByServer((prev) => ({
+            ...prev,
+            [serverId]: diagnostics.discoveredTools,
+          }));
+        }
+      },
+      () => curatedProbeGenerationRef.current !== generation,
+    );
   };
 
-  const handleTestConfiguredRow = (serverName: string, config: McpServerConfig) => {
-    const diagnostics = runMcpConfigDiagnostics(
+  const handleTestConfiguredRow = async (serverName: string, config: McpServerConfig) => {
+    const generation = (rowProbeGenerationRef.current[serverName] ?? 0) + 1;
+    rowProbeGenerationRef.current[serverName] = generation;
+
+    await runLiveProbeDiagnostics(
       {
         serverName,
         config,
         isSaved: true,
       },
-      gt,
+      (diagnostics) => {
+        setDiagnosticsByServer((prev) => ({
+          ...prev,
+          [serverName]: diagnostics,
+        }));
+        if (diagnostics.status === "connected") {
+          setDiscoveredToolsByServer((prev) => ({
+            ...prev,
+            [serverName]: diagnostics.discoveredTools,
+          }));
+          setToolsErrorByServer((prev) => {
+            if (!Object.hasOwn(prev, serverName)) return prev;
+            const next = { ...prev };
+            delete next[serverName];
+            return next;
+          });
+        }
+      },
+      () => rowProbeGenerationRef.current[serverName] !== generation,
     );
-    setDiagnosticsByServer((prev) => ({
-      ...prev,
-      [serverName]: diagnostics,
-    }));
   };
 
-  const handleTestCustomDialog = () => {
+  const handleTestCustomDialog = async () => {
     if (!customDialogState) return;
+    const generation = customProbeGenerationRef.current + 1;
+    customProbeGenerationRef.current = generation;
     const built = buildCustomServerPayload(customDialogState, mcpServers, gt);
-    const diagnostics =
+
+    await runLiveProbeDiagnostics(
       "error" in built
-        ? runMcpConfigDiagnostics(
-            {
-              serverName: customDialogState.name,
-              config: null,
-              preflightErrors: [built.error],
-              isSaved: false,
-            },
-            gt,
-          )
-        : runMcpConfigDiagnostics(
-            {
-              serverName: built.serverName,
-              config: built.config,
-              isSaved:
-                customDialogState.mode === "edit" &&
-                customDialogState.originalName === built.serverName,
-            },
-            gt,
-          );
-    setCustomDialogState((prev) => (prev ? { ...prev, diagnostics } : null));
+        ? {
+            serverName: customDialogState.name,
+            config: null,
+            preflightErrors: [built.error],
+            isSaved: false,
+          }
+        : {
+            serverName: built.serverName,
+            config: built.config,
+            isSaved:
+              customDialogState.mode === "edit" &&
+              customDialogState.originalName === built.serverName,
+          },
+      (diagnostics) => {
+        setCustomDialogState((prev) => (prev ? { ...prev, diagnostics } : null));
+      },
+      () => customProbeGenerationRef.current !== generation,
+    );
   };
 
   const handleSaveCustomDialog = () => {
@@ -900,6 +1170,10 @@ function McpMarketplaceContent({
 
     const { serverName, config } = built;
     const { originalName, mode } = customDialogState;
+    const prePopulatedTools =
+      customDialogState.diagnostics?.status === "connected"
+        ? customDialogState.diagnostics.discoveredTools
+        : undefined;
     if (mode === "edit" && originalName !== null && originalName !== serverName) {
       updateSettings(
         {
@@ -919,6 +1193,14 @@ function McpMarketplaceContent({
               delete next[serverName];
               return next;
             });
+            setDiscoveredToolsByServer((prev) => {
+              const next = { ...prev };
+              delete next[originalName];
+              if (prePopulatedTools !== undefined) {
+                next[serverName] = prePopulatedTools;
+              }
+              return next;
+            });
             toastManager.add({
               type: "success",
               title: gt`Saved ${{ name: serverName }}`,
@@ -930,7 +1212,103 @@ function McpMarketplaceContent({
       return;
     }
 
-    saveServerConfig(serverName, serverName, config, () => setCustomDialogState(null));
+    saveServerConfig(
+      serverName,
+      serverName,
+      config,
+      () => setCustomDialogState(null),
+      prePopulatedTools,
+    );
+  };
+
+  const discoverToolsForRow = async (serverName: string, config: McpServerConfig) => {
+    if (!canProbeMcp || probingRowTools[serverName]) return;
+    setProbingRowTools((prev) => ({ ...prev, [serverName]: true }));
+    setToolsErrorByServer((prev) => {
+      if (!Object.hasOwn(prev, serverName)) return prev;
+      const next = { ...prev };
+      delete next[serverName];
+      return next;
+    });
+
+    const parsedName = decodeMcpServerName(serverName.trim());
+    const probeResult = await probeMcpServer({
+      environmentId,
+      input: {
+        ...(Option.isSome(parsedName) ? { name: parsedName.value } : {}),
+        transport: config.transport,
+      },
+    });
+    setProbingRowTools((prev) => ({ ...prev, [serverName]: false }));
+
+    if (probeResult._tag === "Failure") {
+      if (isAtomCommandInterrupted(probeResult)) return;
+      const cause = squashAtomCommandFailure(probeResult);
+      const failureReason =
+        cause instanceof Error
+          ? (thrownErrorMessage(cause, resolveMessage) ?? cause.message)
+          : gt`Could not probe MCP server tools.`;
+      setToolsErrorByServer((prev) => ({ ...prev, [serverName]: failureReason }));
+      return;
+    }
+
+    const res = probeResult.value;
+    if (!res.ok) {
+      setToolsErrorByServer((prev) => ({
+        ...prev,
+        [serverName]: res.error?.trim() || gt`MCP server connection failed.`,
+      }));
+      return;
+    }
+
+    setDiscoveredToolsByServer((prev) => ({
+      ...prev,
+      [serverName]: res.tools,
+    }));
+  };
+
+  const handleToggleToolsDrawer = (serverName: string, config: McpServerConfig) => {
+    const nextExpanded = !expandedToolsServers[serverName];
+    setExpandedToolsServers((prev) => ({ ...prev, [serverName]: nextExpanded }));
+    if (
+      nextExpanded &&
+      discoveredToolsByServer[serverName] === undefined &&
+      canProbeMcp &&
+      !probingRowTools[serverName]
+    ) {
+      void discoverToolsForRow(serverName, config);
+    }
+  };
+
+  const updateDisabledToolsForRow = (
+    serverName: string,
+    config: McpServerConfig,
+    nextDisabledTools: ReadonlyArray<string>,
+  ) => {
+    if (!editable) return;
+    const nextConfig: McpServerConfig =
+      nextDisabledTools.length > 0
+        ? { ...config, disabledTools: [...nextDisabledTools] }
+        : (() => {
+            const { disabledTools: _removed, ...rest } = config;
+            return rest;
+          })();
+    updateSettings({ mcpServers: { [serverName]: nextConfig } });
+  };
+
+  const handleToggleServerTool = (
+    serverName: string,
+    config: McpServerConfig,
+    toolName: string,
+    enabled: boolean,
+  ) => {
+    const nextDisabled = new Set(config.disabledTools ?? []);
+    if (enabled) {
+      nextDisabled.delete(toolName);
+    } else {
+      nextDisabled.add(toolName);
+    }
+    updateDisabledToolsForRow(serverName, config, [...nextDisabled]);
   };
 
   const activeInstalled = dialogState ? mcpServers[dialogState.entry.id] : undefined;
@@ -1006,6 +1384,21 @@ function McpMarketplaceContent({
             const catalogEntry = catalogById.get(name as McpServerName);
             const displayName = catalogEntry?.name ?? name;
             const rowDiagnostics = diagnosticsByServer[name];
+            const isTestingRow = rowDiagnostics?.status === "testing";
+            const disabledSet = new Set(config.disabledTools ?? []);
+            const discoveredTools = discoveredToolsByServer[name];
+            const isToolsExpanded = expandedToolsServers[name] === true;
+            const isProbingTools = probingRowTools[name] === true;
+            const toolsError = toolsErrorByServer[name];
+            const discoveredToolNames = new Set((discoveredTools ?? []).map((tool) => tool.name));
+            const fallbackDisabledTools: McpProbeToolInfo[] = (config.disabledTools ?? [])
+              .filter((toolName) => !discoveredToolNames.has(toolName))
+              .map((toolName) => ({ name: toolName }));
+            const drawerTools = [...(discoveredTools ?? []), ...fallbackDisabledTools];
+            const enabledToolCount = drawerTools.filter(
+              (tool) => !disabledSet.has(tool.name),
+            ).length;
+
             return (
               <SettingsRow
                 key={name}
@@ -1023,6 +1416,11 @@ function McpMarketplaceContent({
                     <Badge variant={config.enabled ? "success" : "secondary"} size="sm">
                       {config.enabled ? gt`Enabled` : gt`Paused`}
                     </Badge>
+                    {disabledSet.size > 0 ? (
+                      <Badge variant="secondary" size="sm">
+                        {gt`${{ count: disabledSet.size }} tools off`}
+                      </Badge>
+                    ) : null}
                   </span>
                 }
                 description={
@@ -1046,11 +1444,30 @@ function McpMarketplaceContent({
                     <Button
                       type="button"
                       size="xs"
+                      variant={isToolsExpanded ? "secondary" : "outline"}
+                      aria-expanded={isToolsExpanded}
+                      onClick={() => handleToggleToolsDrawer(name, config)}
+                    >
+                      <WrenchIcon className="size-3" aria-hidden />
+                      <T>Tools</T>
+                      <ChevronDownIcon
+                        className={
+                          isToolsExpanded
+                            ? "size-3 rotate-180 transition-transform"
+                            : "size-3 transition-transform"
+                        }
+                        aria-hidden
+                      />
+                    </Button>
+                    <Button
+                      type="button"
+                      size="xs"
                       variant="outline"
-                      onClick={() => handleTestConfiguredRow(name, config)}
+                      disabled={isTestingRow}
+                      onClick={() => void handleTestConfiguredRow(name, config)}
                     >
                       <ActivityIcon className="size-3" aria-hidden />
-                      <T>Test Connection</T>
+                      {isTestingRow ? <T>Testing…</T> : <T>Test Connection</T>}
                     </Button>
                     {catalogEntry ? (
                       <Button
@@ -1091,7 +1508,7 @@ function McpMarketplaceContent({
                 {rowDiagnostics ? (
                   <McpDiagnosticsCard
                     diagnostics={rowDiagnostics}
-                    onRetest={() => handleTestConfiguredRow(name, config)}
+                    onRetest={() => void handleTestConfiguredRow(name, config)}
                     onDismiss={() =>
                       setDiagnosticsByServer((prev) => {
                         const next = { ...prev };
@@ -1100,6 +1517,107 @@ function McpMarketplaceContent({
                       })
                     }
                   />
+                ) : null}
+
+                {isToolsExpanded ? (
+                  <div className="mt-2 mb-2 rounded-lg border border-border/75 bg-muted/20 p-3 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium text-foreground">
+                          <T>Server tools</T>
+                        </span>
+                        {drawerTools.length > 0 ? (
+                          <span className="text-2xs text-muted-foreground tabular-nums">
+                            {gt`${{ enabled: enabledToolCount }} / ${{ total: drawerTools.length }} enabled`}
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        {disabledSet.size > 0 && editable ? (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="ghost"
+                            onClick={() => updateDisabledToolsForRow(name, config, [])}
+                          >
+                            <T>Enable all</T>
+                          </Button>
+                        ) : null}
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          disabled={isProbingTools || !canProbeMcp}
+                          onClick={() => void discoverToolsForRow(name, config)}
+                        >
+                          <RefreshCwIcon
+                            className={isProbingTools ? "size-3 animate-spin" : "size-3"}
+                            aria-hidden
+                          />
+                          {isProbingTools ? <T>Refreshing…</T> : <T>Refresh tools</T>}
+                        </Button>
+                      </div>
+                    </div>
+
+                    {toolsError ? (
+                      <p className="mt-2 text-xs text-destructive">{toolsError}</p>
+                    ) : null}
+
+                    {isProbingTools && drawerTools.length === 0 ? (
+                      <p className="mt-2 text-xs text-muted-foreground">
+                        <T>Discovering tools from MCP server…</T>
+                      </p>
+                    ) : drawerTools.length === 0 ? (
+                      <p className="mt-2 text-xs text-muted-foreground">
+                        {discoveredTools !== undefined ? (
+                          <T>This server did not report any tools.</T>
+                        ) : canProbeMcp ? (
+                          <T>Run Refresh tools or Test Connection to load server tools.</T>
+                        ) : (
+                          <T>Connect with probe permission to discover tools for this server.</T>
+                        )}
+                      </p>
+                    ) : (
+                      <div className="mt-2.5 max-h-64 space-y-1.5 overflow-y-auto pr-1">
+                        {drawerTools.map((tool) => {
+                          const toolEnabled = !disabledSet.has(tool.name);
+                          return (
+                            <label
+                              key={tool.name}
+                              className="flex cursor-pointer items-start gap-2.5 rounded-md border border-border/50 bg-background/70 px-2.5 py-2 hover:bg-muted/40"
+                            >
+                              <Checkbox
+                                className="mt-0.5"
+                                checked={toolEnabled}
+                                disabled={!editable}
+                                onCheckedChange={(checked) =>
+                                  handleToggleServerTool(name, config, tool.name, checked === true)
+                                }
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="font-mono text-xs font-medium text-foreground">
+                                    {tool.name}
+                                  </span>
+                                  {!discoveredToolNames.has(tool.name) &&
+                                  discoveredTools !== undefined ? (
+                                    <Badge variant="outline" size="sm">
+                                      <T>Not in latest probe</T>
+                                    </Badge>
+                                  ) : null}
+                                </div>
+                                {tool.description ? (
+                                  <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                                    {tool.description}
+                                  </p>
+                                ) : null}
+                              </div>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 ) : null}
               </SettingsRow>
             );
@@ -1374,7 +1892,7 @@ function McpMarketplaceContent({
                 {dialogState.diagnostics ? (
                   <McpDiagnosticsCard
                     diagnostics={dialogState.diagnostics}
-                    onRetest={handleTestCuratedDialog}
+                    onRetest={() => void handleTestCuratedDialog()}
                     onDismiss={() =>
                       setDialogState((prev) => (prev ? { ...prev, diagnostics: null } : null))
                     }
@@ -1398,9 +1916,18 @@ function McpMarketplaceContent({
                     <T>Remove</T>
                   </Button>
                 ) : null}
-                <Button type="button" variant="outline" onClick={handleTestCuratedDialog}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={dialogState.diagnostics?.status === "testing"}
+                  onClick={() => void handleTestCuratedDialog()}
+                >
                   <ActivityIcon className="size-3.5" aria-hidden />
-                  <T>Test Connection</T>
+                  {dialogState.diagnostics?.status === "testing" ? (
+                    <T>Testing…</T>
+                  ) : (
+                    <T>Test Connection</T>
+                  )}
                 </Button>
                 <DialogClose render={<Button type="button" variant="outline" />}>
                   <T>Cancel</T>
@@ -1859,7 +2386,7 @@ function McpMarketplaceContent({
                 {customDialogState.diagnostics ? (
                   <McpDiagnosticsCard
                     diagnostics={customDialogState.diagnostics}
-                    onRetest={handleTestCustomDialog}
+                    onRetest={() => void handleTestCustomDialog()}
                     onDismiss={() =>
                       setCustomDialogState((prev) => (prev ? { ...prev, diagnostics: null } : null))
                     }
@@ -1885,9 +2412,18 @@ function McpMarketplaceContent({
                     <T>Remove</T>
                   </Button>
                 ) : null}
-                <Button type="button" variant="outline" onClick={handleTestCustomDialog}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={customDialogState.diagnostics?.status === "testing"}
+                  onClick={() => void handleTestCustomDialog()}
+                >
                   <ActivityIcon className="size-3.5" aria-hidden />
-                  <T>Test Connection</T>
+                  {customDialogState.diagnostics?.status === "testing" ? (
+                    <T>Testing…</T>
+                  ) : (
+                    <T>Test Connection</T>
+                  )}
                 </Button>
                 <DialogClose render={<Button type="button" variant="outline" />}>
                   <T>Cancel</T>

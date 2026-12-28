@@ -6321,6 +6321,8 @@
   "c170b7bfb5ce36ed": [["path"], " 확인됨으로 표시"],
   "3fe44fb4fc8fc585": "확인됨 (V로 전환)",
   "7496c7cc891dcefd": "확인됨으로 표시 (V)",
+  "de612216b474c41f": ["Revert uncommitted changes to ", ["path"]],
+  "95e00e70cd63976a": "Revert file to HEAD",
   "7dab178ea6843399": "자동",
   "6e8e98131150825a": ["커밋 ", ["sha"]],
   "dd2bf8db8f44ab76": "커밋되지 않음",
@@ -6331,6 +6333,11 @@
   "7a5d1c9379d91c1d": "최근 턴",
   "44ef16f15cee8fc2": "프로젝트 폴더",
   "6a04fa75dce373d6": "이 선택 항목의 변경된 파일 내용을 사용할 수 없습니다.",
+  "6b8d178e65b9de9c": ["Revert uncommitted changes to ", ["path"], "?"],
+  "0b4f71bdc0959855": "Could not revert file",
+  "d408b680f9244034": "Failed to revert file changes.",
+  "c8124c885d5326ca": "Reverted file",
+  "8958e6c1846508fe": "File could not be reverted",
   "9f481f15058d36fd": ["변경 사항 범위: ", ["scope"]],
   "796b2a85a59aadcf": ["커밋 ", ["sha"], " 열기"],
   "faf75f6f50358378": "파일 액세스 확인 중...",
@@ -6454,6 +6461,8 @@
   "6bb358ef7a0158b1": "Other",
   "19d2c04019b24807": "확인됨",
   "1ed2142bb90453ef": "확인됨으로 표시",
+  "984835181a4edca7": "Reverting…",
+  "6db9d84e612c31c1": "Revert",
   "3e9ddb26c2c59bcc": "변경 사항",
   "d293587abc871e7c": "커밋되지 않음",
   "8f3906e1adcda127": "최근 턴",
@@ -6988,6 +6997,9 @@
     "에서 관리합니다."
   ],
   "d71a78d5a0b8045d": "도움말 보기",
+  "e4961eca91c0a2e4": "Feature",
+  "4e90af776f20b571": "Bugfix",
+  "c2c035257e99fc49": "Security Audit",
   "af2e1a5f05768547": "Mission Control 보드",
   "78c2fb198de6b9b1": "탐색",
   "d95855c349d15cb6": [
@@ -7015,6 +7027,8 @@
   "f90f0350d232b28f": "스레드 필터",
   "f262f270d424ba7b": "스레드, 프로젝트, 머신 필터...",
   "d8e68577548383d7": "보드 그룹 기준",
+  "2735dbf8c28c69ae": "Redacted trace copied",
+  "d3fc913c7c5369c0": "Could not copy redacted trace",
   "e5b2a0b39354f7b6": "Could not send quick reply",
   "68af64232822f39c": "Failed to send reply to thread.",
   "44bb3fd2005f9a8a": "Reply sent",
@@ -7027,6 +7041,7 @@
   "f697c9a2e4862265": "요청을 승인할 수 없습니다",
   "a78c8455ab1af621": "승인 결정을 제출하지 못했습니다.",
   "87bf5fac913854c3": "승인하는 중…",
+  "7a33d8addc707313": "Export Trace",
   "abb7ce8bf59c0620": ["Quick reply to ", ["title"]],
   "1bafefe7248cdf6c": "thread",
   "54b322c578dd4b99": "Quick reply…",
@@ -7041,6 +7056,9 @@
   "1883aa04d13526e0": ["Contender ", ["number"]],
   "1bf7d76fc612c748": "Select model…",
   "ae013353165a8c14": ["Remove contender ", ["number"]],
+  "d2e695a7d1f57b2f": "Failed to run pipeline.",
+  "7e13ef4bfa11ec8a": "Task prompt",
+  "14e4b1b178e15153": "Describe the task for the pipeline stages…",
   "fdfb7966ab932a7c": "입력 필요",
   "8e87a705b94895b2": "진행 중",
   "8455fc924871e173": "Verifying",
@@ -7078,6 +7096,7 @@
   "69aeb6bfed793db4": "레인",
   "80d58a3fd4e4212a": "프로젝트",
   "80bbda74ee500b82": "머신",
+  "1e1f4c55318bb4f8": "Run Pipeline",
   "05e0359df0215f79": "Model Race",
   "82d19e72f239570e": "일치하는 스레드 없음",
   "2b9bc0c6a51dc3e9": "활성 스레드 없음",
@@ -7092,6 +7111,8 @@
   "3114fd603719750b": "Review Diff",
   "c19132173a305a8e": "리뷰 열기",
   "6b7d91e89aafa124": "스레드 열기",
+  "e7588632064e0364": "복사됨",
+  "37585a019fff99ea": "Export Trace",
   "8dd1af28f77c440a": "Reply",
   "03ca78d22ac1f59b": "Launch Model Race",
   "836e59ca363d0ce9": "Run the same prompt across 2 or more models in isolated worktrees and compare results.",
@@ -7102,6 +7123,13 @@
   "19f87d7bb47972b6": "No enabled models found for this environment.",
   "778affb444204346": "Running race…",
   "4f0b2deb1e65a462": "Start Model Race",
+  "092034b134f4f67a": "Execute a multi-stage agent role pipeline on the selected project.",
+  "2ed41df86760e8ac": "Pipeline preset",
+  "ba8a6ea92f0492d1": "Task prompt",
+  "5f292190a3257aea": "Pipeline failed",
+  "456904727dc55927": "Pipeline completed",
+  "a944426d721b5c74": "Pipeline completed with failures",
+  "7cd893ade5df803d": "Running pipeline…",
   "b9e49ec03efc8383": "활성 스레드 없음",
   "fc7b51a6f2a86236": "계속할 스레드를 선택하세요",
   "7543807a82fa9ccd": "기존 스레드를 선택하거나 새 스레드를 만들어 시작하세요.",
@@ -9379,7 +9407,6 @@
     },
     " 파일을 복사하거나 다운로드하세요."
   ],
-  "e7588632064e0364": "복사됨",
   "ffd3cdd328e21c9d": "복사",
   "235db5fdb1a71f68": ".md 다운로드",
   "4ece402ab42212cd": [["seconds"], "초"],
@@ -12336,10 +12363,30 @@
   "3c36a7c887389a2b": "스크린샷을 캡처하지 못했습니다. 다시 시도하세요.",
   "d42b8c628ac8a27d": "예기치 않은 Android 접기 응답입니다.",
   "c586847a4804bd0e": ["접기 명령에 실패했습니다(", ["status"], ")."],
+  "b2625833fba8ce74": "2nd Opinion failed",
+  "44692a948a84dbcf": "Cross-model review failed.",
+  "a34e3d6b33767078": "2nd Opinion: Changes requested",
+  "709684045f5f353b": "2nd Opinion: Approved with notes",
+  "f17a4953f712a276": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " finding from ", ["model"]],
+        "other": [["count"], " findings from ", ["model"]]
+      }
+    ]
+  ],
+  "f649381be04853c8": ["+ ", ["count"], " more findings"],
+  "e733a40097ebf7af": "2nd Opinion: Approved",
+  "0a2175154339a5b7": ["Reviewed by ", ["model"], " (unstructured response)."],
+  "5d01d14f19fdb1e2": ["Reviewed by ", ["model"], ". No findings reported."],
+  "8f688dc356f1bebb": "Run cross-model 2nd opinion review",
   "17d3cad8edcf4575": "AI Audit",
   "1f959f8c281b5cc6": "Full audit (Review + Security)",
   "f29b928f8eb8b139": "Security audit",
   "96b06ab259ac7edd": "Code review audit",
+  "060dd614d9169256": "2nd Opinion",
   "3d5f8d8d310949c1": "헝크 스테이징됨",
   "f6cce4b168bb0ffc": "헝크 되돌려짐",
   "35db983d0aed95f4": "헝크를 스테이징하지 못함",
@@ -12385,6 +12432,48 @@
       "v": "v"
     },
     " 확인됨"
+  ],
+  "881fa34cc98762d6": "Could not compute impact radius.",
+  "ed51736536e6f405": ["via ", ["via"]],
+  "a2f4cab29b1ea761": "Inspect diff impact map",
+  "b0b608059daa3b23": "Refresh impact map",
+  "6fcb54240934f018": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " hop"],
+        "other": [["count"], " hops"]
+      }
+    ]
+  ],
+  "d46eecf511571abf": "Direct",
+  "c1fa265f5f8f1a4f": "Transitive",
+  "a5bbc204deba7aec": "Name match",
+  "d7e103f5274f6be1": "Impact Map",
+  "541ee9f0c01e3883": "Truncated",
+  "a65c8e27b97b7198": "Tracing callers, dependents, and related tests…",
+  "ba41bbb41008efe6": "Open to inspect files impacted within 2 hops.",
+  "c48b4c8a167a9c12": "No impacted files found within 2 hops.",
+  "1a617cbc3955ce78": "Direct edits",
+  "4877a55a89589bda": "No direct edits indexed.",
+  "c1c96a3cb4b1588e": "Callers & dependents",
+  "908d3d13e7451811": "No callers or dependents found within 2 hops.",
+  "24e23bc41967e916": "Related tests",
+  "61339a57178ac64e": "No related tests suggested.",
+  "b5055c4812b917ec": [
+    "Showing ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " of",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " impacted files."
   ],
   "7e23a7462deca63c": "삭제됨",
   "9aea542ec6a53fc9": "추가됨",
@@ -13413,6 +13502,8 @@
   "48a543bacbdac76a": "Ollama (Local)",
   "b15abd976eea93b2": "Could not connect Ollama",
   "bdd4f321d5e8a584": "설정 업데이트에 실패했습니다.",
+  "03c65ff38d38c55f": "Could not pull model.",
+  "d8ebb9e2bafb71f5": [["ram"], " GiB RAM · Recommended: ", ["model"], " (", ["size"], ")"],
   "8dfbbb907b8625f2": "Default Ollama model",
   "ae1bf426351f18de": ["Could not save ", ["agent"]],
   "f152bf8183abf0ed": ["Configure ", ["agent"], " in your environment, then click Recheck."],
@@ -13596,6 +13687,40 @@
   "2e2db5059c528f47": "둘러보기",
   "d373080b419361d7": "Ollama (Local, Free)",
   "6ec6f0cce9dea5c6": "Zero API keys",
+  "5c174688fdb31c00": "Installed",
+  "90758e8f0c6b881a": "Pulling…",
+  "2e424bf0d0b332e1": "Pull",
+  "c2efac46ef3a9d9c": [
+    "Pulled",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "and refreshed models."
+  ],
+  "b92b54a4bd2843ef": [
+    "Pull failed for",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    ": ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
   "4908c287648a0924": [
     "Not running locally. Start Ollama (",
     {
@@ -18720,8 +18845,11 @@
   "ad4c0dc7cb149010": "다시 시작하고 끄기",
   "6cf55bab5d92fa90": "다시 시작하고 켜기",
   "d1e29ea1e3489e48": "Invalid configuration",
+  "5bcfecca2c6f06a6": "Probing server…",
+  "c4eadfab80a75bf1": ["Connected · ", ["ms"], " ms · ", ["count"], " tools"],
   "307a128a5c6ceb95": "Config valid · Live probe unavailable",
-  "bd8a2527975becfe": ["Check: ", ["ms"], " ms · Probe: N/A"],
+  "48c78cce17d78f46": [["ms"], " ms"],
+  "8050aea4a49b2cb2": ["Check: ", ["ms"], " ms"],
   "92ffdacc525b2464": "Dismiss diagnostics",
   "2fea9af56db0f193": "MCP 서버 마켓플레이스",
   "bfc0d4d10c7da05a": "MCP 마켓플레이스를 사용할 수 없음",
@@ -18729,11 +18857,20 @@
   "61eb4b3061c7057d": [["name"], " 제거됨"],
   "bde9e40c80e13334": [["name"], " 저장됨"],
   "52a2fd8b69d43316": "필수 설정 필드를 확인하세요.",
+  "2e7037345714023a": "Connecting to MCP server and discovering tools…",
+  "6f651501d632878a": "Live probe failed.",
+  "3254f20bc6e9ead0": ["Live probe failed (", ["error"], ")."],
+  "e55eea71a8c114fe": ["Live handshake succeeded with ", ["server"], "."],
+  "95ef54a48e8334b8": "Live handshake succeeded.",
+  "2b7c4cd639825f48": "MCP server connection failed.",
+  "e5d0fa10ae11e1c9": "Could not probe MCP server tools.",
   "cd35fb82e53804cc": "구성된 MCP 서버",
   "2d5ab12c1abba813": [["count"], "개 설치됨"],
   "6774022e3c950b31": "설치된 MCP 서버 없음",
   "228fdde2cd07ddb3": "Add a custom MCP server above or install any curated server below to make its tools available across agents.",
   "93efe2d31392f93f": "일시 중지됨",
+  "da44e64bda43d393": [["count"], " tools off"],
+  "e652dd46cfc91833": [["enabled"], " / ", ["total"], " enabled"],
   "b5c3dc9f564948e4": "엄선된 MCP 레지스트리",
   "cc34433ab4032bfd": ["검증된 서버 ", ["count"], "개"],
   "2a771af3bc58df2b": "GitHub, Linear, Sentry, Playwright 검색...",
@@ -18768,8 +18905,7 @@
   "b473826a635d95c8": "Saved & enabled in environment settings.",
   "9021c495d4280873": "Saved in environment settings (currently paused).",
   "fa2a098ca35dad1d": "Draft validated (not yet saved).",
-  "5ace34af6e0a3e21": "No live server MCP probe RPC is available to spawn stdio processes from the browser. Tools will be discovered when a provider session starts.",
-  "0f3b140776790b1a": "No live server MCP probe RPC is available to perform a remote HTTP handshake with host-stored secrets. Tools will be discovered when a provider session starts.",
+  "7e556a21c4232e7a": "Live MCP server probe is unavailable on this connection; syntax check passed.",
   "f29cdfb3bb5e4559": [["count"], " secret value(s) are stored encrypted on the host."],
   "d11e417ad47d5f03": ["An MCP server named \"", ["name"], "\" already exists."],
   "0a7721fbf455f349": "Command is required for stdio MCP servers.",
@@ -18805,11 +18941,21 @@
     },
     ")"
   ],
-  "8acb529a87f82108": "No tools discovered yet: live tool discovery requires a server MCP probe RPC or an active provider session.",
+  "022ebac17bf7238b": "Connected successfully. Server did not advertise any tools.",
+  "790e842a7ea9dfcf": "Syntax passed. Connect with probe permission to discover live tools from this server.",
   "ea9b4eca177666dc": "Add Custom MCP Server",
   "70798f4b7cbcafda": "환경 전역 설정입니다. MCP 서버를 추가하거나 편집할 환경을 선택하세요.",
   "1b0d34b624f04cc7": "이 연결에는 MCP 서버 구성을 수정할 권한이 없습니다.",
+  "1ef45e053fb91fd5": "Testing…",
   "704cb89d983dfa23": "Test Connection",
+  "2830ba375a275edc": "Server tools",
+  "d203f98ebb9f6dd5": "Enable all",
+  "1cb46123622e07b6": "Refresh tools",
+  "10c423a27c6214a5": "Discovering tools from MCP server…",
+  "5b70d7cd0da68b26": "This server did not report any tools.",
+  "f536a820052c2586": "Run Refresh tools or Test Connection to load server tools.",
+  "eeccd574175a6a25": "Connect with probe permission to discover tools for this server.",
+  "8ff68cccc35e80ae": "Not in latest probe",
   "27e7fa6e9a7c6bdd": "일치하는 MCP 서버 없음",
   "a612778419ed6f2d": "검색어를 지우거나 다른 카테고리를 선택하세요.",
   "7358fc2ee42ad44b": "설정 후 추가",
@@ -23146,6 +23292,24 @@
   "a294d1740aa48375": "단축키 누르기…",
   "9648647691fbd9e4": "단축키 변경",
   "5d79960ab601b701": "단축키 선택",
+  "06dd78410ae0ad16": "What Orbis Knows",
+  "fcba46f9d1d421c1": "Failed to load learned preferences.",
+  "1b860f77fd99f982": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " active"],
+        "other": [["count"], " active"]
+      }
+    ]
+  ],
+  "f4481b0a48dd5d6f": ["Tone: ", ["tone"]],
+  "83938cea8f8d8e38": "SkillForge Skills",
+  "48c9f7a8987e8cc2": "Loading skills…",
+  "589eddbb9e00e138": "No SkillForge skills configured yet.",
+  "d5879bef03574282": "Learned Style Preferences",
+  "97aae6d67d1b990f": "Manage in SkillForge",
   "2fbd421139ce3c29": "뒤로",
   "c4828c33d09ed09c": "앞으로",
   "2f6d9cc933b1c1a2": "Orbis 홈",

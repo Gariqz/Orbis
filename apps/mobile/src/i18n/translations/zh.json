@@ -8711,6 +8711,7 @@
   "8ed11937242516a9": "保存前请填写所有必填字段。",
   "00a2bf139891cbc5": ["已更新 ", ["name"], "。"],
   "f85a4a257aa3a2e8": ["已将 ", ["name"], " 添加到环境 MCP 服务器。"],
+  "aa03bb2667a43532": "Connection test failed.",
   "e043a43977adef44": [
     [
       "count",
@@ -8731,7 +8732,18 @@
   "ed4f0723b43a79f7": ["已暂停 ", ["name"], "。"],
   "c10ec1578b6a3f99": "已保存密钥，输入新值以替换",
   "2c9fe5d16838766f": "添加服务器",
+  "6b77bca0e964cee0": "Test Connection",
   "318e33f8c26a5ebb": ["已移除 ", ["name"], "。"],
+  "fdc1d111c1e2d0b6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tool"],
+        "other": [["count"], " tools"]
+      }
+    ]
+  ],
   "cc61c0e08d01bcfe": "全部",
   "6eefc4a4a2fea182": "代码",
   "77c0f975e83753fb": "议题",
@@ -8748,6 +8760,19 @@
   "3ab13dda9ff4f921": "可添加到此环境的精选 MCP 服务器。",
   "d30eb81290770cac": "需要提供方管理权限才能添加或编辑 MCP 服务器。",
   "26266ea8eae08f4e": "没有符合此筛选条件的 MCP 服务器。",
+  "54f137d5367a1fed": [
+    "OK · ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ms ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "d49fbd14932fd72d": "Failed to load pending memory proposals.",
   "17ea413aa36d659c": ["Saved approved memory note to ", ["file"], "."],
   "88c0529a3ba89308": "Dismissed memory proposal.",
@@ -9248,6 +9273,15 @@
   "4614a422f1430cd7": "名称",
   "89c5ab924f851b78": "移除工作副本",
   "edfb4e1dda239c75": ["此连接可以查看 ", ["environment"], " 的提供方，但无法更改其设置。"],
+  "004b2b37fbbf025e": ["由 ", ["organization"], " 管理。"],
+  "17f6d6c3e6efa395": "your organization",
+  "48a543bacbdac76a": "Ollama (Local)",
+  "2cc31a4c5a8bd546": "Could not enable Local Ollama.",
+  "8fa6bb49ec58953b": ["Turned off · ", ["baseUrl"]],
+  "696485efdddc8688": ["Ready on host · ", ["baseUrl"]],
+  "837954430f513142": ["Configured on host · ", ["baseUrl"]],
+  "1038970365574fa5": ["Run free local models on ", ["environment"], " at ", ["baseUrl"], "."],
+  "0133a44052c4eb2b": "Enable Local Ollama",
   "caa7d94f4b91f896": "无法更新提供方登录。",
   "87db335d17f1a59a": "正在查找登录方式…",
   "706a381ab54273c1": "提供方未提供应用内登录。请按提供方文档完成设置。",
@@ -9274,6 +9308,32 @@
   "16bc6f6dc21e6167": "请选择一个已连接的环境。",
   "229961ee1c32a532": "权限受限",
   "7cc151a4ae532ee7": "在网页端或桌面端的设置中配置支持应用内登录的提供方。",
+  "c57ad6304d628d8e": "Local Ollama (Free)",
+  "16a2dcd6db47b3d5": [
+    "Recommended for ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " GiB RAM:",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " (",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " ·",
+    " ",
+    {
+      "i": 4,
+      "v": "v"
+    },
+    ")"
+  ],
   "4072ed310308636f": [
     "在登录页面输入代码 ",
     {
@@ -9772,7 +9832,6 @@
   "79f104850584367f": "在此设备上你最近使用的项目中开始新会话。",
   "115808deb6cce3ae": "测试版：智能体反馈",
   "0679c5c182b11ff5": ["测试版：智能体反馈 · ", ["label"]],
-  "004b2b37fbbf025e": ["由 ", ["organization"], " 管理。"],
   "7f4410b72f4ab572": ["测试版：", ["feature"]],
   "a0027242afc82925": "智能体不会向 T3 团队发送反馈。",
   "67b629d0f2dcabdb": "当我要求时",

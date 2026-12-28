@@ -9642,6 +9642,7 @@
   "8ed11937242516a9": "Remplissez tous les champs requis avant d’enregistrer.",
   "00a2bf139891cbc5": [["name"], " mis à jour."],
   "f85a4a257aa3a2e8": [["name"], " ajouté aux serveurs MCP de l’environnement."],
+  "aa03bb2667a43532": "Connection test failed.",
   "e043a43977adef44": [
     [
       "count",
@@ -9662,7 +9663,18 @@
   "ed4f0723b43a79f7": [["name"], " en pause."],
   "c10ec1578b6a3f99": "Secret enregistré, saisissez une valeur pour remplacer",
   "2c9fe5d16838766f": "Ajouter un serveur",
+  "6b77bca0e964cee0": "Test Connection",
   "318e33f8c26a5ebb": [["name"], " supprimé."],
+  "fdc1d111c1e2d0b6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tool"],
+        "other": [["count"], " tools"]
+      }
+    ]
+  ],
   "cc61c0e08d01bcfe": "Tous",
   "6eefc4a4a2fea182": "Code",
   "77c0f975e83753fb": "Issues",
@@ -9679,6 +9691,19 @@
   "3ab13dda9ff4f921": "Serveurs MCP vérifiés prêts à être ajoutés à cet environnement.",
   "d30eb81290770cac": "Permission de gestion des fournisseurs requise.",
   "26266ea8eae08f4e": "Aucun serveur MCP ne correspond à ce filtre.",
+  "54f137d5367a1fed": [
+    "OK · ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ms ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "d49fbd14932fd72d": "Failed to load pending memory proposals.",
   "17ea413aa36d659c": ["Saved approved memory note to ", ["file"], "."],
   "88c0529a3ba89308": "Dismissed memory proposal.",
@@ -10224,6 +10249,15 @@
     ["environment"],
     " mais pas modifier leurs paramètres."
   ],
+  "004b2b37fbbf025e": ["Géré par ", ["organization"], "."],
+  "17f6d6c3e6efa395": "your organization",
+  "48a543bacbdac76a": "Ollama (Local)",
+  "2cc31a4c5a8bd546": "Could not enable Local Ollama.",
+  "8fa6bb49ec58953b": ["Turned off · ", ["baseUrl"]],
+  "696485efdddc8688": ["Ready on host · ", ["baseUrl"]],
+  "837954430f513142": ["Configured on host · ", ["baseUrl"]],
+  "1038970365574fa5": ["Run free local models on ", ["environment"], " at ", ["baseUrl"], "."],
+  "0133a44052c4eb2b": "Enable Local Ollama",
   "caa7d94f4b91f896": "Impossible de mettre à jour la connexion au fournisseur.",
   "87db335d17f1a59a": "Recherche des méthodes de connexion…",
   "706a381ab54273c1": "Aucune connexion dans l’app proposée. Suivez la documentation du fournisseur pour terminer la configuration.",
@@ -10254,6 +10288,32 @@
   "16bc6f6dc21e6167": "Sélectionnez un environnement connecté.",
   "229961ee1c32a532": "Autorisations limitées",
   "7cc151a4ae532ee7": "Configurez un fournisseur avec connexion dans l’app dans les Paramètres web ou bureau.",
+  "c57ad6304d628d8e": "Local Ollama (Free)",
+  "16a2dcd6db47b3d5": [
+    "Recommended for ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " GiB RAM:",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " (",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " ·",
+    " ",
+    {
+      "i": 4,
+      "v": "v"
+    },
+    ")"
+  ],
   "4072ed310308636f": [
     "Saisissez le code ",
     {
@@ -10771,7 +10831,6 @@
   "79f104850584367f": "Démarre les nouveaux fils dans le dernier projet utilisé sur cet appareil.",
   "115808deb6cce3ae": "Bêta : Retours des agents",
   "0679c5c182b11ff5": ["Bêta : Retours des agents · ", ["label"]],
-  "004b2b37fbbf025e": ["Géré par ", ["organization"], "."],
   "7f4410b72f4ab572": ["Bêta : ", ["feature"]],
   "a0027242afc82925": "Les agents n'envoient aucun retour à l'équipe T3.",
   "67b629d0f2dcabdb": "À ma demande",
